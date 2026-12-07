@@ -132,6 +132,10 @@ export {
 } from './validation';
 export type { DomainValidationErrorOptions, NormalizedValidationFailure, ValidationResult } from './validation';
 
+// A model's fields as JSON Schema (agent tools, OpenAPI)
+export { fieldsToJsonSchema, visibleFieldNames } from './json-schema';
+export type { JsonSchemaModel, ModelJsonSchema, ModelJsonSchemaMode } from './json-schema';
+
 /**
  * Core models (SQL only - Edge-safe)
  *

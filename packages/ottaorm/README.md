@@ -328,6 +328,24 @@ const error = validateField(field, value); // null if valid
 
 **Supported rules**: `required`, `email`, `url`, `min:N`, `max:N` (defined in `field.validation.rules`)
 
+## JSON Schema (agent tools, OpenAPI)
+
+```typescript
+import { fieldsToJsonSchema, visibleFieldNames } from '@ottabase/ottaorm';
+
+fieldsToJsonSchema(Post); // what a reader receives (open object)
+fieldsToJsonSchema(Post, 'create'); // what a create may send; `required` = NOT NULL columns without a default
+fieldsToJsonSchema(Post, 'update'); // what an update may send
+visibleFieldNames(Post); // the same visible set as a list, for refusing a filter or sort on anything else
+```
+
+Built from the Drizzle columns, refined by `casts` (what the API returns) and field metadata (labels, descriptions,
+select options as `enum`). Nullable columns allow `null`. `hidden` and password fields never appear. The write schemas
+are closed (`additionalProperties: false`), leave out `createdAt`/`updatedAt`/`deletedAt`, `editable: false` fields and
+a generated primary key, follow `static writable` when the model declares it, and leave out the columns RLS fills from
+the caller's security context (the policy's tenant, owner or app field, and its `contextFields`). `@ottabase/mcp` uses
+it for its tools and the OpenAPI document.
+
 ## Fat Model Pattern
 
 Logic lives in the model class; the table schema lives in `ModelName.schema.ts` and is re-exported from the model file.
