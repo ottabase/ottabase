@@ -112,6 +112,7 @@ describe('injectBlogPostSeo', () => {
         expect(html).not.toContain('.webp');
     });
 
+    // otta:begin og
     it('points og:image at a signed @ottabase/og card when the post has no hero image', async () => {
         mockPostFirst.mockResolvedValue(
             fakePost({
@@ -138,6 +139,7 @@ describe('injectBlogPostSeo', () => {
         expect(url.searchParams.get('sig')).toMatch(/^[0-9a-f]{64}$/);
         expect(html).toContain('twitter:card" content="summary_large_image"');
     });
+    // otta:end og
 
     it('uses the blurb text and SocialMediaPosting metadata for thoughts', async () => {
         mockPostFirst.mockResolvedValue(
