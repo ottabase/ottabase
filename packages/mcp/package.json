@@ -1,0 +1,54 @@
+{
+    "name": "@ottabase/mcp",
+    "version": "0.1.0",
+    "description": "Agent access for an Ottabase app: a remote MCP server and the same tools for the app's own assistant, through the app's own permissions, tenant scoping and audit",
+    "ottabase": {
+        "key": "mcp",
+        "factory": "createMcpPackage",
+        "export": "mcpPackage",
+        "manifestImport": "@ottabase/mcp/server"
+    },
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        },
+        "./server": {
+            "types": "./src/server.ts",
+            "default": "./src/server.ts"
+        }
+    },
+    "sideEffects": false,
+    "scripts": {
+        "clean": "rimraf .turbo node_modules",
+        "lint": "eslint src",
+        "type-check": "tsc --noEmit",
+        "test": "vitest run",
+        "test:coverage": "vitest run --coverage"
+    },
+    "dependencies": {
+        "@modelcontextprotocol/server": "catalog:",
+        "@ottabase/kernel": "workspace:*",
+        "@ottabase/ottaorm": "workspace:*",
+        "@ottabase/ottarouter": "workspace:*",
+        "@ottabase/utils": "workspace:*"
+    },
+    "devDependencies": {
+        "@modelcontextprotocol/client": "catalog:",
+        "drizzle-orm": "catalog:",
+        "rimraf": "catalog:",
+        "typescript": "catalog:",
+        "vitest": "catalog:"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/ottabase/ottabase.git",
+        "directory": "packages/mcp"
+    },
+    "bugs": {
+        "url": "https://github.com/ottabase/ottabase/issues"
+    },
+    "homepage": "https://github.com/ottabase/ottabase/tree/main/packages/mcp#readme"
+}

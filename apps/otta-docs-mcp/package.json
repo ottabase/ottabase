@@ -32,13 +32,13 @@
         "wrangler": "wrangler"
     },
     "dependencies": {
-        "@modelcontextprotocol/server": "2.4.0",
+        "@modelcontextprotocol/server": "catalog:",
         "@ottabase/cf": "workspace:*",
         "@ottabase/utils": "workspace:*"
     },
     "devDependencies": {
         "@cloudflare/workers-types": "catalog:",
-        "@modelcontextprotocol/client": "2.4.0",
+        "@modelcontextprotocol/client": "catalog:",
         "@ottabase/scripts": "workspace:*",
         "eslint": "catalog:",
         "rimraf": "catalog:",

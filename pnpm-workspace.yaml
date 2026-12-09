@@ -25,6 +25,9 @@ catalog:
     "@mantine/hooks": ^8.3.15
     "@mantine/modals": ^8.3.15
     "@mantine/notifications": ^8.3.15
+    # The MCP SDK: otta-docs-mcp and @ottabase/mcp. Pinned exactly; the protocol revises often.
+    "@modelcontextprotocol/client": 2.4.0
+    "@modelcontextprotocol/server": 2.4.0
     "@storybook/addon-docs": ^10.2.10
     "@storybook/addon-links": ^10.2.10
     "@storybook/addon-styling-webpack": ^3.0.0
