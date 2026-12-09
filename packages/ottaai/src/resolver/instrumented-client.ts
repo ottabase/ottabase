@@ -294,7 +294,26 @@ export function createInstrumentedClient(deps: InstrumentedClientDeps): AiClient
         };
     }
 
-    /** Settle a successful upstream response: health, JSON guarantee, metering. */
+    /**
+     * The tool-call guarantee: every returned call carries an OBJECT of arguments, or the call is
+     * `INVALID_RESPONSE`. Same reasoning as the JSON guarantee: the key worked and the tokens were
+     * spent, but there is nothing a caller can safely execute.
+     */
+    function withToolCalls(
+        result: AiCallResult,
+    ): { ok: true; result: AiCallResult } | { ok: false; code: AiErrorCode; message: string } {
+        const invalid = result.invalidToolCalls ?? [];
+        if (invalid.length === 0) return { ok: true, result };
+        return {
+            ok: false,
+            code: AI_ERROR_CODES.INVALID_RESPONSE,
+            message:
+                `The model called ${invalid.map((call) => `"${call.name}"`).join(', ')} with arguments that are ` +
+                'not a JSON object. It may have been cut off; consider a larger maxTokens.',
+        };
+    }
+
+    /** Settle a successful upstream response: health, JSON and tool-call guarantees, metering. */
     function settleSuccess(
         options: AiCallOptions,
         result: AiCallResult,
@@ -302,7 +321,8 @@ export function createInstrumentedClient(deps: InstrumentedClientDeps): AiClient
         startedAt: number,
         source: Exclude<ResolutionSource, null>,
     ): { ok: true; result: AiCallResult } | { ok: false; code: AiErrorCode; message: string } {
-        const settled = withJson(options, result);
+        const json = withJson(options, result);
+        const settled = json.ok ? withToolCalls(json.result) : json;
         // Metered either way — the provider billed for the tokens even when the reply is unusable.
         emitCompleted({ correlationId, startedAt, result, source, ...(settled.ok ? {} : { code: settled.code }) });
         return settled;
@@ -540,7 +560,16 @@ export function createInstrumentedClient(deps: InstrumentedClientDeps): AiClient
 
             // A stream does NOT get the JSON guarantee — it ends in deltas, not a reply. Collect
             // the text and run `parseJsonObject` on it.
-            const refused = preflight(options);
+            // NO STREAMED TOOL CALLS IN V1: their arguments arrive as partial JSON fragments per
+            // provider, and the tool-call guarantee needs the whole reply. Use `complete()`.
+            const refused =
+                preflight(options) ??
+                (capabilitiesForCall(options).includes('tools')
+                    ? {
+                          code: AI_ERROR_CODES.UNSUPPORTED_OPERATION,
+                          message: 'stream() does not support tool calls; use complete() (or runWithTools).',
+                      }
+                    : null);
             if (refused) {
                 emitCompleted({ correlationId, startedAt, code: refused.code, source: deps.source });
                 yield {

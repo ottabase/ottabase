@@ -28,11 +28,13 @@
 //   OTTAAI_SMOKE_GATEWAY_TOKEN   an authenticated gateway's cf-aig-authorization token
 //   OTTAAI_SMOKE_DYNAMIC_ROUTE   a configured dynamic route name, to cover that path too
 //   OTTAAI_SMOKE_MULTIMODAL=1    also send an image + strict JSON schema (vision model only)
+//   OTTAAI_SMOKE_TOOLS=1         also run one tool round trip (a tool-calling model only)
 // ============================================================
 
 import { describe, expect, it } from 'vitest';
 import { parseJsonObject } from '../content';
 import { SecretValue } from '../secret';
+import { runWithTools } from '../tools';
 import type { MergedTransportConfig } from '../types';
 import { createGatewayTransport } from '../transports/gateway';
 
@@ -52,6 +54,8 @@ const GATEWAY_TOKEN = ENV.OTTAAI_SMOKE_GATEWAY_TOKEN;
 const DYNAMIC_ROUTE = ENV.OTTAAI_SMOKE_DYNAMIC_ROUTE;
 /** Set to `1` when the smoke model reads images and supports enforced JSON (gpt-4o-mini, Gemini, Claude). */
 const MULTIMODAL = ENV.OTTAAI_SMOKE_MULTIMODAL === '1';
+/** Set to `1` to run a tool round trip (openai, anthropic, google-ai-studio, groq, mistral, azure). */
+const TOOLS = ENV.OTTAAI_SMOKE_TOOLS === '1';
 
 /** 1x1 transparent PNG. */
 const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
@@ -155,6 +159,40 @@ describe.skipIf(!CONFIGURED)('REAL Cloudflare AI Gateway', () => {
         });
         if (!result.ok) throw new Error(`Gateway rejected the image + JSON request: ${result.error.message}`);
         expect(parseJsonObject(result.result.text)).toHaveProperty('width');
+    });
+
+    it.skipIf(!TOOLS)('completes one tool round trip: call, result, final answer', async () => {
+        // Proves the tool definition, the replayed call (Claude's signed thinking, Gemini's
+        // thought signature) and the tool result are all ACCEPTED: a wrong one is a 400 on the
+        // second request, never on the first. `auto`, not forced: some Claude models refuse a
+        // forced tool_choice outright.
+        const client = transport.createClient(config());
+        const execute = async () => ({ content: '2026-12-08T12:00:00Z' });
+        const run = await runWithTools({
+            complete: async (options) => {
+                // Room for a model that reasons by default: its reasoning counts against the budget.
+                const result = await client.complete({ ...options, maxTokens: 2048, skipCache: true, timeout: 30_000 });
+                return result.ok
+                    ? result
+                    : { ok: false as const, code: 'ERROR' as const, message: result.error.message };
+            },
+            messages: [{ role: 'user', content: 'What time is it? Use the get_time tool, then tell me.' }],
+            tools: [
+                {
+                    name: 'get_time',
+                    description: 'The current UTC time as an ISO 8601 string.',
+                    inputSchema: { type: 'object', properties: {} },
+                },
+            ],
+            execute,
+            maxSteps: 3,
+        });
+        if (!run.ok) throw new Error(`Gateway rejected the tool round trip: ${run.message}`);
+        expect(run.steps.length).toBeGreaterThan(0);
+        // `stop` and some text, not merely "no more tool calls": a provider that rejects the
+        // replayed turn can say so in the finish reason of a 200 with an empty reply.
+        expect(run.result.finishReason).toBe('stop');
+        expect(run.result.text.trim()).not.toBe('');
     });
 
     it.skipIf(!DYNAMIC_ROUTE)('invokes a dynamic route through the compat endpoint', async () => {

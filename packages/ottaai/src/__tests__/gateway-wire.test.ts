@@ -1061,16 +1061,491 @@ describe('anthropic `extra.system` is merged, never dropped', () => {
     });
 });
 
+// ---------------------------------------------------------------------------
+// Tool calling: each provider's own spelling (verified 2026-12-08, cited in wire.ts)
+// ---------------------------------------------------------------------------
+
+/** An MCP-shaped descriptor: `title` must never reach a provider. */
+const TOOL = {
+    name: 'get_weather',
+    description: 'Weather for a city',
+    inputSchema: {
+        type: 'object',
+        properties: { city: { type: 'string' } },
+        required: ['city'],
+        additionalProperties: false,
+    },
+    title: 'Get weather (MCP extra)',
+};
+const CALL = { id: 'call_1', name: 'get_weather', arguments: { city: 'Paris' } };
+
+/** One completed round: the user asked, the model called, the tool answered. */
+function toolHistory(extra: { replay?: { wire: string; content: unknown }; isError?: boolean } = {}) {
+    return {
+        messages: [
+            { role: 'user' as const, content: 'weather in Paris?' },
+            {
+                role: 'assistant' as const,
+                content: '',
+                toolCalls: [CALL],
+                ...(extra.replay ? { replay: extra.replay } : {}),
+            },
+            {
+                role: 'tool' as const,
+                toolCallId: 'call_1',
+                name: 'get_weather',
+                content: '18C',
+                ...(extra.isError ? { isError: true } : {}),
+            },
+        ],
+        tools: [TOOL],
+    };
+}
+
+const OPENAI_TOOL_ROUTES: Array<[string, Partial<MergedTransportConfig>]> = [
+    ['openai', { provider: 'openai', model: 'openai/gpt-4o-mini' }],
+    ['groq', { provider: 'groq', model: 'groq/llama-3.3-70b-versatile' }],
+    ['mistral', { provider: 'mistral', model: 'mistral/mistral-large-latest' }],
+    ['azure', { provider: 'azure', model: 'azure/gpt-4o', transportConfig: AZURE }],
+];
+
+describe('tool calling: OpenAI-shaped wires', () => {
+    it.each(OPENAI_TOOL_ROUTES)(
+        '%s: `tools` as functions, the call replayed, the result as a tool message',
+        async (_n, config) => {
+            const captured = await callOnce(config, toolHistory());
+            expect(captured.body.tools).toEqual([
+                {
+                    type: 'function',
+                    function: { name: 'get_weather', description: 'Weather for a city', parameters: TOOL.inputSchema },
+                },
+            ]);
+            expect(captured.body.tool_choice).toBeUndefined();
+            expect(captured.body.messages).toEqual([
+                { role: 'user', content: 'weather in Paris?' },
+                {
+                    role: 'assistant',
+                    // `null`, not omitted: DeepSeek-style schemas require the key, and every provider accepts null.
+                    content: null,
+                    tool_calls: [
+                        {
+                            id: 'call_1',
+                            type: 'function',
+                            function: { name: 'get_weather', arguments: '{"city":"Paris"}' },
+                        },
+                    ],
+                },
+                // No `name`: OpenAI's tool message has none, and it is optional everywhere else.
+                { role: 'tool', tool_call_id: 'call_1', content: '18C' },
+            ]);
+        },
+    );
+
+    it.each([
+        ['auto', 'auto'],
+        ['none', 'none'],
+        ['required', 'required'],
+        [{ name: 'get_weather' }, { type: 'function', function: { name: 'get_weather' } }],
+    ] as Array<[unknown, unknown]>)('tool_choice %j → %j', async (choice, wire) => {
+        const captured = await callOnce({}, { ...toolHistory(), toolChoice: choice as never });
+        expect(captured.body.tool_choice).toEqual(wire);
+    });
+
+    it('parses `message.tool_calls`: a JSON string of arguments becomes an object', async () => {
+        const captured: Captured[] = [];
+        const client = makeClient({
+            fetch: capturingFetch(captured, {
+                choices: [
+                    {
+                        message: {
+                            content: null,
+                            tool_calls: [
+                                {
+                                    id: 'call_9',
+                                    type: 'function',
+                                    function: { name: 'get_weather', arguments: '{"city":"Rome"}' },
+                                },
+                            ],
+                        },
+                        finish_reason: 'tool_calls',
+                    },
+                ],
+            }),
+        });
+        const result = await client.complete({ messages: [{ role: 'user', content: 'hi' }], tools: [TOOL] });
+        expect(result).toMatchObject({
+            ok: true,
+            result: {
+                text: '',
+                toolCalls: [{ id: 'call_9', name: 'get_weather', arguments: { city: 'Rome' } }],
+                finishReason: 'tool_calls',
+            },
+        });
+    });
+
+    it('mistral: tolerates `content: ""` and object arguments', async () => {
+        const captured: Captured[] = [];
+        const client = makeClient({
+            provider: 'mistral',
+            model: 'mistral/mistral-large-latest',
+            fetch: capturingFetch(captured, {
+                choices: [
+                    {
+                        message: {
+                            content: '',
+                            tool_calls: [
+                                { id: 'aB3dE5gH7', function: { name: 'get_weather', arguments: { city: 'Oslo' } } },
+                            ],
+                        },
+                        finish_reason: 'tool_calls',
+                    },
+                ],
+            }),
+        });
+        const result = await client.complete({ messages: [{ role: 'user', content: 'hi' }], tools: [TOOL] });
+        expect(result.ok && result.result.toolCalls).toEqual([
+            { id: 'aB3dE5gH7', name: 'get_weather', arguments: { city: 'Oslo' } },
+        ]);
+    });
+
+    it('keeps a call with malformed arguments OUT of toolCalls and reports it', async () => {
+        const captured: Captured[] = [];
+        const client = makeClient({
+            fetch: capturingFetch(captured, {
+                choices: [
+                    {
+                        message: {
+                            tool_calls: [{ id: 'call_x', function: { name: 'get_weather', arguments: '{"city":' } }],
+                        },
+                        finish_reason: 'length',
+                    },
+                ],
+            }),
+        });
+        const result = await client.complete({ messages: [{ role: 'user', content: 'hi' }], tools: [TOOL] });
+        expect(result.ok && result.result.toolCalls).toBeUndefined();
+        expect(result.ok && result.result.invalidToolCalls).toEqual([{ id: 'call_x', name: 'get_weather' }]);
+        expect(result.ok && result.result.finishReason).toBe('length');
+    });
+});
+
+describe('tool calling: Anthropic Messages', () => {
+    const anthropic = { provider: 'anthropic', model: 'anthropic/claude-haiku-4-5' };
+
+    it('`tools` with input_schema; tool_use replayed; tool_result inside a user turn', async () => {
+        const captured = await callOnce(anthropic, toolHistory());
+        expect(captured.body.tools).toEqual([
+            { name: 'get_weather', description: 'Weather for a city', input_schema: TOOL.inputSchema },
+        ]);
+        expect(captured.body.messages).toEqual([
+            { role: 'user', content: 'weather in Paris?' },
+            // No empty text block: the turn's text was ''.
+            {
+                role: 'assistant',
+                content: [{ type: 'tool_use', id: 'call_1', name: 'get_weather', input: { city: 'Paris' } }],
+            },
+            { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_1', content: '18C' }] },
+        ]);
+    });
+
+    it.each([
+        ['auto', { type: 'auto' }],
+        ['none', { type: 'none' }],
+        ['required', { type: 'any' }],
+        [{ name: 'get_weather' }, { type: 'tool', name: 'get_weather' }],
+    ] as Array<[unknown, unknown]>)('tool_choice %j → %j', async (choice, wire) => {
+        const captured = await callOnce(anthropic, { ...toolHistory(), toolChoice: choice as never });
+        expect(captured.body.tool_choice).toEqual(wire);
+    });
+
+    it('carries `is_error`, and puts parallel results in ONE user message', async () => {
+        const second = { id: 'call_2', name: 'get_weather', arguments: { city: 'Rome' } };
+        const captured = await callOnce(anthropic, {
+            tools: [TOOL],
+            messages: [
+                { role: 'user', content: 'Paris and Rome?' },
+                { role: 'assistant', content: 'Checking both.', toolCalls: [CALL, second] },
+                { role: 'tool', toolCallId: 'call_1', content: '18C' },
+                { role: 'tool', toolCallId: 'call_2', content: 'lookup failed', isError: true },
+            ],
+        });
+        const messages = captured.body.messages as Array<{ role: string; content: unknown }>;
+        expect(messages[1]!.content).toEqual([
+            { type: 'text', text: 'Checking both.' },
+            { type: 'tool_use', id: 'call_1', name: 'get_weather', input: { city: 'Paris' } },
+            { type: 'tool_use', id: 'call_2', name: 'get_weather', input: { city: 'Rome' } },
+        ]);
+        expect(messages.slice(2)).toEqual([
+            {
+                role: 'user',
+                content: [
+                    { type: 'tool_result', tool_use_id: 'call_1', content: '18C' },
+                    { type: 'tool_result', tool_use_id: 'call_2', content: 'lookup failed', is_error: true },
+                ],
+            },
+        ]);
+    });
+
+    it('replays the provider copy VERBATIM: signed thinking blocks must come back unmodified', async () => {
+        const content = [
+            { type: 'thinking', thinking: '', signature: 'sig-abc' },
+            { type: 'tool_use', id: 'call_1', name: 'get_weather', input: { city: 'Paris' } },
+        ];
+        const captured = await callOnce(anthropic, toolHistory({ replay: { wire: 'anthropic', content } }));
+        expect((captured.body.messages as Array<{ content: unknown }>)[1]!.content).toEqual(content);
+    });
+
+    it('parses `tool_use` blocks and returns the replay copy', async () => {
+        const content = [
+            { type: 'thinking', thinking: '', signature: 'sig-abc' },
+            { type: 'text', text: 'Checking.' },
+            { type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: { city: 'Rome' } },
+        ];
+        const captured: Captured[] = [];
+        const client = makeClient({
+            ...anthropic,
+            fetch: capturingFetch(captured, { content, stop_reason: 'tool_use' }),
+        });
+        const result = await client.complete({ messages: [{ role: 'user', content: 'hi' }], tools: [TOOL] });
+        expect(result).toMatchObject({
+            ok: true,
+            result: {
+                text: 'Checking.',
+                toolCalls: [{ id: 'toolu_1', name: 'get_weather', arguments: { city: 'Rome' } }],
+                finishReason: 'tool_calls',
+                replay: { wire: 'anthropic', content },
+            },
+        });
+    });
+});
+
+describe('tool calling: Gemini v1', () => {
+    const google = { provider: 'google-ai-studio', model: 'google-ai-studio/gemini-2.5-flash' };
+    const EMPTY = { candidates: [] };
+
+    it('`functionDeclarations` with parametersJsonSchema; functionCall replayed; functionResponse in a user turn', async () => {
+        const captured = await callOnce(google, toolHistory(), EMPTY);
+        expect(captured.body.tools).toEqual([
+            {
+                functionDeclarations: [
+                    { name: 'get_weather', description: 'Weather for a city', parametersJsonSchema: TOOL.inputSchema },
+                ],
+            },
+        ]);
+        expect(captured.body.contents).toEqual([
+            { role: 'user', parts: [{ text: 'weather in Paris?' }] },
+            {
+                role: 'model',
+                parts: [{ functionCall: { name: 'get_weather', args: { city: 'Paris' }, id: 'call_1' } }],
+            },
+            {
+                role: 'user',
+                parts: [{ functionResponse: { name: 'get_weather', response: { result: '18C' }, id: 'call_1' } }],
+            },
+        ]);
+    });
+
+    it('an error result is `{ error }`, and the tool name is found from the call when the message has none', async () => {
+        const history = toolHistory();
+        const toolMessage = { role: 'tool' as const, toolCallId: 'call_1', content: '18C', isError: true };
+        const captured = await callOnce(
+            google,
+            { ...history, messages: [history.messages[0]!, history.messages[1]!, toolMessage] },
+            EMPTY,
+        );
+        const contents = captured.body.contents as Array<{ parts: unknown[] }>;
+        expect(contents[2]!.parts).toEqual([
+            { functionResponse: { name: 'get_weather', response: { error: '18C' }, id: 'call_1' } },
+        ]);
+    });
+
+    it.each([
+        ['auto', { mode: 'AUTO' }],
+        ['none', { mode: 'NONE' }],
+        ['required', { mode: 'ANY' }],
+        [{ name: 'get_weather' }, { mode: 'ANY', allowedFunctionNames: ['get_weather'] }],
+    ] as Array<[unknown, unknown]>)('toolChoice %j → toolConfig %j', async (choice, config) => {
+        const captured = await callOnce(google, { ...toolHistory(), toolChoice: choice as never }, EMPTY);
+        expect(captured.body.toolConfig).toEqual({ functionCallingConfig: config });
+    });
+
+    it('replays the model parts VERBATIM: Gemini 3 400s without the thoughtSignature', async () => {
+        const parts = [
+            { functionCall: { name: 'get_weather', args: { city: 'Paris' }, id: 'call_1' }, thoughtSignature: 'c2ln' },
+        ];
+        const captured = await callOnce(google, toolHistory({ replay: { wire: 'google', content: parts } }), EMPTY);
+        expect((captured.body.contents as Array<{ parts: unknown }>)[1]!.parts).toEqual(parts);
+    });
+
+    it('parses `functionCall` parts; an id Gemini did not send is synthesised and never sent back', async () => {
+        const parts = [{ functionCall: { name: 'get_weather', args: { city: 'Rome' } }, thoughtSignature: 'c2ln' }];
+        const captured: Captured[] = [];
+        const client = makeClient({
+            ...google,
+            fetch: capturingFetch(captured, {
+                candidates: [{ content: { role: 'model', parts }, finishReason: 'STOP' }],
+            }),
+        });
+        const result = await client.complete({ messages: [{ role: 'user', content: 'hi' }], tools: [TOOL] });
+        if (!result.ok) throw new Error(result.error.message);
+        const call = result.result.toolCalls![0]!;
+        expect(call).toMatchObject({ name: 'get_weather', arguments: { city: 'Rome' } });
+        expect(result.result).toMatchObject({ finishReason: 'tool_calls', replay: { wire: 'google', content: parts } });
+
+        // Rebuilt WITHOUT the replay copy: the synthesised id stays local.
+        const again = await callOnce(
+            google,
+            {
+                tools: [TOOL],
+                messages: [
+                    { role: 'user', content: 'hi' },
+                    { role: 'assistant', content: '', toolCalls: [call] },
+                    { role: 'tool', toolCallId: call.id, content: '20C' },
+                ],
+            },
+            EMPTY,
+        );
+        const contents = again.body.contents as Array<{ parts: Array<Record<string, { id?: string }>> }>;
+        expect(contents[1]!.parts[0]!.functionCall!.id).toBeUndefined();
+        expect(contents[2]!.parts[0]!.functionResponse!.id).toBeUndefined();
+    });
+
+    it('synthesises a DIFFERENT id on every response, so steps never collide', async () => {
+        const reply = {
+            candidates: [
+                { content: { parts: [{ functionCall: { name: 'get_weather', args: {} } }] }, finishReason: 'STOP' },
+            ],
+        };
+        const ids = [];
+        for (let i = 0; i < 2; i += 1) {
+            const result = await makeClient({ ...google, fetch: capturingFetch([], reply) }).complete({
+                messages: [{ role: 'user', content: 'hi' }],
+                tools: [TOOL],
+            });
+            ids.push(result.ok ? result.result.toolCalls![0]!.id : null);
+        }
+        expect(ids[0]).not.toBe(ids[1]);
+    });
+});
+
+describe('a cut-off or malformed tool call is never handed out to be executed', () => {
+    async function complete(config: Partial<MergedTransportConfig>, response: unknown) {
+        const result = await makeClient({ ...config, fetch: capturingFetch([], response) }).complete({
+            messages: [{ role: 'user', content: 'hi' }],
+            tools: [TOOL],
+        });
+        if (!result.ok) throw new Error(result.error.message);
+        return result.result;
+    }
+
+    it('anthropic `max_tokens`: the tool_use block may be incomplete, even when its input parses', async () => {
+        const result = await complete(
+            { provider: 'anthropic', model: 'anthropic/claude-haiku-4-5' },
+            {
+                content: [{ type: 'tool_use', id: 'toolu_1', name: 'get_weather', input: { city: 'Par' } }],
+                stop_reason: 'max_tokens',
+            },
+        );
+        expect(result.toolCalls).toBeUndefined();
+        expect(result.invalidToolCalls).toEqual([{ id: 'toolu_1', name: 'get_weather' }]);
+        expect(result.finishReason).toBe('length');
+    });
+
+    it('openai `length` with tool calls', async () => {
+        const result = await complete(
+            {},
+            {
+                choices: [
+                    {
+                        message: { tool_calls: [{ id: 'c', function: { name: 'get_weather', arguments: '{}' } }] },
+                        finish_reason: 'length',
+                    },
+                ],
+            },
+        );
+        expect(result.invalidToolCalls).toEqual([{ id: 'c', name: 'get_weather' }]);
+    });
+
+    it('gemini MALFORMED_FUNCTION_CALL with no part is not an empty final answer', async () => {
+        const result = await complete(
+            { provider: 'google-ai-studio', model: 'google-ai-studio/gemini-2.5-flash' },
+            { candidates: [{ content: { parts: [] }, finishReason: 'MALFORMED_FUNCTION_CALL' }] },
+        );
+        expect(result.invalidToolCalls).toHaveLength(1);
+        expect(result.finishReason).toBe('other');
+    });
+});
+
+describe('tool calling is refused where it is not documented, before any request', () => {
+    it.each([
+        // Function calling exists only on Perplexity's Responses-shaped Agent API.
+        ['perplexity', { provider: 'perplexity', model: 'perplexity/sonar' }],
+        // Thinking mode is on by default: forced choices 400 and `reasoning_content` must be replayed.
+        ['deepseek', { provider: 'deepseek', model: 'deepseek/deepseek-chat' }],
+        ['a dynamic route', { model: 'dynamic/support' }],
+        ['Unified Billing', { secret: null, gatewayToken: undefined, apiToken: 't', billing: 'unified' }],
+    ] as Array<[string, Partial<MergedTransportConfig>]>)('%s', async (_name, config) => {
+        const captured: Captured[] = [];
+        const client = makeClient({ ...config, fetch: capturingFetch(captured) });
+        const result = await client.complete({ messages: [{ role: 'user', content: 'hi' }], tools: [TOOL] });
+        expect(captured).toHaveLength(0);
+        expect(result).toMatchObject({ ok: false, error: { code: 'UNSUPPORTED_OPERATION' } });
+        expect(createGatewayTransport().unsupportedCapabilitiesFor!(configFor(config))).toContain('tools');
+    });
+
+    it('a streamed request with tools, on any route', async () => {
+        const captured: Captured[] = [];
+        const events = [];
+        for await (const event of makeClient({ fetch: capturingFetch(captured) }).stream({
+            messages: [{ role: 'user', content: 'hi' }],
+            tools: [TOOL],
+        }))
+            events.push(event);
+        expect(captured).toHaveLength(0);
+        expect(events[0]).toMatchObject({ type: 'error', error: { code: 'UNSUPPORTED_OPERATION' } });
+    });
+
+    it('`extra` cannot set tools, tool_choice or toolConfig', async () => {
+        const openai = await callOnce(
+            {},
+            { messages: [{ role: 'user', content: 'hi' }], extra: { tools: [{}], tool_choice: 'required' } },
+        );
+        expect(openai.body.tools).toBeUndefined();
+        expect(openai.body.tool_choice).toBeUndefined();
+        const google = await callOnce(
+            { provider: 'google-ai-studio', model: 'google-ai-studio/gemini-2.5-flash' },
+            {
+                messages: [{ role: 'user', content: 'hi' }],
+                extra: { toolConfig: { functionCallingConfig: { mode: 'ANY' } } },
+            },
+            { candidates: [] },
+        );
+        expect(google.body.toolConfig).toBeUndefined();
+    });
+});
+
 describe('route support: reported per route, overridable by the operator', () => {
-    it('reports `vision` unsupported where the route documents no image input', () => {
+    it('reports `vision` and `tools` unsupported where the route documents neither', () => {
         const transport = createGatewayTransport();
         expect(transport.unsupportedCapabilitiesFor!(configFor())).toEqual([]);
-        expect(transport.unsupportedCapabilitiesFor!(configFor({ model: 'dynamic/support' }))).toEqual(['vision']);
+        expect(transport.unsupportedCapabilitiesFor!(configFor({ model: 'dynamic/support' }))).toEqual([
+            'vision',
+            'tools',
+        ]);
         expect(
             transport.unsupportedCapabilitiesFor!(
                 configFor({ secret: null, gatewayToken: undefined, apiToken: 't', billing: 'unified' }),
             ),
-        ).toEqual(['vision']);
+        ).toEqual(['vision', 'tools']);
+    });
+
+    it('lets an operator assert tools on a route they have verified', async () => {
+        const transport = createGatewayTransport({ routeSupport: { dynamic: { tools: true } } });
+        expect(transport.unsupportedCapabilitiesFor!(configFor({ model: 'dynamic/support' }))).toEqual(['vision']);
+        const captured: Captured[] = [];
+        const client = transport.createClient(configFor({ model: 'dynamic/support', fetch: capturingFetch(captured) }));
+        await client.complete({ messages: [{ role: 'user', content: 'hi' }], tools: [TOOL] });
+        expect(captured[0]!.body.tools).toHaveLength(1);
     });
 
     it('lets an operator assert a fact about THEIR deployment', async () => {
@@ -1089,7 +1564,7 @@ describe('route support: reported per route, overridable by the operator', () =>
         await azure.complete(json({ schema: SCHEMA, strict: true }));
         expect((captured[0]!.body.response_format as { type: string }).type).toBe('json_schema');
 
-        expect(transport.unsupportedCapabilitiesFor!(configFor({ model: 'dynamic/support' }))).toEqual([]);
+        expect(transport.unsupportedCapabilitiesFor!(configFor({ model: 'dynamic/support' }))).toEqual(['tools']);
         const dynamic = transport.createClient(
             configFor({ model: 'dynamic/support', fetch: capturingFetch(captured) }),
         );

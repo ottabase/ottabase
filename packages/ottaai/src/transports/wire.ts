@@ -15,8 +15,16 @@
 // which the gateway adapter checks before this file is ever reached.
 // ============================================================
 
-import { messageText, type AiContentPart, type AiMessage, type AiResponseFormat } from '../content';
-import type { AiCallOptions, AiCallResult, AiStreamEvent } from '../resolver/transport';
+import {
+    messageText,
+    parseToolArguments,
+    type AiContentPart,
+    type AiMessage,
+    type AiResponseFormat,
+    type AiToolCall,
+    type AiToolChoice,
+} from '../content';
+import type { AiCallOptions, AiCallResult, AiFinishReason, AiStreamEvent } from '../resolver/transport';
 import type { GatewayRouteSupport, GatewayWire } from './providers';
 
 /**
@@ -24,8 +32,9 @@ import type { GatewayRouteSupport, GatewayWire } from './providers';
  *
  * The output-format fields are here because `responseFormat` owns them: an `extra` that set
  * `response_format` would silently override (or contradict) the JSON tier the caller asked
- * for, and `tools`/`tool_choice` have no representation in the call contract at all. Both
- * output-budget spellings are here because `maxTokens` owns them.
+ * for. The tool fields (`tools`, `tool_choice`, Gemini `toolConfig`) are owned by
+ * `AiCallOptions.tools` / `toolChoice` the same way. Both output-budget spellings are here
+ * because `maxTokens` owns them.
  *
  * Anthropic's `system` is NOT reserved: a caller may pass system BLOCKS through `extra.system`
  * (e.g. with `cache_control` for prompt caching), and the Anthropic builder MERGES them after
@@ -43,6 +52,8 @@ const RESERVED_BODY_KEYS = [
     'output_format',
     'tools',
     'tool_choice',
+    'toolConfig',
+    'tool_config',
     'max_tokens',
     'max_completion_tokens',
 ] as const;
@@ -160,6 +171,37 @@ function openAiContent(content: AiMessage['content']): unknown {
     );
 }
 
+/**
+ * One OpenAI-shaped message, tool turns included.
+ *
+ * Tool calls: developers.openai.com/api/reference/resources/chat, the same shape on Groq
+ * (console.groq.com/docs/tool-use), Mistral (docs.mistral.ai/api/endpoint/chat) and Azure
+ * (Azure/azure-rest-api-specs OpenAIInference stable), all checked 2026-12-08.
+ *  • the assistant turn carries `content: null` (not omitted: some schemas require the key and
+ *    every provider here accepts null) and `tool_calls` whose `arguments` is a JSON STRING;
+ *  • a result is `{ role: 'tool', tool_call_id, content }`, with NO `name` (OpenAI's tool
+ *    message has none; it is optional elsewhere).
+ */
+function openAiMessage(m: AiMessage): Record<string, unknown> {
+    if (m.role === 'tool') return { role: 'tool', tool_call_id: m.toolCallId, content: messageText(m.content) };
+    if (m.role === 'assistant' && m.toolCalls?.length) {
+        return {
+            role: 'assistant',
+            content: messageText(m.content) || null,
+            tool_calls: m.toolCalls.map((call) => ({
+                id: call.id,
+                type: 'function',
+                function: { name: call.name, arguments: JSON.stringify(call.arguments) },
+            })),
+        };
+    }
+    return {
+        role: m.role,
+        content: openAiContent(m.content),
+        ...(m.name !== undefined ? { name: m.name } : {}),
+    };
+}
+
 function buildOpenAiBody(
     model: string | null,
     messages: AiMessage[],
@@ -172,11 +214,24 @@ function buildOpenAiBody(
     return {
         ...extra,
         ...(model ? { model } : {}),
-        messages: messages.map((m) => ({
-            role: m.role,
-            content: openAiContent(m.content),
-            ...(m.name !== undefined ? { name: m.name } : {}),
-        })),
+        messages: messages.map(openAiMessage),
+        // Picked by name, never spread: an MCP descriptor's `title` / `annotations` stay home.
+        ...(options.tools
+            ? {
+                  tools: options.tools.map((tool) => ({
+                      type: 'function',
+                      function: { name: tool.name, description: tool.description, parameters: tool.inputSchema },
+                  })),
+              }
+            : {}),
+        ...(options.tools && options.toolChoice
+            ? {
+                  tool_choice:
+                      typeof options.toolChoice === 'string'
+                          ? options.toolChoice
+                          : { type: 'function', function: { name: options.toolChoice.name } },
+              }
+            : {}),
         ...(options.maxTokens !== undefined ? { [maxTokensField]: options.maxTokens } : {}),
         ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
         ...(json?.mode === 'enforced'
@@ -235,24 +290,93 @@ function buildAnthropicBody(
         ...rest,
         ...(model ? { model } : {}),
         ...(system ? { system } : {}),
-        messages: messages
-            .filter((m) => m.role !== 'system')
-            .map((m) => ({
-                role: m.role === 'assistant' ? 'assistant' : 'user',
-                content: anthropicContent(m.content),
-            })),
+        messages: anthropicMessages(messages),
+        ...(options.tools
+            ? {
+                  tools: options.tools.map((tool) => ({
+                      name: tool.name,
+                      description: tool.description,
+                      input_schema: tool.inputSchema,
+                  })),
+              }
+            : {}),
+        ...(options.tools && options.toolChoice ? { tool_choice: anthropicToolChoice(options.toolChoice) } : {}),
         // REQUIRED by Anthropic, so a call with no budget (and a task with none) still gets one.
         max_tokens: options.maxTokens ?? 1024,
         ...(options.temperature !== undefined ? { temperature: options.temperature } : {}),
         // Structured outputs, GA with no beta header. Anthropic has no schema-less JSON mode,
-        // so the default tier is instructed only. NOT forced tool use: `tool_choice:
-        // {type:'tool'}` returns 400 on the newest Claude models, and assistant prefill is
-        // gone from 4.6 onwards.
+        // so the default tier is instructed only. NOT forced tool use: a forced `tool_choice`
+        // is refused outright by some current Claude models (Opus 5.5, Sonnet 5.5, Fable/Mythos 5.x) and with
+        // extended thinking on the rest (platform.claude.com/docs/en/api/errors), and
+        // assistant prefill is gone from 4.6 onwards.
         ...(json?.mode === 'enforced'
             ? { output_config: { format: { type: 'json_schema', schema: json.format.schema } } }
             : {}),
         ...(stream ? { stream: true } : {}),
     };
+}
+
+/**
+ * Anthropic turns, tool turns included.
+ *
+ * platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls (checked 2026-12-08):
+ *  • an assistant tool turn is replayed "unchanged": its `replay` copy when it has one (Claude
+ *    5.x thinks by default, and the signed thinking blocks must come back), otherwise its text
+ *    and `tool_use` blocks rebuilt from `toolCalls`;
+ *  • results are `tool_result` blocks in the NEXT user message, all of one turn's results in
+ *    that ONE message, before any text. Consecutive tool messages are merged here for that.
+ */
+function anthropicMessages(messages: AiMessage[]): Array<{ role: string; content: unknown }> {
+    const out: Array<{ role: string; content: unknown }> = [];
+    let results: Array<Record<string, unknown>> | null = null;
+    for (const m of messages) {
+        if (m.role === 'system') continue;
+        if (m.role === 'tool') {
+            const block = {
+                type: 'tool_result',
+                tool_use_id: m.toolCallId,
+                content: messageText(m.content),
+                ...(m.isError ? { is_error: true } : {}),
+            };
+            if (!results) {
+                results = [];
+                out.push({ role: 'user', content: results });
+            }
+            results.push(block);
+            continue;
+        }
+        results = null;
+        if (m.role === 'assistant' && m.replay?.wire === 'anthropic') {
+            out.push({ role: 'assistant', content: m.replay.content });
+        } else if (m.role === 'assistant' && m.toolCalls?.length) {
+            const text = messageText(m.content);
+            out.push({
+                role: 'assistant',
+                content: [
+                    // An empty text block is a 400.
+                    ...(text ? [{ type: 'text', text }] : []),
+                    ...m.toolCalls.map((call) => ({
+                        type: 'tool_use',
+                        id: call.id,
+                        name: call.name,
+                        input: call.arguments,
+                    })),
+                ],
+            });
+        } else {
+            out.push({ role: m.role === 'assistant' ? 'assistant' : 'user', content: anthropicContent(m.content) });
+        }
+    }
+    return out;
+}
+
+/**
+ * platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools ("Forcing tool use"):
+ * `auto`, `any`, `tool` + name, `none`. `required` is Anthropic's `any`.
+ */
+function anthropicToolChoice(choice: AiToolChoice): Record<string, unknown> {
+    if (typeof choice !== 'string') return { type: 'tool', name: choice.name };
+    return { type: choice === 'required' ? 'any' : choice };
 }
 
 /**
@@ -310,7 +434,7 @@ function buildGoogleBody(
     for (const message of messages) {
         if (message.role === 'system') continue;
         const role = message.role === 'assistant' ? 'model' : 'user';
-        const parts = googleParts(message.content);
+        const parts = googleTurnParts(message, messages);
         const last = contents[contents.length - 1];
         if (last && last.role === role) {
             last.parts.push(...parts);
@@ -345,8 +469,84 @@ function buildGoogleBody(
         ...rest,
         ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
         contents,
+        // `parametersJsonSchema` takes standard JSON Schema (`additionalProperties`, `$ref`);
+        // `parameters` is an OpenAPI subset without them, and the two are mutually exclusive.
+        ...(options.tools
+            ? {
+                  tools: [
+                      {
+                          functionDeclarations: options.tools.map((tool) => ({
+                              name: tool.name,
+                              description: tool.description,
+                              parametersJsonSchema: tool.inputSchema,
+                          })),
+                      },
+                  ],
+              }
+            : {}),
+        ...(options.tools && options.toolChoice
+            ? { toolConfig: { functionCallingConfig: googleCallingConfig(options.toolChoice) } }
+            : {}),
         ...(Object.keys(generationConfig).length > 0 ? { generationConfig } : {}),
     };
+}
+
+/**
+ * Ids Gemini did not send are synthesised under this prefix, and never sent back: a
+ * `functionCall.id` the model never issued is not something to bet a 400 on.
+ */
+const SYNTHETIC_GOOGLE_CALL_ID = 'ottaai-call-';
+
+/**
+ * One message as Gemini parts, tool turns included.
+ *
+ * Gemini function calling on v1 (generativelanguage.googleapis.com/$discovery/rest?version=v1,
+ * revision 20261207, and aistudio.google.com/docs/function-calling?generate-content=true,
+ * checked 2026-12-08):
+ *  • a model tool turn is its `replay` parts when it has them: Gemini 3+ returns a
+ *    `thoughtSignature` on the first functionCall part and 400s if it is not sent back;
+ *    otherwise `functionCall { name, args, id }` parts rebuilt from `toolCalls`;
+ *  • a result is a `functionResponse { name, response, id }` part in a `user` turn, where
+ *    `response` must be an OBJECT: `{ result }`, or `{ error }` for a failure.
+ */
+function googleTurnParts(message: AiMessage, all: AiMessage[]): Array<Record<string, unknown>> {
+    if (message.role === 'tool') {
+        const id = message.toolCallId ?? '';
+        const name = message.name ?? all.flatMap((m) => m.toolCalls ?? []).find((call) => call.id === id)?.name;
+        const text = messageText(message.content);
+        return [
+            {
+                functionResponse: {
+                    name,
+                    response: message.isError ? { error: text } : { result: text },
+                    ...googleCallId(id),
+                },
+            },
+        ];
+    }
+    if (message.role === 'assistant' && message.replay?.wire === 'google' && Array.isArray(message.replay.content)) {
+        return message.replay.content as Array<Record<string, unknown>>;
+    }
+    if (message.role === 'assistant' && message.toolCalls?.length) {
+        const text = messageText(message.content);
+        return [
+            ...(text ? [{ text }] : []),
+            ...message.toolCalls.map((call) => ({
+                functionCall: { name: call.name, args: call.arguments, ...googleCallId(call.id) },
+            })),
+        ];
+    }
+    return googleParts(message.content);
+}
+
+function googleCallId(id: string): { id?: string } {
+    return id && !id.startsWith(SYNTHETIC_GOOGLE_CALL_ID) ? { id } : {};
+}
+
+/** v1 `FunctionCallingConfig.mode`: AUTO, ANY, NONE. `allowedFunctionNames` only with ANY. */
+function googleCallingConfig(choice: AiToolChoice): Record<string, unknown> {
+    if (typeof choice !== 'string') return { mode: 'ANY', allowedFunctionNames: [choice.name] };
+    return { mode: choice === 'required' ? 'ANY' : choice.toUpperCase() };
 }
 
 // ---------------------------------------------------------------------------
@@ -361,10 +561,24 @@ export function normalizeResult(
     fallbackModel: string | null,
 ): AiCallResult {
     if (wire === 'anthropic') {
-        const content = payload.content as Array<{ type?: string; text?: string }> | undefined;
+        const content = payload.content as
+            | Array<{ type?: string; text?: string; id?: string; name?: string; input?: unknown }>
+            | undefined;
         const usage = payload.usage as { input_tokens?: number; output_tokens?: number } | undefined;
+        const stop = payload.stop_reason;
+        const calls = collectToolCalls(
+            (content ?? [])
+                .filter((block) => block.type === 'tool_use')
+                .map((block) => ({ id: block.id, name: block.name, args: block.input })),
+            // "the truncated response contains an incomplete tool use block" (handling-stop-reasons).
+            stop === 'max_tokens',
+        );
         return {
             text: (content ?? []).map((block) => (block.type === 'text' ? (block.text ?? '') : '')).join(''),
+            ...calls,
+            finishReason: finishReasonOf(calls, stop === 'max_tokens', stop === 'end_turn' || stop === 'stop_sequence'),
+            // The whole content array, thinking blocks and signatures included, for the next turn.
+            ...(calls.toolCalls || calls.invalidToolCalls ? { replay: { wire, content } } : {}),
             tokens: usage ? { input: usage.input_tokens ?? 0, output: usage.output_tokens ?? 0 } : null,
             model: (payload.model as string) ?? fallbackModel ?? '',
             provider,
@@ -373,12 +587,40 @@ export function normalizeResult(
     }
 
     if (wire === 'google') {
-        const candidates = payload.candidates as Array<{ content?: { parts?: Array<{ text?: string }> } }> | undefined;
+        const candidates = payload.candidates as
+            | Array<{
+                  content?: {
+                      parts?: Array<{ text?: string; functionCall?: { id?: string; name?: string; args?: unknown } }>;
+                  };
+                  finishReason?: string;
+              }>
+            | undefined;
         const usage = payload.usageMetadata as
             | { promptTokenCount?: number; candidatesTokenCount?: number; cachedContentTokenCount?: number }
             | undefined;
+        const parts = candidates?.[0]?.content?.parts ?? [];
+        const reason = candidates?.[0]?.finishReason;
+        const raw = parts
+            .filter((part) => part.functionCall)
+            .map((part): { id: string; name?: string; args: unknown } => ({
+                // Unique, so ids from different steps never collide in one transcript.
+                id: part.functionCall!.id ?? `${SYNTHETIC_GOOGLE_CALL_ID}${crypto.randomUUID()}`,
+                name: part.functionCall!.name,
+                args: part.functionCall!.args ?? {},
+            }));
+        // MALFORMED_FUNCTION_CALL can arrive with no functionCall part at all; it must not read
+        // as an empty final answer.
+        if (reason === 'MALFORMED_FUNCTION_CALL' && raw.length === 0) {
+            raw.push({ id: '', name: '(malformed function call)', args: undefined });
+        }
+        const calls = collectToolCalls(raw, reason === 'MAX_TOKENS');
         return {
             text: googleText(candidates),
+            ...calls,
+            // Gemini reports a function call as STOP; the parts are what say it.
+            finishReason: finishReasonOf(calls, reason === 'MAX_TOKENS', reason === 'STOP'),
+            // The model parts verbatim: they carry the thoughtSignature Gemini 3 requires back.
+            ...(calls.toolCalls || calls.invalidToolCalls ? { replay: { wire, content: parts } } : {}),
             tokens: usage
                 ? {
                       input: usage.promptTokenCount ?? 0,
@@ -393,12 +635,32 @@ export function normalizeResult(
         };
     }
 
-    const choices = payload.choices as Array<{ message?: { content?: string } }> | undefined;
+    const choices = payload.choices as
+        | Array<{
+              message?: {
+                  content?: string | null;
+                  tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: unknown } }>;
+              };
+              finish_reason?: string;
+          }>
+        | undefined;
     const usage = payload.usage as
         | { prompt_tokens?: number; completion_tokens?: number; cached_tokens?: number }
         | undefined;
+    const reason = choices?.[0]?.finish_reason;
+    const calls = collectToolCalls(
+        (choices?.[0]?.message?.tool_calls ?? []).map((call) => ({
+            id: call.id,
+            name: call.function?.name,
+            // A JSON string on OpenAI; Mistral may send an object.
+            args: call.function?.arguments,
+        })),
+        reason === 'length' || reason === 'model_length',
+    );
     return {
         text: choices?.[0]?.message?.content ?? '',
+        ...calls,
+        finishReason: finishReasonOf(calls, reason === 'length' || reason === 'model_length', reason === 'stop'),
         tokens: usage
             ? {
                   input: usage.prompt_tokens ?? 0,
@@ -410,6 +672,36 @@ export function normalizeResult(
         provider,
         raw: payload,
     };
+}
+
+/**
+ * Parse raw calls; a call whose arguments are not an object goes to `invalidToolCalls`.
+ *
+ * `truncated`: the reply hit its output budget, so EVERY call is suspect, even one whose
+ * arguments happen to parse. A cut-off call must never be executed.
+ */
+function collectToolCalls(
+    raw: Array<{ id?: string; name?: string; args: unknown }>,
+    truncated: boolean,
+): Pick<AiCallResult, 'toolCalls' | 'invalidToolCalls'> {
+    const toolCalls: AiToolCall[] = [];
+    const invalidToolCalls: Array<{ id: string; name: string }> = [];
+    for (const call of raw) {
+        const id = call.id ?? '';
+        const name = call.name ?? '';
+        const args = parseToolArguments(call.args);
+        if (args && id && name && !truncated) toolCalls.push({ id, name, arguments: args });
+        else invalidToolCalls.push({ id, name });
+    }
+    return {
+        ...(toolCalls.length ? { toolCalls } : {}),
+        ...(invalidToolCalls.length ? { invalidToolCalls } : {}),
+    };
+}
+
+function finishReasonOf(calls: Pick<AiCallResult, 'toolCalls'>, length: boolean, stop: boolean): AiFinishReason {
+    if (calls.toolCalls?.length) return 'tool_calls';
+    return length ? 'length' : stop ? 'stop' : 'other';
 }
 
 function googleText(candidates: Array<{ content?: { parts?: Array<{ text?: string }> } }> | undefined): string {

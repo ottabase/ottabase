@@ -52,17 +52,22 @@ export interface GatewayRouteSupport {
     jsonObject: boolean;
     /** Provider-ENFORCED schema, used when the caller sets `responseFormat.strict`. */
     jsonSchema: boolean;
+    /** Function/tool calling (`AiCallOptions.tools` and tool turns in the history). False = `CAPABILITY_UNMET`. */
+    tools: boolean;
 }
 
 /**
  * The support a route WITHOUT a provider adapter gets: Cloudflare's `compat` endpoint (dynamic
- * routes) and the Unified Billing REST endpoint. Neither documents image parts or
- * `response_format`, so images are refused and JSON is instructed only.
+ * routes) and the Unified Billing REST endpoint. Neither documents image parts,
+ * `response_format` or `tools` (developers.cloudflare.com/ai-gateway/usage/chat-completion/ and
+ * /usage/rest-api/, checked 2026-12-08), so images and tools are refused and JSON is instructed
+ * only. An operator who has verified tools on their route flips it with `routeSupport`.
  */
 export const UNDOCUMENTED_ROUTE_SUPPORT: GatewayRouteSupport = Object.freeze({
     images: null,
     jsonObject: false,
     jsonSchema: false,
+    tools: false,
 });
 
 /** Where the model id belongs for a given provider. */
@@ -138,7 +143,8 @@ export const GATEWAY_PROVIDERS: Readonly<Record<string, GatewayProviderAdapter>>
         path: openAiCompatPath,
         docs: 'https://developers.cloudflare.com/ai-gateway/usage/providers/openai/',
         // Image parts and both JSON forms: openai/openai-openapi `openapi.yaml`.
-        supports: { images: { max: 20 }, jsonObject: true, jsonSchema: true },
+        // Tools: developers.openai.com/api/reference/resources/chat (checked 2026-12-08).
+        supports: { images: { max: 20 }, jsonObject: true, jsonSchema: true, tools: true },
         // `max_tokens` is deprecated and 400s on reasoning models (same spec).
         maxTokensField: 'max_completion_tokens',
     },
@@ -157,8 +163,10 @@ export const GATEWAY_PROVIDERS: Readonly<Record<string, GatewayProviderAdapter>>
         // Base64 image blocks: platform.claude.com/docs/en/build-with-claude/vision. NO JSON
         // MODE — only enforced `output_config.format` (GA, no beta header):
         // platform.claude.com/docs/en/build-with-claude/structured-outputs. Forced tool use is
-        // NOT an alternative: `tool_choice: {type:'tool'}` 400s on the newest models.
-        supports: { images: { max: 20 }, jsonObject: false, jsonSchema: true },
+        // NOT an alternative: a forced `tool_choice` is a 400 on Opus 5.5, Sonnet 5.5 and Fable/Mythos 5.x (and with
+        // extended thinking elsewhere): platform.claude.com/docs/en/api/errors, checked 2026-12-08.
+        // Tools: platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools (checked 2026-12-08).
+        supports: { images: { max: 20 }, jsonObject: false, jsonSchema: true, tools: true },
     },
 
     'google-ai-studio': {
@@ -184,7 +192,9 @@ export const GATEWAY_PROVIDERS: Readonly<Record<string, GatewayProviderAdapter>>
         // (generativelanguage.googleapis.com/$discovery/rest?version=v1); `responseFormat` is
         // the only NON-deprecated schema field there (`responseSchema` / `_responseJsonSchema`
         // are both marked "Deprecated. Use response_format instead").
-        supports: { images: { max: 20 }, jsonObject: true, jsonSchema: true },
+        // `tools` / `toolConfig` / `FunctionDeclaration.parametersJsonSchema` are on the same v1
+        // discovery document (revision 20261207, checked 2026-12-08).
+        supports: { images: { max: 20 }, jsonObject: true, jsonSchema: true, tools: true },
     },
 
     groq: {
@@ -198,7 +208,9 @@ export const GATEWAY_PROVIDERS: Readonly<Record<string, GatewayProviderAdapter>>
         // 3 images per request: console.groq.com/docs/vision. `json_schema` is model-dependent
         // and documented as unsupported with streaming, so strict falls back to `json_object`:
         // console.groq.com/docs/structured-outputs.
-        supports: { images: { max: 3 }, jsonObject: true, jsonSchema: false },
+        // Tools: console.groq.com/docs/tool-use (checked 2026-12-08). A forced choice the model
+        // does not honour is an HTTP 400 there, not a soft miss.
+        supports: { images: { max: 3 }, jsonObject: true, jsonSchema: false, tools: true },
     },
 
     mistral: {
@@ -212,7 +224,10 @@ export const GATEWAY_PROVIDERS: Readonly<Record<string, GatewayProviderAdapter>>
         docs: 'https://developers.cloudflare.com/ai-gateway/usage/providers/mistral/',
         // 8 images per request: docs.mistral.ai/capabilities/vision. `image_url` accepts the
         // OpenAI `{url}` object, and `json_schema` is in docs.mistral.ai/openapi.yaml.
-        supports: { images: { max: 8 }, jsonObject: true, jsonSchema: true },
+        // Tools: docs.mistral.ai/api/endpoint/chat (checked 2026-12-08). Mistral's validator
+        // wants 9-character alphanumeric tool-call ids, so a history replayed from ANOTHER
+        // provider's ids may 400; a loop on Mistral replays Mistral's own ids.
+        supports: { images: { max: 8 }, jsonObject: true, jsonSchema: true, tools: true },
     },
 
     deepseek: {
@@ -225,7 +240,10 @@ export const GATEWAY_PROVIDERS: Readonly<Record<string, GatewayProviderAdapter>>
         docs: 'https://developers.cloudflare.com/ai-gateway/usage/providers/deepseek/',
         // Vision: api-docs.deepseek.com/guides/vision. `response_format` is `text` or
         // `json_object` only: api-docs.deepseek.com/guides/json_mode.
-        supports: { images: { max: 20 }, jsonObject: true, jsonSchema: false },
+        // Tools REFUSED: thinking mode is on by default, where a forced `tool_choice` is a 400 and
+        // `reasoning_content` must be replayed on every later request
+        // (api-docs.deepseek.com/guides/thinking_mode, checked 2026-12-08). Not built in v1.
+        supports: { images: { max: 20 }, jsonObject: true, jsonSchema: false, tools: false },
     },
 
     perplexity: {
@@ -239,7 +257,10 @@ export const GATEWAY_PROVIDERS: Readonly<Record<string, GatewayProviderAdapter>>
         docs: 'https://developers.cloudflare.com/ai-gateway/usage/providers/perplexity/',
         // `response_format` is `text` or `json_schema` — NO `json_object`:
         // docs.perplexity.ai/openapi.json.
-        supports: { images: { max: 20 }, jsonObject: false, jsonSchema: true },
+        // Tools REFUSED: function calling exists only on Perplexity's Responses-shaped Agent API,
+        // not on Sonar chat completions (docs.perplexity.ai/docs/agent-api/tools/custom-functions,
+        // checked 2026-12-08).
+        supports: { images: { max: 20 }, jsonObject: false, jsonSchema: true, tools: false },
     },
 
     azure: {
@@ -276,7 +297,9 @@ export const GATEWAY_PROVIDERS: Readonly<Record<string, GatewayProviderAdapter>>
         // `json_schema` depends on BOTH the operator's api-version (≥ 2024-08-01-preview) and
         // the deployed model, neither of which a tenant controls — so strict falls back to
         // `json_object` (≥ 2023-12-01-preview) rather than 400 on an older deployment.
-        supports: { images: { max: 10 }, jsonObject: true, jsonSchema: false },
+        // Tools from GA api-version 2024-02-01; `tool_choice: 'required'` needs 2024-06-01+
+        // (Azure/azure-rest-api-specs OpenAIInference stable inference.json, checked 2026-12-08).
+        supports: { images: { max: 10 }, jsonObject: true, jsonSchema: false, tools: true },
     },
 } satisfies Record<string, GatewayProviderAdapter>);
 

@@ -38,12 +38,83 @@ export type AiContentPart =
           data: string;
       };
 
-/** A chat message. Images are accepted in `user` messages only. */
+/**
+ * A chat message. Images are accepted in `user` messages only.
+ *
+ * TOOL TURNS: an `assistant` message carries the turn's `toolCalls` (its `content` is whatever
+ * text came with them, often `''`), and each result is a `tool` message with the `toolCallId`
+ * it answers and a STRING `content`. Replay the assistant turn exactly as the result returned
+ * it; `runWithTools` does that for you.
+ */
 export interface AiMessage {
     role: 'system' | 'user' | 'assistant' | 'tool';
     content: string | AiContentPart[];
     name?: string;
+    /** `assistant` only: the tool calls this turn made. */
+    toolCalls?: AiToolCall[];
+    /** `tool` only: the id of the call this result answers. Must match an earlier assistant tool call. */
+    toolCallId?: string;
+    /** `tool` only: the result reports a failure. Anthropic carries it as `is_error`; elsewhere it shapes the payload. */
+    isError?: boolean;
+    /**
+     * `assistant` only: the provider's own copy of this turn, from `AiCallResult.replay`. Pass it
+     * back UNTOUCHED. See `AiProviderReplay`.
+     */
+    replay?: AiProviderReplay;
 }
+
+/**
+ * The provider's own copy of an assistant turn, to be sent back verbatim on the next call.
+ *
+ * OPAQUE, AND REQUIRED FOR A TOOL LOOP ON SOME MODELS. Claude 5.x thinks by default and
+ * Gemini 2.5/3 sign their reasoning: both require the signed thinking blocks / thought
+ * signatures of a tool-use turn to come back unmodified, or the next call is a 400. Rebuilding
+ * the turn from `toolCalls` alone drops them. The wire builder uses `content` when `wire` is
+ * its own dialect and rebuilds from `toolCalls` otherwise.
+ *
+ * Server-side data: it is sent to the provider as-is, so never accept it from a browser.
+ */
+export interface AiProviderReplay {
+    /** The dialect that produced it (`anthropic`, `google`). */
+    wire: string;
+    content: unknown;
+}
+
+/**
+ * A tool the model may call.
+ *
+ * THE SAME STRUCTURE `@ottabase/mcp` PRODUCES, so an app hands an MCP tool list straight to a
+ * call without mapping. Extra keys an MCP descriptor carries (`title`, `annotations`, ...) are
+ * tolerated and never sent: each wire builder picks these three fields by name.
+ */
+export interface AiToolDefinition {
+    /** ^[a-zA-Z0-9_-]{1,64}$ */
+    name: string;
+    description: string;
+    /** JSON Schema with `type: 'object'` at the root. */
+    inputSchema: Record<string, unknown>;
+}
+
+/**
+ * Which tools the model may (or must) call.
+ *
+ * `required` means "call at least one tool"; `{ name }` forces that one tool. Both are FORCED
+ * tool use, which some reasoning/thinking configurations refuse: keep `auto` unless the task
+ * genuinely cannot proceed without a call.
+ */
+export type AiToolChoice = 'auto' | 'none' | 'required' | { name: string };
+
+/** One tool call the model made. `arguments` is always a parsed object, never a JSON string. */
+export interface AiToolCall {
+    id: string;
+    name: string;
+    arguments: Record<string, unknown>;
+}
+
+/** Ceilings enforced before a tool request is built. 128 is Groq's documented maximum, the lowest stated cap of the wires. */
+export const AI_TOOL_LIMITS = Object.freeze({
+    tools: 128,
+});
 
 /**
  * Ask for a JSON object instead of prose.
@@ -132,11 +203,123 @@ export function hasImages(messages: readonly AiMessage[]): boolean {
 export function capabilitiesForCall(input: {
     messages: readonly AiMessage[];
     responseFormat?: AiResponseFormat;
+    tools?: readonly AiToolDefinition[];
 }): AiCapability[] {
     const needed: AiCapability[] = [];
     if (hasImages(input.messages)) needed.push('vision');
     if (input.responseFormat) needed.push('json');
+    // Tool-shaped HISTORY needs a tool-speaking route too, not just a `tools` list: a route that
+    // cannot carry tools cannot carry a replayed tool call or its result either.
+    if (input.tools !== undefined || hasToolTurns(input.messages)) needed.push('tools');
     return needed;
+}
+
+/** Whether any message is a tool call or a tool result. */
+export function hasToolTurns(messages: readonly AiMessage[]): boolean {
+    return messages.some((m) => m.role === 'tool' || (m.toolCalls?.length ?? 0) > 0);
+}
+
+/**
+ * Tool-call arguments as an object, or `undefined` when they are not one.
+ *
+ * Accepts an object (Anthropic `input`, Gemini `args`) or a JSON string (OpenAI-shaped
+ * `arguments`). An EMPTY string is `{}`: it is how a call to a tool without parameters arrives
+ * on some OpenAI-compatible providers. Nothing else is repaired.
+ */
+export function parseToolArguments(value: unknown): Record<string, unknown> | undefined {
+    if (isPlainObject(value)) return value;
+    if (typeof value !== 'string') return undefined;
+    if (value.trim() === '') return {};
+    try {
+        const parsed: unknown = JSON.parse(value);
+        return isPlainObject(parsed) ? parsed : undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+    return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** Validate a tool list and choice from an untrusted shape. Extra keys on a descriptor are tolerated. */
+function validateTools(tools: unknown, toolChoice: unknown): string | null {
+    if (tools === undefined) {
+        return toolChoice === undefined ? null : 'toolChoice requires tools.';
+    }
+    if (!Array.isArray(tools) || tools.length === 0) return 'tools must be a non-empty array.';
+    if (tools.length > AI_TOOL_LIMITS.tools) return `${tools.length} tools; the limit is ${AI_TOOL_LIMITS.tools}.`;
+    const names = new Set<string>();
+    for (const [index, raw] of tools.entries()) {
+        const tool = raw as { name?: unknown; description?: unknown; inputSchema?: unknown } | null;
+        const where = `tools[${index}]`;
+        if (!isPlainObject(tool)) return `${where} must be an object.`;
+        if (typeof tool.name !== 'string' || !SCHEMA_NAME.test(tool.name)) {
+            return `${where}.name must match ^[a-zA-Z0-9_-]{1,64}$.`;
+        }
+        if (names.has(tool.name)) return `${where}.name "${tool.name}" is not unique.`;
+        names.add(tool.name);
+        if (typeof tool.description !== 'string') return `${where}.description must be a string.`;
+        if (!isPlainObject(tool.inputSchema) || tool.inputSchema.type !== 'object') {
+            return `${where}.inputSchema must be a JSON Schema with type "object".`;
+        }
+    }
+    if (toolChoice === undefined || toolChoice === 'auto' || toolChoice === 'none' || toolChoice === 'required') {
+        return null;
+    }
+    const forced = toolChoice as { name?: unknown } | null;
+    if (!isPlainObject(forced) || typeof forced.name !== 'string' || !names.has(forced.name)) {
+        return 'toolChoice must be "auto", "none", "required" or { name } of a listed tool.';
+    }
+    return null;
+}
+
+/** Validate the tool fields of one message. `callIds` collects the assistant call ids seen so far. */
+function validateToolTurn(
+    m: {
+        role?: unknown;
+        content?: unknown;
+        toolCalls?: unknown;
+        toolCallId?: unknown;
+        isError?: unknown;
+        replay?: unknown;
+    },
+    where: string,
+    callIds: Set<string>,
+): string | null {
+    if (m.toolCalls !== undefined) {
+        if (m.role !== 'assistant') return `${where}.toolCalls is only accepted on assistant messages.`;
+        if (!Array.isArray(m.toolCalls)) return `${where}.toolCalls must be an array.`;
+        for (const [i, raw] of m.toolCalls.entries()) {
+            const call = raw as { id?: unknown; name?: unknown; arguments?: unknown } | null;
+            if (
+                !isPlainObject(call) ||
+                typeof call.id !== 'string' ||
+                call.id === '' ||
+                typeof call.name !== 'string'
+            ) {
+                return `${where}.toolCalls[${i}] needs a string id and name.`;
+            }
+            if (!isPlainObject(call.arguments)) return `${where}.toolCalls[${i}].arguments must be an object.`;
+            callIds.add(call.id);
+        }
+    }
+    if (m.replay !== undefined) {
+        const replay = m.replay as { wire?: unknown } | null;
+        if (m.role !== 'assistant' || !isPlainObject(replay) || typeof replay.wire !== 'string') {
+            return `${where}.replay is only accepted on assistant messages, as { wire, content }.`;
+        }
+    }
+    if (m.role === 'tool') {
+        if (typeof m.toolCallId !== 'string' || !callIds.has(m.toolCallId)) {
+            return `${where}.toolCallId must answer a tool call from an earlier assistant message.`;
+        }
+        if (typeof m.content !== 'string') return `${where}.content must be a string for a tool result.`;
+        if (m.isError !== undefined && typeof m.isError !== 'boolean') return `${where}.isError must be a boolean.`;
+    } else if (m.toolCallId !== undefined || m.isError !== undefined) {
+        return `${where}: toolCallId and isError are only accepted on tool messages.`;
+    }
+    return null;
 }
 
 /**
@@ -149,18 +332,32 @@ export function capabilitiesForCall(input: {
 export function validateCallContent(input: {
     messages: unknown;
     responseFormat?: unknown;
+    tools?: unknown;
+    toolChoice?: unknown;
 }): { ok: true } | { ok: false; message: string } {
     if (!Array.isArray(input.messages) || input.messages.length === 0) {
         return { ok: false, message: 'messages must be a non-empty array.' };
     }
 
+    const toolProblem = validateTools(input.tools, input.toolChoice);
+    if (toolProblem) return { ok: false, message: toolProblem };
+    // Not combined in v1: a turn that calls tools has no reply to hold to the JSON guarantee,
+    // and some providers (Gemini before 3) answer the combination with a 400. Run the tool
+    // loop, then ask for JSON on a fresh call carrying the loop's final text.
+    if (input.tools !== undefined && input.responseFormat !== undefined) {
+        return { ok: false, message: 'responseFormat and tools cannot be combined in one call.' };
+    }
+
     let images = 0;
     let imageBytes = 0;
+    const callIds = new Set<string>();
     for (const [index, message] of input.messages.entries()) {
         const m = message as { role?: unknown; content?: unknown };
         if (m.role !== 'system' && m.role !== 'user' && m.role !== 'assistant' && m.role !== 'tool') {
             return { ok: false, message: `messages[${index}].role is not a supported role.` };
         }
+        const toolTurnProblem = validateToolTurn(m, `messages[${index}]`, callIds);
+        if (toolTurnProblem) return { ok: false, message: toolTurnProblem };
         if (typeof m.content === 'string') continue;
         if (!Array.isArray(m.content) || m.content.length === 0) {
             return { ok: false, message: `messages[${index}].content must be a string or a non-empty array of parts.` };
@@ -195,6 +392,11 @@ export function validateCallContent(input: {
             images += 1;
             imageBytes += bytes;
         }
+    }
+    // Tool turns travel WITH their tools. Anthropic's loop sends "the same `tools`" on every
+    // request, and no provider documents a tool history without them as valid.
+    if (input.tools === undefined && hasToolTurns(input.messages as AiMessage[])) {
+        return { ok: false, message: 'A history with tool calls or tool results must be sent with its tools.' };
     }
     if (images > AI_CONTENT_LIMITS.images) {
         return { ok: false, message: `${images} images; the limit is ${AI_CONTENT_LIMITS.images} per request.` };

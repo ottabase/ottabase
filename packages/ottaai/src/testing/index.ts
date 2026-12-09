@@ -6,7 +6,7 @@
 // integration-test problem — but flag it as a NEW CONVENTION when reviewing.
 // ====================================================================
 
-import { hasImages } from '../content';
+import { capabilitiesForCall, type AiToolCall } from '../content';
 import { createKeyring, type Keyring } from '../crypto';
 import { AI_ERROR_CODES } from '../errors';
 import type { AiCapability } from '../registry';
@@ -208,6 +208,15 @@ export interface MockTransportScript {
      * refused with `UNSUPPORTED_OPERATION`, exactly as the real transport does.
      */
     unsupported?: AiCapability[];
+    /** Tool calls every `complete()` returns (finish reason `tool_calls`). */
+    toolCalls?: AiToolCall[];
+    /** Calls whose arguments "did not parse", as a real transport reports them. */
+    invalidToolCalls?: AiCallResult['invalidToolCalls'];
+    /**
+     * One reply per `complete()` call, consumed in order, before the fields above apply. What
+     * drives a tool loop without a network: `[{ toolCalls: [...] }, { text: 'done' }]`.
+     */
+    replies?: Array<Pick<MockTransportScript, 'text' | 'toolCalls' | 'invalidToolCalls' | 'status'>>;
 }
 
 export interface MockTransport extends TransportAdapter {
@@ -227,31 +236,33 @@ export interface MockTransport extends TransportAdapter {
  * that last one is the case a status-code-only test suite silently misses.
  */
 export function createMockTransport(initial: MockTransportScript = {}): MockTransport {
-    let scripted: MockTransportScript = { ...initial };
+    let scripted: MockTransportScript = { ...initial, replies: [...(initial.replies ?? [])] };
     const configs: MergedTransportConfig[] = [];
     const calls: Array<{ kind: 'complete' | 'embed' | 'stream'; options: AiCallOptions | AiEmbedOptions }> = [];
 
-    function failure(): AiCallError | null {
-        if (scripted.throws) throw scripted.throws;
-        if (scripted.timeout) {
+    function failure(s: MockTransportScript = scripted): AiCallError | null {
+        if (s.throws) throw s.throws;
+        if (s.timeout) {
             return { retryable: false, message: 'Request timed out after 15000ms' };
         }
-        if (scripted.status && scripted.status >= 400) {
+        if (s.status && s.status >= 400) {
             return {
-                statusCode: scripted.status,
-                retryable: scripted.status >= 500 || scripted.status === 429,
-                message: `Upstream returned ${scripted.status}`,
+                statusCode: s.status,
+                retryable: s.status >= 500 || s.status === 429,
+                message: `Upstream returned ${s.status}`,
             };
         }
         return null;
     }
 
     function routeRefusal(options: AiCallOptions): AiCallError | null {
-        if (!scripted.unsupported?.includes('vision') || !hasImages(options.messages)) return null;
+        const needed = capabilitiesForCall(options).filter((c) => c === 'vision' || c === 'tools');
+        const refused = needed.find((c) => scripted.unsupported?.includes(c));
+        if (!refused) return null;
         return {
             retryable: false,
             code: AI_ERROR_CODES.UNSUPPORTED_OPERATION,
-            message: 'The mock route has no image input.',
+            message: `The mock route cannot carry ${refused}.`,
         };
     }
 
@@ -260,7 +271,7 @@ export function createMockTransport(initial: MockTransportScript = {}): MockTran
         configs,
         calls,
         script(next) {
-            scripted = { ...next };
+            scripted = { ...next, replies: [...(next.replies ?? [])] };
         },
         reset() {
             scripted = {};
@@ -276,12 +287,17 @@ export function createMockTransport(initial: MockTransportScript = {}): MockTran
                     calls.push({ kind: 'complete', options });
                     const refused = routeRefusal(options);
                     if (refused) return { ok: false, error: refused };
-                    const error = failure();
+                    const reply = { ...scripted, ...scripted.replies?.shift() };
+                    const error = failure(reply);
                     if (error) return { ok: false, error };
+                    const toolCalls = reply.toolCalls ?? [];
                     return {
                         ok: true,
                         result: {
-                            text: scripted.text ?? 'ok',
+                            text: reply.text ?? (toolCalls.length ? '' : 'ok'),
+                            ...(toolCalls.length ? { toolCalls } : {}),
+                            ...(reply.invalidToolCalls ? { invalidToolCalls: reply.invalidToolCalls } : {}),
+                            finishReason: toolCalls.length ? 'tool_calls' : 'stop',
                             tokens: scripted.tokens === undefined ? { input: 1, output: 1 } : scripted.tokens,
                             model: config.model ?? '',
                             provider: config.provider,

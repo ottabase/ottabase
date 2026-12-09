@@ -20,6 +20,7 @@
 // available failure mode.
 // ============================================================
 
+import { capabilitiesForCall } from '../content';
 import { AI_ERROR_CODES } from '../errors';
 import { DYNAMIC_MODEL_PREFIX, parseModelRef } from '../model-ref';
 import { createProviderRegistry, type AiProviderRegistry } from '../registry';
@@ -193,11 +194,12 @@ export function createGatewayTransport(options: GatewayAdapterOptions = {}): Tra
 
         /**
          * What the route cannot carry, asked at RESOLUTION so status and the gate never offer a
-         * task its route would refuse. Only `vision` can be unsupported: JSON always has the
-         * instructed fallback.
+         * task its route would refuse. `vision` and `tools` can be unsupported; JSON always has
+         * the instructed fallback.
          */
         unsupportedCapabilitiesFor(config) {
-            return routeSupportOf(config).images ? [] : ['vision'];
+            const support = routeSupportOf(config);
+            return [...(support.images ? [] : ['vision' as const]), ...(support.tools ? [] : ['tools' as const])];
         },
 
         createClient(config) {
@@ -570,6 +572,21 @@ function createGatewayClient(config: MergedTransportConfig, deps: ClientDeps): R
                     },
                 };
             }
+        }
+
+        // TOOLS ONLY WHERE THE ROUTE DOCUMENTS THEM, AND NEVER STREAMED (v1). The instrumented
+        // client refuses both earlier; this keeps a raw client honest too.
+        if (capabilitiesForCall(options).includes('tools') && (stream || !resolved.support.tools)) {
+            return {
+                ok: false,
+                error: {
+                    retryable: false,
+                    code: AI_ERROR_CODES.UNSUPPORTED_OPERATION,
+                    message: stream
+                        ? 'Tool calls are not supported on a streamed request.'
+                        : `This AI Gateway route (provider "${resolved.provider}") has no documented tool calling, so tools are refused.`,
+                },
+            };
         }
 
         // AN ALREADY-ABORTED SIGNAL MUST NOT REACH THE NETWORK. `addEventListener('abort')`

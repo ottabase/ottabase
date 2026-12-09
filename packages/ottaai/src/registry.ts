@@ -18,11 +18,12 @@ import type { HintSource } from './secret';
  * Capabilities a task may require of the model that will serve it.
  *
  * MODEL-SELECTION METADATA FIRST. These decide which credential (and which platform model) is
- * ELIGIBLE for a task. Two of them are also call contracts: `vision` (image parts in
- * `AiCallOptions.messages`) and `json` (`AiCallOptions.responseFormat`) — and a call using
- * either is refused unless its task declares the capability, so selection and call agree.
- * The rest (`audio`, `image` output, `tools`, `reasoning`) buy an eligibility filter only;
- * the call contract has no way to use them.
+ * ELIGIBLE for a task. Three of them are also call contracts: `vision` (image parts in
+ * `AiCallOptions.messages`), `json` (`AiCallOptions.responseFormat`) and `tools`
+ * (`AiCallOptions.tools` and tool turns in the history), and a call using any of them is
+ * refused unless its task declares the capability, so selection and call agree. The rest
+ * (`audio`, `image` output, `reasoning`) buy an eligibility filter only; the call contract
+ * has no way to use them.
  */
 export type AiCapability = 'text' | 'vision' | 'audio' | 'embedding' | 'image' | 'tools' | 'json' | 'reasoning';
 

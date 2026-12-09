@@ -10,14 +10,39 @@
 // exactly where the vendor-neutrality claim gets qualified.
 // ============================================================
 
-import type { AiMessage, AiResponseFormat } from '../content';
+import type {
+    AiMessage,
+    AiProviderReplay,
+    AiResponseFormat,
+    AiToolCall,
+    AiToolChoice,
+    AiToolDefinition,
+} from '../content';
 import type { AiErrorCode } from '../errors';
 import type { AiCapability, MergedTransportConfig, PlatformAiConfig } from '../types';
+
+/**
+ * Why the model stopped. `tool_calls` means it is waiting for tool results: append the
+ * assistant turn and one `tool` message per call, then call again (`runWithTools` does this).
+ */
+export type AiFinishReason = 'stop' | 'length' | 'tool_calls' | 'other';
 
 /** A normalised, non-streaming completion. */
 export interface AiCallResult {
     /** The reply text. Under `responseFormat`, the JSON as the provider sent it. */
     text: string;
+    /** The tool calls the model made, arguments parsed. Present when the provider returned any. */
+    toolCalls?: AiToolCall[];
+    /** Normalised stop reason, when the transport reports one. */
+    finishReason?: AiFinishReason;
+    /**
+     * Calls whose arguments were not a JSON object, kept OUT of `toolCalls`. Set by a transport;
+     * the instrumented client turns it into `INVALID_RESPONSE` (tokens metered, key healthy), so
+     * a caller of `client.complete()` never sees it.
+     */
+    invalidToolCalls?: Array<{ id: string; name: string }>;
+    /** The provider's own copy of this turn, for the next call. See `AiProviderReplay`. */
+    replay?: AiProviderReplay;
     /**
      * The parsed reply, present exactly when the call set `responseFormat`.
      *
@@ -72,20 +97,25 @@ export type AiStreamEvent =
 /**
  * A single call.
  *
- * THE SUPPORTED SURFACE IS CHAT COMPLETION WITH TEXT AND IMAGE INPUT, AND TEXT OR JSON
- * OUTPUT. Audio, tool calls and image OUTPUT have no representation here, so no adapter can
- * send them however capable the selected model is.
+ * THE SUPPORTED SURFACE IS CHAT COMPLETION WITH TEXT AND IMAGE INPUT, TEXT OR JSON OUTPUT,
+ * AND NON-STREAMED TOOL CALLS. Audio and image OUTPUT have no representation here, so no
+ * adapter can send them however capable the selected model is.
  *
- * Images and JSON are CAPABILITY-GATED. A call carrying an image part needs `vision`, a call
- * with `responseFormat` needs `json`, and the instrumented client refuses either one unless
- * the TASK declares it in `requiredCapabilities` — that declaration is what filtered the
- * credential and the platform model during resolution, so without it the call could be sent
- * to a model that cannot read the image.
+ * Images, JSON and tools are CAPABILITY-GATED. A call carrying an image part needs `vision`,
+ * a call with `responseFormat` needs `json`, a call with `tools` (or tool turns in its
+ * history) needs `tools`, and the instrumented client refuses each one unless the TASK
+ * declares it in `requiredCapabilities`. That declaration is what filtered the credential
+ * and the platform model during resolution, so without it the call could be sent to a model
+ * that cannot read the image or call the tool.
  */
 export interface AiCallOptions {
     messages: AiMessage[];
-    /** Ask for a JSON object. See `AiResponseFormat` — validate the shape yourself. */
+    /** Ask for a JSON object. See `AiResponseFormat`; validate the shape yourself. Not combinable with `tools`. */
     responseFormat?: AiResponseFormat;
+    /** Tools the model may call. `complete()` only: `stream()` refuses a call with tools. */
+    tools?: AiToolDefinition[];
+    /** Default `auto`. Requires `tools`. */
+    toolChoice?: AiToolChoice;
     temperature?: number;
     /** Output budget. Falls back to the task's `maxTokens`. A JSON reply cut off by it is `INVALID_RESPONSE`. */
     maxTokens?: number;
@@ -98,9 +128,9 @@ export interface AiCallOptions {
     /**
      * Extra provider-specific body fields.
      *
-     * Cannot set what the transport owns — model, messages, stream, and every output-format
-     * field (`response_format`, Anthropic `tools`/`tool_choice`, Gemini `responseMimeType` /
-     * `responseSchema`). Use `responseFormat` for JSON.
+     * Cannot set what the transport owns: model, messages, stream, every output-format field
+     * (`response_format`, Gemini `responseMimeType` / `responseSchema`) and every tool field
+     * (`tools`, `tool_choice`, Gemini `toolConfig`). Use `responseFormat` and `tools`.
      */
     extra?: Record<string, unknown>;
     /** Milliseconds. */

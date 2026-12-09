@@ -6,12 +6,13 @@ deterministically, gated server-side, and shipped with the settings UI.
 The tenant's key pays for the tenant's inference — which is what lets you offer strong AI on a free plan, removes the
 per-tenant cost ceiling, and answers "can we use your data" with the tenant's own provider contract.
 
-> **Scope: chat with text and image input, text or JSON output — plus embeddings.** Chat uses `AiCallOptions`: message
-> `content` is a string or an array of `text` / inline base64 `image` parts, and `responseFormat` asks for a JSON object
-> (see [Images and JSON output](#images-and-json-output)). Embeddings use the separate `AiEmbedOptions` /
-> `client.embed()` contract, returning ordered numeric vectors and input-token accounting. Audio, tool calls and image
-> _output_ have **no representation to serialise**, so they are not supported however capable the chosen model is.
-> Images and JSON are capability-gated: a call using them is refused unless its task declares `vision` / `json`.
+> **Scope: chat with text and image input, text or JSON output, non-streamed tool calls, plus embeddings.** Chat uses
+> `AiCallOptions`: message `content` is a string or an array of `text` / inline base64 `image` parts, `responseFormat`
+> asks for a JSON object (see [Images and JSON output](#images-and-json-output)), and `tools` lets the model call
+> functions (see [Tool calling](#tool-calling)). Embeddings use the separate `AiEmbedOptions` / `client.embed()`
+> contract, returning ordered numeric vectors and input-token accounting. Audio and image _output_ have **no
+> representation to serialise**, so they are not supported however capable the chosen model is. Images, JSON and tools
+> are capability-gated: a call using them is refused unless its task declares `vision` / `json` / `tools`.
 
 > **Cloudflare Unified Billing supports chat and OpenAI embeddings in OttaAI.** Chat uses the OpenAI-compatible REST
 > endpoint; embeddings use AI Gateway's universal `/ai/run` endpoint. Other embedding providers remain refused until
@@ -88,12 +89,13 @@ instructed JSON reply — it never sends an OpenAI-shaped guess.
 | dynamic route      | refused (not documented on `compat`)     | —          | instructed                         | instructed                           |
 | Unified Billing    | refused (not documented on the REST API) | —          | instructed                         | instructed                           |
 
-**Anthropic is not forced tool use.** `tool_choice: { type: 'tool' }` returns 400 on the newest Claude models and
-assistant prefill is gone from 4.6 onwards; native structured outputs (`output_config`, GA, no beta header) are the
-supported path. **Gemini's strict tier is `responseFormat`**, the only schema field the v1 discovery document does not
-mark deprecated, sent without `responseMimeType` (never both styles); the Gemini body is camelCase throughout. **Groq
-and Azure strict falls back on purpose:** Groq documents `json_schema` as model-dependent and unsupported with
-streaming; Azure's depends on the operator's `api-version` and the deployed model, neither of which a tenant controls.
+**Anthropic is not forced tool use.** A forced `tool_choice` returns 400 on Opus 5.5, Sonnet 5.5 and the Fable / Mythos
+5.1 and 5.2 models (and with extended thinking on other models), and assistant prefill is gone from 4.6 onwards; native
+structured outputs (`output_config`, GA, no beta header) are the supported path. **Gemini's strict tier is
+`responseFormat`**, the only schema field the v1 discovery document does not mark deprecated, sent without
+`responseMimeType` (never both styles); the Gemini body is camelCase throughout. **Groq and Azure strict falls back on
+purpose:** Groq documents `json_schema` as model-dependent and unsupported with streaming; Azure's depends on the
+operator's `api-version` and the deployed model, neither of which a tenant controls.
 
 **The route is checked at RESOLUTION, not just at call time.** The transport reports what each route cannot carry
 (`unsupportedCapabilitiesFor`), and a task requiring it resolves `CAPABILITY_UNMET` on that path — tenant, platform
@@ -406,6 +408,91 @@ const receipt = ReceiptSchema.parse(result.result.json); // validate the shape y
 - **The package does not validate against your schema.** It checks that the reply parses to an object. Validate the
   shape (zod, valibot, …) before trusting it.
 
+### Tool calling
+
+Declare `tools` on the task (the same rule as images and JSON: a call with `tools`, or with tool turns in its history,
+on a task without it is refused with `CONFIGURATION`), then run the loop:
+
+```ts
+import { runWithTools, type AiToolDefinition } from '@ottabase/ottaai';
+
+// tasks: [{ key: 'agent', requiredCapabilities: ['tools'], maxTokens: 2048 }]
+const tools: AiToolDefinition[] = [
+    {
+        name: 'get_weather', // ^[a-zA-Z0-9_-]{1,64}$
+        description: 'Current weather for a city.',
+        inputSchema: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] },
+    },
+];
+
+const { resolution } = await ai.resolveWithGate(ai.contextFrom(hostAuth), 'agent');
+if (!resolution.client) return errorResponse('AI unavailable', 501, { code: resolution.reason });
+const client = resolution.client;
+
+const run = await runWithTools({
+    complete: (options) => client.complete(options), // add maxTokens, temperature, ... here
+    messages: [{ role: 'user', content: 'Do I need an umbrella in Paris?' }],
+    tools,
+    execute: async (call) => ({ content: JSON.stringify(await weather(call.arguments.city as string)) }),
+    maxSteps: 6, // model calls; default 6, capped at 20
+});
+if (!run.ok) return errorResponse(run.message, AI_ERROR_HTTP_STATUS[run.code], { code: run.code });
+// run.result.text: the answer. run.messages: the full transcript. run.steps: every turn's tool calls.
+// run.usage: the tokens of every model call added up (run.result.tokens is the last call alone).
+```
+
+- **The contract.** `AiToolDefinition` is `{ name, description, inputSchema }`, the structure `@ottabase/mcp` produces,
+  so an MCP tool list is passed as is (extra keys such as `title` are tolerated and never sent). `toolChoice` is `auto`
+  (default), `none`, `required` or `{ name }`. A result carries `toolCalls: { id, name, arguments }[]` (`arguments`
+  always a parsed object) and `finishReason: 'tool_calls'`.
+- **Feeding results back by hand.** Append `assistantTurn(result)`, then one
+  `{ role: 'tool', toolCallId: call.id, content: string, isError?: true }` per call, and call again **with the same
+  `tools`**. A tool message must answer a call from an earlier assistant turn. `assistantTurn` keeps `result.replay`,
+  the provider's own copy of the turn: Claude 5.x thinks by default and Gemini 3 signs its reasoning, and both reject
+  the next call (400) when those blocks do not come back unmodified. Never take `replay` from a browser.
+- **Malformed arguments** (a JSON string that does not parse to an object) are `INVALID_RESPONSE`: tokens metered, key
+  health untouched, exactly like an unusable JSON reply.
+- **The loop** runs the calls of one turn sequentially; a throwing `execute` and an unknown tool name become error
+  results the model sees (so write tool errors for that audience), never a crash. A forced `toolChoice` is sent on the
+  first call only; the last allowed call (the final step, or any step after the output budget is spent) is sent with
+  `toolChoice: 'none'`, so the model spends it answering instead of asking for tools that will not run. A model that
+  calls tools anyway still ends the run with `result.finishReason` of `tool_calls` and the last calls not run.
+- **What one run can cost is bounded** (`AI_TOOL_LOOP_LIMITS`): at most 8 calls of one reply are run
+  (`maxCallsPerStep`), one result is cut at 24,000 characters (`maxResultCharacters`) and a run sends back at most
+  96,000 characters of tool output (`maxRunCharacters`). A call over a limit is answered with an error the model can act
+  on, so the turn stays valid. The model chooses the calls and their output is re-sent on every later step, so without
+  these a record that steers the model could run up queries and input tokens.
+- **Check how the last reply ended.** The loop stops when a reply has no tool calls, whatever its `finishReason`:
+  `length` (cut off at the output budget), `other` (filtered, refused) and an empty `text` are not answers. Give a tool
+  task room to reason (`maxTokens` 4096 or more): on models that think by default, thinking counts against it.
+- **Not supported in v1:** streaming with tools (`stream()` answers `UNSUPPORTED_OPERATION`; use `complete()`), `tools`
+  together with `responseFormat` (`VALIDATION`; run the loop, then ask for JSON in a fresh call carrying
+  `run.result.text`), provider built-in tools, and OpenAI's `allowed_tools` / custom tools. A history with tool turns
+  must be sent with its `tools` (`VALIDATION` otherwise), as Anthropic's loop requires.
+- **When `maxSteps` runs out**, `run.messages` ends on an assistant turn with unanswered calls (they are in
+  `run.result.toolCalls`, not `run.steps`): answer them or drop that turn before replaying the transcript.
+- **Forced choice is model-dependent.** `required` / `{ name }` are refused by Opus 5.5, Sonnet 5.5 and the Fable /
+  Mythos 5.1 and 5.2 models, by Claude with extended thinking, and are an HTTP 400 on Groq when the model does not
+  comply; Azure needs api-version 2024-06-01+ for `required`. Prefer `auto`.
+
+| Route              | Tools | Wire                                                                                             | Verified against (2026-12-08)                                                                                                                                                               |
+| ------------------ | ----- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai`           | ✓     | `tools[].function`, `tool_choice`, `message.tool_calls`, `{role:'tool', tool_call_id}`           | [Chat API reference](https://developers.openai.com/api/reference/resources/chat)                                                                                                            |
+| `groq`             | ✓     | OpenAI-shaped                                                                                    | [Tool use](https://console.groq.com/docs/tool-use)                                                                                                                                          |
+| `mistral`          | ✓     | OpenAI-shaped (object `arguments` accepted)                                                      | [Chat endpoint](https://docs.mistral.ai/api/endpoint/chat)                                                                                                                                  |
+| `azure`            | ✓     | OpenAI-shaped                                                                                    | [GA specs 2024-02-01 / 06-01 / 10-21](https://github.com/Azure/azure-rest-api-specs/tree/main/specification/cognitiveservices/data-plane/OpenAIInference/stable)                            |
+| `anthropic`        | ✓     | `tools[].input_schema`, `tool_choice` `auto`/`any`/`tool`/`none`, `tool_use` / `tool_result`     | [Define tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), [handle calls](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls) |
+| `google-ai-studio` | ✓     | `functionDeclarations[].parametersJsonSchema`, `toolConfig`, `functionCall` / `functionResponse` | [v1 discovery document](https://generativelanguage.googleapis.com/$discovery/rest?version=v1)                                                                                               |
+| `deepseek`         | ✗     | thinking mode is on by default: forced choices 400 and `reasoning_content` must be replayed      | [Thinking mode](https://api-docs.deepseek.com/guides/thinking_mode)                                                                                                                         |
+| `perplexity`       | ✗     | function calling exists only on the Responses-shaped Agent API                                   | [Custom functions](https://docs.perplexity.ai/docs/agent-api/tools/custom-functions)                                                                                                        |
+| dynamic route      | ✗     | `compat` documents no tools                                                                      | [Chat completion](https://developers.cloudflare.com/ai-gateway/usage/chat-completion/)                                                                                                      |
+| Unified Billing    | ✗     | the REST endpoint documents no tools                                                             | [REST API](https://developers.cloudflare.com/ai-gateway/usage/rest-api/)                                                                                                                    |
+
+A ✗ route answers `CAPABILITY_UNMET` for a `tools` task at resolution (tenant, platform fall-through and degraded
+paths), so a `tools` task on a Unified Billing or dynamic platform floor has no platform fallback. An operator who has
+verified tools on their route says so with `createGatewayTransport({ routeSupport: { dynamic: { tools: true } } })`.
+Mistral wants 9-character alphanumeric call ids, so a history replayed from another provider's ids may be refused there.
+
 ### 8. Generate embeddings
 
 Embeddings use the exact same resolution, credential custody, source-aware quota and outcome pipeline as chat. Give the
@@ -595,6 +682,16 @@ escrow for one full backup-retention period.
 
 ```ts
 import { createMemoryStore, createMockTransport, createTestKeyring, strictModeSink } from '@ottabase/ottaai/testing';
+
+// Drive a tool loop without a network: one reply per complete() call, in order.
+const transport = createMockTransport();
+transport.script({
+    replies: [
+        { toolCalls: [{ id: 'call_1', name: 'get_weather', arguments: { city: 'Paris' } }] },
+        { text: 'Bring one.' },
+    ],
+});
+// `unsupported: ['tools']` makes the mock route answer CAPABILITY_UNMET, like a dynamic route.
 ```
 
 **Strict mode** fails a test when resolution falls through to the platform unexpectedly. In development the platform
@@ -615,8 +712,9 @@ The suite runs in `node` (Web Crypto fidelity for the envelope tests) with one f
 | `resolver.test.ts`           | every stage and reason of the state machine, fail-closed decrypt, dry-run vs force-platform          |
 | `model-write-path.test.ts`   | the four secret rules through direct and RLS-constrained model writes, plus every scope rung         |
 | `review-regressions.test.ts` | defects found by adversarial review — wrong cost attribution, inert dials, lost metering             |
-| `gateway-wire.test.ts`       | the literal URL, headers, body and SSE framing per provider — incl. image parts and JSON fields      |
+| `gateway-wire.test.ts`       | the literal URL, headers, body and SSE framing per provider, incl. images, JSON fields and tools     |
 | `content.test.ts`            | image/JSON validation, the capability-declaration rule, the JSON guarantee, metering a bad reply     |
+| `tools.test.ts`              | tool validation, the `tools` declaration rule, the tool-call guarantee, `runWithTools` on the mock   |
 | `gateway-smoke.test.ts`      | **opt-in**: a real call to a real gateway. Skipped unless `OTTAAI_SMOKE_*` is set                    |
 | `react/…`                    | "leave blank keeps the key", the fail-closed gate, org-scope following server truth                  |
 
