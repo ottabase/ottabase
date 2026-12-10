@@ -24,6 +24,7 @@ import {
     type CrudHubModelDescriptor,
     type CrudHubRelation,
     type ModelRegistryEntry,
+    type SecurityContext,
 } from '@ottabase/ottaorm';
 import { AuditLog } from '@ottabase/ottaorm/models';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
@@ -89,10 +90,24 @@ function crudFailure(result: CrudResponse): Response {
     });
 }
 
+/**
+ * Who runs a hub write or a row action: the admin who opened the hub, or a token caller (an
+ * agent, the assistant) acting as an organization member. `source` and `metadata` go to the audit row.
+ */
+export interface HubActor {
+    user: { id: string; email?: string | null };
+    organizationId: string | null;
+    appId: string;
+    permissions: string[] | undefined;
+    securityContext: SecurityContext;
+    source: string;
+    metadata?: Record<string, unknown>;
+}
+
 /** One audit row per hub write. Field names only: values may carry secrets. */
 async function audit(
     context: ApiRouteContext,
-    auth: AdminContext,
+    actor: Pick<HubActor, 'user' | 'organizationId' | 'appId' | 'source' | 'metadata'>,
     action: string,
     entity: string,
     resourceId: string | undefined,
@@ -100,14 +115,20 @@ async function audit(
 ): Promise<void> {
     try {
         await AuditLog.log({
-            userId: auth.user?.id,
-            userEmail: auth.user?.email ?? undefined,
-            organizationId: auth.organizationId ?? undefined,
-            appId: auth.appId,
+            userId: actor.user.id,
+            userEmail: actor.user.email ?? undefined,
+            organizationId: actor.organizationId ?? undefined,
+            appId: actor.appId,
             action,
             resourceType: entity,
             resourceId,
-            metadata: { source: 'crudhub', fields, method: context.request.method, url: context.url.pathname },
+            metadata: {
+                source: actor.source,
+                ...actor.metadata,
+                fields,
+                method: context.request.method,
+                url: context.url.pathname,
+            },
             ipAddress: context.request.headers.get('cf-connecting-ip') ?? undefined,
             userAgent: context.request.headers.get('user-agent')?.slice(0, 200) ?? undefined,
             status: 'success',
@@ -161,7 +182,19 @@ export async function handleCrudHubCrud(context: ApiRouteContext, model: string)
         const action = request.method === 'POST' ? 'create' : request.method === 'DELETE' ? 'delete' : 'update';
         const created = result.data as Record<string, unknown> | undefined;
         const id = crudRequest.id ?? (created ? String(created[entry.model.primaryKey || 'id']) : undefined);
-        await audit(context, auth, action, model, id, crudRequest.body ? Object.keys(crudRequest.body) : undefined);
+        await audit(
+            context,
+            {
+                user: { id: auth.user?.id, email: auth.user?.email ?? null },
+                organizationId: auth.organizationId,
+                appId: auth.appId,
+                source: 'crudhub',
+            },
+            action,
+            model,
+            id,
+            crudRequest.body ? Object.keys(crudRequest.body) : undefined,
+        );
         return jsonResponse(result.data, result.status, NO_STORE);
     }
 
@@ -262,12 +295,59 @@ export async function handleCrudHubAction(
 
     const auth = await authorize(context, entry, 'action');
     if (auth instanceof Response) return auth;
-    if (action.permission && !hasGrantedPermission(auth.rbac.permissions as string[] | undefined, action.permission)) {
+
+    return runCrudHubAction(
+        context,
+        { model, id, key },
+        {
+            user: { id: auth.user?.id, email: auth.user?.email ?? null },
+            organizationId: auth.organizationId,
+            appId: auth.appId,
+            permissions: auth.rbac.permissions as string[] | undefined,
+            securityContext: await getSecurityContext(request, auth.session, env),
+            source: 'crudhub',
+        },
+    );
+}
+
+/**
+ * The `authorize` gate for a caller without platform scope (a token acting as an organization
+ * member): only an `org`-scoped hub model, only for an org admin, and the model's write permission.
+ */
+export function authorizeOrgHubAction(model: string, permissions: string[] | undefined): Response | null {
+    const entry = getCrudHubModel(model);
+    if (!entry) return notFound();
+    const admin = (entry.model as HubModel).admin ?? { enabled: true };
+    const permission = admin.permissions?.write;
+    if (
+        admin.scope !== 'org' ||
+        !hasGrantedPermission(permissions, 'org:admin') ||
+        (permission && !hasGrantedPermission(permissions, permission))
+    ) {
+        return errorResponse('Forbidden', 403, { code: 'FORBIDDEN' });
+    }
+    return null;
+}
+
+/**
+ * Run one declared action for an actor already past the model's gate: the action's own
+ * permission, the row read under the actor's RLS, its `when` predicate, the run, the audit row.
+ */
+export async function runCrudHubAction(
+    context: ApiRouteContext,
+    target: { model: string; id: string; key: string },
+    actor: HubActor,
+): Promise<Response> {
+    const { model, id, key } = target;
+    const entry = getCrudHubModel(model);
+    if (!entry) return notFound();
+    const action = (entry.model as HubModel).adminActions?.[key];
+    if (!action) return errorResponse('Action not found', 404, { code: 'ACTION_NOT_FOUND' });
+    if (action.permission && !hasGrantedPermission(actor.permissions, action.permission)) {
         return errorResponse('Forbidden', 403, { code: 'FORBIDDEN' });
     }
 
-    const securityContext = await getSecurityContext(request, auth.session, env);
-    const read = await executeSecureCrudRequest({ method: 'GET', model, id }, securityContext);
+    const read = await executeSecureCrudRequest({ method: 'GET', model, id }, actor.securityContext);
     if (!read.success) return crudFailure(read);
     const row = read.data as Record<string, unknown>;
     if (!safeWhen(action, row)) {
@@ -276,12 +356,12 @@ export async function handleCrudHubAction(
 
     try {
         const result = await action.run(row, {
-            env,
-            request,
-            user: { id: auth.user?.id, email: auth.user?.email ?? null },
-            organizationId: auth.organizationId,
+            env: context.env,
+            request: context.request,
+            user: { id: actor.user.id, email: actor.user.email ?? null },
+            organizationId: actor.organizationId,
         });
-        await audit(context, auth, `action:${key}`, model, id);
+        await audit(context, actor, `action:${key}`, model, id);
         return jsonResponse({ ok: true, result: result ?? null }, 200, NO_STORE);
     } catch (error) {
         console.error(JSON.stringify({ event: 'crudhub_action_failed', model, key, error: redactErrorForLog(error) }));

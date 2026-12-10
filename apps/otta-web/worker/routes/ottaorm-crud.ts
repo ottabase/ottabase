@@ -9,6 +9,7 @@ import {
     registerConnection,
     type CrudResponse, // otta:only ottablog
     type PrepareAuthorizedMutation, // otta:only ottablog
+    type SecurityContext,
 } from '@ottabase/ottaorm';
 import { Organization, OrganizationMember, UserGroupMember } from '@ottabase/ottaorm/models';
 import { User } from '@ottabase/ottaorm/models'; // otta:only comments
@@ -19,6 +20,7 @@ import type { FileRecord } from '@ottabase/ottaupload/server';
 import { files } from '../../ottabase/files';
 import { TURNSTILE_ACTIONS } from '../../ottabase/turnstile'; // otta:only comments
 import { getAuthOptions, getSecurityContext, invalidateMembershipCache } from '../lib/auth-utils';
+import { refuseOutsideGrant, type CrudGrant } from '../lib/crud-grant';
 import { guardPublicForm } from '../lib/turnstile'; // otta:only comments
 import { blogTokenSecret, getClientIpAddress } from '../lib/utils'; // otta:only comments
 
@@ -26,6 +28,17 @@ export interface OttaormCrudContext {
     request: Request;
     env: CloudflareEnv;
     url: URL;
+}
+
+/**
+ * Who is calling the model API. A session caller is resolved by `handleOttaormCrud`; a token
+ * holder (an agent's key, the in-app assistant) is resolved by whoever accepted the token and
+ * carries a `grant`, which `runOttaormCrud` enforces before any other policy.
+ */
+export interface CrudCaller {
+    userId: string | null;
+    securityContext: SecurityContext;
+    grant?: CrudGrant;
 }
 
 // otta:begin comments
@@ -60,7 +73,7 @@ export interface OttaormCrudContext {
 async function resolveCommentSecurityContext(
     targetType: unknown,
     targetId: unknown,
-    session: any,
+    userId: string | null,
     ambient: Awaited<ReturnType<typeof getSecurityContext>>,
 ): Promise<
     | {
@@ -118,7 +131,7 @@ async function resolveCommentSecurityContext(
     }
     // otta:end demo
 
-    if (!session?.user?.id) {
+    if (!userId) {
         return { ok: false, response: errorResponse('Authentication required', 401, { code: 'UNAUTHENTICATED' }) };
     }
     if (!ambient.organizationId) {
@@ -141,11 +154,10 @@ async function resolveCommentSecurityContext(
  */
 function isCommentOwnerOrModerator(
     comment: { get(field: string): unknown },
-    session: any,
+    userId: string | null,
     ambient: Awaited<ReturnType<typeof getSecurityContext>>,
     commentOrgId: string | null,
 ): boolean {
-    const userId = session?.user?.id;
     if (userId && comment.get('userId') === userId) return true;
     return canModerateComments(ambient, commentOrgId);
 }
@@ -171,11 +183,10 @@ function canModerateComments(
 async function canCommentOnLockedPost(
     request: Request,
     env: CloudflareEnv,
-    session: { user?: { id?: string } } | null,
+    userId: string | null,
     ambient: Awaited<ReturnType<typeof getSecurityContext>>,
     post: { id: string; organizationId: string | null; authorId: string | null },
 ): Promise<boolean> {
-    const userId = session?.user?.id;
     if (userId && post.authorId === userId) return true;
     if (canModerateComments(ambient, post.organizationId)) return true;
     const permissions = (ambient.permissions as string[] | undefined) ?? [];
@@ -346,7 +357,7 @@ const ORG_MUTATING_METHODS = new Set(['PATCH', 'PUT', 'DELETE']);
  * If you add a model that the frontend drives through generic CRUD, add it here (and give it a real
  * RLS policy).
  */
-const GENERIC_CRUD_ALLOWLIST = new Set([
+export const GENERIC_CRUD_ALLOWLIST: ReadonlySet<string> = new Set([
     // otta:begin ottablog
     // Blog / content
     'posts',
@@ -373,7 +384,7 @@ const GENERIC_CRUD_ALLOWLIST = new Set([
 ]);
 
 export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Response> {
-    const { request, env, url } = context;
+    const { request, env } = context;
 
     if (!env.OBCF_D1) {
         return errorResponse('D1 database binding not configured', 500, {
@@ -385,6 +396,18 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
 
     const session = await getSession(request, env as any, getAuthOptions(env));
     const securityContext = await getSecurityContext(request, session, env);
+    return runOttaormCrud(context, { userId: session?.user?.id ?? null, securityContext });
+}
+
+/**
+ * The model API's policy, for any caller: the allowlist, the hard blocks, the post, taxonomy,
+ * organization and comment rules, then secure CRUD. The REST route reaches it with a session
+ * caller; the agent tools and the assistant reach it in process with a token caller, so every
+ * rule here holds for them too. A caller's `grant` is checked first.
+ */
+export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCaller): Promise<Response> {
+    const { request, env, url } = context;
+    const { securityContext } = caller;
     // Comments override this per-request below (organizationId must come from the comment's
     // TARGET, never the caller's own ambient/header-supplied org) — every other model uses the
     // ambient securityContext unchanged.
@@ -397,6 +420,11 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
             code: 'INVALID_REQUEST',
             hint: 'Use /api/ottaorm/{model}/{id?} format',
         });
+    }
+
+    if (caller.grant) {
+        const refused = refuseOutsideGrant(caller.grant, crudRequest, env as unknown as Record<string, unknown>);
+        if (refused) return refused;
     }
 
     if (crudRequest.model === 'users') {
@@ -567,7 +595,7 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
         ORG_MUTATING_METHODS.has(crudRequest.method) &&
         !securityContext.platformAdmin
     ) {
-        const actorId = session?.user?.id;
+        const actorId = caller.userId;
         const targetOrgId = crudRequest.id;
         if (!actorId || !targetOrgId || !(await OrganizationMember.isOwnerOrAdmin(actorId, targetOrgId))) {
             return errorResponse('Only an organization owner or admin can modify or delete the organization', 403, {
@@ -640,13 +668,13 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
 
     // otta:begin comments
     if (crudRequest.model === 'comments') {
-        const user = session?.user;
+        const userId = caller.userId;
 
         if (crudRequest.method === 'POST' && crudRequest.body) {
             const body = crudRequest.body as Record<string, unknown>;
             // An anonymous comment is a public form: the per-IP rate limit, then Turnstile, before
             // any lookup. A signed-in commenter (session or API key) skips both.
-            if (!user?.id) {
+            if (!userId) {
                 const denied = await guardPublicForm(request, env, {
                     action: TURNSTILE_ACTIONS.comment,
                     key: `comments:create:${getClientIpAddress(request)}`,
@@ -657,7 +685,7 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
             const orgResolution = await resolveCommentSecurityContext(
                 body.targetType,
                 body.targetId,
-                session,
+                userId,
                 securityContext,
             );
             if (!orgResolution.ok) return orgResolution.response;
@@ -666,7 +694,7 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
             }
             if (
                 orgResolution.lockedPost &&
-                !(await canCommentOnLockedPost(request, env, session, securityContext, {
+                !(await canCommentOnLockedPost(request, env, userId, securityContext, {
                     id: body.targetId as string,
                     organizationId: orgResolution.organizationId,
                     authorId: orgResolution.lockedPost.authorId,
@@ -692,7 +720,7 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
 
             // Comment.create() checks an anonymous comment's authorName/authorEmail, starts it
             // 'pending' for a moderator, and drops both fields for a signed-in author.
-            body.userId = user?.id ?? null;
+            body.userId = userId;
             body.organizationId = orgResolution.organizationId;
             // The app from server config, so a moderator's queue (listed without a target) stays in its app.
             body.appId = securityContext.appId;
@@ -720,7 +748,7 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
             const orgResolution = await resolveCommentSecurityContext(
                 comment.get('targetType'),
                 comment.get('targetId'),
-                session,
+                userId,
                 securityContext,
             );
             if (!orgResolution.ok) return orgResolution.response;
@@ -735,7 +763,7 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
             if (
                 crudRequest.method === 'GET' &&
                 (UNPUBLISHED_COMMENT_STATUSES as readonly unknown[]).includes(comment.get('status')) &&
-                !isCommentOwnerOrModerator(comment, session, securityContext, orgResolution.organizationId)
+                !isCommentOwnerOrModerator(comment, userId, securityContext, orgResolution.organizationId)
             ) {
                 return errorResponse('Comment not found', 404, { code: 'NOT_FOUND' });
             }
@@ -745,11 +773,11 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
                 const emoji = body._reaction;
 
                 if (emoji && typeof emoji === 'string') {
-                    if (!user?.id) {
+                    if (!userId) {
                         return errorResponse('Authentication required', 401, { code: 'UNAUTHENTICATED' });
                     }
                     try {
-                        await comment.toggleReaction(emoji, user.id);
+                        await comment.toggleReaction(emoji, userId);
                         const reactions = await CommentReaction.reactionsFor([comment.get('id') as string]);
                         return jsonResponse(
                             { ...comment.toJson(), reactions: reactions.get(comment.get('id') as string) ?? {} },
@@ -774,7 +802,7 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
                 // tenant scoping is not authorship. Pass the AMBIENT (pre-swap) context and the
                 // comment's org so moderation authority is scoped to the comment's own org and
                 // can't be exercised cross-tenant via the caller's other-org permissions.
-                if (!isCommentOwnerOrModerator(comment, session, securityContext, orgResolution.organizationId)) {
+                if (!isCommentOwnerOrModerator(comment, userId, securityContext, orgResolution.organizationId)) {
                     return errorResponse('Forbidden', 403, { code: 'FORBIDDEN' });
                 }
                 // An author may edit and delete their own comment; any other status change
@@ -830,7 +858,7 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
                 const orgResolution = await resolveCommentSecurityContext(
                     where.targetType,
                     where.targetId,
-                    session,
+                    userId,
                     securityContext,
                 );
                 if (!orgResolution.ok) return orgResolution.response;
@@ -849,7 +877,7 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
     // otta:end comments
 
     if (crudRequest.model === 'organizations' && crudRequest.body && crudRequest.method === 'POST') {
-        const userId = session?.user?.id;
+        const userId = caller.userId;
         if (!userId) {
             return errorResponse('Authentication required', 401, { code: 'UNAUTHENTICATED' });
         }
@@ -920,7 +948,7 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
     }
 
     if (crudRequest.model === 'organizations' && crudRequest.method === 'POST') {
-        const userId = session?.user?.id;
+        const userId = caller.userId;
         const data = result.data as any;
         const orgId = data?.id;
         if (userId && orgId) {

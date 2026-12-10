@@ -122,7 +122,12 @@ export interface SecondFactorPolicyInput {
     userId: string;
     /** The session's active organization, or null when it has none. */
     organizationId: string | null;
-    /** How the session signed in, or null when it was minted without one. */
+    /**
+     * How the session signed in, or null when it was minted without one. Null MUST get the
+     * policy's strictest answer (its earliest date, exemptions aside): tokens (an agent's key)
+     * have no sign-in and probe with null first, so a policy that answers null for null would
+     * never confine a token holder.
+     */
     signInMethod: string | null;
 }
 
