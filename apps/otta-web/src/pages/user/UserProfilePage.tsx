@@ -9,9 +9,10 @@ import { useRBACToast } from '@/hooks/useToast';
 import { api } from '@/lib/api';
 import { useSession, type User as SessionUser } from '@/lib/auth';
 import { MEDIA_LIBRARY_ENABLED } from '@/ottabase/config';
-import { PACKAGES_ENABLED } from '@/ottabase/config'; // otta:only ottaai
+import { PACKAGES_ENABLED } from '@/ottabase/config'; // otta:only ottaai mcp
 import { requestEmailVerification } from '@/lib/auth-api';
 import { SettingsPage } from '@/components/SettingsPage';
+import { AgentAccessCard } from './AgentAccessCard'; // otta:only mcp
 import { AiPersonalProviders } from './AiPersonalProviders'; // otta:only ottaai
 import { LanguageRegionCard } from './LanguageRegionCard';
 import {
@@ -675,6 +676,11 @@ export function UserProfilePage() {
             {/* AI providers — personal keys. Dormant unless the ottaai package is enabled. */}
             {PACKAGES_ENABLED.ottaai ? <AiPersonalProviders /> : null}
             {/* otta:end ottaai */}
+
+            {/* otta:begin mcp */}
+            {/* Agent access: a key an AI agent uses to read this app as you. */}
+            {PACKAGES_ENABLED.mcp ? <AgentAccessCard /> : null}
+            {/* otta:end mcp */}
         </SettingsPage>
     );
 }

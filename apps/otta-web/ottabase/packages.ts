@@ -39,6 +39,7 @@ import { shortlinksPackage } from './packages/shortlinks';
 import { vaultPackage } from './packages/vault';
 import { fleetPackage } from './packages/fleet';
 import { legalPackage } from './packages/legal';
+import { mcpPackage } from './packages/mcp';
 import { webhooksPackage } from './packages/webhooks';
 
 definePackageList(() => [
@@ -54,6 +55,7 @@ definePackageList(() => [
     flagsPackage,
     meterPackage,
     apiKeysPackage,
+    mcpPackage,
     postmasterPackage,
     alertsPackage,
     vaultPackage,

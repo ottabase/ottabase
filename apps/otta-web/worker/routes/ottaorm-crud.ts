@@ -13,6 +13,7 @@ import {
 } from '@ottabase/ottaorm';
 import { Organization, OrganizationMember, UserGroupMember } from '@ottabase/ottaorm/models';
 import { User } from '@ottabase/ottaorm/models'; // otta:only comments
+import { ServiceError } from '@ottabase/utils/http-errors'; // otta:only mcp
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { hasGrantedPermission } from '@ottabase/utils/permissions';
@@ -393,6 +394,34 @@ export async function handleOttaormCrud(context: OttaormCrudContext): Promise<Re
     }
 
     registerConnection('default', createD1Driver(env.OBCF_D1));
+
+    // otta:begin mcp
+    // One of the app's API keys (Authorization: Bearer, or X-Api-Key) instead of a session: the
+    // principal and grant the MCP endpoint builds, so a key reaches only the models
+    // `agentModels` lists, and only as its scopes allow. A request that carries a key is never
+    // also read as a session; any other Authorization header (Basic, a proxy's) is left alone.
+    if (request.headers.has('authorization') || request.headers.has('x-api-key')) {
+        const agentAccess = await import('../../ottabase/packages/mcp');
+        if (agentAccess.carriesAgentToken(request)) {
+            const agent = await agentAccess.authenticateAgent(request, env, 'rest');
+            if (agent instanceof Response) return agent;
+            // One audit row per call, the same as the MCP tools leave: a key used here instead
+            // of /api/mcp must not be the quiet door. A thrown refusal (the 503 when membership
+            // cannot be read) is still a call, so it gets its row too, then goes on up.
+            const started = Date.now();
+            let response: Response;
+            try {
+                response = await runOttaormCrud(context, agent);
+            } catch (error) {
+                const status = error instanceof ServiceError ? error.status : 500;
+                await agentAccess.auditAgentRest(request, agent, new Response(null, { status }), Date.now() - started);
+                throw error;
+            }
+            await agentAccess.auditAgentRest(request, agent, response, Date.now() - started);
+            return response;
+        }
+    }
+    // otta:end mcp
 
     const session = await getSession(request, env as any, getAuthOptions(env));
     const securityContext = await getSecurityContext(request, session, env);

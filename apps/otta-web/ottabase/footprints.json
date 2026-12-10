@@ -136,5 +136,15 @@
     "webhooks": {
         "description": "Outbound webhooks: the admin page.",
         "paths": ["src/pages/admin/growth/WebhooksPage.tsx"]
+    },
+    "mcp": {
+        "description": "Agent access: the remote MCP server, keyed REST, the OpenAPI document, the profile card and the in-app assistant route, with their end-to-end test. Agents authenticate with API keys, so it needs apikeys.",
+        "needs": ["apikeys"],
+        "paths": [
+            "src/pages/user/AgentAccessCard.tsx",
+            "ottabase/__tests__/mcp-wiring.test.ts",
+            "ottabase/__tests__/sqlite-d1.ts"
+        ],
+        "dependencies": ["@modelcontextprotocol/client"]
     }
 }

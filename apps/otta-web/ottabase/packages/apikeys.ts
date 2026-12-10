@@ -24,5 +24,11 @@ export const apiKeys = createApiKeys<CloudflareEnv>({
 export const apiKeysPackage = createApiKeysPackage<CloudflareEnv>({
     keys: apiKeys,
     resolveCaller: resolvePackageCaller,
-    allowedScopes: ['read', 'write', 'events:ingest'],
+    allowedScopes: [
+        'read',
+        'write',
+        'events:ingest',
+        'agent:read', // what the Agent access card mints; only agent:* keys may act for an agent // otta:only mcp
+        'agent:write', // otta:only mcp
+    ],
 });

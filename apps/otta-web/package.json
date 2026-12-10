@@ -83,6 +83,7 @@
         "@ottabase/kernel": "workspace:*",
         "@ottabase/legal": "workspace:*",
         "@ottabase/meter": "workspace:*",
+        "@ottabase/mcp": "workspace:*",
         "@ottabase/charts": "workspace:*",
         "@ottabase/db": "workspace:*",
         "@ottabase/docs": "workspace:*",
@@ -140,6 +141,7 @@
     },
     "devDependencies": {
         "@cloudflare/workers-types": "catalog:",
+        "@modelcontextprotocol/client": "catalog:",
         "@ottabase/ui-tailwind": "workspace:*",
         "@tailwindcss/postcss": "catalog:",
         "@tanstack/react-query-devtools": "catalog:",

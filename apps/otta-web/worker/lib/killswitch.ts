@@ -41,6 +41,11 @@ export function checkKillSwitches(request: Request, env: Record<string, any>): R
     }
 
     if (readonly) {
+        // otta:begin mcp
+        // Every MCP call is a POST, reads included. Read-only mode refuses an agent's writes per
+        // operation inside the policy path instead (worker/lib/crud-grant.ts), so reads go on.
+        if (new URL(request.url).pathname.replace(/\/$/, '') === '/api/mcp') return null;
+        // otta:end mcp
         const method = request.method.toUpperCase();
         if (method === 'POST' || method === 'PUT' || method === 'PATCH' || method === 'DELETE') {
             return errorResponse('Read-only mode is enabled', 503, {

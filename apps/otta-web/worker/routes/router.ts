@@ -123,8 +123,13 @@ export const apiRouter = new Router<CloudflareEnv>();
 // CORS preflight — middleware, not a route, so it wins over
 // every /api/* route (including the ALL /api/auth/* catch-all)
 // -------------------------------------------------------
+// Routes that answer their own preflight: CORS-open, they never read a cookie, and browser-based
+// MCP clients call them from other origins.
+const OWN_PREFLIGHT = new Set<string>([
+    '/api/mcp', // otta:only mcp
+]);
 apiRouter.use('/api', (c, next) => {
-    if (c.method === 'OPTIONS' && c.path.startsWith('/api/')) {
+    if (c.method === 'OPTIONS' && c.path.startsWith('/api/') && !OWN_PREFLIGHT.has(c.path.replace(/\/$/, ''))) {
         return new Response(null, { status: 204, headers: buildCorsHeaders(c.req, c.env) });
     }
     return next();

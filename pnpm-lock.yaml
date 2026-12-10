@@ -606,6 +606,9 @@ importers:
       '@ottabase/logger':
         specifier: workspace:*
         version: link:../../packages/logger
+      '@ottabase/mcp':
+        specifier: workspace:*
+        version: link:../../packages/mcp
       '@ottabase/medialibrary':
         specifier: workspace:*
         version: link:../../packages/medialibrary
@@ -754,6 +757,9 @@ importers:
       '@cloudflare/workers-types':
         specifier: 'catalog:'
         version: 4.20260702.1
+      '@modelcontextprotocol/client':
+        specifier: 'catalog:'
+        version: 2.4.0
       '@ottabase/ui-tailwind':
         specifier: workspace:*
         version: link:../../packages/ui-tailwind
