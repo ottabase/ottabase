@@ -561,6 +561,186 @@ async function viaMcp(key: string, model: string) {
     return (result.records as Array<{ id: string }>).map((row) => row.id).sort();
 }
 
+// otta:begin ottaai
+describe.skipIf(!MODELS.length)('the in-app assistant (POST /api/ai/assistant)', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('answers through the agent tools, read only, as the signed-in person in their organization', async () => {
+        // The provider (OpenAI through the AI Gateway): first it asks for a tool, then it answers.
+        const outbound: Array<Record<string, any>> = [];
+        const replies = [
+            {
+                choices: [
+                    {
+                        message: {
+                            role: 'assistant',
+                            content: null,
+                            tool_calls: [
+                                {
+                                    id: 'call_1',
+                                    type: 'function',
+                                    function: {
+                                        name: 'query_records',
+                                        arguments: JSON.stringify({ model: MODELS[0] }),
+                                    },
+                                },
+                            ],
+                        },
+                        finish_reason: 'tool_calls',
+                    },
+                ],
+                usage: { prompt_tokens: 40, completion_tokens: 8 },
+            },
+            {
+                choices: [{ message: { role: 'assistant', content: 'You have two.' }, finish_reason: 'stop' }],
+                usage: { prompt_tokens: 90, completion_tokens: 4 },
+            },
+        ];
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async (_url: string, init: RequestInit) => {
+                outbound.push(JSON.parse(String(init.body)));
+                return new Response(JSON.stringify(replies[outbound.length - 1]), {
+                    status: 200,
+                    headers: { 'content-type': 'application/json' },
+                });
+            }),
+        );
+        Object.assign(env, {
+            AI_CREDENTIAL_SECRET: 'dGVzdC1tYXN0ZXItc2VjcmV0LWZvci1vdHRhYWktMzJieXRlcy1taW5pbXVt',
+            CLOUDFLARE_ACCOUNT_ID: 'acct-test',
+            CFAI_GATEWAY_NAME: 'gw-test',
+            CFAI_GATEWAY_TOKEN: 'cf-aig-token',
+            OTTAAI_PLATFORM_PROVIDER: 'openai',
+            OTTAAI_PLATFORM_MODEL: 'gpt-4o-mini',
+            CFAI_OPENAI_API_KEY: 'sk-platform-key-0123456789',
+        });
+        signIn('ana', 'org-a', MEMBER);
+
+        const response = await call('/api/ai/assistant', {
+            method: 'POST',
+            body: JSON.stringify({ prompt: 'How many do I have?' }),
+        });
+        expect(response.status).toBe(200);
+        // `usage` is both model calls added up, not the last one alone.
+        expect(response.body).toMatchObject({
+            text: 'You have two.',
+            tools: ['query_records'],
+            usage: { input: 130, output: 12 },
+        });
+
+        // Read tools only, and the tool result the model saw is the person's own rows.
+        expect(outbound[0].tools.map((tool: { function: { name: string } }) => tool.function.name)).toEqual([
+            'list_models',
+            'describe_model',
+            'query_records',
+            'get_record',
+        ]);
+        const toolResult = outbound[1].messages.find((message: { role: string }) => message.role === 'tool');
+        expect(toolResult.tool_call_id).toBe('call_1');
+        const ids = JSON.parse(toolResult.content).records.map((row: { id: string }) => row.id);
+        expect(ids.some((id: string) => id.includes('ben') || id.startsWith('b-'))).toBe(false);
+        const audit = (await AuditLog.where({ action: 'agent:query_records', userId: 'ana' })) as AuditLog[];
+        expect(audit.map((row) => (row.toJson() as { metadata: { via: string } }).metadata.via)).toContain('assistant');
+    });
+
+    it('does not pass a reply that was cut off as an answer', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(
+                async () =>
+                    new Response(
+                        JSON.stringify({
+                            choices: [{ message: { role: 'assistant', content: 'You have' }, finish_reason: 'length' }],
+                            usage: { prompt_tokens: 40, completion_tokens: 4096 },
+                        }),
+                        { status: 200, headers: { 'content-type': 'application/json' } },
+                    ),
+            ),
+        );
+        signIn('cara', 'org-a', [...MEMBER, ...ADMIN]);
+        const response = await call('/api/ai/assistant', {
+            method: 'POST',
+            body: JSON.stringify({ prompt: 'How many?' }),
+        });
+        expect(response).toMatchObject({ status: 502, body: { code: 'INVALID_RESPONSE' } });
+        // The actionable text reaches the person; buildApiError must not mask it to "Bad gateway".
+        expect(response.body.error).toContain('cut off');
+    });
+
+    it('rate limits by its binding after validation: a refused slot is a 429 before any provider call, a 400 spends none', async () => {
+        const fetchSpy = vi.fn();
+        vi.stubGlobal('fetch', fetchSpy);
+        const binding = (env as unknown as Record<string, { limit: () => Promise<{ success: boolean }> }>)
+            .OBCF_RATE_LIMITER_ASSISTANT;
+        const original = binding.limit;
+        const limit = vi.fn(async () => ({ success: false }));
+        binding.limit = limit;
+        try {
+            signIn('ana', 'org-a', MEMBER);
+            const refused = await call('/api/ai/assistant', { method: 'POST', body: JSON.stringify({ prompt: 'hi' }) });
+            expect(refused.status).toBe(429);
+            expect(fetchSpy).not.toHaveBeenCalled();
+            // A request that fails validation never reaches the limiter: a 400 must not spend a slot.
+            const tooLong = await call('/api/ai/assistant', {
+                method: 'POST',
+                body: JSON.stringify({ prompt: 'x'.repeat(4_001) }),
+            });
+            expect(tooLong.status).toBe(400);
+            expect(limit).toHaveBeenCalledTimes(1);
+        } finally {
+            binding.limit = original;
+        }
+    });
+
+    it('ends the question as the 5xx a tool threw, never as a model-written apology over a failing store', async () => {
+        const { assistantToolExecutor } = await import('../../worker/routes/ai');
+        const { ServiceError } = await import('@ottabase/utils/http-errors');
+        const aborter = new AbortController();
+        const failing = {
+            call: async () => {
+                throw new ServiceError('Security context temporarily unavailable', 503, {
+                    code: 'SECURITY_CONTEXT_UNAVAILABLE',
+                });
+            },
+        };
+        const executor = assistantToolExecutor(failing, {}, aborter);
+        const outcome = await executor.execute({ name: 'query_records', arguments: {} });
+        // The loop is stopped and the refusal remembered; the route throws it after the run.
+        expect(outcome.isError).toBe(true);
+        expect(aborter.signal.aborted).toBe(true);
+        expect(executor.failure()?.status).toBe(503);
+
+        // An ordinary throw is not swallowed into that path: the loop's own handling keeps it.
+        const plain = assistantToolExecutor(
+            {
+                call: async () => {
+                    throw new Error('boom');
+                },
+            },
+            {},
+            new AbortController(),
+        );
+        await expect(plain.execute({ name: 'x', arguments: {} })).rejects.toThrow('boom');
+        expect(plain.failure()).toBeUndefined();
+    });
+
+    it('takes one question, never a transcript from the browser', async () => {
+        signIn('ana', 'org-a', MEMBER);
+        const tooLong = await call('/api/ai/assistant', {
+            method: 'POST',
+            body: JSON.stringify({ prompt: 'x'.repeat(4_001) }),
+        });
+        expect(tooLong.status).toBe(400);
+        const viaComplete = await call('/api/ai/complete', {
+            method: 'POST',
+            body: JSON.stringify({ task: 'agent', prompt: 'hi' }),
+        });
+        expect(viaComplete.status).toBe(400);
+    });
+});
+// otta:end ottaai
+
 describe('the route’s own rules hold for an agent', () => {
     it('strips an organization’s plan and status from an admin’s update', async () => {
         const tools = agentTools(env, new Request(`${ORIGIN}/api/mcp`));

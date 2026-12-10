@@ -142,6 +142,7 @@
         "needs": ["apikeys"],
         "paths": [
             "src/pages/user/AgentAccessCard.tsx",
+            "src/pages/demo/cloudflare/AssistantDemoPanel.tsx",
             "ottabase/__tests__/mcp-wiring.test.ts",
             "ottabase/__tests__/sqlite-d1.ts"
         ],

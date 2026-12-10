@@ -78,6 +78,8 @@ export const AI_TASKS = {
     scan: 'scan',
     /** Vectorise text for semantic search, similarity and recommendations. */
     embed: 'embed',
+    /** The in-app assistant: answers from the app's records through the agent tools. */
+    agent: 'agent', // otta:only mcp
 } as const;
 
 export type AiTaskKey = (typeof AI_TASKS)[keyof typeof AI_TASKS];
@@ -141,6 +143,20 @@ export const AI_TASK_POLICIES: AiTaskPolicy[] = [
         defaultModel: 'openai/text-embedding-3-small',
         requiredCapabilities: ['embedding'],
     },
+    // otta:begin mcp
+    {
+        key: AI_TASKS.agent,
+        label: 'Assistant with tools',
+        gate: 'soft',
+        // A call contract: the assistant hands the model tools, so resolution must pick a route
+        // that can call them. A platform floor without tool calling answers CAPABILITY_UNMET.
+        requiredCapabilities: ['tools'],
+        // Per model call; the tool loop makes at most AI_TOOL_LOOP_LIMITS.defaultSteps of them.
+        // Room to think and still answer: on models that reason by default, the reasoning counts
+        // against this budget, and a reply cut off mid tool call fails the whole question.
+        maxTokens: 4096,
+    },
+    // otta:end mcp
 ];
 
 // ---------------------------------------------------------------------------

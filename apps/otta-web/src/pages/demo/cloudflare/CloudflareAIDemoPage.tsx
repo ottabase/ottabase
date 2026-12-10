@@ -47,6 +47,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { AssistantDemoPanel } from './AssistantDemoPanel'; // otta:only mcp
 
 interface AiStatus {
     configured: boolean;
@@ -415,6 +416,11 @@ export function CloudflareAIDemoPage() {
                         <TabsTrigger value="embeddings" className="flex-1 gap-2 sm:flex-none">
                             <Braces className="h-4 w-4" /> Embeddings
                         </TabsTrigger>
+                        {/* otta:begin mcp */}
+                        <TabsTrigger value="assistant" className="flex-1 gap-2 sm:flex-none">
+                            <Bot className="h-4 w-4" /> Assistant
+                        </TabsTrigger>
+                        {/* otta:end mcp */}
                     </TabsList>
                     <p className="text-xs text-muted-foreground">
                         Active source: <span className="font-medium text-foreground">{sourceLabel(activeSource)}</span>
@@ -577,6 +583,12 @@ export function CloudflareAIDemoPage() {
                         </CardContent>
                     </Card>
                 </TabsContent>
+
+                {/* otta:begin mcp */}
+                <TabsContent value="assistant" className="mt-0">
+                    <AssistantDemoPanel signedIn={signedIn} />
+                </TabsContent>
+                {/* otta:end mcp */}
 
                 <TabsContent
                     value="embeddings"

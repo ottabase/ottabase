@@ -7,6 +7,7 @@ import { createOttaaiPackage } from '@ottabase/ottaai/manifest';
 import { Router } from '@ottabase/ottarouter';
 import { ctxOf, h } from '../../worker/lib/api-context';
 import {
+    handleAiAssistant, // otta:only mcp
     handleAiComplete,
     handleAiCredentialsActivate,
     handleAiCredentialsCreate,
@@ -44,6 +45,10 @@ export const ottaaiPackage = createOttaaiPackage<CloudflareEnv>({
                 // cancelled at response. Silent data loss, and the one thing the `defer` seam prevents.
                 .post('/complete', (c) => handleAiComplete(ctxOf(c), (promise) => c.ctx.waitUntil(promise)))
                 .post('/vision', (c) => handleAiVision(ctxOf(c), (promise) => c.ctx.waitUntil(promise)))
+                // otta:begin mcp
+                // The in-app assistant: the agent tools of ottabase/packages/mcp.ts, read only.
+                .post('/assistant', (c) => handleAiAssistant(ctxOf(c), (promise) => c.ctx.waitUntil(promise)))
+                // otta:end mcp
                 .post('/embed', (c) => handleAiEmbed(ctxOf(c), (promise) => c.ctx.waitUntil(promise))),
     },
     env: {
