@@ -147,5 +147,14 @@
             "ottabase/__tests__/sqlite-d1.ts"
         ],
         "dependencies": ["@modelcontextprotocol/client"]
+    },
+    "oauth-server": {
+        "description": "OAuth for agents: Connect from Claude, ChatGPT or Cursor without a pasted key. The consent page, the connected apps card and their end-to-end test. It authorizes the MCP route, so it needs mcp.",
+        "needs": ["mcp"],
+        "paths": [
+            "src/pages/oauth/OAuthConsentPage.tsx",
+            "src/pages/user/ConnectedAppsCard.tsx",
+            "ottabase/__tests__/oauth-wiring.test.ts"
+        ]
     }
 }

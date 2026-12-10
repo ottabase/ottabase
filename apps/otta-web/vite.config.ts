@@ -7,7 +7,8 @@ import tsconfigPaths from 'vite-tsconfig-paths';
 // Resolve __dirname in ESM
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
-const BYPASS_PATHS = ['/api', '/s/', '/__bootstrap__'];
+// `/.well-known` carries the OAuth discovery documents (@ottabase/oauth-server) that MCP clients read.
+const BYPASS_PATHS = ['/api', '/s/', '/__bootstrap__', '/.well-known'];
 
 /**
  * SPA fallback plugin – ensures that any non‑API request that expects HTML

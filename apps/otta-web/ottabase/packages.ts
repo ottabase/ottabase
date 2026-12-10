@@ -40,6 +40,7 @@ import { vaultPackage } from './packages/vault';
 import { fleetPackage } from './packages/fleet';
 import { legalPackage } from './packages/legal';
 import { mcpPackage } from './packages/mcp';
+import { oauthServerPackage } from './packages/oauth-server';
 import { webhooksPackage } from './packages/webhooks';
 
 definePackageList(() => [
@@ -56,6 +57,7 @@ definePackageList(() => [
     meterPackage,
     apiKeysPackage,
     mcpPackage,
+    oauthServerPackage,
     postmasterPackage,
     alertsPackage,
     vaultPackage,

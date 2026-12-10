@@ -24,6 +24,17 @@ describe('the post-auth redirect', () => {
         expect(resolveAuthRedirect()).toBe('/profile');
     });
 
+    it('keeps an OAuth authorize request whole, so "Connect" goes on after sign-in', () => {
+        const authorize =
+            '/oauth/authorize?response_type=code&client_id=https%3A%2F%2Fclaude.ai%2Foauth%2Fmeta.json' +
+            '&redirect_uri=http%3A%2F%2F127.0.0.1%3A33418%2Fcallback&state=s1&code_challenge=abc&code_challenge_method=S256';
+        visit(authorize);
+        rememberReturnPath();
+        visit('/login');
+
+        expect(resolveAuthRedirect()).toBe(authorize);
+    });
+
     it('survives the hop from login to register when the link hands the target on', () => {
         visit('/demo/cloudflare/realtime');
         rememberReturnPath();

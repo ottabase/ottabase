@@ -618,6 +618,9 @@ importers:
       '@ottabase/notifications':
         specifier: workspace:*
         version: link:../../packages/notifications
+      '@ottabase/oauth-server':
+        specifier: workspace:*
+        version: link:../../packages/oauth-server
       '@ottabase/og':
         specifier: workspace:*
         version: link:../../packages/og

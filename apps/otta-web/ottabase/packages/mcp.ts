@@ -29,6 +29,8 @@ import { AuditLog } from '@ottabase/ottaorm/models';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import { getOttabaseConfig } from '../config.loader';
 import { API_KEY_PREFIX, apiKeys } from './apikeys';
+import { oauthServer } from './oauth-server'; // otta:only oauth-server
+import { sha256Hex } from '@ottabase/oauth-server'; // otta:only oauth-server
 
 // Worker modules are imported on first use, as caller.ts does: they import the package list back.
 
@@ -58,6 +60,7 @@ const unauthorized = (message: string) => errorResponse(message, 401, { code: 'U
 export function carriesAgentToken(request: Request): boolean {
     const token = apiKeys.readToken(request);
     if (token?.startsWith(API_KEY_PREFIX)) return true;
+    if (oauthServer.isToken(token)) return true; // otta:only oauth-server
     return false;
 }
 
@@ -89,6 +92,32 @@ const ownerCannotAct = (what: string) =>
         },
     );
 
+// otta:begin oauth-server
+/** An OAuth access token to a principal: the same checks as a key, and the same limiter. */
+async function authenticateOAuth(
+    token: string,
+    request: Request,
+    env: CloudflareEnv,
+    via: Exclude<AgentVia, 'assistant'>,
+): Promise<AgentPrincipal | Response> {
+    const origin = new URL(request.url).origin;
+    const refuse = (message: string) => {
+        const response = unauthorized(message);
+        response.headers.set('WWW-Authenticate', oauthServer.challenge(origin, 'invalid_token'));
+        return response;
+    };
+    const verified = await oauthServer.verify(env, token, origin);
+    if (!verified || !verified.scopes.includes(READ_SCOPE)) return refuse('The access token is not valid');
+    const { enforceApiKeyRateLimit } = await import('../../worker/lib/rate-limiting');
+    // Per person and client; a client id may be a long URL, so it is hashed into the key.
+    const client = (await sha256Hex(verified.clientId)).slice(0, 16);
+    const limited = await enforceApiKeyRateLimit(env, `oauth-${verified.userId}-${client}`);
+    if (limited) return limited;
+    const principal = await principalFor(env, verified, via, { clientId: verified.clientId });
+    return principal ?? ownerCannotAct('token');
+}
+// otta:end oauth-server
+
 /**
  * A bearer API key (or, with the OAuth server, an access token) to a principal, or the 401/403 to answer. Refuses an organization-wide key
  * (no person to act as), a key of another app sharing the database, a key with no organization,
@@ -99,6 +128,10 @@ export async function authenticateAgent(
     env: CloudflareEnv,
     via: Exclude<AgentVia, 'assistant'>,
 ): Promise<AgentPrincipal | Response> {
+    // otta:begin oauth-server
+    const bearer = apiKeys.readToken(request);
+    if (bearer && oauthServer.isToken(bearer)) return authenticateOAuth(bearer, request, env, via);
+    // otta:end oauth-server
     const auth = await apiKeys.authenticate(request, env, { scopes: [AGENT_KEY_READ_SCOPE] });
     if (auth instanceof Response) return auth;
     const { key, subject } = auth;
@@ -245,6 +278,7 @@ export async function auditAgentRest(
 export const mcpPackage = createMcpPackage<CloudflareEnv, AgentPrincipal>({
     authenticate: (request, env) => authenticateAgent(request, env, 'mcp'),
     // A 401 names the OAuth server (RFC 9728), so Claude and ChatGPT start "Connect" from it.
+    challenge: (request) => oauthServer.challenge(new URL(request.url).origin), // otta:only oauth-server
     tools: agentTools,
     server: { name: getOttabaseConfig().appId, title: getOttabaseConfig().appName },
     openapi: { models: agentModels, title: `${getOttabaseConfig().appName} API` },

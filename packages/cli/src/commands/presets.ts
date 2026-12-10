@@ -29,9 +29,21 @@ export const PRESETS: Record<string, Preset> = {
     },
     saas: {
         description:
-            'minimal plus what a product with customers needs: operator alerts, API keys, feature flags, usage ' +
-            'metering, email hygiene, legal pages, referrals, backups, outbound webhooks.',
-        keep: ['alerts', 'apikeys', 'flags', 'meter', 'postmaster', 'legal', 'referrals', 'vault', 'webhooks'],
+            'minimal plus what a product with customers needs: operator alerts, API keys, agent access (MCP) with OAuth connect, ' +
+            'feature flags, usage metering, email hygiene, legal pages, referrals, backups, outbound webhooks.',
+        keep: [
+            'alerts',
+            'apikeys',
+            'mcp',
+            'oauth-server',
+            'flags',
+            'meter',
+            'postmaster',
+            'legal',
+            'referrals',
+            'vault',
+            'webhooks',
+        ],
     },
 };
 

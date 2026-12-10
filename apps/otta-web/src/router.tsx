@@ -274,6 +274,14 @@ const userSessionsRoute = protectedRoute('/sessions', () => import('@/pages/user
 const userSecurityRoute = protectedRoute('/security', () => import('@/pages/user/SecurityPage'), 'SecurityPage', {
     allowWhileConfined: true,
 });
+// otta:begin oauth-server
+// The OAuth consent page: an MCP client (Claude, ChatGPT, Cursor) sends the person here to connect.
+const oauthConsentRoute = protectedRoute(
+    '/oauth/authorize',
+    () => import('@/pages/oauth/OAuthConsentPage'),
+    'OAuthConsentPage',
+);
+// otta:end oauth-server
 const userMediaLibraryRoute = protectedRoute(
     '/media-library',
     () => import('@/pages/user/UserMediaLibraryPage'),
@@ -865,6 +873,7 @@ const coreRoutes = [
     userProfileRoute,
     userSessionsRoute,
     userSecurityRoute,
+    oauthConsentRoute, // otta:only oauth-server
     // Admin
     adminRoute,
     adminAnalyticsRoute,

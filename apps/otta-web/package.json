@@ -93,6 +93,7 @@
         "@ottabase/logger": "workspace:*",
         "@ottabase/medialibrary": "workspace:*",
         "@ottabase/notifications": "workspace:*",
+        "@ottabase/oauth-server": "workspace:*",
         "@ottabase/ottaai": "workspace:*",
         "@ottabase/ottablog": "workspace:*",
         "@ottabase/ottalanding": "workspace:*",

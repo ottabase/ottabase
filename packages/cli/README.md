@@ -29,7 +29,7 @@ pnpm otta new web my-app
 # The same, stripped to what the product needs: a preset keeps part of the template
 pnpm otta new web my-app --minimal         # auth, organizations, RBAC, the admin shell, Brand Engine
 pnpm otta new web my-app --preset blog     # minimal plus the blog, comments and the legal pages
-pnpm otta new web my-app --preset saas     # minimal plus alerts, API keys, flags, meter, postmaster, legal, referrals, vault, webhooks
+pnpm otta new web my-app --preset saas     # minimal plus alerts, API keys, agent access (mcp, oauth-server), flags, meter, postmaster, legal, referrals, vault, webhooks
 
 # Create a landing page (Next.js + Cloudflare Workers), or a single Worker (API-first, no SPA)
 pnpm otta new landing my-site               # reads the web app's content; --web <app> when there are several

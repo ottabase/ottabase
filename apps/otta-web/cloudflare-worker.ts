@@ -161,6 +161,17 @@ export default {
                     response = await injectBlogThemeCss(response, request, env);
                 }
                 // otta:end ottablog
+                // otta:begin oauth-server
+                // The consent page is never shown in a frame: a framed Allow button can be
+                // clicked for someone who cannot see what they agree to. Lowercased, because the
+                // SPA router matches routes case-insensitively, so /OAuth/Authorize renders the
+                // page too. The page itself refuses to run framed, as the backstop.
+                if (normalizedPathname.toLowerCase() === '/oauth/authorize') {
+                    response = new Response(response.body, response);
+                    response.headers.set('Content-Security-Policy', "frame-ancestors 'none'");
+                    response.headers.set('X-Frame-Options', 'DENY');
+                }
+                // otta:end oauth-server
             }
 
             return response;

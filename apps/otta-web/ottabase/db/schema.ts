@@ -30,6 +30,7 @@ export { todosTable } from '../models/Todo'; // otta:only demo
 // package: the shape `otta add` writes and `otta strip` removes.
 export { aiProviderCredentialsTable } from '@ottabase/ottaai/schema';
 export { apiKeysTable } from '@ottabase/apikeys/schema';
+export { oauthClientsTable, oauthCodesTable, oauthTokensTable } from '@ottabase/oauth-server/schema';
 export { flagOverridesTable } from '@ottabase/flags/schema';
 export { meterBalancesTable, meterUsageTable } from '@ottabase/meter/schema';
 export { emailSuppressionsTable } from '@ottabase/postmaster/schema';

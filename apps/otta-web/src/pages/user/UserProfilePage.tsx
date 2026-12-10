@@ -9,10 +9,11 @@ import { useRBACToast } from '@/hooks/useToast';
 import { api } from '@/lib/api';
 import { useSession, type User as SessionUser } from '@/lib/auth';
 import { MEDIA_LIBRARY_ENABLED } from '@/ottabase/config';
-import { PACKAGES_ENABLED } from '@/ottabase/config'; // otta:only ottaai mcp
+import { PACKAGES_ENABLED } from '@/ottabase/config'; // otta:only ottaai mcp oauth-server
 import { requestEmailVerification } from '@/lib/auth-api';
 import { SettingsPage } from '@/components/SettingsPage';
 import { AgentAccessCard } from './AgentAccessCard'; // otta:only mcp
+import { ConnectedAppsCard } from './ConnectedAppsCard'; // otta:only oauth-server
 import { AiPersonalProviders } from './AiPersonalProviders'; // otta:only ottaai
 import { LanguageRegionCard } from './LanguageRegionCard';
 import {
@@ -681,6 +682,11 @@ export function UserProfilePage() {
             {/* Agent access: a key an AI agent uses to read this app as you. */}
             {PACKAGES_ENABLED.mcp ? <AgentAccessCard /> : null}
             {/* otta:end mcp */}
+
+            {/* otta:begin oauth-server */}
+            {/* Connected apps: the AI apps this person allowed with "Connect", and disconnecting them. */}
+            {PACKAGES_ENABLED['oauth-server'] ? <ConnectedAppsCard /> : null}
+            {/* otta:end oauth-server */}
         </SettingsPage>
     );
 }

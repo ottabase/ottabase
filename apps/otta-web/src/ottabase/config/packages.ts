@@ -61,6 +61,7 @@ export const CLIENT_PACKAGES = [
     definePackageClient({ key: 'meter' }),
     definePackageClient({ key: 'apikeys' }),
     definePackageClient({ key: 'mcp' }),
+    definePackageClient({ key: 'oauth-server' }),
     definePackageClient({ key: 'postmaster' }),
     definePackageClient({
         key: 'alerts',
