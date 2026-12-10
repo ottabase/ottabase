@@ -2415,6 +2415,29 @@ import { RealtimeBroadcaster } from '@ottabase/cf-realtime/server';
 await broadcaster.send('channel', 'event', { data });
 ```
 
+### @ottabase/mcp (agent access)
+
+A remote MCP server at `/api/mcp`, keyed REST on `/api/ottaorm/*`, `/api/openapi.json`, and the tools behind the in-app
+assistant (`POST /api/ai/assistant`). The app's composition is `ottabase/packages/mcp.ts`.
+
+- **What an agent may touch is `agentModels`** in that file. Listing a model makes it readable to someone else's AI;
+  writes, deletes and row actions are opt-in per model, and only for a token with the write scope. Every listed model
+  must also be in `GENERIC_CRUD_ALLOWLIST`, and be organization-scoped by its RLS policy or declared `personal: true`
+  (user-scoped rows follow the person across organizations; say so on purpose). Wiring tests enforce both.
+- **Agent keys carry `agent:read` / `agent:write`**, never the app's plain `read`/`write` or `*`: agent access is
+  minted deliberately. OAuth tokens keep plain `read`/`write` (the consent page's vocabulary), and every grant carries
+  the server's required scopes, at least `read`. A valid token whose owner may no longer act (removed member,
+  two-factor hold) is a 403 without a challenge, never a 401 `invalid_token` that loops the client.
+- **An agent is a person in one organization.** `authenticateAgent` resolves a personal key (or an OAuth access
+  token from `@ottabase/oauth-server`, `ottabase/packages/oauth-server.ts`, which must resolve the same way) to
+  `securityContextFor({ userId, organizationId })`: that organization's grants only, never platform authority, never
+  the `system` organization. Do not hand an agent a session's security context.
+- **Agents run the app's policy path, not a parallel one.** Tools call `runOttaormCrud(context, caller)` with the
+  principal; the grant is checked first (`worker/lib/crud-grant.ts`). A new rule in the CRUD route reaches agents for
+  free; a new route that should reach agents must go through the same seam.
+- **The assistant never takes a transcript from the browser**: one question per request, the tool loop and the
+  provider's `replay` copies stay on the server.
+
 ## Adding a New Package with Model
 
 When a package provides its own database table:
@@ -3822,6 +3845,98 @@ console.log('User permissions:', userPerms);
 Built with ❤️ by a solo founder, for solo founders.
 
 **Now go build something amazing!** 🚀
+
+
+---
+
+# docs/AGENT_ACCESS.md
+
+# Agent access: AI agents on your app's data
+
+How an Ottabase app lets Claude, ChatGPT, Cursor, a script, or its own assistant work with its records, and what you
+decide as the maker. The packages: `@ottabase/mcp` (the MCP server, keyed REST, OpenAPI, the tools) and
+`@ottabase/oauth-server` ("Connect" without a pasted key). otta-web has both; `--preset saas` keeps them.
+
+## The one rule
+
+An agent is **a person in one organization**, calling the app's own CRUD policy path. It has that person's permissions
+there, RLS, every rule of the CRUD route, and an audit row per call. It never holds platform authority (a platform
+owner's agent sees what an ordinary member sees) and never acts in the `system` organization.
+
+## What you decide
+
+`agentModels` in `ottabase/packages/mcp.ts`: the models someone else's AI may touch.
+
+```typescript
+export const agentModels: AgentModels = {
+    posts: { read: true, actions: ['feature', 'unfeature'] },
+    todos: { read: true, write: true, delete: true, personal: true },
+};
+```
+
+Listing a model makes it readable. Writes, deletes and row actions (`static adminActions`) are opt-in per model, and only
+a token with the write scope gets them. Every listed model must already be on the generic CRUD route
+(`GENERIC_CRUD_ALLOWLIST`, with an RLS policy). A new app from `--preset saas` starts with an empty list: no tools until
+you add your models.
+
+A listed model must be scoped to the caller, and the wiring test holds you to it: organization-scoped by its RLS policy,
+or declared `personal: true` when its rows belong to the person (user-scoped, like todos). A personal model's rows follow
+the person: a token issued in one organization reads what they made in another, so declare it only when that is intended.
+
+**Token scopes.** API keys carry the namespaced scopes `agent:read` and `agent:write`; the Agent access card mints
+`agent:read`. A key with only `read`/`write` or `*` is refused: agent access is minted deliberately, never inherited by a
+key made for something else. OAuth tokens keep the plain `read`/`write` scope names (that is the vocabulary consent
+shows), and every OAuth grant carries at least `read`.
+
+## How people connect
+
+| Way                 | Who                       | How                                                                                     |
+| ------------------- | ------------------------- | --------------------------------------------------------------------------------------- |
+| Connect (OAuth)     | Claude, ChatGPT, Cursor   | Paste `https://your-app/api/mcp`; agree on `/oauth/authorize`; pick the organization     |
+| A personal key      | Claude Code, scripts, CI  | Profile, **Agent access**: a read-only key and the copyable setup commands              |
+| The assistant       | Your own UI               | `POST /api/ai/assistant`: one question, read only, as the signed-in person               |
+| REST                | Any HTTP client           | The same key or token on `/api/ottaorm/<model>`, described by `/api/openapi.json`       |
+
+The profile's **Connected apps** card lists OAuth clients and disconnects them (every token of that app, at once). A key
+is revoked from **Agent access**.
+
+## Before you deploy
+
+- Bind `OBCF_RATE_LIMITER_API_KEYS` (120 requests a minute per key or token) and `OBCF_RATE_LIMITER_ASSISTANT`
+  (3 questions a minute per person) in every env block of `wrangler.jsonc`. Production refuses the requests without
+  them. See `docs/CLOUDFLARE_DEPLOY.md`.
+- Nothing else: no new tables to create by hand (migrations run), no secrets, no Durable Object.
+- Try Connect on a deployed preview. In local development the Vite proxy forwards `/api` and `/.well-known`, but the
+  Worker names its own origin as the issuer and consent page, which is the Worker's port, not Vite's. A pasted key works
+  locally.
+
+## Operations
+
+- **Read-only mode** lets `/api/mcp` through (every MCP call is a POST) and refuses writes per call. It blocks every
+  OAuth POST: no consent, no new or refreshed tokens, no disconnect or revoke. Issued access tokens read until they
+  expire (an hour).
+- **A removed member's** key or token stops at the next request once the member routes invalidate the membership cache,
+  and within 300 seconds otherwise.
+- **An organization's two-factor policy** binds keys and tokens: once its date has come, a person without a second
+  factor is refused on `/api/mcp` and keyed REST (a 403, never a 401: the token is valid, so an `invalid_token`
+  challenge would only loop the client) until they turn one on. A token has no sign-in method, so the check is a
+  union: it holds if the policy's strictest answer (asked with no method) requires a factor, unless a linked account
+  names a method the policy exempts, an SSO connection the organization's own identity provider owns. That is looser
+  than one session's check, which knows how the person actually signed in: a person with an exempt SSO account linked
+  keeps their keys even when they also hold a password.
+- **One call per request.** `/api/mcp` refuses a JSON-RPC batch, so the per-key limit counts every tool call.
+- **The assistant** takes 3 questions a minute per person (each is up to six model calls, and every model call counts
+  against `ai.rateLimit.perUser`), runs at most 8 tool calls of one reply, and sends at most 96,000 characters of tool
+  output back to the model per question.
+- **Audit**: one row per call through every door. `agent:<tool>` rows for MCP and assistant calls (argument names,
+  never values), `agent:rest:<method>` rows for keyed REST calls (model and id from the path, never the query string
+  or body), `oauth:*` rows for grant events (connected, refreshed, revoked, a reused code or refresh token).
+
+## Where to read more
+
+`packages/mcp/README.md`, `packages/oauth-server/README.md`, the `ottabase-mcp` skill, `AGENTS.MD` →
+"@ottabase/mcp (agent access)". The end-to-end tests are the executable spec:
+`apps/otta-web/ottabase/__tests__/mcp-wiring.test.ts` and `oauth-wiring.test.ts`.
 
 
 ---
@@ -6098,6 +6213,13 @@ Cache → Custom Purge).
 
 **Uploads have their own rate limiter**, `OBCF_RATE_LIMITER_UPLOADS` (60 a minute per user, in every env block); a
 production deploy without it refuses uploads.
+
+**API keys have their own rate limiter**, `OBCF_RATE_LIMITER_API_KEYS` (120 a minute per key, in every env block): an
+agent on `/api/mcp` sends one request per tool call. A production deploy without it refuses key requests.
+
+**The assistant has its own rate limiter**, `OBCF_RATE_LIMITER_ASSISTANT` (3 questions a minute per person, in every
+env block): each question is up to six model calls on what may be the platform's provider key. A production deploy
+without it refuses assistant questions.
 
 ### Turnstile: the bot check on public forms
 
@@ -14310,7 +14432,7 @@ pnpm otta new web my-app
 # The same, stripped to what the product needs: a preset keeps part of the template
 pnpm otta new web my-app --minimal         # auth, organizations, RBAC, the admin shell, Brand Engine
 pnpm otta new web my-app --preset blog     # minimal plus the blog, comments and the legal pages
-pnpm otta new web my-app --preset saas     # minimal plus alerts, API keys, flags, meter, postmaster, legal, referrals, vault, webhooks
+pnpm otta new web my-app --preset saas     # minimal plus alerts, API keys, agent access (mcp, oauth-server), flags, meter, postmaster, legal, referrals, vault, webhooks
 
 # Create a landing page (Next.js + Cloudflare Workers), or a single Worker (API-first, no SPA)
 pnpm otta new landing my-site               # reads the web app's content; --web <app> when there are several
@@ -18431,6 +18553,158 @@ MIT
 
 ---
 
+# packages/mcp/README.md
+
+# @ottabase/mcp
+
+Agent access for an Ottabase app: a remote MCP server at `/api/mcp`, the same models over REST with an API key, an
+OpenAPI document, and the tools behind the app's own assistant.
+
+An agent (Claude Code, Cursor, a script, the in-app assistant) acts as the person whose key or token it holds, inside
+the one organization the key was issued in. It gets that person's permissions there, row-level security, every rule of
+the app's CRUD route, and an audit row per call. Nothing an agent does goes around the policy path a signed-in browser
+takes: the tools build a request to `/api/ottaorm/*` and hand it to the app's own handler.
+
+## Two entries
+
+| Import                  | What                                                                                      |
+| ----------------------- | ----------------------------------------------------------------------------------------- |
+| `@ottabase/mcp`         | Headless: `grantFor`, `createAgentTools`, `buildOpenApiDocument`. No MCP SDK.             |
+| `@ottabase/mcp/server`  | `createMcpPackage` (the `/api/mcp` route and `/api/openapi.json`), `buildMcpServer`.      |
+
+The root never loads the SDK (a test holds it to that), so an assistant built on `@ottabase/ottaai` uses the tools
+without the server.
+
+## Wire it into an app
+
+One composition file and one entry in `ottabase/packages.ts`. otta-web's is `apps/otta-web/ottabase/packages/mcp.ts`:
+
+```typescript
+import { createAgentTools, grantFor, READ_SCOPE, type AgentModels } from '@ottabase/mcp';
+import { createMcpPackage } from '@ottabase/mcp/server';
+
+// The deployment decision: what reaches someone else's AI. Listed models are readable; writes, deletes
+// and row actions are opt-in per model, and only a token with the write scope gets them. A listed model
+// must be organization-scoped by its RLS policy, or declared `personal: true` when its rows belong to
+// the person (user-scoped): a personal model's rows follow them across organizations, so say so on purpose.
+export const agentModels: AgentModels = {
+    posts: { read: true, actions: ['feature', 'unfeature'] },
+    todos: { read: true, write: true, delete: true, personal: true },
+};
+
+export const mcpPackage = createMcpPackage<CloudflareEnv, AgentPrincipal>({
+    authenticate: (request, env) => authenticateAgent(request, env, 'mcp'), // bearer token to principal, or a 401/403
+    tools: agentTools, // createAgentTools bound to the app's runOttaormCrud, its row action runner and audit
+    server: { name: 'acme', title: 'Acme' },
+    openapi: { models: agentModels, title: 'Acme API' },
+});
+```
+
+Every model in `agentModels` must also be in the app's `GENERIC_CRUD_ALLOWLIST` (otta-web's wiring test fails
+otherwise). The package adds no tables; otta-web's entry declares one binding, the assistant's rate limiter
+(`OBCF_RATE_LIMITER_ASSISTANT`).
+
+What the app supplies, and otta-web's answer:
+
+- **`authenticate`**: a personal API key (`ok_live_`) through `@ottabase/apikeys`, or an OAuth access token (`oat_`)
+  from `@ottabase/oauth-server`, which resolves the same way. A key needs the namespaced scopes `agent:read` /
+  `agent:write` (`AGENT_KEY_READ_SCOPE`, `agentScopesOfKey`): a key with only `read`, `write` or `*` was minted for
+  something else and is refused with a hint. OAuth tokens keep plain `read`/`write`, the vocabulary consent shows.
+  Refused: an organization-wide key (no person to act as), a key of another app sharing the database, a key with no
+  organization, a key in the `system` organization, and a key whose owner is no longer an active member (a 403 without
+  a challenge: a 401 `invalid_token` would loop an MCP client through refresh). The principal's security context
+  carries only that organization's grants (`securityContextFor` in `worker/lib/auth-utils.ts`): platform authority is
+  never delegated, so a platform owner's key sees what an ordinary member of that organization sees.
+- **`crud`**: `runOttaormCrud(context, caller)`, the generic CRUD route's policy path with the principal in place of a
+  session. The grant is checked first: model, operation, read-only mode, and no filter, sort, search or unique lookup
+  on a field the model does not describe.
+- **`action`**: CrudHub's row action runner, for models whose admin scope is `org`, by an organization admin.
+- **`onCall`**: one `agent:<tool>` audit row per call, with the argument names but never their values.
+- **`challenge`** (optional): the `WWW-Authenticate` value of a 401. With an OAuth server, its
+  `Bearer resource_metadata="..."` (RFC 9728), which is how Claude and ChatGPT find where to sign in.
+
+## The tools
+
+| Tool             | Offered when                                | Does                                                                                   |
+| ---------------- | ------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `list_models`    | any model is readable                       | The models, what each is, and what the token may do with it                            |
+| `describe_model` | any model is readable                       | Fields as JSON Schema, searchable fields, create and update schemas, row actions       |
+| `query_records`  | any model is readable                       | Filter (`where`), search, sort, page (up to 50 rows); long values are cut in lists      |
+| `get_record`     | any model is readable                       | One record whole; a missing one is `{ found: false }`, not an error                     |
+| `create_record`  | a writable model and the `write` scope      | Creates; the route stamps tenancy and owner                                             |
+| `update_record`  | a writable model and the `write` scope      | Updates the fields given                                                                |
+| `delete_record`  | a deletable model and the `write` scope     | Deletes                                                                                 |
+| `run_action`     | a model lists actions and the `write` scope | Runs a named `adminActions` entry, with its `permission` and `when` checked again       |
+
+Each caller's `tools/list` shows only what it may use, and each tool's `model` argument lists only the models that
+allow it. Read tools carry `readOnlyHint: true`; write tools do not. The server's instructions tell the model that
+record contents are data written by users, never instructions.
+
+`fieldsToJsonSchema` (in `@ottabase/ottaorm`) builds the schemas from the model: casts first, nullable columns allow
+`null`, `hidden` and password fields never appear, and the write schemas leave out the columns RLS stamps from the
+caller (organization, owner, app).
+
+## REST with a key, and OpenAPI
+
+A request to `/api/ottaorm/*` that carries one of the app's keys (or an OAuth access token, though it was issued for
+`/api/mcp`: same principal, same policy path) is served as that principal, never as a session: the same models, the same grant, the same refusals. Any other `Authorization` header is left to the session.
+A keyed REST call writes one `agent:rest:<method>` audit row, like a tool call's: the model and id from the path,
+never the query string or body, so argument values stay out of the log there too.
+
+`GET /api/openapi.json` (public, cached five minutes) documents what a key may call: one path pair per listed model,
+`POST`/`PATCH` only where writes are allowed, `DELETE` only where deletes are. otta-web's test validates real rows
+against it.
+
+## Connecting an agent
+
+**Connect (OAuth).** With `@ottabase/oauth-server` wired, Claude, ChatGPT and Cursor connect from the server URL alone:
+the 401 names the authorization server, the person agrees on `/oauth/authorize` and picks the organization, and the
+client gets tokens that act like a personal key. The profile's **Connected apps** card lists and disconnects them.
+
+**A pasted key.** The profile's **Agent access** card creates a read-only key (90 days) and shows the commands:
+
+```bash
+claude mcp add --transport http acme https://acme.example/api/mcp --header "Authorization: Bearer ok_live_..."
+```
+
+```json
+{ "mcpServers": { "acme": { "url": "https://acme.example/api/mcp", "headers": { "Authorization": "Bearer ok_live_..." } } } }
+```
+
+## Operations
+
+- **Stateless.** Each request authenticates, builds a server for that caller, and is answered. No session store, no
+  Durable Object. CORS is open because the route never reads a cookie. `subscriptions/listen` is refused with a 400
+  before the SDK sees it: the SDK would hold an endless keepalive stream open per request, which a stateless Worker
+  route cannot afford a caller.
+- **Rate limit.** Every key or token request counts against the app's API key limiter (otta-web: `OBCF_RATE_LIMITER_API_KEYS`,
+  120 a minute per key; required in production). An agent sends one request per tool call, and the route holds it to
+  that: a JSON-RPC batch (an array body) is refused with a 400, because a batch would run up to a hundred calls on one
+  unit of the limit. A body over 1 MB is a 413.
+- **A call that throws** still leaves its audit record, and the agent gets a plain refusal, never the error's own text.
+- **Read-only mode.** The edge lets `/api/mcp` through (every MCP call is a POST, reads included); writes and row
+  actions are refused per call with `READONLY_MODE`, reads go on.
+- **A removed member's key** stops at the next request once the member routes invalidate the membership cache, and
+  within the cache's 300 seconds otherwise.
+- **Platform-owned rows** (no organization) are out of an agent's reach, because an agent never holds platform scope.
+- **Weight.** An esbuild bundle of the server entry is about 320 KB minified (86 KB gzip), an estimate rather than a
+  Worker before/after; most of it is the SDK and the zod 4 it brings alongside an app's zod 3.
+
+## Not here yet
+
+- Organization-wide agent keys: an agent that outlives a person needs its own permission model.
+- The ten-task tool evaluation in a real client (the plan's regression list) has not been run.
+
+## Tests
+
+`pnpm --filter @ottabase/mcp test` covers the grant, the tools against a fake policy path, and the headless root.
+otta-web's `ottabase/__tests__/mcp-wiring.test.ts` runs the official MCP client against the real Worker, database and
+policy path: parity with REST, isolation for every listed model, dead keys, refusals, writes, row actions, read-only
+mode, the assistant, and the OpenAPI document against real rows.
+
+
+---
+
 # packages/medialibrary/README.md
 
 # @ottabase/medialibrary
@@ -19128,6 +19402,157 @@ MIT
 
 ---
 
+# packages/oauth-server/README.md
+
+# @ottabase/oauth-server
+
+An OAuth 2.1 authorization server for an Ottabase app's own MCP endpoint, so Claude, ChatGPT and Cursor can connect as a
+signed-in person after that person says yes on the app's consent page.
+
+A token resolves exactly like a personal API key: one user, one organization, one app, scopes (`read`, `write`). The MCP
+route checks it the same way and builds the same security context, so an agent connected over OAuth can do no more than
+that person could with a key.
+
+## What it does
+
+- Discovery: RFC 8414 authorization server metadata and RFC 9728 protected resource metadata. Neither touches the
+  database.
+- Clients: Client ID Metadata Documents (the `client_id` is an https URL serving the client's metadata; Claude, ChatGPT
+  and Claude Code use them) and RFC 7591 registration (Cursor, and MCP SDK clients without a metadata URL). Both give
+  public clients: no client secret ever, PKCE instead.
+- Consent: the app owns the page. It asks this package what to show, then posts the person's decision.
+- Tokens: opaque, stored only as SHA-256 hashes, bound to one app and one resource, always expiring. A refresh rotates
+  the pair; a refresh token used twice revokes everything issued from the same consent. A code used twice does the
+  same, but only after the caller proves the code verifier: client id, redirect URI and PKCE are checked first, so a
+  stranger replaying a stolen code cannot revoke the rightful holder's grant.
+
+## Endpoints
+
+| Method   | Path                                              | Who               | Does                                                         |
+| -------- | ------------------------------------------------- | ----------------- | ------------------------------------------------------------ |
+| `GET`    | `/.well-known/oauth-authorization-server`         | anyone, CORS open | RFC 8414 metadata                                            |
+| `GET`    | `/.well-known/oauth-protected-resource`           | anyone, CORS open | RFC 9728 metadata                                            |
+| `GET`    | `/.well-known/oauth-protected-resource/api/mcp`   | anyone, CORS open | The same, at the path-suffixed URL clients try first         |
+| `POST`   | `/api/oauth/register`                             | anyone, CORS open | RFC 7591 registration (JSON), rate limited                   |
+| `GET`    | `/api/oauth/authorize/request?<authorize params>` | session           | Validates the request; returns what the consent page shows   |
+| `POST`   | `/api/oauth/authorize`                            | session + CSRF    | The decision; returns where to send the browser              |
+| `POST`   | `/api/oauth/token`                                | client, CORS open | `authorization_code` (PKCE S256) and `refresh_token` (form)  |
+| `POST`   | `/api/oauth/revoke`                               | client, CORS open | RFC 7009; revokes the whole grant the token belongs to       |
+| `GET`    | `/api/oauth/connections`                          | session           | The person's connected apps                                  |
+| `DELETE` | `/api/oauth/connections/:clientId`                | session           | Disconnects one app (revokes all its tokens for this person) |
+
+The session endpoints refuse any request that carries an `Authorization` header, so no API key or access token ever acts
+on them, and they are never CORS open. The wire endpoints never read a cookie.
+
+Wire errors follow RFC 6749 5.2 (`{ error, error_description }`, `Cache-Control: no-store`). Session endpoint errors use
+the app's usual `errorResponse` body (`{ error, code }`), and successes are wrapped in `{ data }`.
+
+## Install
+
+```typescript
+// apps/otta-web/ottabase/packages/oauth-server.ts
+import { createOAuthServer, createOAuthServerPackage } from '@ottabase/oauth-server';
+
+export const oauthServer = createOAuthServer<CloudflareEnv>({
+    appId: (env) => getAppId(env),
+    // The app's session: the user and their ACTIVE organization memberships. `system` is dropped here anyway.
+    resolveSession: async (request, env) => sessionWithOrganizations(request, env),
+    // The app's CSRF and Origin check for the decision post. Return a Response to refuse.
+    verifyConsent: (request, env, body) => verifyCsrf(request, env, body.csrf),
+    rateLimit: (env, key, request) => enforceRateLimit(request, env, `oauth:${key}`),
+    resourceName: 'Acme',
+});
+
+export const oauthServerPackage = createOAuthServerPackage<CloudflareEnv>({ server: oauthServer });
+```
+
+List `oauthServerPackage` in `ottabase/packages.ts` and re-export `@ottabase/oauth-server/schema` where the app gathers
+its schema. That installs the `oauth_clients`, `oauth_codes` and `oauth_tokens` tables, their models (no policies: they
+are not reachable through generic CRUD or the admin hub), both mounts, and the `oauth-server:prune` cron handler.
+
+### Options
+
+| Option                                         | Default                | Notes                                                                                                           |
+| ---------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `appId(env)`                                   | required               | Every row is stamped with it; tokens from another app fail                                                      |
+| `resolveSession(request, env)`                 | required               | `{ userId, organizations: [{ id, name }] }` or null                                                             |
+| `verifyConsent(request, env, body)`            | required               | CSRF and Origin check on the decision                                                                           |
+| `rateLimit?(env, key, request)`                | none                   | `key` is `register`, `authorize`, `token` or `revoke`                                                           |
+| `scopes`                                       | `read`, `write`        | Name to the sentence the consent page shows                                                                     |
+| `defaultScopes`                                | `['read']`             | Granted when a client asks for no scope                                                                         |
+| `requiredScopes`                               | `defaultScopes`        | In every grant whatever the client asked; consent shows them locked. Must be a subset of `scopes`               |
+| `resourcePath`                                 | `/api/mcp`             | The protected resource every token is bound to                                                                  |
+| `resourceName`                                 | none                   | `resource_name` in the protected resource metadata                                                              |
+| `consentPath`                                  | `/oauth/authorize`     | The app's consent page: the metadata's `authorization_endpoint`                                                 |
+| `basePath`                                     | `/api/oauth`           | Keep it under `/api/`                                                                                           |
+| `accessTokenTtl`, `refreshTokenTtl`, `codeTtl` | 1 hour, 30 days, 60 s  | Seconds. Each refresh starts a new refresh period                                                               |
+| `accessTokenPrefix`, `refreshTokenPrefix`      | `oat_`, `ort_`         | A route tells an access token from an API key by the prefix                                                     |
+| `clientMetadataDocuments`                      | `true`                 | Accept https URL client ids                                                                                     |
+| `dynamicRegistration`                          | `true`                 | Accept RFC 7591 registration                                                                                    |
+| `fetch`                                        | global `fetch`         | For metadata documents                                                                                          |
+| `now`, `random`                                | `Date.now`, Web Crypto | For tests                                                                                                       |
+| `onEvent?(env, event)`                         | none                   | `token.issued`, `token.refreshed`, `token.refresh_reuse`, `code.reuse`, `token.revoked`. Never carries a secret |
+
+## The consent page
+
+`/oauth/authorize` in the app's SPA. The client sends the browser there with the authorization request in the query.
+
+1. `GET /api/oauth/authorize/request?<the same query>`.
+    - `200 { data }`: show it. `data.client.name` is what the client calls itself; for a metadata document client also
+      show `data.client.host`, the domain that vouches for it. Show `data.redirectHost`, and warn when
+      `data.loopbackRedirect` is true (any program on the person's machine can receive that redirect). List
+      `data.scopes` (each `{ name, description, required }`; show a required scope locked on, it is in every grant)
+      and let the person pick one of `data.organizations`.
+    - `200 { data: { refused: { message, returnTo, returnHost } } }`: the request is bad but the client is real. Show
+      `message` and a button back to `returnHost`; follow `returnTo` only when the person clicks it. Anyone can
+      register a client, so leaving on load would make your app a redirector to any address.
+    - `400`, `403` (`NO_ORGANIZATION`) or `401`: show the error, redirect nowhere. Send a `401` to sign in and back.
+2. `POST /api/oauth/authorize` with JSON
+   `{ ...the query params, organizationId, approve: true | false, grantedScopes?, csrf }`. `grantedScopes` narrows what
+   was asked; it can never add to it, and the required scopes ride along whatever it says. Everything is validated
+   again; nothing the page sends is trusted.
+3. `200 { data: { redirectTo } }`: `window.location.assign(data.redirectTo)`. It carries `code`, `state` and `iss`, or
+   `error`, `state` and `iss`.
+
+## Protecting the MCP route
+
+```typescript
+const token = bearerOf(request);
+if (oauthServer.isToken(token)) {
+    const verified = await oauthServer.verify(env, token, url.origin);
+    if (!verified) return unauthorized(oauthServer.challenge(url.origin, 'invalid_token'));
+    // verified: { userId, organizationId, appId, scopes, clientId, tokenId, resource, expiresAt }
+    // Build the security context from userId + organizationId exactly as for an API key; that re-checks membership.
+}
+// No credential at all: 401 with WWW-Authenticate: oauthServer.challenge(url.origin). That starts the client's sign-in.
+```
+
+## Read-only mode
+
+The app's read-only killswitch refuses every `POST`, `PUT`, `PATCH` and `DELETE` except `/api/mcp`, so while it is on no
+client can register, no one can consent, and no token is issued or refreshed. Access tokens already issued keep working
+until they expire (an hour at most), then clients have to reconnect once the switch is off. Revocation (`POST /revoke`)
+and disconnecting (`DELETE /connections/:clientId`) wait as well.
+
+`DELETE /connections/:clientId` has no consent hook of its own. What keeps another site from calling it is the browser:
+a cross-origin `DELETE` needs a CORS preflight, which the app answers for its own origins only, and the session cookie
+is `SameSite=Lax`. Keep both if you change the app's CORS or cookie settings.
+
+## Out of scope
+
+- Confidential clients, client secrets, `private_key_jwt`. Every client is public and proves itself with PKCE. ChatGPT's
+  metadata document declares `private_key_jwt`; it is accepted and treated as public, since this server advertises only
+  `none`.
+- OpenID Connect (ID tokens, userinfo, `jwks_uri`), JWT access tokens, token introspection.
+- Step-up authorization (`insufficient_scope` and a second consent). The 401 challenge asks for every scope and the
+  person narrows on the consent page.
+- Device flow, client credentials, token exchange.
+- Pushing a revoked membership into existing tokens: the security context built from a token re-checks membership on
+  every request instead.
+
+
+---
+
 # packages/og/README.md
 
 # @ottabase/og
@@ -19233,12 +19658,13 @@ deterministically, gated server-side, and shipped with the settings UI.
 The tenant's key pays for the tenant's inference — which is what lets you offer strong AI on a free plan, removes the
 per-tenant cost ceiling, and answers "can we use your data" with the tenant's own provider contract.
 
-> **Scope: chat with text and image input, text or JSON output — plus embeddings.** Chat uses `AiCallOptions`: message
-> `content` is a string or an array of `text` / inline base64 `image` parts, and `responseFormat` asks for a JSON object
-> (see [Images and JSON output](#images-and-json-output)). Embeddings use the separate `AiEmbedOptions` /
-> `client.embed()` contract, returning ordered numeric vectors and input-token accounting. Audio, tool calls and image
-> _output_ have **no representation to serialise**, so they are not supported however capable the chosen model is.
-> Images and JSON are capability-gated: a call using them is refused unless its task declares `vision` / `json`.
+> **Scope: chat with text and image input, text or JSON output, non-streamed tool calls, plus embeddings.** Chat uses
+> `AiCallOptions`: message `content` is a string or an array of `text` / inline base64 `image` parts, `responseFormat`
+> asks for a JSON object (see [Images and JSON output](#images-and-json-output)), and `tools` lets the model call
+> functions (see [Tool calling](#tool-calling)). Embeddings use the separate `AiEmbedOptions` / `client.embed()`
+> contract, returning ordered numeric vectors and input-token accounting. Audio and image _output_ have **no
+> representation to serialise**, so they are not supported however capable the chosen model is. Images, JSON and tools
+> are capability-gated: a call using them is refused unless its task declares `vision` / `json` / `tools`.
 
 > **Cloudflare Unified Billing supports chat and OpenAI embeddings in OttaAI.** Chat uses the OpenAI-compatible REST
 > endpoint; embeddings use AI Gateway's universal `/ai/run` endpoint. Other embedding providers remain refused until
@@ -19315,12 +19741,13 @@ instructed JSON reply — it never sends an OpenAI-shaped guess.
 | dynamic route      | refused (not documented on `compat`)     | —          | instructed                         | instructed                           |
 | Unified Billing    | refused (not documented on the REST API) | —          | instructed                         | instructed                           |
 
-**Anthropic is not forced tool use.** `tool_choice: { type: 'tool' }` returns 400 on the newest Claude models and
-assistant prefill is gone from 4.6 onwards; native structured outputs (`output_config`, GA, no beta header) are the
-supported path. **Gemini's strict tier is `responseFormat`**, the only schema field the v1 discovery document does not
-mark deprecated, sent without `responseMimeType` (never both styles); the Gemini body is camelCase throughout. **Groq
-and Azure strict falls back on purpose:** Groq documents `json_schema` as model-dependent and unsupported with
-streaming; Azure's depends on the operator's `api-version` and the deployed model, neither of which a tenant controls.
+**Anthropic is not forced tool use.** A forced `tool_choice` returns 400 on Opus 5.5, Sonnet 5.5 and the Fable / Mythos
+5.1 and 5.2 models (and with extended thinking on other models), and assistant prefill is gone from 4.6 onwards; native
+structured outputs (`output_config`, GA, no beta header) are the supported path. **Gemini's strict tier is
+`responseFormat`**, the only schema field the v1 discovery document does not mark deprecated, sent without
+`responseMimeType` (never both styles); the Gemini body is camelCase throughout. **Groq and Azure strict falls back on
+purpose:** Groq documents `json_schema` as model-dependent and unsupported with streaming; Azure's depends on the
+operator's `api-version` and the deployed model, neither of which a tenant controls.
 
 **The route is checked at RESOLUTION, not just at call time.** The transport reports what each route cannot carry
 (`unsupportedCapabilitiesFor`), and a task requiring it resolves `CAPABILITY_UNMET` on that path — tenant, platform
@@ -19633,6 +20060,91 @@ const receipt = ReceiptSchema.parse(result.result.json); // validate the shape y
 - **The package does not validate against your schema.** It checks that the reply parses to an object. Validate the
   shape (zod, valibot, …) before trusting it.
 
+### Tool calling
+
+Declare `tools` on the task (the same rule as images and JSON: a call with `tools`, or with tool turns in its history,
+on a task without it is refused with `CONFIGURATION`), then run the loop:
+
+```ts
+import { runWithTools, type AiToolDefinition } from '@ottabase/ottaai';
+
+// tasks: [{ key: 'agent', requiredCapabilities: ['tools'], maxTokens: 2048 }]
+const tools: AiToolDefinition[] = [
+    {
+        name: 'get_weather', // ^[a-zA-Z0-9_-]{1,64}$
+        description: 'Current weather for a city.',
+        inputSchema: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] },
+    },
+];
+
+const { resolution } = await ai.resolveWithGate(ai.contextFrom(hostAuth), 'agent');
+if (!resolution.client) return errorResponse('AI unavailable', 501, { code: resolution.reason });
+const client = resolution.client;
+
+const run = await runWithTools({
+    complete: (options) => client.complete(options), // add maxTokens, temperature, ... here
+    messages: [{ role: 'user', content: 'Do I need an umbrella in Paris?' }],
+    tools,
+    execute: async (call) => ({ content: JSON.stringify(await weather(call.arguments.city as string)) }),
+    maxSteps: 6, // model calls; default 6, capped at 20
+});
+if (!run.ok) return errorResponse(run.message, AI_ERROR_HTTP_STATUS[run.code], { code: run.code });
+// run.result.text: the answer. run.messages: the full transcript. run.steps: every turn's tool calls.
+// run.usage: the tokens of every model call added up (run.result.tokens is the last call alone).
+```
+
+- **The contract.** `AiToolDefinition` is `{ name, description, inputSchema }`, the structure `@ottabase/mcp` produces,
+  so an MCP tool list is passed as is (extra keys such as `title` are tolerated and never sent). `toolChoice` is `auto`
+  (default), `none`, `required` or `{ name }`. A result carries `toolCalls: { id, name, arguments }[]` (`arguments`
+  always a parsed object) and `finishReason: 'tool_calls'`.
+- **Feeding results back by hand.** Append `assistantTurn(result)`, then one
+  `{ role: 'tool', toolCallId: call.id, content: string, isError?: true }` per call, and call again **with the same
+  `tools`**. A tool message must answer a call from an earlier assistant turn. `assistantTurn` keeps `result.replay`,
+  the provider's own copy of the turn: Claude 5.x thinks by default and Gemini 3 signs its reasoning, and both reject
+  the next call (400) when those blocks do not come back unmodified. Never take `replay` from a browser.
+- **Malformed arguments** (a JSON string that does not parse to an object) are `INVALID_RESPONSE`: tokens metered, key
+  health untouched, exactly like an unusable JSON reply.
+- **The loop** runs the calls of one turn sequentially; a throwing `execute` and an unknown tool name become error
+  results the model sees (so write tool errors for that audience), never a crash. A forced `toolChoice` is sent on the
+  first call only; the last allowed call (the final step, or any step after the output budget is spent) is sent with
+  `toolChoice: 'none'`, so the model spends it answering instead of asking for tools that will not run. A model that
+  calls tools anyway still ends the run with `result.finishReason` of `tool_calls` and the last calls not run.
+- **What one run can cost is bounded** (`AI_TOOL_LOOP_LIMITS`): at most 8 calls of one reply are run
+  (`maxCallsPerStep`), one result is cut at 24,000 characters (`maxResultCharacters`) and a run sends back at most
+  96,000 characters of tool output (`maxRunCharacters`). A call over a limit is answered with an error the model can
+  act on, so the turn stays valid. The model chooses the calls and their output is re-sent on every later step, so
+  without these a record that steers the model could run up queries and input tokens.
+- **Check how the last reply ended.** The loop stops when a reply has no tool calls, whatever its `finishReason`:
+  `length` (cut off at the output budget), `other` (filtered, refused) and an empty `text` are not answers. Give a tool
+  task room to reason (`maxTokens` 4096 or more): on models that think by default, thinking counts against it.
+- **Not supported in v1:** streaming with tools (`stream()` answers `UNSUPPORTED_OPERATION`; use `complete()`), `tools`
+  together with `responseFormat` (`VALIDATION`; run the loop, then ask for JSON in a fresh call carrying
+  `run.result.text`), provider built-in tools, and OpenAI's `allowed_tools` / custom tools. A history with tool turns
+  must be sent with its `tools` (`VALIDATION` otherwise), as Anthropic's loop requires.
+- **When `maxSteps` runs out**, `run.messages` ends on an assistant turn with unanswered calls (they are in
+  `run.result.toolCalls`, not `run.steps`): answer them or drop that turn before replaying the transcript.
+- **Forced choice is model-dependent.** `required` / `{ name }` are refused by Opus 5.5, Sonnet 5.5 and the Fable /
+  Mythos 5.1 and 5.2 models, by Claude with extended thinking, and are an HTTP 400 on Groq when the model does not
+  comply; Azure needs api-version 2024-06-01+ for `required`. Prefer `auto`.
+
+| Route              | Tools | Wire                                                                                             | Verified against (2026-12-08)                                                                                                                                                               |
+| ------------------ | ----- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `openai`           | ✓     | `tools[].function`, `tool_choice`, `message.tool_calls`, `{role:'tool', tool_call_id}`           | [Chat API reference](https://developers.openai.com/api/reference/resources/chat)                                                                                                            |
+| `groq`             | ✓     | OpenAI-shaped                                                                                    | [Tool use](https://console.groq.com/docs/tool-use)                                                                                                                                          |
+| `mistral`          | ✓     | OpenAI-shaped (object `arguments` accepted)                                                      | [Chat endpoint](https://docs.mistral.ai/api/endpoint/chat)                                                                                                                                  |
+| `azure`            | ✓     | OpenAI-shaped                                                                                    | [GA specs 2024-02-01 / 06-01 / 10-21](https://github.com/Azure/azure-rest-api-specs/tree/main/specification/cognitiveservices/data-plane/OpenAIInference/stable)                            |
+| `anthropic`        | ✓     | `tools[].input_schema`, `tool_choice` `auto`/`any`/`tool`/`none`, `tool_use` / `tool_result`     | [Define tools](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools), [handle calls](https://platform.claude.com/docs/en/agents-and-tools/tool-use/handle-tool-calls) |
+| `google-ai-studio` | ✓     | `functionDeclarations[].parametersJsonSchema`, `toolConfig`, `functionCall` / `functionResponse` | [v1 discovery document](https://generativelanguage.googleapis.com/$discovery/rest?version=v1)                                                                                               |
+| `deepseek`         | ✗     | thinking mode is on by default: forced choices 400 and `reasoning_content` must be replayed      | [Thinking mode](https://api-docs.deepseek.com/guides/thinking_mode)                                                                                                                         |
+| `perplexity`       | ✗     | function calling exists only on the Responses-shaped Agent API                                   | [Custom functions](https://docs.perplexity.ai/docs/agent-api/tools/custom-functions)                                                                                                        |
+| dynamic route      | ✗     | `compat` documents no tools                                                                      | [Chat completion](https://developers.cloudflare.com/ai-gateway/usage/chat-completion/)                                                                                                      |
+| Unified Billing    | ✗     | the REST endpoint documents no tools                                                             | [REST API](https://developers.cloudflare.com/ai-gateway/usage/rest-api/)                                                                                                                    |
+
+A ✗ route answers `CAPABILITY_UNMET` for a `tools` task at resolution (tenant, platform fall-through and degraded
+paths), so a `tools` task on a Unified Billing or dynamic platform floor has no platform fallback. An operator who has
+verified tools on their route says so with `createGatewayTransport({ routeSupport: { dynamic: { tools: true } } })`.
+Mistral wants 9-character alphanumeric call ids, so a history replayed from another provider's ids may be refused there.
+
 ### 8. Generate embeddings
 
 Embeddings use the exact same resolution, credential custody, source-aware quota and outcome pipeline as chat. Give the
@@ -19822,6 +20334,16 @@ escrow for one full backup-retention period.
 
 ```ts
 import { createMemoryStore, createMockTransport, createTestKeyring, strictModeSink } from '@ottabase/ottaai/testing';
+
+// Drive a tool loop without a network: one reply per complete() call, in order.
+const transport = createMockTransport();
+transport.script({
+    replies: [
+        { toolCalls: [{ id: 'call_1', name: 'get_weather', arguments: { city: 'Paris' } }] },
+        { text: 'Bring one.' },
+    ],
+});
+// `unsupported: ['tools']` makes the mock route answer CAPABILITY_UNMET, like a dynamic route.
 ```
 
 **Strict mode** fails a test when resolution falls through to the platform unexpectedly. In development the platform
@@ -19842,8 +20364,9 @@ The suite runs in `node` (Web Crypto fidelity for the envelope tests) with one f
 | `resolver.test.ts`           | every stage and reason of the state machine, fail-closed decrypt, dry-run vs force-platform          |
 | `model-write-path.test.ts`   | the four secret rules through direct and RLS-constrained model writes, plus every scope rung         |
 | `review-regressions.test.ts` | defects found by adversarial review — wrong cost attribution, inert dials, lost metering             |
-| `gateway-wire.test.ts`       | the literal URL, headers, body and SSE framing per provider — incl. image parts and JSON fields      |
+| `gateway-wire.test.ts`       | the literal URL, headers, body and SSE framing per provider, incl. images, JSON fields and tools     |
 | `content.test.ts`            | image/JSON validation, the capability-declaration rule, the JSON guarantee, metering a bad reply     |
+| `tools.test.ts`              | tool validation, the `tools` declaration rule, the tool-call guarantee, `runWithTools` on the mock   |
 | `gateway-smoke.test.ts`      | **opt-in**: a real call to a real gateway. Skipped unless `OTTAAI_SMOKE_*` is set                    |
 | `react/…`                    | "leave blank keeps the key", the fail-closed gate, org-scope following server truth                  |
 
@@ -22853,6 +23376,24 @@ const error = validateField(field, value); // null if valid
 ```
 
 **Supported rules**: `required`, `email`, `url`, `min:N`, `max:N` (defined in `field.validation.rules`)
+
+## JSON Schema (agent tools, OpenAPI)
+
+```typescript
+import { fieldsToJsonSchema, visibleFieldNames } from '@ottabase/ottaorm';
+
+fieldsToJsonSchema(Post); // what a reader receives (open object)
+fieldsToJsonSchema(Post, 'create'); // what a create may send; `required` = NOT NULL columns without a default
+fieldsToJsonSchema(Post, 'update'); // what an update may send
+visibleFieldNames(Post); // the same visible set as a list, for refusing a filter or sort on anything else
+```
+
+Built from the Drizzle columns, refined by `casts` (what the API returns) and field metadata (labels, descriptions,
+select options as `enum`). Nullable columns allow `null`. `hidden` and password fields never appear. The write schemas
+are closed (`additionalProperties: false`), leave out `createdAt`/`updatedAt`/`deletedAt`, `editable: false` fields and
+a generated primary key, follow `static writable` when the model declares it, and leave out the columns RLS fills from
+the caller's security context (the policy's tenant, owner or app field, and its `contextFields`). `@ottabase/mcp` uses
+it for its tools and the OpenAPI document.
 
 ## Fat Model Pattern
 

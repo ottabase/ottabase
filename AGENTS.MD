@@ -691,6 +691,29 @@ import { RealtimeBroadcaster } from '@ottabase/cf-realtime/server';
 await broadcaster.send('channel', 'event', { data });
 ```
 
+### @ottabase/mcp (agent access)
+
+A remote MCP server at `/api/mcp`, keyed REST on `/api/ottaorm/*`, `/api/openapi.json`, and the tools behind the in-app
+assistant (`POST /api/ai/assistant`). The app's composition is `ottabase/packages/mcp.ts`.
+
+- **What an agent may touch is `agentModels`** in that file. Listing a model makes it readable to someone else's AI;
+  writes, deletes and row actions are opt-in per model, and only for a token with the write scope. Every listed model
+  must also be in `GENERIC_CRUD_ALLOWLIST`, and be organization-scoped by its RLS policy or declared `personal: true`
+  (user-scoped rows follow the person across organizations; say so on purpose). Wiring tests enforce both.
+- **Agent keys carry `agent:read` / `agent:write`**, never the app's plain `read`/`write` or `*`: agent access is
+  minted deliberately. OAuth tokens keep plain `read`/`write` (the consent page's vocabulary), and every grant carries
+  the server's required scopes, at least `read`. A valid token whose owner may no longer act (removed member,
+  two-factor hold) is a 403 without a challenge, never a 401 `invalid_token` that loops the client.
+- **An agent is a person in one organization.** `authenticateAgent` resolves a personal key (or an OAuth access
+  token from `@ottabase/oauth-server`, `ottabase/packages/oauth-server.ts`, which must resolve the same way) to
+  `securityContextFor({ userId, organizationId })`: that organization's grants only, never platform authority, never
+  the `system` organization. Do not hand an agent a session's security context.
+- **Agents run the app's policy path, not a parallel one.** Tools call `runOttaormCrud(context, caller)` with the
+  principal; the grant is checked first (`worker/lib/crud-grant.ts`). A new rule in the CRUD route reaches agents for
+  free; a new route that should reach agents must go through the same seam.
+- **The assistant never takes a transcript from the browser**: one question per request, the tool loop and the
+  provider's `replay` copies stay on the server.
+
 ## Adding a New Package with Model
 
 When a package provides its own database table:

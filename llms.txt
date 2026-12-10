@@ -12,6 +12,7 @@
 
 ## Guides
 
+- [Agent access: AI agents on your app's data](docs/AGENT_ACCESS.md): How an Ottabase app lets Claude, ChatGPT, Cursor, a script, or its own assistant work with its records, and what you decide as the maker. The packages: @ottabase/mcp (the MCP server, keyed REST,…
 - [API Pagination Standard](docs/API_PAGINATION.md): This document describes the standardized pagination format used across all OttaBase API endpoints that return collections/lists.
 - [Blog-Only Public Surface](docs/BLOG_PUBLIC_SURFACE.md): Status: design exploration; not implemented Prepared: 2026-08-14 Purpose: preserve the full architectural context for implementing an optional blog-only Ottabase deployment/public surface…
 - [Building your app on Ottabase](docs/BUILDING_ON_OTTABASE.md): Ottabase is a monorepo you copy and make your own, not a package you install. Your app lives in apps/<your-app>, the framework in packages/, and you keep pulling Ottabase forward as it improves. That…
@@ -62,9 +63,11 @@
 - [@ottabase/kernel](packages/kernel/README.md): The Ottabase package contract. One manifest declares everything a package contributes to an app; one registry wires all of it in. Free and paid packages share the contract. A paid one adds licensing…
 - [@ottabase/legal](packages/legal/README.md): Parameterized, conditional legal pages for SaaS apps. One config produces Terms of Service, Privacy Policy (GDPR and CCPA clauses fold in), Cookie Policy, Acceptable Use Policy, Refund and…
 - [@ottabase/logger](packages/logger/README.md): Extensible logger for Ottabase with support for multiple transports and formatters.
+- [@ottabase/mcp](packages/mcp/README.md): Agent access for an Ottabase app: a remote MCP server at /api/mcp, the same models over REST with an API key, an OpenAPI document, and the tools behind the app's own assistant.
 - [@ottabase/medialibrary](packages/medialibrary/README.md): Shared media-library primitives for Ottabase apps.
 - [@ottabase/meter](packages/meter/README.md): Usage credits for Ottabase apps: atomic D1 decrements per tenant and meter, period resets, top-ups, a usage ledger and a 402 guard.
 - [@ottabase/notifications](packages/notifications/README.md): Minimalistic notifications engine for Ottabase - multi-channel user notifications and real-time updates.
+- [@ottabase/oauth-server](packages/oauth-server/README.md): An OAuth 2.1 authorization server for an Ottabase app's own MCP endpoint, so Claude, ChatGPT and Cursor can connect as a signed-in person after that person says yes on the app's consent page.
 - [@ottabase/og](packages/og/README.md): Social images for any page: the 1200 by 630 card that X, LinkedIn, Slack and iMessage show when a link is shared. The card is an HTML page drawn by Cloudflare Browser Rendering, kept in R2 so each…
 - [@ottabase/ottaai](packages/ottaai/README.md): Tenant BYOK for AI: a user's key → an org's key → the platform default → no client. Encrypted at rest, resolved deterministically, gated server-side, and shipped with the settings UI.
 - [@ottabase/ottablog](packages/ottablog/README.md): A comprehensive blog and content management system for Ottabase apps. Built on the fat model pattern with OttaORM.

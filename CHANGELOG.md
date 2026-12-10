@@ -9,6 +9,60 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added (Unreleased)
 
+- **Agent access: `@ottabase/mcp`.** An app's records as tools for AI agents. `/api/mcp` is a remote MCP server
+  (stateless, the official SDK, modern and legacy revisions): Claude Code, Cursor or a script connects with a personal
+  API key and acts as that person inside the organization the key was issued in, with their permissions there, RLS,
+  every rule of the CRUD route (publish gate, plan and status strip, taxonomy gate) and an `agent:<tool>` audit row per
+  call. Tools: `list_models`, `describe_model`, `query_records`, `get_record`, and, for a key with the write scope on a
+  model that allows it, `create_record`, `update_record`, `delete_record` and `run_action` (a model's `adminActions`,
+  with `permission` and `when` checked again). Agent keys carry their own scopes, `agent:read` and `agent:write`: a key
+  minted for something else (`read`, `write`, `*`) is refused, so agent access is always a deliberate grant. What
+  reaches an agent is one list, `agentModels` in `ottabase/packages/mcp.ts` (otta-web: posts read only with two row
+  actions, todos read and write, declared `personal` because its rows are user-scoped; the wiring test refuses a
+  user-scoped model without that declaration). The same key works on `/api/ottaorm/*` for those models, described by
+  `GET /api/openapi.json`, and a keyed REST call writes an `agent:rest:<method>` audit row from the path alone. Platform
+  authority is never delegated: a key carries only its organization's grants, never `system`, so a platform owner's key
+  sees what a member sees. A filter, sort, search or unique lookup on a field the model does not describe is refused, so
+  hidden columns cannot be probed. Read-only mode refuses an agent's writes per call and keeps reads going. One call per
+  request: a JSON-RPC batch is refused, so the per-key limit counts every tool call. An organization's two-factor policy
+  holds a key or token as it holds a session. The profile gains an **Agent access** card (create a read-only key, copy
+  the Claude Code and Cursor setup, revoke). Kept by the `saas` preset; `otta strip mcp` takes it all.
+- **"Connect" for agents: `@ottabase/oauth-server`.** An OAuth 2.1 authorization server for the app's MCP route, so
+  Claude, ChatGPT and Cursor connect from the server URL without a pasted key. `/api/mcp`'s 401 names it (RFC 9728);
+  clients identify themselves with a Client ID Metadata Document or register (RFC 7591); the person agrees on the app's
+  consent page at `/oauth/authorize` and picks the organization; the client gets an access token (`oat_`, one hour) that
+  resolves exactly like a personal key (same membership check, same grant, same limiter, same audit with the client's
+  id), and a refresh token that rotates on every use (a reused one revokes the whole grant; a replayed code does too,
+  but only after PKCE proves the caller once held the verifier, so a stranger's replay cannot revoke the rightful
+  holder's grant). The server's required scopes (`requiredScopes`, default the default scopes) are in every grant and
+  shown locked on consent, so a connected agent can always at least read. PKCE S256 only, exact redirect matching
+  (loopback ports aside), tokens and codes stored only as hashes, codes single-use and bound to client, redirect,
+  challenge, scopes, resource, person and organization. A request the server refuses is shown on the consent page with a
+  button back to the client, never followed on load (anyone can register a client, so that would be an open redirect),
+  and the page cannot be framed. The profile gains **Connected apps** (disconnect revokes every token of that app).
+  Read-only mode issues no tokens; issued ones read until they expire. Kept by the `saas` preset. Also: `/api/mcp` and
+  the OAuth wire endpoints now answer their own CORS preflight, so browser-based MCP clients reach them (the app's
+  `/api` preflight used to answer for them, with its restricted origins).
+- **The in-app assistant: `POST /api/ai/assistant`.** One question, answered by the model through the same agent tools,
+  read only, as the signed-in person in their current organization (a new `agent` AI task declaring the `tools`
+  capability). The tool loop and the provider's replay copies stay on the server. Three questions a minute per person,
+  counted by a rate limit binding of its own (`OBCF_RATE_LIMITER_ASSISTANT`, in every env block, required in production:
+  each question is up to six model calls on what may be the platform's key). A reply that was cut off or came back empty
+  is an error, not an answer, and a store failure inside a tool ends the question as that failure, never as a
+  model-written apology. The AI demo page has an Assistant tab.
+- **Tool calling in `@ottabase/ottaai`.** `tools` and `toolChoice` on a call, tool calls and `finishReason` on the
+  result, and `runWithTools({ complete, messages, tools, execute })` for the loop, bounded in steps, in tool calls per
+  reply and in the tool output it sends back, with the tokens of every step added up in `usage`; the last allowed call
+  is sent with `toolChoice: 'none'`, so the model spends it answering instead of asking for tools that will not run.
+  Wired for OpenAI, Groq, Mistral, Azure, Anthropic and Google AI Studio (verified against each provider's docs, not yet
+  against live keys); refused with `CAPABILITY_UNMET` on routes without tool support. A task must declare
+  `requiredCapabilities: ['tools']`.
+- **`fieldsToJsonSchema` in `@ottabase/ottaorm`.** A model's fields as JSON Schema for reads, creates and updates: casts
+  first, nullable columns allow `null`, hidden and password fields never, and the write schemas leave out what the
+  server or RLS stamps.
+- **API keys get their own rate limiter.** `OBCF_RATE_LIMITER_API_KEYS`, 120 a minute per key, in every env block of
+  `wrangler.jsonc` (an agent sends one request per tool call; the shared limiter's 10 ended a session in seconds).
+  Required in production, like the uploads limiter.
 - **`otta add` prints a package's note.** An `ottabase` descriptor may carry `note`: one line printed under the plan
   when `otta add` wires the package, for something to know before going on (Tower uses it: one Tower watches every app).
   Not printed once the package is already wired.
