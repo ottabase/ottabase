@@ -23,7 +23,12 @@ vi.mock('@ottabase/cf/kv', () => ({
     }),
 }));
 
-import { enforceBruteForceThrottle, enforceUploadRateLimit, simulateRateLimit } from '../rate-limiting';
+import {
+    enforceApiKeyRateLimit,
+    enforceBruteForceThrottle,
+    enforceUploadRateLimit,
+    simulateRateLimit,
+} from '../rate-limiting';
 
 function makeEnv(overrides: Record<string, unknown> = {}) {
     // OBCF_RATE_LIMITER intentionally left unset so getRateLimitData falls through to simulateRateLimit.
@@ -154,5 +159,24 @@ describe('enforceUploadRateLimit', () => {
             expect(await enforceUploadRateLimit(makeRequest(), env, 'u1'), `upload ${i}`).toBeNull();
         }
         expect((await enforceUploadRateLimit(makeRequest(), env, 'u1'))?.status).toBe(429);
+    });
+});
+
+describe('enforceApiKeyRateLimit', () => {
+    beforeEach(() => kvStore.clear());
+
+    it('uses its own binding, keyed per key, never the shared one', async () => {
+        const limit = vi.fn(async () => ({ success: true }));
+        const env = makeEnv({ OBCF_RATE_LIMITER_API_KEYS: { limit }, OBCF_RATE_LIMITER: { limit: vi.fn() } });
+        expect(await enforceApiKeyRateLimit(env, 'k1')).toBeNull();
+        expect(limit).toHaveBeenCalledWith({ key: 'apikey:k1' });
+        expect(env.OBCF_RATE_LIMITER.limit).not.toHaveBeenCalled();
+    });
+
+    it('fails closed in production without the binding, and counts 120 a minute in KV elsewhere', async () => {
+        expect((await enforceApiKeyRateLimit(makeEnv({ ENVIRONMENT: 'production' }), 'k1'))?.status).toBe(500);
+        const env = makeEnv();
+        for (let i = 1; i <= 120; i++) expect(await enforceApiKeyRateLimit(env, 'k1'), `call ${i}`).toBeNull();
+        expect((await enforceApiKeyRateLimit(env, 'k1'))?.status).toBe(429);
     });
 });

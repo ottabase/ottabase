@@ -232,6 +232,27 @@
                     "period": 60,
                 },
             },
+            // API keys have a limiter of their own, per key: an agent session is a request per tool
+            // call, so the shared limiter's 10 would end it after a handful.
+            {
+                "name": "OBCF_RATE_LIMITER_API_KEYS",
+                "type": "ratelimit",
+                "namespace_id": "4001",
+                "simple": {
+                    "limit": 120,
+                    "period": 60,
+                },
+            },
+            // The assistant (mcp package), 3 questions a minute per person.
+            {
+                "name": "OBCF_RATE_LIMITER_ASSISTANT",
+                "type": "ratelimit",
+                "namespace_id": "5001",
+                "simple": {
+                    "limit": 3,
+                    "period": 60,
+                },
+            },
         ],
     },
 
@@ -372,6 +393,25 @@
                             "period": 60,
                         },
                     },
+                    {
+                        "name": "OBCF_RATE_LIMITER_API_KEYS",
+                        "type": "ratelimit",
+                        "namespace_id": "4001",
+                        "simple": {
+                            "limit": 120,
+                            "period": 60,
+                        },
+                    },
+                    // The assistant (mcp package), 3 questions a minute per person.
+                    {
+                        "name": "OBCF_RATE_LIMITER_ASSISTANT",
+                        "type": "ratelimit",
+                        "namespace_id": "5001",
+                        "simple": {
+                            "limit": 3,
+                            "period": 60,
+                        },
+                    },
                 ],
             },
             "durable_objects": {
@@ -503,6 +543,25 @@
                             "period": 60,
                         },
                     },
+                    {
+                        "name": "OBCF_RATE_LIMITER_API_KEYS",
+                        "type": "ratelimit",
+                        "namespace_id": "4004",
+                        "simple": {
+                            "limit": 120,
+                            "period": 60,
+                        },
+                    },
+                    // The assistant (mcp package), 3 questions a minute per person.
+                    {
+                        "name": "OBCF_RATE_LIMITER_ASSISTANT",
+                        "type": "ratelimit",
+                        "namespace_id": "5004",
+                        "simple": {
+                            "limit": 3,
+                            "period": 60,
+                        },
+                    },
                 ],
             },
             "durable_objects": {
@@ -618,6 +677,25 @@
                             "period": 60,
                         },
                     },
+                    {
+                        "name": "OBCF_RATE_LIMITER_API_KEYS",
+                        "type": "ratelimit",
+                        "namespace_id": "4003",
+                        "simple": {
+                            "limit": 120,
+                            "period": 60,
+                        },
+                    },
+                    // The assistant (mcp package), 3 questions a minute per person.
+                    {
+                        "name": "OBCF_RATE_LIMITER_ASSISTANT",
+                        "type": "ratelimit",
+                        "namespace_id": "5003",
+                        "simple": {
+                            "limit": 3,
+                            "period": 60,
+                        },
+                    },
                 ],
             },
             "durable_objects": {
@@ -726,6 +804,25 @@
                         "namespace_id": "2002",
                         "simple": {
                             "limit": 60,
+                            "period": 60,
+                        },
+                    },
+                    {
+                        "name": "OBCF_RATE_LIMITER_API_KEYS",
+                        "type": "ratelimit",
+                        "namespace_id": "4002",
+                        "simple": {
+                            "limit": 120,
+                            "period": 60,
+                        },
+                    },
+                    // The assistant (mcp package), 3 questions a minute per person.
+                    {
+                        "name": "OBCF_RATE_LIMITER_ASSISTANT",
+                        "type": "ratelimit",
+                        "namespace_id": "5002",
+                        "simple": {
+                            "limit": 3,
                             "period": 60,
                         },
                     },

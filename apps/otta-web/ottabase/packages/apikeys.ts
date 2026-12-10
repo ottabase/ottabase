@@ -8,12 +8,16 @@
 import { createApiKeys, createApiKeysPackage } from '@ottabase/apikeys';
 import { resolvePackageCaller } from './caller';
 
+/** Every key of this app starts with it; a route tells a key from another bearer token by it. */
+export const API_KEY_PREFIX = 'ok_live_';
+
 export const apiKeys = createApiKeys<CloudflareEnv>({
-    prefix: 'ok_live_',
-    // The app's limiter, per key: a leaked or looping key cannot take the Worker down.
-    afterVerify: (env, key, request) =>
-        import('../../worker/lib/rate-limiting').then(({ enforceRateLimit }) =>
-            enforceRateLimit(request, env, `apikey:${key.id}`),
+    prefix: API_KEY_PREFIX,
+    // A limiter of its own, per key (OBCF_RATE_LIMITER_API_KEYS): a leaked or looping key
+    // cannot take the Worker down, and an agent session is not cut off after ten tool calls.
+    afterVerify: (env, key) =>
+        import('../../worker/lib/rate-limiting').then(({ enforceApiKeyRateLimit }) =>
+            enforceApiKeyRateLimit(env, key.id),
         ),
 });
 

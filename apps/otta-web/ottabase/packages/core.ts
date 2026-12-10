@@ -136,6 +136,11 @@ export const corePackage = definePackage<CloudflareEnv>({
                 description: 'Upload rate limit, 60 a minute per user. Required in production.',
             },
             {
+                key: 'OBCF_RATE_LIMITER_API_KEYS',
+                kind: 'binding',
+                description: 'API key rate limit (agents, keyed REST), 120 a minute per key. Required in production.',
+            },
+            {
                 key: 'CLOUDFLARE_FILES_ZONE_ID',
                 secret: false,
                 description: 'Zone of the public files domain: quarantine purges its URLs there.',

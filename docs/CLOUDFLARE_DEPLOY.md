@@ -267,6 +267,13 @@ Cache → Custom Purge).
 **Uploads have their own rate limiter**, `OBCF_RATE_LIMITER_UPLOADS` (60 a minute per user, in every env block); a
 production deploy without it refuses uploads.
 
+**API keys have their own rate limiter**, `OBCF_RATE_LIMITER_API_KEYS` (120 a minute per key, in every env block): an
+agent on `/api/mcp` sends one request per tool call. A production deploy without it refuses key requests.
+
+**The assistant has its own rate limiter**, `OBCF_RATE_LIMITER_ASSISTANT` (3 questions a minute per person, in every env
+block): each question is up to six model calls on what may be the platform's provider key. A production deploy without
+it refuses assistant questions.
+
 ### Turnstile: the bot check on public forms
 
 Every form a stranger can submit (sign in, register, magic link, password reset, verification resend, protected post
