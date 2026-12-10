@@ -1,0 +1,62 @@
+{
+    "name": "@ottabase/oauth-server",
+    "version": "0.1.0",
+    "description": "An OAuth 2.1 authorization server for an Ottabase app's own API: lets MCP clients connect as a signed-in person, with consent, PKCE, rotating refresh tokens and revocation",
+    "ottabase": {
+        "key": "oauth-server",
+        "factory": "createOAuthServerPackage",
+        "export": "oauthServerPackage",
+        "tables": {
+            "import": "@ottabase/oauth-server/schema",
+            "names": [
+                "oauthClientsTable",
+                "oauthCodesTable",
+                "oauthTokensTable"
+            ]
+        }
+    },
+    "type": "module",
+    "exports": {
+        ".": {
+            "types": "./src/index.ts",
+            "default": "./src/index.ts"
+        },
+        "./schema": {
+            "types": "./src/schema.ts",
+            "default": "./src/schema.ts"
+        }
+    },
+    "sideEffects": false,
+    "scripts": {
+        "clean": "rimraf .turbo node_modules",
+        "lint": "eslint src",
+        "type-check": "tsc --noEmit",
+        "test": "vitest run",
+        "test:coverage": "vitest run --coverage"
+    },
+    "dependencies": {
+        "@ottabase/kernel": "workspace:*",
+        "@ottabase/ottaorm": "workspace:*",
+        "@ottabase/ottarouter": "workspace:*",
+        "@ottabase/utils": "workspace:*"
+    },
+    "peerDependencies": {
+        "drizzle-orm": "catalog:"
+    },
+    "devDependencies": {
+        "drizzle-orm": "catalog:",
+        "rimraf": "catalog:",
+        "typescript": "catalog:",
+        "vitest": "catalog:"
+    },
+    "license": "MIT",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/ottabase/ottabase.git",
+        "directory": "packages/oauth-server"
+    },
+    "bugs": {
+        "url": "https://github.com/ottabase/ottabase/issues"
+    },
+    "homepage": "https://github.com/ottabase/ottabase/tree/main/packages/oauth-server#readme"
+}
