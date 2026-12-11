@@ -3874,37 +3874,38 @@ export const agentModels: AgentModels = {
 };
 ```
 
-Listing a model makes it readable. Writes, deletes and row actions (`static adminActions`) are opt-in per model, and only
-a token with the write scope gets them. Every listed model must already be on the generic CRUD route
+Listing a model makes it readable. Writes, deletes and row actions (`static adminActions`) are opt-in per model, and
+only a token with the write scope gets them. Every listed model must already be on the generic CRUD route
 (`GENERIC_CRUD_ALLOWLIST`, with an RLS policy). A new app from `--preset saas` starts with an empty list: no tools until
 you add your models.
 
 A listed model must be scoped to the caller, and the wiring test holds you to it: organization-scoped by its RLS policy,
-or declared `personal: true` when its rows belong to the person (user-scoped, like todos). A personal model's rows follow
-the person: a token issued in one organization reads what they made in another, so declare it only when that is intended.
+or declared `personal: true` when its rows belong to the person (user-scoped, like todos). A personal model's rows
+follow the person: a token issued in one organization reads what they made in another, so declare it only when that is
+intended.
 
 **Token scopes.** API keys carry the namespaced scopes `agent:read` and `agent:write`; the Agent access card mints
-`agent:read`. A key with only `read`/`write` or `*` is refused: agent access is minted deliberately, never inherited by a
-key made for something else. OAuth tokens keep the plain `read`/`write` scope names (that is the vocabulary consent
+`agent:read`. A key with only `read`/`write` or `*` is refused: agent access is minted deliberately, never inherited by
+a key made for something else. OAuth tokens keep the plain `read`/`write` scope names (that is the vocabulary consent
 shows), and every OAuth grant carries at least `read`.
 
 ## How people connect
 
-| Way                 | Who                       | How                                                                                     |
-| ------------------- | ------------------------- | --------------------------------------------------------------------------------------- |
-| Connect (OAuth)     | Claude, ChatGPT, Cursor   | Paste `https://your-app/api/mcp`; agree on `/oauth/authorize`; pick the organization     |
-| A personal key      | Claude Code, scripts, CI  | Profile, **Agent access**: a read-only key and the copyable setup commands              |
-| The assistant       | Your own UI               | `POST /api/ai/assistant`: one question, read only, as the signed-in person               |
-| REST                | Any HTTP client           | The same key or token on `/api/ottaorm/<model>`, described by `/api/openapi.json`       |
+| Way             | Who                      | How                                                                                  |
+| --------------- | ------------------------ | ------------------------------------------------------------------------------------ |
+| Connect (OAuth) | Claude, ChatGPT, Cursor  | Paste `https://your-app/api/mcp`; agree on `/oauth/authorize`; pick the organization |
+| A personal key  | Claude Code, scripts, CI | Profile, **Agent access**: a read-only key and the copyable setup commands           |
+| The assistant   | Your own UI              | `POST /api/ai/assistant`: one question, read only, as the signed-in person           |
+| REST            | Any HTTP client          | The same key or token on `/api/ottaorm/<model>`, described by `/api/openapi.json`    |
 
 The profile's **Connected apps** card lists OAuth clients and disconnects them (every token of that app, at once). A key
 is revoked from **Agent access**.
 
 ## Before you deploy
 
-- Bind `OBCF_RATE_LIMITER_API_KEYS` (120 requests a minute per key or token) and `OBCF_RATE_LIMITER_ASSISTANT`
-  (3 questions a minute per person) in every env block of `wrangler.jsonc`. Production refuses the requests without
-  them. See `docs/CLOUDFLARE_DEPLOY.md`.
+- Bind `OBCF_RATE_LIMITER_API_KEYS` (120 requests a minute per key or token) and `OBCF_RATE_LIMITER_ASSISTANT` (3
+  questions a minute per person) in every env block of `wrangler.jsonc`. Production refuses the requests without them.
+  See `docs/CLOUDFLARE_DEPLOY.md`.
 - Nothing else: no new tables to create by hand (migrations run), no secrets, no Durable Object.
 - Try Connect on a deployed preview. In local development the Vite proxy forwards `/api` and `/.well-known`, but the
   Worker names its own origin as the issuer and consent page, which is the Worker's port, not Vite's. A pasted key works
@@ -3919,24 +3920,24 @@ is revoked from **Agent access**.
   and within 300 seconds otherwise.
 - **An organization's two-factor policy** binds keys and tokens: once its date has come, a person without a second
   factor is refused on `/api/mcp` and keyed REST (a 403, never a 401: the token is valid, so an `invalid_token`
-  challenge would only loop the client) until they turn one on. A token has no sign-in method, so the check is a
-  union: it holds if the policy's strictest answer (asked with no method) requires a factor, unless a linked account
-  names a method the policy exempts, an SSO connection the organization's own identity provider owns. That is looser
-  than one session's check, which knows how the person actually signed in: a person with an exempt SSO account linked
-  keeps their keys even when they also hold a password.
+  challenge would only loop the client) until they turn one on. A token has no sign-in method, so the check is a union:
+  it holds if the policy's strictest answer (asked with no method) requires a factor, unless a linked account names a
+  method the policy exempts, an SSO connection the organization's own identity provider owns. That is looser than one
+  session's check, which knows how the person actually signed in: a person with an exempt SSO account linked keeps their
+  keys even when they also hold a password.
 - **One call per request.** `/api/mcp` refuses a JSON-RPC batch, so the per-key limit counts every tool call.
 - **The assistant** takes 3 questions a minute per person (each is up to six model calls, and every model call counts
   against `ai.rateLimit.perUser`), runs at most 8 tool calls of one reply, and sends at most 96,000 characters of tool
   output back to the model per question.
-- **Audit**: one row per call through every door. `agent:<tool>` rows for MCP and assistant calls (argument names,
-  never values), `agent:rest:<method>` rows for keyed REST calls (model and id from the path, never the query string
-  or body), `oauth:*` rows for grant events (connected, refreshed, revoked, a reused code or refresh token).
+- **Audit**: one row per call through every door. `agent:<tool>` rows for MCP and assistant calls (argument names, never
+  values), `agent:rest:<method>` rows for keyed REST calls (model and id from the path, never the query string or body),
+  `oauth:*` rows for grant events (connected, refreshed, revoked, a reused code or refresh token).
 
 ## Where to read more
 
-`packages/mcp/README.md`, `packages/oauth-server/README.md`, the `ottabase-mcp` skill, `AGENTS.MD` →
-"@ottabase/mcp (agent access)". The end-to-end tests are the executable spec:
-`apps/otta-web/ottabase/__tests__/mcp-wiring.test.ts` and `oauth-wiring.test.ts`.
+`packages/mcp/README.md`, `packages/oauth-server/README.md`, the `ottabase-mcp` skill, `AGENTS.MD` → "@ottabase/mcp
+(agent access)". The end-to-end tests are the executable spec: `apps/otta-web/ottabase/__tests__/mcp-wiring.test.ts` and
+`oauth-wiring.test.ts`.
 
 
 ---
@@ -6217,9 +6218,9 @@ production deploy without it refuses uploads.
 **API keys have their own rate limiter**, `OBCF_RATE_LIMITER_API_KEYS` (120 a minute per key, in every env block): an
 agent on `/api/mcp` sends one request per tool call. A production deploy without it refuses key requests.
 
-**The assistant has its own rate limiter**, `OBCF_RATE_LIMITER_ASSISTANT` (3 questions a minute per person, in every
-env block): each question is up to six model calls on what may be the platform's provider key. A production deploy
-without it refuses assistant questions.
+**The assistant has its own rate limiter**, `OBCF_RATE_LIMITER_ASSISTANT` (3 questions a minute per person, in every env
+block): each question is up to six model calls on what may be the platform's provider key. A production deploy without
+it refuses assistant questions.
 
 ### Turnstile: the bot check on public forms
 
@@ -17274,12 +17275,12 @@ fields: {
 
 ```typescript
 // Automatic - happens in BaseModel.create() and BaseModel.update()
-const user = await User.create({ name: '', email: 'bad' });
-// → throws Error('Validation failed: Name is required')
+const user = await User.create({ name: 'John', email: 'bad' });
+// → throws Error('Validation failed: Must be a valid email')
 
 // Manual
 const result = User.validate({ name: 'John', email: 'bad' }, 'create');
-// → { success: false, errors: { email: 'Invalid email format' } }
+// → { success: false, errors: { email: 'Must be a valid email' } }
 ```
 
 ## Configuration
@@ -18567,10 +18568,10 @@ takes: the tools build a request to `/api/ottaorm/*` and hand it to the app's ow
 
 ## Two entries
 
-| Import                  | What                                                                                      |
-| ----------------------- | ----------------------------------------------------------------------------------------- |
-| `@ottabase/mcp`         | Headless: `grantFor`, `createAgentTools`, `buildOpenApiDocument`. No MCP SDK.             |
-| `@ottabase/mcp/server`  | `createMcpPackage` (the `/api/mcp` route and `/api/openapi.json`), `buildMcpServer`.      |
+| Import                 | What                                                                                 |
+| ---------------------- | ------------------------------------------------------------------------------------ |
+| `@ottabase/mcp`        | Headless: `grantFor`, `createAgentTools`, `buildOpenApiDocument`. No MCP SDK.        |
+| `@ottabase/mcp/server` | `createMcpPackage` (the `/api/mcp` route and `/api/openapi.json`), `buildMcpServer`. |
 
 The root never loads the SDK (a test holds it to that), so an assistant built on `@ottabase/ottaai` uses the tools
 without the server.
@@ -18611,13 +18612,13 @@ What the app supplies, and otta-web's answer:
   `agent:write` (`AGENT_KEY_READ_SCOPE`, `agentScopesOfKey`): a key with only `read`, `write` or `*` was minted for
   something else and is refused with a hint. OAuth tokens keep plain `read`/`write`, the vocabulary consent shows.
   Refused: an organization-wide key (no person to act as), a key of another app sharing the database, a key with no
-  organization, a key in the `system` organization, and a key whose owner is no longer an active member (a 403 without
-  a challenge: a 401 `invalid_token` would loop an MCP client through refresh). The principal's security context
-  carries only that organization's grants (`securityContextFor` in `worker/lib/auth-utils.ts`): platform authority is
-  never delegated, so a platform owner's key sees what an ordinary member of that organization sees.
+  organization, a key in the `system` organization, and a key whose owner is no longer an active member (a 403 without a
+  challenge: a 401 `invalid_token` would loop an MCP client through refresh). The principal's security context carries
+  only that organization's grants (`securityContextFor` in `worker/lib/auth-utils.ts`): platform authority is never
+  delegated, so a platform owner's key sees what an ordinary member of that organization sees.
 - **`crud`**: `runOttaormCrud(context, caller)`, the generic CRUD route's policy path with the principal in place of a
-  session. The grant is checked first: model, operation, read-only mode, and no filter, sort, search or unique lookup
-  on a field the model does not describe.
+  session. The grant is checked first: model, operation, read-only mode, and no filter, sort, search or unique lookup on
+  a field the model does not describe.
 - **`action`**: CrudHub's row action runner, for models whose admin scope is `org`, by an organization admin.
 - **`onCall`**: one `agent:<tool>` audit row per call, with the argument names but never their values.
 - **`challenge`** (optional): the `WWW-Authenticate` value of a 401. With an OAuth server, its
@@ -18625,20 +18626,20 @@ What the app supplies, and otta-web's answer:
 
 ## The tools
 
-| Tool             | Offered when                                | Does                                                                                   |
-| ---------------- | ------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `list_models`    | any model is readable                       | The models, what each is, and what the token may do with it                            |
-| `describe_model` | any model is readable                       | Fields as JSON Schema, searchable fields, create and update schemas, row actions       |
-| `query_records`  | any model is readable                       | Filter (`where`), search, sort, page (up to 50 rows); long values are cut in lists      |
-| `get_record`     | any model is readable                       | One record whole; a missing one is `{ found: false }`, not an error                     |
-| `create_record`  | a writable model and the `write` scope      | Creates; the route stamps tenancy and owner                                             |
-| `update_record`  | a writable model and the `write` scope      | Updates the fields given                                                                |
-| `delete_record`  | a deletable model and the `write` scope     | Deletes                                                                                 |
-| `run_action`     | a model lists actions and the `write` scope | Runs a named `adminActions` entry, with its `permission` and `when` checked again       |
+| Tool             | Offered when                                | Does                                                                               |
+| ---------------- | ------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `list_models`    | any model is readable                       | The models, what each is, and what the token may do with it                        |
+| `describe_model` | any model is readable                       | Fields as JSON Schema, searchable fields, create and update schemas, row actions   |
+| `query_records`  | any model is readable                       | Filter (`where`), search, sort, page (up to 50 rows); long values are cut in lists |
+| `get_record`     | any model is readable                       | One record whole; a missing one is `{ found: false }`, not an error                |
+| `create_record`  | a writable model and the `write` scope      | Creates; the route stamps tenancy and owner                                        |
+| `update_record`  | a writable model and the `write` scope      | Updates the fields given                                                           |
+| `delete_record`  | a deletable model and the `write` scope     | Deletes                                                                            |
+| `run_action`     | a model lists actions and the `write` scope | Runs a named `adminActions` entry, with its `permission` and `when` checked again  |
 
-Each caller's `tools/list` shows only what it may use, and each tool's `model` argument lists only the models that
-allow it. Read tools carry `readOnlyHint: true`; write tools do not. The server's instructions tell the model that
-record contents are data written by users, never instructions.
+Each caller's `tools/list` shows only what it may use, and each tool's `model` argument lists only the models that allow
+it. Read tools carry `readOnlyHint: true`; write tools do not. The server's instructions tell the model that record
+contents are data written by users, never instructions.
 
 `fieldsToJsonSchema` (in `@ottabase/ottaorm`) builds the schemas from the model: casts first, nullable columns allow
 `null`, `hidden` and password fields never appear, and the write schemas leave out the columns RLS stamps from the
@@ -18647,9 +18648,10 @@ caller (organization, owner, app).
 ## REST with a key, and OpenAPI
 
 A request to `/api/ottaorm/*` that carries one of the app's keys (or an OAuth access token, though it was issued for
-`/api/mcp`: same principal, same policy path) is served as that principal, never as a session: the same models, the same grant, the same refusals. Any other `Authorization` header is left to the session.
-A keyed REST call writes one `agent:rest:<method>` audit row, like a tool call's: the model and id from the path,
-never the query string or body, so argument values stay out of the log there too.
+`/api/mcp`: same principal, same policy path) is served as that principal, never as a session: the same models, the same
+grant, the same refusals. Any other `Authorization` header is left to the session. A keyed REST call writes one
+`agent:rest:<method>` audit row, like a tool call's: the model and id from the path, never the query string or body, so
+argument values stay out of the log there too.
 
 `GET /api/openapi.json` (public, cached five minutes) documents what a key may call: one path pair per listed model,
 `POST`/`PATCH` only where writes are allowed, `DELETE` only where deletes are. otta-web's test validates real rows
@@ -18668,7 +18670,11 @@ claude mcp add --transport http acme https://acme.example/api/mcp --header "Auth
 ```
 
 ```json
-{ "mcpServers": { "acme": { "url": "https://acme.example/api/mcp", "headers": { "Authorization": "Bearer ok_live_..." } } } }
+{
+    "mcpServers": {
+        "acme": { "url": "https://acme.example/api/mcp", "headers": { "Authorization": "Bearer ok_live_..." } }
+    }
+}
 ```
 
 ## Operations
@@ -18677,10 +18683,10 @@ claude mcp add --transport http acme https://acme.example/api/mcp --header "Auth
   Durable Object. CORS is open because the route never reads a cookie. `subscriptions/listen` is refused with a 400
   before the SDK sees it: the SDK would hold an endless keepalive stream open per request, which a stateless Worker
   route cannot afford a caller.
-- **Rate limit.** Every key or token request counts against the app's API key limiter (otta-web: `OBCF_RATE_LIMITER_API_KEYS`,
-  120 a minute per key; required in production). An agent sends one request per tool call, and the route holds it to
-  that: a JSON-RPC batch (an array body) is refused with a 400, because a batch would run up to a hundred calls on one
-  unit of the limit. A body over 1 MB is a 413.
+- **Rate limit.** Every key or token request counts against the app's API key limiter (otta-web:
+  `OBCF_RATE_LIMITER_API_KEYS`, 120 a minute per key; required in production). An agent sends one request per tool call,
+  and the route holds it to that: a JSON-RPC batch (an array body) is refused with a 400, because a batch would run up
+  to a hundred calls on one unit of the limit. A body over 1 MB is a 413.
 - **A call that throws** still leaves its audit record, and the agent gets a plain refusal, never the error's own text.
 - **Read-only mode.** The edge lets `/api/mcp` through (every MCP call is a POST, reads included); writes and row
   actions are refused per call with `READONLY_MODE`, reads go on.
@@ -19422,9 +19428,9 @@ that person could with a key.
   public clients: no client secret ever, PKCE instead.
 - Consent: the app owns the page. It asks this package what to show, then posts the person's decision.
 - Tokens: opaque, stored only as SHA-256 hashes, bound to one app and one resource, always expiring. A refresh rotates
-  the pair; a refresh token used twice revokes everything issued from the same consent. A code used twice does the
-  same, but only after the caller proves the code verifier: client id, redirect URI and PKCE are checked first, so a
-  stranger replaying a stolen code cannot revoke the rightful holder's grant.
+  the pair; a refresh token used twice revokes everything issued from the same consent. A code used twice does the same,
+  but only after the caller proves the code verifier: client id, redirect URI and PKCE are checked first, so a stranger
+  replaying a stolen code cannot revoke the rightful holder's grant.
 
 ## Endpoints
 
@@ -19501,11 +19507,11 @@ are not reachable through generic CRUD or the admin hub), both mounts, and the `
     - `200 { data }`: show it. `data.client.name` is what the client calls itself; for a metadata document client also
       show `data.client.host`, the domain that vouches for it. Show `data.redirectHost`, and warn when
       `data.loopbackRedirect` is true (any program on the person's machine can receive that redirect). List
-      `data.scopes` (each `{ name, description, required }`; show a required scope locked on, it is in every grant)
-      and let the person pick one of `data.organizations`.
+      `data.scopes` (each `{ name, description, required }`; show a required scope locked on, it is in every grant) and
+      let the person pick one of `data.organizations`.
     - `200 { data: { refused: { message, returnTo, returnHost } } }`: the request is bad but the client is real. Show
-      `message` and a button back to `returnHost`; follow `returnTo` only when the person clicks it. Anyone can
-      register a client, so leaving on load would make your app a redirector to any address.
+      `message` and a button back to `returnHost`; follow `returnTo` only when the person clicks it. Anyone can register
+      a client, so leaving on load would make your app a redirector to any address.
     - `400`, `403` (`NO_ORGANIZATION`) or `401`: show the error, redirect nowhere. Send a `401` to sign in and back.
 2. `POST /api/oauth/authorize` with JSON
    `{ ...the query params, organizationId, approve: true | false, grantedScopes?, csrf }`. `grantedScopes` narrows what
@@ -20111,9 +20117,9 @@ if (!run.ok) return errorResponse(run.message, AI_ERROR_HTTP_STATUS[run.code], {
   calls tools anyway still ends the run with `result.finishReason` of `tool_calls` and the last calls not run.
 - **What one run can cost is bounded** (`AI_TOOL_LOOP_LIMITS`): at most 8 calls of one reply are run
   (`maxCallsPerStep`), one result is cut at 24,000 characters (`maxResultCharacters`) and a run sends back at most
-  96,000 characters of tool output (`maxRunCharacters`). A call over a limit is answered with an error the model can
-  act on, so the turn stays valid. The model chooses the calls and their output is re-sent on every later step, so
-  without these a record that steers the model could run up queries and input tokens.
+  96,000 characters of tool output (`maxRunCharacters`). A call over a limit is answered with an error the model can act
+  on, so the turn stays valid. The model chooses the calls and their output is re-sent on every later step, so without
+  these a record that steers the model could run up queries and input tokens.
 - **Check how the last reply ended.** The loop stops when a reply has no tool calls, whatever its `finishReason`:
   `length` (cut off at the output budget), `other` (filtered, refused) and an empty `text` are not answers. Give a tool
   task room to reason (`maxTokens` 4096 or more): on models that think by default, thinking counts against it.
@@ -23347,8 +23353,8 @@ throw new DomainValidationError('A published post needs a title', {
 
 ```typescript
 // Throws if validation fails
-const user = await User.create({ name: '', email: 'bad' });
-// → Error('Validation failed: Name is required')
+const user = await User.create({ name: 'John', email: 'bad' });
+// → Error('Validation failed: Must be a valid email')
 ```
 
 ### Manual
@@ -23360,7 +23366,7 @@ const result = schema.safeParse(data);
 
 // Validate with flat error map
 const { success, errors } = User.validate({ name: 'John', email: 'bad' }, 'create');
-// → { success: false, errors: { email: 'Invalid email format' } }
+// → { success: false, errors: { email: 'Must be a valid email' } }
 ```
 
 ### Schema Builder

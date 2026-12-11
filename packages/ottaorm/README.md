@@ -298,8 +298,8 @@ throw new DomainValidationError('A published post needs a title', {
 
 ```typescript
 // Throws if validation fails
-const user = await User.create({ name: '', email: 'bad' });
-// → Error('Validation failed: Name is required')
+const user = await User.create({ name: 'John', email: 'bad' });
+// → Error('Validation failed: Must be a valid email')
 ```
 
 ### Manual
@@ -311,7 +311,7 @@ const result = schema.safeParse(data);
 
 // Validate with flat error map
 const { success, errors } = User.validate({ name: 'John', email: 'bad' }, 'create');
-// → { success: false, errors: { email: 'Invalid email format' } }
+// → { success: false, errors: { email: 'Must be a valid email' } }
 ```
 
 ### Schema Builder

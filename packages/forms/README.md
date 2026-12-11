@@ -189,12 +189,12 @@ fields: {
 
 ```typescript
 // Automatic - happens in BaseModel.create() and BaseModel.update()
-const user = await User.create({ name: '', email: 'bad' });
-// → throws Error('Validation failed: Name is required')
+const user = await User.create({ name: 'John', email: 'bad' });
+// → throws Error('Validation failed: Must be a valid email')
 
 // Manual
 const result = User.validate({ name: 'John', email: 'bad' }, 'create');
-// → { success: false, errors: { email: 'Invalid email format' } }
+// → { success: false, errors: { email: 'Must be a valid email' } }
 ```
 
 ## Configuration

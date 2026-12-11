@@ -101,12 +101,9 @@ export class User extends BaseModel {
             tableConfig: {
                 visible: true,
             },
-            validation: {
-                rules: 'required',
-                messages: {
-                    required: 'Name is required',
-                },
-            },
+            // No `required` rule: the column is nullable and magic-link, OAuth and password
+            // sign-up all create an account before anyone has typed a name. A screen that
+            // wants a name asks for one itself (PATCH /api/users/me does).
         },
         email: {
             type: 'string',

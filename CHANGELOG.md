@@ -962,6 +962,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **An account can be created without a name again (#225).** `User.name` carried the `required` rule while the column is
+  nullable, so every flow that makes an account before anyone has typed a name was refused by the model: a magic link
+  for a new address answered 500 `AUTH_ERROR` (and spent the link), an OAuth profile without a name bounced to the login
+  page, and registering or creating the platform owner with the name left blank failed too. The rule is gone;
+  `PATCH /api/users/me` still requires a name of its own accord. `nameless-account.test.ts` runs the magic-link and
+  OAuth callbacks through the real `User` model.
 - **Stripping a feature from otta-web takes all of its files.** `footprints.json` lists the Turnstile test under `demo`,
   the blog-unlock test under `ottablog` and the admin comments page under `comments`, and stripping the demo no longer
   leaves an empty `describe` block in the router dispatch test.

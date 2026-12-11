@@ -252,9 +252,9 @@ function buildFieldZod(field: ModelFieldDescriptor): z.ZodTypeAny {
  * import { User } from '@ottabase/ottaorm/models';
  *
  * const createSchema = buildZodSchema(User.getFields(), 'create');
- * const result = createSchema.safeParse({ name: '', email: 'bad' });
+ * const result = createSchema.safeParse({ name: 'Ada', email: 'bad' });
  * // result.success === false
- * // result.error.flatten().fieldErrors === { name: ['Required'], email: ['Invalid email'] }
+ * // result.error.flatten().fieldErrors === { email: ['Must be a valid email'] }
  * ```
  */
 export function buildZodSchema(
