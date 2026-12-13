@@ -546,7 +546,12 @@ Stored task expressions are evaluated in UTC. Creation validates the registered 
 JSON payload in `ScheduledTask`, and initializes `nextRunAt`; manual runs and scheduled ticks share atomic locking and
 persisted success/failure accounting. With `OBCF_QUEUE` bound the tick only enqueues one `cron:run` job per due task and
 each runs in its own queue invocation (the consumer is registered by `ottabase/packages/core.ts`; the consumer's
-`max_batch_size` is 1 so a batch never puts two runs in one invocation). Without a queue the tick runs them inline.
+`max_batch_size` is 1 so a batch never puts two runs in one invocation). Without a queue the tick runs them inline. A
+run is recorded on its task row only, whether the task succeeded or failed (Admin › Cron shows both): the queue's own
+stats and history in KV are written for a scheduled run only when the job itself could not run or be saved after its
+retries, so an every-minute task costs no KV writes while it is healthy. Each run is still one queue message (an
+every-minute task is about 4,300 queue operations a day of the 10,000 on Workers Free); pause a task in Admin › Cron, or
+give it a slower expression, when that matters.
 
 ## Using Cloudflare Bindings
 

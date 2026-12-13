@@ -69,6 +69,7 @@
             "worker/routes/landing.ts",
             "worker/lib/landing-notify.ts",
             "worker/lib/__tests__/landing-notify.test.ts",
+            "ottabase/queue/__tests__/cron-run-kv-budget.test.ts",
             "worker/routes/__tests__/landing.test.ts"
         ]
     },
@@ -148,8 +149,7 @@
         "paths": [
             "src/pages/user/AgentAccessCard.tsx",
             "src/pages/demo/cloudflare/AssistantDemoPanel.tsx",
-            "ottabase/__tests__/mcp-wiring.test.ts",
-            "ottabase/__tests__/sqlite-d1.ts"
+            "ottabase/__tests__/mcp-wiring.test.ts"
         ],
         "dependencies": ["@modelcontextprotocol/client"]
     },

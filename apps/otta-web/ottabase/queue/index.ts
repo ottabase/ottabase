@@ -7,6 +7,7 @@
 
 import { globalKey } from '@ottabase/cf/cache-keys';
 import { createKVClient } from '@ottabase/cf/kv';
+import { CRON_JOB_TYPE } from '@ottabase/cron';
 import { createQueueHandler, createRegistry, dispatch, type QueuedJob } from '@ottabase/queue';
 import { redactErrorForLog } from '@ottabase/utils/http-errors';
 import type { JobHandler } from '@ottabase/queue';
@@ -457,6 +458,13 @@ export function createAppQueueHandler() {
             jobStartTimes.delete(jobId);
 
             console.log(`[Queue] Completed job: ${job.type} (id: ${jobId})`);
+
+            // A scheduled task's run is already on its task row (Admin › Cron). Recording each one here as
+            // well cost two KV writes a run, which an every-minute task turns into 2,880 a day: more than
+            // Workers Free allows (1,000). A task that fails is on its row too, with its error: the scheduler
+            // catches it and the job still completes. onFailure below records only a job the queue gives up
+            // on, because the run could not be started or saved.
+            if (job.type === CRON_JOB_TYPE) return;
 
             if (env) {
                 // Update stats
