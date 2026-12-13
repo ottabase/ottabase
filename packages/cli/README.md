@@ -172,7 +172,7 @@ pnpm cf:login                                   # once: a browser login for wran
 pnpm otta deploy my-app                         # env.production
 pnpm otta deploy my-app --owner-email me@example.com --owner-password 'correct horse'   # and bootstrap
 pnpm otta deploy my-app --env demo --set DEMO_URL=https://demo.example.com
-pnpm otta deploy my-app --url https://my-app.example.com   # after a custom domain points at the Worker
+pnpm otta deploy my-app --url https://my-app.example.com   # a first deploy behind a custom domain
 pnpm otta deploy my-app --dry-run
 ```
 
@@ -190,7 +190,10 @@ The whole first deploy, from one terminal and without a GitHub repository:
    `wrangler deploy --env <env>`, tagged with the short commit. The env defaults to the app's `wranglerEnv`.
 4. **Secrets.** The generated secrets the app declares in `.env.example` (`AUTH_SECRET`, `MIGRATION_SECRET`,
    `BOOTSTRAP_OWNER_SECRET`, `CRON_SECRET`, …) and `AUTH_URL` are set where they are not set yet, and never changed
-   afterwards. Your own secrets (OAuth clients, mail) stay `wrangler secret put`.
+   afterwards. Your own secrets (OAuth clients, mail) stay `wrangler secret put`. `AUTH_URL` is the address the first
+   deploy ends up with: `--url`, else the workers.dev address, else the custom domain in the app's Wrangler config. To
+   move a deployed app to another address, run `wrangler secret put AUTH_URL --env <env>` in the app's folder: a later
+   `--url` does not change it, and the command says so.
 5. **Bootstrap.** With `--owner-email` and `--owner-password` (or `OTTA_OWNER_PASSWORD`), the fresh database gets its
    tables, roles and owner and is marked READY through `/__bootstrap__/api`. Without them the command prints the wizard
    URL with the bootstrap secret, once.

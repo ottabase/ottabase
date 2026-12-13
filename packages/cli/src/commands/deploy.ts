@@ -55,7 +55,10 @@ export interface DeployOptions {
     env?: string;
     /** Values for placeholders the resources do not provide (`KEY=VALUE`); the environment is the fallback. */
     set?: string[];
-    /** The public URL (AUTH_URL), when a custom domain fronts the Worker. Default: the workers.dev URL. */
+    /**
+     * The public URL, when a custom domain fronts the Worker. Default: the workers.dev URL. The first
+     * deploy stores it as AUTH_URL; a later one uses it for the bootstrap and the health check only.
+     */
     url?: string;
     /** Skip the app build (and so its packages): deploy what the last build left. */
     skipBuild?: boolean;
@@ -670,6 +673,12 @@ export async function deployApp(
     } else {
         log.dim('  every generated secret is already set');
     }
+    // A secret cannot be read back, so an AUTH_URL that exists is never overwritten, and this run
+    // cannot tell whether it already is --url. A note, not a warning: on most reruns nothing is wrong.
+    if (options.url && existing.has('AUTH_URL')) {
+        log.info(`AUTH_URL already exists and a deploy never changes it. If it is not ${options.url}, set it:`);
+        log.dim(`  ${authUrlCommand(env)}`);
+    }
 
     // 7. Bootstrap the empty database, when the owner is given and the secret is ours to use.
     if (options.ownerEmail && options.ownerPassword && result.workerUrl) {
@@ -1045,6 +1054,17 @@ export async function deployCommand(
         log.failed('the health check did not answer below 400; see the Worker logs (wrangler tail)');
     if (options.ci) return [result];
     log.next('');
+    nextSteps(result).forEach((step, index) => log.dim(`  ${index + 1}. ${step}`));
+    return [result];
+}
+
+/** The command that changes AUTH_URL: the deploy sets it once and never overwrites it. */
+function authUrlCommand(env: string): string {
+    return `wrangler secret put AUTH_URL --env ${env}`;
+}
+
+/** What is left to the person after a deploy, in order. */
+export function nextSteps(result: Pick<DeployResult, 'env' | 'bootstrapped' | 'workerUrl'>): string[] {
     const next = [];
     if (!result.bootstrapped)
         next.push(
@@ -1056,8 +1076,9 @@ export async function deployCommand(
             ')',
     );
     next.push(
-        'Point a custom domain at the Worker (Cloudflare → Workers → Domains), then rerun with --url https://your.domain',
+        'Point a custom domain at the Worker (Cloudflare → Workers → Domains), then set AUTH_URL to it: ' +
+            authUrlCommand(result.env) +
+            ' (a deploy never changes an AUTH_URL that exists)',
     );
-    next.forEach((step, index) => log.dim(`  ${index + 1}. ${step}`));
-    return [result];
+    return next;
 }
