@@ -212,8 +212,9 @@ The widget is invisible for most people and shows a challenge only when Cloudfla
 shows it regardless). `headers()` waits for the token, hands it over once (tokens are single use) and readies the next
 one. The script loads once per page; the widget follows the page's `lang` and its `.dark` / `.light` class. The site key
 comes from `configureTurnstile({ siteKey })`, else `<meta name="turnstile-site-key">` (otta-web's Worker adds it to
-every document when the keys are set), else the hook's `siteKey` option. Without one nothing renders and `headers()` is
-empty. The server checks the header with `requireHuman` from `@ottabase/cf/turnstile`.
+every document when the keys are set, and its Vite dev server does the same in development), else the hook's `siteKey`
+option. Without one nothing renders and `headers()` is empty. The server checks the header with `requireHuman` from
+`@ottabase/cf/turnstile`.
 
 ## Design System v1 pieces
 
