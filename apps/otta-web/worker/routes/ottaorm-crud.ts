@@ -2,7 +2,19 @@ import { getSession } from '@ottabase/auth/backend';
 import { hashPassword } from '@ottabase/auth/backend'; // otta:only ottablog
 import { Comment, CommentReaction, UNPUBLISHED_COMMENT_STATUSES } from '@ottabase/comments'; // otta:only comments
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
-import { ContentValidationError, Post, validatePostWrite, verifyUnlockToken } from '@ottabase/ottablog'; // otta:only ottablog
+// otta:begin ottablog
+import {
+    ContentValidationError,
+    Post,
+    PostCategory,
+    PostCategoryLink,
+    PostTag,
+    PostTagLink,
+    validatePostWrite,
+    verifyUnlockToken,
+} from '@ottabase/ottablog';
+import { globalRLS, RLSError } from '@ottabase/ottaorm';
+// otta:end ottablog
 import {
     executeSecureCrudRequest,
     parseCrudRequest,
@@ -218,22 +230,119 @@ function whereMentions(where: unknown, field: string): boolean {
 
 // otta:begin ottablog
 /**
- * App-global blog taxonomy: one shared vocabulary per app (no organizationId column), referenced
- * by every tenant's posts. Its RLS is AppScoped with NO role/permission requirement, so generic
- * CRUD would let ANY caller — even unauthenticated — create/rename/delete every tenant's tags,
- * categories, and series, and attach them to any post via the public-writable link tables.
- * Reads stay open (the editor lists them); WRITES require org:admin, i.e. an authenticated content
- * administrator (a platform owner satisfies this via '*:*'). Deeper per-post-ownership scoping of
- * the junction links is a larger RLS change tracked separately.
+ * Blog taxonomy: the vocabulary (series, categories, tags) and a post's links to it. The row
+ * rules alone would let ANY caller, even a signed-out one, write all of it: the vocabulary's
+ * policy asks for no permission and the link tables are public. Reads stay open (the editor
+ * lists them). Writes are gated here, in three steps:
+ *
+ * 1. Every write needs a content administrator: `org:admin` or `taxonomy:manage`.
+ * 2. The vocabulary is one list for the WHOLE APP unless its policy is tenant-scoped (org mode).
+ *    A merged permission cannot say where it was granted, and every sign-up owns a workspace, so
+ *    `org:admin` there says nothing about the app's list: changing a shared list needs a platform
+ *    administrator. In org mode the tenant policy confines the write to the caller's organization.
+ * 3. A link is part of its post: adding or removing one needs a post the caller's own posts
+ *    policy lets them manage, and a term they can see. Links are never edited in place.
  */
-const APP_TAXONOMY_MODELS = new Set([
-    'series',
-    'categories',
-    'tags',
-    'post_tags',
-    'post_tag_links',
-    'post_category_links',
-]);
+const BLOG_TERM_MODELS = new Set(['series', 'categories', 'tags', 'post_tags']);
+
+const POST_LINK_MODELS = {
+    post_tag_links: { Link: PostTagLink, Term: PostTag, termEntity: 'post_tags', termField: 'tagId' },
+    post_category_links: {
+        Link: PostCategoryLink,
+        Term: PostCategory,
+        termEntity: 'categories',
+        termField: 'categoryId',
+    },
+} as const;
+
+const isPostLinkModel = (model: string): model is keyof typeof POST_LINK_MODELS =>
+    Object.prototype.hasOwnProperty.call(POST_LINK_MODELS, model);
+
+/** A vocabulary whose policy is not tenant-scoped is one list shared by every organization. */
+function sharedByWholeApp(model: string): boolean {
+    return globalRLS.getPolicy(model)?.policy.level !== 'tenant';
+}
+
+/**
+ * Whether the row is one the caller's own row rules for `entity` let them reach. The rule's
+ * filter is compared with the loaded row here: only plain values are matched (`null` included,
+ * which is how "the platform's own posts" are written), and a rule that refuses, or a filter value
+ * that is not a plain one (`$or`, a list), answers no rather than being trusted.
+ */
+function rowWithinCallerRules(
+    entity: string,
+    row: { get(field: string): unknown } | null,
+    context: SecurityContext,
+): boolean {
+    if (!row) return false;
+    let filter: Record<string, unknown>;
+    try {
+        filter = globalRLS.getReadFilter(entity, context);
+    } catch (error) {
+        if (error instanceof RLSError) return false;
+        throw error;
+    }
+    if (!filter) return false;
+    return Object.entries(filter).every(([field, wanted]) => {
+        if (wanted !== null && typeof wanted === 'object') return false;
+        const actual = row.get(field) ?? null;
+        return actual === (wanted ?? null);
+    });
+}
+
+/** The gate for a write to the taxonomy; null lets the request through. See the three steps above. */
+async function refuseTaxonomyWrite(
+    crudRequest: { model: string; method: string; id?: string; body?: Record<string, unknown> },
+    securityContext: SecurityContext,
+): Promise<Response | null> {
+    const perms = securityContext.permissions as string[] | undefined;
+    if (!hasGrantedPermission(perms, 'org:admin') && !hasGrantedPermission(perms, 'taxonomy:manage')) {
+        return errorResponse('Blog taxonomy changes require an organization administrator', 403, {
+            code: 'FORBIDDEN',
+        });
+    }
+
+    if (BLOG_TERM_MODELS.has(crudRequest.model)) {
+        if (sharedByWholeApp(crudRequest.model) && securityContext.platformAdmin !== true) {
+            return errorResponse(
+                'This vocabulary is shared by the whole app: a platform administrator manages it',
+                403,
+                {
+                    code: 'FORBIDDEN',
+                },
+            );
+        }
+        return null;
+    }
+
+    if (!isPostLinkModel(crudRequest.model)) return null;
+    const { Link, Term, termEntity, termField } = POST_LINK_MODELS[crudRequest.model];
+    const notFound = () => errorResponse('Post or term not found', 404, { code: 'NOT_FOUND' });
+
+    if (crudRequest.method === 'POST') {
+        const postId = crudRequest.body?.postId;
+        const termId = crudRequest.body?.[termField];
+        if (typeof postId !== 'string' || !postId || typeof termId !== 'string' || !termId) {
+            return errorResponse(`postId and ${termField} are required`, 400, { code: 'VALIDATION_ERROR' });
+        }
+        if (!rowWithinCallerRules('posts', await Post.find(postId), securityContext)) return notFound();
+        if (!rowWithinCallerRules(termEntity, await Term.find(termId), securityContext)) return notFound();
+        return null;
+    }
+
+    if (crudRequest.method === 'DELETE') {
+        const link = crudRequest.id ? await Link.find(crudRequest.id) : null;
+        const postId = link?.get('postId');
+        if (typeof postId !== 'string' || !postId) return notFound();
+        const post = await Post.find(postId);
+        // A link left behind by a post that is gone has no owner to ask: a platform admin clears it.
+        if (!post && link && securityContext.platformAdmin === true) return null;
+        if (!rowWithinCallerRules('posts', post, securityContext)) return notFound();
+        return null;
+    }
+
+    return errorResponse('A link is added or removed, never edited', 405, { code: 'METHOD_NOT_ALLOWED' });
+}
 
 const CRUD_WRITE_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
@@ -597,16 +706,13 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
         });
     }
 
-    // App-global taxonomy writes require an authenticated content administrator — see
-    // APP_TAXONOMY_MODELS. Reads (GET) fall through unchanged so the blog editor can list them.
-    // taxonomy:manage is the named editorial capability; org:admin keeps passing (owners/admins).
-    if (APP_TAXONOMY_MODELS.has(crudRequest.model) && CRUD_WRITE_METHODS.has(crudRequest.method)) {
-        const perms = securityContext.permissions as string[] | undefined;
-        if (!hasGrantedPermission(perms, 'org:admin') && !hasGrantedPermission(perms, 'taxonomy:manage')) {
-            return errorResponse('Blog taxonomy changes require an organization administrator', 403, {
-                code: 'FORBIDDEN',
-            });
-        }
+    // Taxonomy writes: see BLOG_TERM_MODELS. Reads (GET) fall through so the blog editor can list them.
+    if (
+        (BLOG_TERM_MODELS.has(crudRequest.model) || isPostLinkModel(crudRequest.model)) &&
+        CRUD_WRITE_METHODS.has(crudRequest.method)
+    ) {
+        const refusal = await refuseTaxonomyWrite(crudRequest, securityContext);
+        if (refusal) return refusal;
     }
     // otta:end ottablog
 

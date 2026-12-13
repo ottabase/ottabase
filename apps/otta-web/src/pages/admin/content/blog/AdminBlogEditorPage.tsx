@@ -11,6 +11,7 @@ import { AdminPhotoJournalEditor } from './AdminPhotoJournalEditor';
 import { AdminBlogTranslationsPanel } from './AdminBlogTranslationsPanel';
 import { heroFromPick, heroFromUpload, PRIVATE_IMAGE_MESSAGE, typedImageAddress } from './blogImages';
 import { getPublicContentPath, useBlogSurface } from './blogAdminPaths';
+import { useCanEditBlogVocabulary } from './blogVocabulary';
 import { MediaLibraryBrowser } from '@/components/media-library/MediaLibraryBrowser';
 import { SERIES_LIST_QUERY_CONFIG, VERSION_HISTORY_QUERY_CONFIG } from '@/config/queryConfig';
 import { useEditorLeaveGuard } from '@/hooks/useEditorLeaveGuard';
@@ -535,6 +536,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
         }
     }, [tagLinks, tagLinksData, isEditMode]);
 
+    const canEditVocabulary = useCanEditBlogVocabulary();
     const createTag = blogTagHooks.useCreate();
     const createTagLink = blogTagLinkHooks.useCreate();
     const deleteTagLink = blogTagLinkHooks.useDelete();
@@ -2213,16 +2215,40 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                                 clearable
                             />
 
-                            {/* Create new tag inline */}
-                            <div className="flex gap-2">
-                                <Input
-                                    value={newTagName}
-                                    onChange={(e) => setNewTagName(e.target.value)}
-                                    placeholder="New tag name..."
-                                    className="text-sm"
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                            e.preventDefault();
+                            {/* Create new tag inline: only for someone who may add to the vocabulary */}
+                            {canEditVocabulary && (
+                                <div className="flex gap-2">
+                                    <Input
+                                        value={newTagName}
+                                        onChange={(e) => setNewTagName(e.target.value)}
+                                        placeholder="New tag name..."
+                                        className="text-sm"
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                if (newTagName.trim() && !isCreatingTag) {
+                                                    setIsCreatingTag(true);
+                                                    createTag
+                                                        .mutateAsync({
+                                                            name: newTagName.trim(),
+                                                            slug: generateSlug(newTagName.trim()),
+                                                        })
+                                                        .then((created) => {
+                                                            const newId = (created as { id?: string })?.id;
+                                                            if (newId) setSelectedTagIds((prev) => [...prev, newId]);
+                                                            setNewTagName('');
+                                                        })
+                                                        .catch(() => {})
+                                                        .finally(() => setIsCreatingTag(false));
+                                                }
+                                            }
+                                        }}
+                                    />
+                                    <Button
+                                        variant="outline"
+                                        size="icon"
+                                        disabled={!newTagName.trim() || isCreatingTag}
+                                        onClick={() => {
                                             if (newTagName.trim() && !isCreatingTag) {
                                                 setIsCreatingTag(true);
                                                 createTag
@@ -2238,38 +2264,16 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                                                     .catch(() => {})
                                                     .finally(() => setIsCreatingTag(false));
                                             }
-                                        }
-                                    }}
-                                />
-                                <Button
-                                    variant="outline"
-                                    size="icon"
-                                    disabled={!newTagName.trim() || isCreatingTag}
-                                    onClick={() => {
-                                        if (newTagName.trim() && !isCreatingTag) {
-                                            setIsCreatingTag(true);
-                                            createTag
-                                                .mutateAsync({
-                                                    name: newTagName.trim(),
-                                                    slug: generateSlug(newTagName.trim()),
-                                                })
-                                                .then((created) => {
-                                                    const newId = (created as { id?: string })?.id;
-                                                    if (newId) setSelectedTagIds((prev) => [...prev, newId]);
-                                                    setNewTagName('');
-                                                })
-                                                .catch(() => {})
-                                                .finally(() => setIsCreatingTag(false));
-                                        }
-                                    }}
-                                >
-                                    {isCreatingTag ? (
-                                        <Loader2 className="h-4 w-4 animate-spin" />
-                                    ) : (
-                                        <Plus className="h-4 w-4" />
-                                    )}
-                                </Button>
-                            </div>
+                                        }}
+                                    >
+                                        {isCreatingTag ? (
+                                            <Loader2 className="h-4 w-4 animate-spin" />
+                                        ) : (
+                                            <Plus className="h-4 w-4" />
+                                        )}
+                                    </Button>
+                                </div>
+                            )}
                         </CardContent>
                     </Card>
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { BaseModel } from '@ottabase/ottaorm';
 import { Post, PostCategory, PostCategoryLink, PostSeries, PostTag, PostTagLink, PostVersion } from '../ottaorm-models';
+import { ottablogOrgModePolicies } from '../manifest';
 import { POST_CONTENT_MAX_BYTES, PostContentValidationError } from '../types';
 
 describe('ottablog models', () => {
@@ -1093,6 +1094,23 @@ describe('ottablog models', () => {
             expect(writable.create).toContain('isComplete');
             expect(writable.update).toContain('title');
             expect(writable.update).toContain('isComplete');
+        });
+    });
+
+    // The shared-vocabulary gate (and the import's mayCreateTerms) trusts that org mode makes the
+    // three term models tenant-scoped. Prove that against the real policy list, so a rename or a
+    // dropped table breaks here and not silently in production (every org would lose term writes).
+    describe('org mode scopes the shared vocabulary to each organization', () => {
+        const byModel = new Map(ottablogOrgModePolicies().map((p) => [p.model, p]));
+        it.each([
+            [PostTag, 'post_tags'],
+            [PostCategory, 'categories'],
+            [PostSeries, 'series'],
+        ])('%s is tenant-scoped under its own .entity name', (model, expectedEntity) => {
+            expect(model.entity).toBe(expectedEntity);
+            const config = byModel.get(model.entity);
+            expect(config, `no org-mode policy for ${model.entity}`).toBeDefined();
+            expect(config!.policy.level).toBe('tenant');
         });
     });
 });

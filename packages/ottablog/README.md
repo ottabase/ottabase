@@ -1206,8 +1206,14 @@ editor's rules:
 - `published`/`scheduled` posts need `posts:publish`; without it they land as drafts with a note.
 - A password-protected post lands as an unprotected **draft** — passwords never leave the server, so it cannot stay
   protected, and it must not go public by accident.
-- Tags, categories, and series are found by slug or created, but only for callers with `org:admin` or `taxonomy:manage`
+- Tags, categories, and series are found by slug and linked, but only for callers with `org:admin` or `taxonomy:manage`
   (the same rule as generic CRUD); others get the post without taxonomy and a note.
+- A term that does not exist yet is created only by someone who may add to the vocabulary. In platform mode the
+  vocabulary is one list for the whole app, so that is a platform administrator: every sign-up owns a workspace, and
+  `org:admin` there says nothing about the app's list. Anyone else gets the terms that exist and a note about the rest.
+  In org mode each organization's administrators add to their own.
+- The generic CRUD route follows the same two rules, and one more: a link between a post and a term is added or removed
+  only on a post the caller's own posts rules let them manage.
 
 The response lists `created`, `skipped` (with reasons), and `warnings` per slug.
 

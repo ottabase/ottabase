@@ -20,6 +20,7 @@ import {
 import { Edit, Loader2, Plus, Search, Tag, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BlogAdminNav } from './BlogAdminNav';
+import { SHARED_VOCABULARY_NOTE, useCanEditBlogVocabulary } from './blogVocabulary';
 
 const CHIP_CLASS =
     'rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border';
@@ -53,6 +54,7 @@ export function AdminBlogTagsPage() {
         return (tagsData as { data?: BlogTag[] } | undefined)?.data ?? [];
     }, [tagsData]);
 
+    const canEdit = useCanEditBlogVocabulary();
     const createTag = blogTagHooks.useCreate();
     const updateTag = blogTagHooks.useUpdate();
     const deleteTag = blogTagHooks.useDelete();
@@ -134,12 +136,14 @@ export function AdminBlogTagsPage() {
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="space-y-1.5">
                     <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Tags</h1>
-                    <p className="text-muted-foreground">Manage blog tags</p>
+                    <p className="text-muted-foreground">{canEdit ? 'Manage blog tags' : SHARED_VOCABULARY_NOTE}</p>
                 </div>
-                <Button onClick={openCreate}>
-                    <Plus className="mr-2 h-4 w-4" />
-                    New Tag
-                </Button>
+                {canEdit && (
+                    <Button onClick={openCreate}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        New Tag
+                    </Button>
+                )}
             </div>
 
             {/* Tags list */}
@@ -176,10 +180,12 @@ export function AdminBlogTagsPage() {
                         <h3 className="mt-4 text-sm font-medium">No tags found</h3>
                         <p className="mt-1 text-sm text-muted-foreground">
                             {tags.length === 0
-                                ? 'Get started by creating your first tag.'
+                                ? canEdit
+                                    ? 'Get started by creating your first tag.'
+                                    : 'Nothing here yet.'
                                 : 'Try adjusting your search.'}
                         </p>
-                        {tags.length === 0 && (
+                        {canEdit && tags.length === 0 && (
                             <Button className="mt-4" onClick={openCreate}>
                                 <Plus className="mr-2 h-4 w-4" />
                                 Create Tag
@@ -192,8 +198,8 @@ export function AdminBlogTagsPage() {
                             {filteredTags.map((tag) => (
                                 <div
                                     key={tag.id}
-                                    className="flex cursor-pointer items-center justify-between p-3 transition-colors duration-normal hover:bg-muted/40"
-                                    onClick={() => setEditingTag(tag)}
+                                    className={`flex ${canEdit ? 'cursor-pointer ' : ''}items-center justify-between p-3 transition-colors duration-normal hover:bg-muted/40`}
+                                    onClick={canEdit ? () => setEditingTag(tag) : undefined}
                                 >
                                     <div className="flex items-center gap-3">
                                         {tag.color && (
@@ -215,30 +221,32 @@ export function AdminBlogTagsPage() {
                                             </Badge>
                                         )}
                                     </div>
-                                    <div className="flex items-center gap-1">
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setEditingTag(tag);
-                                            }}
-                                        >
-                                            <Edit className="h-4 w-4" />
-                                        </Button>
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setDeleteDialog({ id: tag.id, name: tag.name });
-                                            }}
-                                        >
-                                            <Trash2 className="h-4 w-4 text-destructive" />
-                                        </Button>
-                                    </div>
+                                    {canEdit && (
+                                        <div className="flex items-center gap-1">
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setEditingTag(tag);
+                                                }}
+                                            >
+                                                <Edit className="h-4 w-4" />
+                                            </Button>
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setDeleteDialog({ id: tag.id, name: tag.name });
+                                                }}
+                                            >
+                                                <Trash2 className="h-4 w-4 text-destructive" />
+                                            </Button>
+                                        </div>
+                                    )}
                                 </div>
                             ))}
                         </div>

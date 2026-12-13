@@ -15,6 +15,9 @@ vi.mock('@ottabase/ottaorm', () => ({
     executeSecureCrudRequest: vi.fn(),
     registerConnection: vi.fn(),
     mediaFileStore: {},
+    // The taxonomy gate asks the row rules; its own cases run against the real ones in ottaorm-taxonomy.test.ts.
+    globalRLS: { getPolicy: vi.fn(), getReadFilter: vi.fn(() => ({})) },
+    RLSError: class RLSError extends Error {},
 }));
 
 /**
@@ -56,6 +59,10 @@ vi.mock('@ottabase/ottablog', async () => ({
         '../../../../../packages/ottablog/src/preview-token',
     )),
     Post: { find: vi.fn(), first: vi.fn() },
+    PostTag: { find: vi.fn() },
+    PostCategory: { find: vi.fn() },
+    PostTagLink: { find: vi.fn() },
+    PostCategoryLink: { find: vi.fn() },
 }));
 // otta:end ottablog
 

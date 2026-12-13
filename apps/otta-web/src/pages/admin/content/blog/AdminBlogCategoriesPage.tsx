@@ -23,6 +23,7 @@ import {
 import { ChevronRight, Edit, FolderTree, Loader2, Plus, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BlogAdminNav } from './BlogAdminNav';
+import { SHARED_VOCABULARY_NOTE, useCanEditBlogVocabulary } from './blogVocabulary';
 
 const CHIP_CLASS =
     'rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border';
@@ -110,6 +111,7 @@ export function AdminBlogCategoriesPage() {
         return (categoriesData as { data?: BlogCategory[] } | undefined)?.data ?? [];
     }, [categoriesData]);
 
+    const canEdit = useCanEditBlogVocabulary();
     const createCategory = blogCategoryHooks.useCreate();
     const updateCategory = blogCategoryHooks.useUpdate();
     const deleteCategory = blogCategoryHooks.useDelete();
@@ -236,12 +238,16 @@ export function AdminBlogCategoriesPage() {
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="space-y-1.5">
                     <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Categories</h1>
-                    <p className="text-muted-foreground">Manage blog categories</p>
+                    <p className="text-muted-foreground">
+                        {canEdit ? 'Manage blog categories' : SHARED_VOCABULARY_NOTE}
+                    </p>
                 </div>
-                <Button onClick={openCreate}>
-                    <Plus className="mr-2 h-4 w-4" />
-                    New Category
-                </Button>
+                {canEdit && (
+                    <Button onClick={openCreate}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        New Category
+                    </Button>
+                )}
             </div>
 
             {/* Categories tree list */}
@@ -278,10 +284,12 @@ export function AdminBlogCategoriesPage() {
                         <h3 className="mt-4 text-sm font-medium">No categories found</h3>
                         <p className="mt-1 text-sm text-muted-foreground">
                             {categories.length === 0
-                                ? 'Get started by creating your first category.'
+                                ? canEdit
+                                    ? 'Get started by creating your first category.'
+                                    : 'Nothing here yet.'
                                 : 'Try adjusting your search.'}
                         </p>
-                        {categories.length === 0 && (
+                        {canEdit && categories.length === 0 && (
                             <Button className="mt-4" onClick={openCreate}>
                                 <Plus className="mr-2 h-4 w-4" />
                                 Create Category
@@ -294,9 +302,9 @@ export function AdminBlogCategoriesPage() {
                             {filteredList.map((cat) => (
                                 <div
                                     key={cat.id}
-                                    className="flex cursor-pointer items-center justify-between p-3 transition-colors duration-normal hover:bg-muted/40"
+                                    className={`flex ${canEdit ? 'cursor-pointer ' : ''}items-center justify-between p-3 transition-colors duration-normal hover:bg-muted/40`}
                                     style={{ paddingLeft: `${cat.depth * 24 + 12}px` }}
-                                    onClick={() => setEditingCategory(cat)}
+                                    onClick={canEdit ? () => setEditingCategory(cat) : undefined}
                                 >
                                     <div className="flex items-center gap-2">
                                         {cat.depth > 0 && <ChevronRight className="h-3 w-3 text-muted-foreground" />}
@@ -305,30 +313,32 @@ export function AdminBlogCategoriesPage() {
                                             {cat.slug}
                                         </Badge>
                                     </div>
-                                    <div className="flex items-center gap-1">
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setEditingCategory(cat);
-                                            }}
-                                        >
-                                            <Edit className="h-4 w-4" />
-                                        </Button>
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setDeleteDialog({ id: cat.id, name: cat.name });
-                                            }}
-                                        >
-                                            <Trash2 className="h-4 w-4 text-destructive" />
-                                        </Button>
-                                    </div>
+                                    {canEdit && (
+                                        <div className="flex items-center gap-1">
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setEditingCategory(cat);
+                                                }}
+                                            >
+                                                <Edit className="h-4 w-4" />
+                                            </Button>
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setDeleteDialog({ id: cat.id, name: cat.name });
+                                                }}
+                                            >
+                                                <Trash2 className="h-4 w-4 text-destructive" />
+                                            </Button>
+                                        </div>
+                                    )}
                                 </div>
                             ))}
                         </div>

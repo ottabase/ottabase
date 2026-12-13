@@ -22,6 +22,7 @@ import {
 import { Edit, Layers, Loader2, Plus, Search, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { BlogAdminNav } from './BlogAdminNav';
+import { SHARED_VOCABULARY_NOTE, useCanEditBlogVocabulary } from './blogVocabulary';
 
 const CHIP_CLASS =
     'rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border';
@@ -57,6 +58,7 @@ export function AdminBlogSeriesPage() {
         return (seriesData as { data?: BlogSeries[] } | undefined)?.data ?? [];
     }, [seriesData]);
 
+    const canEdit = useCanEditBlogVocabulary();
     const createSeries = blogSeriesHooks.useCreate();
     const updateSeries = blogSeriesHooks.useUpdate();
     const deleteSeries = blogSeriesHooks.useDelete();
@@ -141,12 +143,14 @@ export function AdminBlogSeriesPage() {
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="space-y-1.5">
                     <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Series</h1>
-                    <p className="text-muted-foreground">Manage blog series</p>
+                    <p className="text-muted-foreground">{canEdit ? 'Manage blog series' : SHARED_VOCABULARY_NOTE}</p>
                 </div>
-                <Button onClick={openCreate}>
-                    <Plus className="mr-2 h-4 w-4" />
-                    New Series
-                </Button>
+                {canEdit && (
+                    <Button onClick={openCreate}>
+                        <Plus className="mr-2 h-4 w-4" />
+                        New Series
+                    </Button>
+                )}
             </div>
 
             {/* Series list */}
@@ -183,10 +187,12 @@ export function AdminBlogSeriesPage() {
                         <h3 className="mt-4 text-sm font-medium">No series found</h3>
                         <p className="mt-1 text-sm text-muted-foreground">
                             {seriesList.length === 0
-                                ? 'Get started by creating your first series.'
+                                ? canEdit
+                                    ? 'Get started by creating your first series.'
+                                    : 'Nothing here yet.'
                                 : 'Try adjusting your search.'}
                         </p>
-                        {seriesList.length === 0 && (
+                        {canEdit && seriesList.length === 0 && (
                             <Button className="mt-4" onClick={openCreate}>
                                 <Plus className="mr-2 h-4 w-4" />
                                 Create Series
@@ -199,8 +205,8 @@ export function AdminBlogSeriesPage() {
                             {filteredSeries.map((series) => (
                                 <div
                                     key={series.id}
-                                    className="flex cursor-pointer items-center justify-between p-3 transition-colors duration-normal hover:bg-muted/40"
-                                    onClick={() => setEditingSeries(series)}
+                                    className={`flex ${canEdit ? 'cursor-pointer ' : ''}items-center justify-between p-3 transition-colors duration-normal hover:bg-muted/40`}
+                                    onClick={canEdit ? () => setEditingSeries(series) : undefined}
                                 >
                                     <div className="flex items-center gap-3">
                                         <span className="text-sm font-medium">{series.title}</span>
@@ -217,30 +223,32 @@ export function AdminBlogSeriesPage() {
                                             </Badge>
                                         )}
                                     </div>
-                                    <div className="flex items-center gap-1">
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setEditingSeries(series);
-                                            }}
-                                        >
-                                            <Edit className="h-4 w-4" />
-                                        </Button>
-                                        <Button
-                                            variant="ghost"
-                                            size="icon"
-                                            className="h-8 w-8"
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                setDeleteDialog({ id: series.id, title: series.title });
-                                            }}
-                                        >
-                                            <Trash2 className="h-4 w-4 text-destructive" />
-                                        </Button>
-                                    </div>
+                                    {canEdit && (
+                                        <div className="flex items-center gap-1">
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setEditingSeries(series);
+                                                }}
+                                            >
+                                                <Edit className="h-4 w-4" />
+                                            </Button>
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-8 w-8"
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    setDeleteDialog({ id: series.id, title: series.title });
+                                                }}
+                                            >
+                                                <Trash2 className="h-4 w-4 text-destructive" />
+                                            </Button>
+                                        </div>
+                                    )}
                                 </div>
                             ))}
                         </div>

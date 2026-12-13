@@ -284,9 +284,15 @@ type WriteCheck = (entity: typeof Post.entity, data: Record<string, unknown>) =>
  * app-wide vocabulary) and the organization in org mode. `check` runs before every write; import
  * passes its RLS check, the platform-owner seed writes trusted fixtures and passes none.
  */
-function taxonomyByName(appId: string, tenantOrg: string | null | undefined, check: WriteCheck = () => {}) {
+function taxonomyByName(
+    appId: string,
+    tenantOrg: string | null | undefined,
+    check: WriteCheck = () => {},
+    mayCreate = true,
+) {
     const termIds = new Map<string, string>();
-    const ensureTerm = async (kind: 'tag' | 'category' | 'series', name: string): Promise<string> => {
+    /** The term's id, or null when it does not exist and this caller may not add to the vocabulary. */
+    const ensureTerm = async (kind: 'tag' | 'category' | 'series', name: string): Promise<string | null> => {
         const key = `${kind}:${name.toLowerCase()}`;
         const cached = termIds.get(key);
         if (cached) return cached;
@@ -298,6 +304,7 @@ function taxonomyByName(appId: string, tenantOrg: string | null | undefined, che
         const slug = generateSlug(name);
         let term = await Model.first(slug ? { ...where, slug } : { ...where, [nameField]: name });
         if (!term) {
+            if (!mayCreate) return null;
             const data = { ...where, organizationId: tenantOrg ?? null, [nameField]: name };
             check(Model.entity, data);
             term = await Model.create(data);
@@ -306,22 +313,33 @@ function taxonomyByName(appId: string, tenantOrg: string | null | undefined, che
         termIds.set(key, id);
         return id;
     };
-    const linkTerms = async (postId: string, tags: string[], categories: string[]) => {
+    /** Links the terms that exist or could be created; answers how many names were left out. */
+    const linkTerms = async (postId: string, tags: string[], categories: string[]): Promise<number> => {
+        let leftOut = 0;
         // A Set: "JS" and "js" resolve to one tag, and the link tables are unique per pair.
         const tagIds = new Set<string>();
-        for (const name of tags) tagIds.add(await ensureTerm('tag', name));
+        for (const name of tags) {
+            const id = await ensureTerm('tag', name);
+            if (id) tagIds.add(id);
+            else leftOut += 1;
+        }
         for (const tagId of tagIds) {
             const link = { postId, tagId };
             check(PostTagLink.entity, link);
             await PostTagLink.create(link);
         }
         const categoryIds = new Set<string>();
-        for (const name of categories) categoryIds.add(await ensureTerm('category', name));
+        for (const name of categories) {
+            const id = await ensureTerm('category', name);
+            if (id) categoryIds.add(id);
+            else leftOut += 1;
+        }
         for (const categoryId of categoryIds) {
             const link = { postId, categoryId };
             check(PostCategoryLink.entity, link);
             await PostCategoryLink.create(link);
         }
+        return leftOut;
     };
     return { ensureTerm, linkTerms };
 }
@@ -2906,17 +2924,33 @@ ${urls}
 
         const permissions = securityContext.permissions;
         const canPublish = Boolean(securityContext.platformAdmin) || hasGrantedPermission(permissions, 'posts:publish');
-        // Mirrors generic CRUD: blog taxonomy is shared vocabulary, so writes need a content administrator.
+        // Mirrors generic CRUD: linking a post to its terms needs a content administrator.
         const canManageTaxonomy =
             Boolean(securityContext.platformAdmin) ||
             hasGrantedPermission(permissions, 'org:admin') ||
             hasGrantedPermission(permissions, 'taxonomy:manage');
         // Platform mode: one app-wide vocabulary and app-wide slugs. Org mode: per-organization.
-        const tenantOrg = resolveMode(context.env) === 'org' ? scope.organizationId : undefined;
-        const languageConfig = await languageConfigFor(context, scope.appId, tenantOrg);
-        const taxonomy = taxonomyByName(scope.appId, tenantOrg, (entity, data) =>
-            globalRLS.validateWrite(entity, securityContext, data, 'create'),
+        const orgMode = resolveMode(context.env) === 'org';
+        const tenantOrg = orgMode ? scope.organizationId : undefined;
+        // Also as generic CRUD: a vocabulary shared by the whole app grows only by a platform
+        // administrator's hand. Every sign-up owns a workspace, so `org:admin` there says nothing about
+        // the app's list. Others still get the terms that exist. Asked of the policy as well as the
+        // mode, so a vocabulary that is not tenant-scoped is never treated as a tenant's own.
+        // An organization adds to a vocabulary only where the row rules keep it to that organization:
+        // anything else (app-wide, or no policy at all) counts as the whole app's one list.
+        const ownVocabulary = [PostTag, PostCategory, PostSeries].every(
+            (model) => globalRLS.getPolicy(model.entity)?.policy.level === 'tenant',
         );
+        const mayCreateTerms = Boolean(securityContext.platformAdmin) || (orgMode && ownVocabulary);
+        const languageConfig = await languageConfigFor(context, scope.appId, tenantOrg);
+        const taxonomy = taxonomyByName(
+            scope.appId,
+            tenantOrg,
+            (entity, data) => globalRLS.validateWrite(entity, securityContext, data, 'create'),
+            mayCreateTerms,
+        );
+        const NOT_CREATED =
+            'Tags, categories, or series that do not exist yet were not created: this vocabulary is shared by the whole app, so a platform administrator adds to it.';
 
         const result: BlogImportResult = { created: [], skipped: [], warnings: [] };
         for (const raw of body.posts) {
@@ -2963,9 +2997,11 @@ ${urls}
             const linkTaxonomy = hasTaxonomy && canManageTaxonomy;
 
             let post: Post;
+            let termsLeftOut = 0;
             try {
                 const seriesId =
                     linkTaxonomy && item.series ? await taxonomy.ensureTerm('series', item.series) : undefined;
+                if (seriesId === null) termsLeftOut += 1;
                 post = await Post.create({
                     ...item.data,
                     slug,
@@ -2990,11 +3026,12 @@ ${urls}
 
             if (!linkTaxonomy) continue;
             try {
-                await taxonomy.linkTerms(postId, item.tags, item.categories);
+                termsLeftOut += await taxonomy.linkTerms(postId, item.tags, item.categories);
             } catch (error) {
                 if (!(error instanceof RLSError)) throw error;
                 result.warnings.push({ slug, message: 'Tags or categories could not be linked: access denied.' });
             }
+            if (termsLeftOut > 0) result.warnings.push({ slug, message: NOT_CREATED });
         }
 
         return jsonResponse(result);

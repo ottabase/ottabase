@@ -625,6 +625,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   a post could hold a button that POSTs to the app's own routes with the visitor's cookies (a same-origin request that
   passes every origin check). Forms, form fields, buttons and the `action`, `formaction` and `form` attributes are now
   dropped in the browser and in the Worker pass alike.
+- **Any sign-up could rewrite the blog's shared vocabulary and tag other organizations' posts.** In platform mode (the
+  default) tags, categories and series are one list for the whole app, and writes through `/api/ottaorm` asked only for
+  `org:admin` or `taxonomy:manage`. Every sign-up owns a workspace and holds `org:admin` there, so a new account could
+  rename or delete any tag, add categories and series, and add or remove links on posts it could not otherwise touch.
+  Now a vocabulary that is not tenant-scoped is changed only by a platform administrator, and a link is added or removed
+  only on a post the caller's own posts rules let them manage, with a term they can see; links are never edited in
+  place, and a link left behind by a deleted post is cleared only by a platform administrator. `POST /api/blog/import`
+  follows the same rule: it links terms that exist and adds new ones to a shared vocabulary only for a platform
+  administrator, with a note about the rest. The Tags, Categories and Series pages and the editor's "new tag" field no
+  longer offer those controls to anyone else. **Behaviour change:** in platform mode a workspace owner can still tag
+  their own posts with existing terms, but can no longer create, rename or delete terms. A platform administrator is
+  held to the same post rule: acting in a workspace they tag that workspace's posts, and with no active organization the
+  platform's own. Org mode is unchanged: each organization's administrators manage their own vocabulary. This entry
+  covers `/api/ottaorm` and the import; the admin data hub (`/api/admin/crudhub`) writes the same rows, and is closed by
+  the entry that limits its app-wide writes to a platform administrator. Ship the two together.
 - **The Worker's sanitizer pass could run for minutes.** Its script and style patterns were cubic on tags never closed:
   40 KB of `<script>` took 20 seconds, and anyone who can send mail to an app reaches it. Whole elements are now cut in
   one forward scan. A cut leaves a space, so `<scr<iframe>ipt>` can no longer join into a script tag; SVG `<animate>`

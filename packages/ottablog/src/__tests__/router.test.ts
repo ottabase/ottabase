@@ -2278,7 +2278,12 @@ describe('author archive, export, and import', () => {
     });
 
     it('links taxonomy only for callers who may manage it, reusing terms and de-duplicating links', async () => {
-        const taxonomyAdmin = { ...editorContext, permissions: ['posts:create', 'taxonomy:manage'] };
+        // Platform mode: the vocabulary is the whole app's, so the caller who adds to it is a platform admin.
+        const taxonomyAdmin = {
+            ...editorContext,
+            permissions: ['posts:create', 'taxonomy:manage'],
+            platformAdmin: true,
+        };
         vi.mocked(PostTag.first).mockResolvedValueOnce(record({ id: 't-existing' }) as any);
         vi.mocked(PostCategory.create).mockResolvedValueOnce(record({ id: 'c-new' }) as any);
         const handlers = createBlogHandlers<Env>(configFor(taxonomyAdmin));
@@ -2302,6 +2307,69 @@ describe('author archive, export, and import', () => {
         expect(result.created).toHaveLength(1);
         expect(result.warnings[0].message).toMatch(/taxonomy:manage/);
         expect(PostTagLink.create).not.toHaveBeenCalled();
+    });
+
+    it('platform mode: a workspace administrator links the terms that exist and adds none to the shared vocabulary', async () => {
+        // What every sign-up holds in their own workspace. It says nothing about the app's one list.
+        const workspaceOwner = { ...editorContext, permissions: ['posts:create', 'org:admin', 'taxonomy:manage'] };
+        vi.mocked(PostTag.first).mockResolvedValueOnce(record({ id: 't-existing' }) as any);
+        const handlers = createBlogHandlers<Env>(configFor(workspaceOwner));
+
+        const response = await handlers.handleBlogImport(
+            importRequest([
+                { title: 'Mine', tags: ['Travel', 'Brand new'], categories: ['Notes'], series: 'A series' },
+            ]),
+        );
+        const result = (await response.json()) as { created: unknown[]; warnings: Array<{ message: string }> };
+
+        expect(result.created).toHaveLength(1);
+        expect(PostTag.create).not.toHaveBeenCalled();
+        expect(PostCategory.create).not.toHaveBeenCalled();
+        expect(PostSeries.create).not.toHaveBeenCalled();
+        expect(PostTagLink.create).toHaveBeenCalledTimes(1);
+        expect(PostTagLink.create).toHaveBeenCalledWith({ postId: 'id-mine', tagId: 't-existing' });
+        expect(PostCategoryLink.create).not.toHaveBeenCalled();
+        expect(result.warnings.map((warning) => warning.message).join(' ')).toMatch(/platform administrator/);
+    });
+
+    it('org mode: an organization administrator still adds terms to their own vocabulary', async () => {
+        const orgAdmin = { ...editorContext, permissions: ['posts:create', 'org:admin'] };
+        // Org mode as the app wires it: each organization's vocabulary is its own.
+        const getPolicy = vi.spyOn(globalRLS, 'getPolicy').mockReturnValue({ policy: { level: 'tenant' } } as never);
+        vi.mocked(PostCategory.create).mockResolvedValueOnce(record({ id: 'c-new' }) as any);
+        const handlers = createBlogHandlers<Env>({ ...configFor(orgAdmin), mode: 'org' as const });
+
+        const response = await handlers.handleBlogImport(importRequest([{ title: 'Ours', categories: ['Notes'] }]));
+        const result = (await response.json()) as { created: unknown[]; warnings: unknown[] };
+
+        expect(result.created).toHaveLength(1);
+        expect(PostCategory.create).toHaveBeenCalledWith(
+            expect.objectContaining({ name: 'Notes', appId: 'test-app', organizationId: 'org-1' }),
+        );
+        expect(PostCategoryLink.create).toHaveBeenCalledWith({ postId: 'id-ours', categoryId: 'c-new' });
+        expect(result.warnings).toEqual([]);
+        getPolicy.mockRestore();
+    });
+
+    it.each([
+        ['still app-wide', { policy: { level: 'app' } }],
+        ['missing', undefined],
+    ])('org mode: adds no terms where the vocabulary policy is %s', async (_label, policy) => {
+        const orgAdmin = { ...editorContext, permissions: ['posts:create', 'org:admin'] };
+        const getPolicy = vi.spyOn(globalRLS, 'getPolicy').mockReturnValue(policy as never);
+        const handlers = createBlogHandlers<Env>({ ...configFor(orgAdmin), mode: 'org' as const });
+
+        const response = await handlers.handleBlogImport(
+            importRequest([{ title: 'Ours', tags: ['New'], categories: ['Notes'], series: 'A series' }]),
+        );
+        const result = (await response.json()) as { created: unknown[]; warnings: Array<{ message: string }> };
+
+        expect(result.created).toHaveLength(1);
+        expect(PostTag.create).not.toHaveBeenCalled();
+        expect(PostCategory.create).not.toHaveBeenCalled();
+        expect(PostSeries.create).not.toHaveBeenCalled();
+        expect(result.warnings.map((warning) => warning.message).join(' ')).toMatch(/platform administrator/);
+        getPolicy.mockRestore();
     });
 
     it('rejects oversized batches and reports malformed items without writing them', async () => {
