@@ -302,8 +302,9 @@ What the pieces do:
 - **Cells** (`CrudHubCell`): a registered client renderer first (`registerCrudHubRenderer('posts.status', fn)`), then
   the title field as a link to details plus a pencil to edit, then by type: ids shortened to `abcd…wxyz` (full in
   details, click to copy), Yes / No, dates in the user's timezone and locale with the raw value in the tooltip, JSON as
-  a preview chip opening a viewer, URLs as middle-truncated external links, arrays and objects inline. Empties are typed
-  and grey italic: `null`, `—` (undefined), `''`, `[]`, `{}`.
+  a preview chip opening a viewer (drawn outside the table, so a short list cannot cut it off), URLs as middle-truncated
+  external links, arrays and objects inline. Empties are typed and grey italic: `null`, `—` (undefined), `''`, `[]`,
+  `{}`.
 - **Details**: title, `Model · id` with copy, the model's actions, Edit and Delete; every field through the cell
   renderer in details mode; then a "Related" section for the model's `admin.relations`, one chip per related row (linked
   to its own details page when its model is in the hub; pass the directory's `models` to enable links).

@@ -975,6 +975,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **`@ottabase/ui-datatable`: the column header menu is no longer cut off by a short table.** The menu was drawn inside
+  the table's scrolling container, so with one or two rows, or none, "Descending" and "Hide column" fell below the
+  container's edge and could not be clicked, and the table grew a scrollbar. It is now the `@ottabase/ui` dropdown menu,
+  drawn outside the table and kept inside the window, with arrow keys and Escape. The JSON quick look in CrudHub list
+  cells (`@ottabase/forms`) had the same fault and is fixed the same way (#235).
 - **A post shows all of its comments (#231).** The blog post page asked for its thread without a page or a limit, so the
   list route answered with its first 15 rows, oldest first: from the 16th comment on nothing appeared, the count stopped
   at 15, and a reader who posted did not see their own comment. The thread now loads 50 at a time with a "Show more

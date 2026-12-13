@@ -248,7 +248,8 @@ custom editors and filter server-side via `useServerTable`.
 
 > **Column header menu:** a sortable or hideable column's header opens a small menu: Ascending (smallest first),
 > Descending (largest first), and Hide column. Choosing the active direction again clears the sort. The current sort
-> shows as an arrow in the primary colour.
+> shows as an arrow in the primary colour. The menu is the `@ottabase/ui` dropdown menu: it is drawn outside the table
+> and kept inside the window, so a table with one row or none cannot cut it off, and it works from the keyboard.
 
 > **Dates follow the person:** `format: 'date' | 'datetime'` renders through `formatDateForUser` from
 > `@ottabase/utils/timezone`, so cells use the signed-in user's locale and timezone (the raw value sits in the tooltip).
