@@ -1002,6 +1002,24 @@ export async function revokeSession(
     });
 }
 
+/**
+ * Whether something created at `createdMs` is older than the user's last revoke-all, so a pending
+ * sign-in can be held to the same marker as a session. A tie is not older, as for sessions. Without
+ * a creation time, without KV, or when the marker cannot be read, the answer is yes: a sign-in that
+ * cannot be checked is refused, which is what a session gets.
+ */
+export async function createdBeforeRevocation(userId: string, createdMs: number, env: AuthEnv): Promise<boolean> {
+    if (!Number.isFinite(createdMs) || createdMs <= 0 || !env.OBCF_KV) return true;
+    try {
+        const revokedSinceRaw = await env.OBCF_KV.get(revokedSinceKey(userId));
+        if (!revokedSinceRaw) return false;
+        const revokedAtMs = Number(revokedSinceRaw);
+        return !Number.isFinite(revokedAtMs) || createdMs < revokedAtMs;
+    } catch {
+        return true;
+    }
+}
+
 /** Revoke every session for a user (used by password change/reset). Fails loudly. */
 export async function revokeAllUserSessions(
     userId: string,

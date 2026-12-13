@@ -392,7 +392,9 @@ Revocation is a **deny-list**, which is the correct primitive under KV's eventua
 - **All-sessions revocation** (password change/reset) writes a bulk `auth:usr:<userId>:revoked` key with a "revoked
   since &lt;ms&gt;" value; any session created strictly _before_ that millisecond is rejected. Millisecond granularity +
   the strict comparison mean a session reissued in the same second as a revoke-all (e.g. staying signed in after a
-  password change) is **not** wrongly killed.
+  password change) is **not** wrongly killed. A sign-in that has passed its password step and is waiting for the second
+  factor is held to the same marker: one started before the revoke-all can no longer be completed, with a code, a
+  recovery code or a passkey.
 
 **KV eventual-consistency grace window:** the per-session registry snapshot is written at one colo at sign-in; a request
 landing on another colo before it propagates would otherwise be rejected. Within a short issued-at grace window (~120s)

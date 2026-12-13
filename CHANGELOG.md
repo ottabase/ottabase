@@ -582,6 +582,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   otta-web counts its password change per user (scope `change`) and clears the sign-in count after a password reset. The
   trade-off of any per-account cap: someone who keeps guessing can keep password sign-in locked for that address;
   passkeys, magic links and OAuth are never counted.
+- **A password reset or change ends a sign-in that was waiting for its second factor.** `revokeAllUserSessions` ended
+  every session but not a sign-in that had passed the password step and was still on the two-factor screen: for up to
+  ten minutes it could be completed with a code, a recovery code or a passkey, and gave a fresh session made with the
+  old password. The pending sign-in now carries its creation time in milliseconds and is held to the same revoke-all
+  marker as a session, read before any code is tried, so a refused recovery code is not spent. One that cannot be
+  checked (no creation time, no KV, a failed read) is refused, so a sign-in waiting on the two-factor screen during an
+  upgrade starts again.
 - **Email templates escape values in a Worker too.** Handlebars cannot compile in a Worker (code generated from strings
   is refused), so every template fell back to a regex interpolator that escaped nothing: a `{{name}}` holding an
   organization's or a person's name reached the HTML as markup. The new template syntax (Changed, below) escapes

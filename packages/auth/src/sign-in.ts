@@ -28,6 +28,7 @@ import { ensureOrmConnection, jsonResponse, resolveFrontendUrl } from './http';
 import { signJwt, verifyJwt } from './jwt';
 import {
     authCookieBase,
+    createdBeforeRevocation,
     createSessionCookieForUser,
     isProductionCookieEnv,
     resolveAuthSecret,
@@ -172,7 +173,9 @@ export async function pendingSecondFactorCookie(
     request: Request,
 ): Promise<string> {
     const token = await signJwt(
-        { sub: userId, jti: crypto.randomUUID(), purpose: PENDING_PURPOSE, method: signInMethod },
+        // `cms`: when the password step passed, in milliseconds like a session's, so a revoke-all that
+        // follows (a password reset or change) ends this pending sign-in too. `iat` is whole seconds.
+        { sub: userId, jti: crypto.randomUUID(), purpose: PENDING_PURPOSE, method: signInMethod, cms: Date.now() },
         resolveAuthSecret(env),
         { expiresInSeconds: PENDING_MAX_AGE_SECONDS },
     );
@@ -196,6 +199,7 @@ export async function readPendingSecondFactor(request: Request, env: AuthEnv): P
             purpose?: string;
             method?: string;
             exp?: number;
+            cms?: number;
         }>(token, resolveAuthSecret(env));
         if (
             payload?.purpose !== PENDING_PURPOSE ||
@@ -204,6 +208,9 @@ export async function readPendingSecondFactor(request: Request, env: AuthEnv): P
         ) {
             return null;
         }
+        // A password reset or change revokes everything the old password had earned, and this is
+        // part of it. Checked here, before any code is tried, so a refused recovery code is not spent.
+        if (await createdBeforeRevocation(payload.sub, Number(payload.cms), env)) return null;
         return {
             userId: payload.sub,
             jti: payload.jti,
