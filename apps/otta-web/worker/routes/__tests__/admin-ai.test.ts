@@ -43,7 +43,7 @@ describe('GET /api/admin/ai/config', () => {
     });
 
     it('returns the redacted snapshot for a platform admin', async () => {
-        vi.mocked(requireAdminAccess).mockResolvedValue({ user: { id: 'owner' } } as never);
+        vi.mocked(requireAdminAccess).mockResolvedValue({ user: {}, userId: 'owner', userEmail: null } as never);
         const response = await handleAdminAiConfig(context());
         const body = (await response.json()) as { transport: { name: string } };
 

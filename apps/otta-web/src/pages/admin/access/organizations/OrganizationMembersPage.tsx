@@ -317,7 +317,10 @@ export function OrganizationMembersPage() {
                                                     </SelectTrigger>
                                                     <SelectContent>
                                                         <SelectItem value="active">Active</SelectItem>
-                                                        <SelectItem value="invited">Invited</SelectItem>
+                                                        {/* A member with an account cannot go back to invited: the server refuses it. */}
+                                                        {!member.userId && (
+                                                            <SelectItem value="invited">Invited</SelectItem>
+                                                        )}
                                                         <SelectItem value="suspended">Suspended</SelectItem>
                                                     </SelectContent>
                                                 </Select>

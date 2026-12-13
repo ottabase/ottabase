@@ -55,14 +55,18 @@ function context(path: string, init?: RequestInit) {
 }
 
 const platformAdmin = {
-    user: { id: 'u1', email: 'a@x' },
+    user: {},
+    userId: 'u1',
+    userEmail: 'a@x',
     organizationId: 'system',
     appId: 'web',
     rbac: { permissions: ['*:*'] },
     session: { user: { platformAdmin: true } },
 };
 const orgAdmin = {
-    user: { id: 'u2' },
+    user: {},
+    userId: 'u2',
+    userEmail: null,
     organizationId: 'org-1',
     appId: 'web',
     rbac: { permissions: ['org:admin'] },

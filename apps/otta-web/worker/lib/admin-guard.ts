@@ -8,7 +8,15 @@ import { getAuthOptions } from './auth-utils';
 import { initDbConnection } from './db-utils';
 
 export interface AdminContext {
+    /** The signed-in user as a `User` model. A model has no `id` or `email` property: use `userId` and `userEmail`. */
     user: any;
+    /**
+     * The acting user's id, from the session the guard checked. Null when there is none: a check that
+     * depends on who is acting must then refuse, never skip.
+     */
+    userId: string | null;
+    /** The acting user's email, from the same session. */
+    userEmail: string | null;
     organizationId: string | null;
     appId: string;
     rbac: RBACContext;
@@ -16,6 +24,14 @@ export interface AdminContext {
 }
 
 type AdminScope = 'system' | 'organization' | 'either';
+
+/** Who is acting, for `AdminContext`. The guards pass only when the session's user exists, so this is that user. */
+function actingUser(
+    sessionUser: { id: string; email?: string | null } | null,
+): Pick<AdminContext, 'userId' | 'userEmail'> {
+    const id = sessionUser?.id;
+    return { userId: typeof id === 'string' && id ? id : null, userEmail: sessionUser?.email ?? null };
+}
 
 export async function requireAdminAccess(
     context: ApiRouteContext,
@@ -61,6 +77,7 @@ export async function requireAdminAccess(
 
     return {
         user: result.user,
+        ...actingUser(reqCtx.sessionUser),
         organizationId: (result.organizationId || SYSTEM_ORGANIZATION_ID) as string,
         appId: reqCtx.appId,
         rbac,
@@ -113,6 +130,7 @@ export async function requireBrandEditAccess(
 
     return {
         user: result.user,
+        ...actingUser(reqCtx.sessionUser),
         organizationId: result.organizationId,
         appId: appId || reqCtx.appId,
         rbac,

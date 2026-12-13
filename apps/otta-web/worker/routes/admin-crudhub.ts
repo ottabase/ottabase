@@ -62,7 +62,7 @@ async function authorize(
     context: ApiRouteContext,
     entry: ModelRegistryEntry,
     mode: 'read' | 'write' | 'action',
-): Promise<AdminContext | Response> {
+): Promise<(AdminContext & { userId: string }) | Response> {
     const admin = (entry.model as HubModel).admin ?? { enabled: true };
     const permission = admin.permissions?.[mode === 'read' ? 'read' : 'write'];
     const auth = await requireAdminAccess(context, {
@@ -70,10 +70,13 @@ async function authorize(
         requiredPermissions: permission ? [permission] : undefined,
     });
     if (auth instanceof Response) return auth;
+    // Every hub write and action is audited under the acting user: without one, refuse.
+    const { userId } = auth;
+    if (!userId) return errorResponse('Unauthorized', 401, { code: 'UNAUTHORIZED' });
     if (mode === 'write' && admin.readOnly) {
         return errorResponse('This model is read-only in CrudHub', 403, { code: 'CRUDHUB_READ_ONLY' });
     }
-    return auth;
+    return { ...auth, userId };
 }
 
 function notFound(): Response {
@@ -185,7 +188,7 @@ export async function handleCrudHubCrud(context: ApiRouteContext, model: string)
         await audit(
             context,
             {
-                user: { id: auth.user?.id, email: auth.user?.email ?? null },
+                user: { id: auth.userId, email: auth.userEmail },
                 organizationId: auth.organizationId,
                 appId: auth.appId,
                 source: 'crudhub',
@@ -300,7 +303,7 @@ export async function handleCrudHubAction(
         context,
         { model, id, key },
         {
-            user: { id: auth.user?.id, email: auth.user?.email ?? null },
+            user: { id: auth.userId, email: auth.userEmail },
             organizationId: auth.organizationId,
             appId: auth.appId,
             permissions: auth.rbac.permissions as string[] | undefined,

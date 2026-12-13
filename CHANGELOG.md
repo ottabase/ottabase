@@ -975,6 +975,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **An organization's owners and admins can open and manage its members again.** Every call to
+  `/api/admin/organizations/:id/members` answered 403: the route read the acting user's id as `user.id`, and the admin
+  guard hands routes a `User` model, which has no such property. The owner-only rules in the same file read it the same
+  way and would have been skipped rather than enforced. The guard now gives routes `userId` and `userEmail` (the
+  account's current email, else the session's), the members routes use them, and an owner-only rule refuses when there
+  is no acting user. A member who has an account can no longer be set back to `invited` (400): nothing would ever
+  activate the row again, and the members page no longer offers it. The same fault left `GET /api/admin/users/:id`
+  without the memberships the caller shares with that user, and CrudHub audit rows without the person who made the
+  change; both are fixed (#226).
 - **Turnstile works in local development.** With both keys set (Cloudflare's test keys, as the config comment suggests),
   the local Worker checked every public form, but in development Vite serves the pages and nothing added the site key to
   them: no widget, and registering or signing in with a password was refused with 403 `TURNSTILE_FAILED`. The Vite dev

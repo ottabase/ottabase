@@ -139,8 +139,8 @@ export async function handleAdminUserById(context: ApiRouteContext, userId: stri
     // audit routes (reached here via a user id instead of an org id).
     let memberships: any[] = [];
     try {
-        const callerOrgIds = auth.user?.id
-            ? new Set(await OrganizationMember.organizationIdsForUser(auth.user.id))
+        const callerOrgIds = auth.userId
+            ? new Set(await OrganizationMember.organizationIdsForUser(auth.userId))
             : new Set<string>();
         const members = await OrganizationMember.where({ userId });
         memberships = members.map((m) => m.toJson()).filter((m: any) => callerOrgIds.has(m.organizationId));

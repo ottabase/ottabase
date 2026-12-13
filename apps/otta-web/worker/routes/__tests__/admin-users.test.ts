@@ -15,7 +15,9 @@ describe('handleAdminUserSearch', () => {
 
     it('returns an empty list for short queries without hitting the database', async () => {
         vi.mocked(requireAdminAccess).mockResolvedValue({
-            user: { id: 'admin-1' },
+            user: {},
+            userId: 'admin-1',
+            userEmail: null,
             organizationId: 'org-1',
             appId: 'web',
             rbac: {} as any,
@@ -38,7 +40,9 @@ describe('handleAdminUserSearch', () => {
 
     it('returns an empty list for org admins when query is not an email', async () => {
         vi.mocked(requireAdminAccess).mockResolvedValue({
-            user: { id: 'admin-1' },
+            user: {},
+            userId: 'admin-1',
+            userEmail: null,
             organizationId: 'org-1',
             appId: 'web',
             rbac: {} as any,
@@ -60,7 +64,9 @@ describe('handleAdminUserSearch', () => {
 
     it('allows org admins to lookup exact email only', async () => {
         vi.mocked(requireAdminAccess).mockResolvedValue({
-            user: { id: 'admin-1' },
+            user: {},
+            userId: 'admin-1',
+            userEmail: null,
             organizationId: 'org-1',
             appId: 'web',
             rbac: {} as any,
@@ -107,7 +113,9 @@ describe('handleAdminUserSearch', () => {
 
     it('allows system admins to use broad search by name, email, or id', async () => {
         vi.mocked(requireAdminAccess).mockResolvedValue({
-            user: { id: 'admin-1' },
+            user: {},
+            userId: 'admin-1',
+            userEmail: null,
             organizationId: 'system',
             appId: 'web',
             rbac: {} as any,
@@ -150,7 +158,9 @@ describe('handleAdminUserById', () => {
 
     it('exposes only memberships for organizations the caller also belongs to', async () => {
         vi.mocked(requireAdminAccess).mockResolvedValue({
-            user: { id: 'platform-owner-1' },
+            user: {},
+            userId: 'platform-owner-1',
+            userEmail: null,
             organizationId: 'system',
             appId: 'web',
             rbac: {} as any,
@@ -178,7 +188,9 @@ describe('handleAdminUserById', () => {
 
     it('returns no memberships when the caller shares no organization with the target', async () => {
         vi.mocked(requireAdminAccess).mockResolvedValue({
-            user: { id: 'platform-owner-1' },
+            user: {},
+            userId: 'platform-owner-1',
+            userEmail: null,
             organizationId: 'system',
             appId: 'web',
             rbac: {} as any,

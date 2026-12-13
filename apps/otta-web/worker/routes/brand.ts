@@ -37,11 +37,10 @@ import { brandAssets, brandEnv, getAppId } from '../lib/brand-utils';
 import type { ApiRouteContext } from './router';
 
 function toAuditUser(guard: AdminContext): BrandAuditUser | undefined {
-    const u = guard.user;
-    if (!u) return undefined;
+    if (!guard.userId) return undefined;
     return {
-        userId: (typeof u.get === 'function' ? u.get('id') : u.id) ?? undefined,
-        userEmail: (typeof u.get === 'function' ? u.get('email') : u.email) ?? undefined,
+        userId: guard.userId,
+        userEmail: guard.userEmail ?? undefined,
         organizationId: guard.organizationId ?? undefined,
     };
 }

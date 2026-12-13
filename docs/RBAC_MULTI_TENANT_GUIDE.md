@@ -398,7 +398,11 @@ Policies live in `packages/ottaorm/src/rls/registry.ts`; the hard blocks live in
 **Blocked from generic `/api/ottaorm` CRUD** (dedicated routes instead):
 
 - `users` → `/api/users/me`
-- `organization_members` → `/api/admin/organizations/:id/members` (last-owner guardrails, cache invalidation)
+- `organization_members` → `/api/admin/organizations/:id/members` (last-owner guardrails, cache invalidation). Open to a
+  caller who passes the admin guard and is an owner or admin on that organization's roster: a platform admin who is not
+  on it is refused. Only an owner may invite an owner, grant owner, or change or remove an owner. The roster role is not
+  itself a permission grant: the guard checks `org:admin` in the organization the caller is acting in, which for most
+  people is their own workspace.
 - `roles`, `permissions`, `user_roles` → `/api/admin/roles` and the member / promote-owner endpoints. Roles have no
   `organizationId` column; the RLS policies on these three are platform-admin gated as defence in depth.
 - `verification_tokens` (consumed only by the auth flows; RLS also denies reads)
