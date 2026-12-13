@@ -593,6 +593,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   is refused), so every template fell back to a regex interpolator that escaped nothing: a `{{name}}` holding an
   organization's or a person's name reached the HTML as markup. The new template syntax (Changed, below) escapes
   `{{name}}` everywhere and never reads a value as template.
+- **The docs server's `search_docs` tool cannot run up AI Search queries without bound.** `/mcp` has no per-address
+  limit, on purpose, and the reason given was that every tool is an in-memory lookup. `search_docs` is not: it asks AI
+  Search first, which is metered, and one request can carry a batch of 100 calls. Those queries now draw on one shared
+  allowance, a new rate limit binding `MCP_SEARCH_LIMIT` (10 a minute, one key for every caller, counted per tool call).
+  Past it the tool answers from the keyword index, and so it does where the binding is missing: `/mcp` reaches AI Search
+  only when the allowance is bound. Like every Worker rate limit this one counts per Cloudflare location, so it bounds
+  the rate at each location rather than setting one global ceiling; a hard cap would need a counter the Worker does not
+  have yet. Takes effect when the docs server is next deployed.
 - **The HTML sanitizers never ran DOMPurify.** `sanitizeInlineHtml`, `sanitizeBlockHtml` and `sanitizeSvgHtml`
   (`@ottabase/utils/sanitize`) accepted a DOMPurify instance only when it was an object, and a real instance is a
   function, so every runtime fell through to the regex fallback, which let `<img/src="x"/onerror="…">` through. The

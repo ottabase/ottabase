@@ -95,7 +95,9 @@ curl -X POST https://mcp.ottabase.com/api/ask -H 'content-type: application/json
   `@cf/meta/llama-3.3-70b-instruct-fp8-fast` from the best chunks, in 3 to 8 s. 503 `ASK_UNAVAILABLE` without the
   binding.
 - Open CORS, no auth. Limited per address in production: 30 searches and 6 answers a minute (`429 RATE_LIMITED`,
-  `Retry-After: 60`). `/mcp` is never limited: all of Claude's traffic shares one address range.
+  `Retry-After: 60`). `/mcp` is not limited per address, since all of Claude's traffic shares one address range, but the
+  AI Search queries behind its `search_docs` tool share one allowance (10 a minute, one key for every caller, counted
+  per Cloudflare location): past it the tool answers from the keyword index.
 
 The protocol is the official SDK's (`@modelcontextprotocol/server`, `createMcpHandler`): a fresh server per request, no
 session, no Durable Object.
@@ -129,8 +131,13 @@ the corpus is a snapshot taken at build time, and `/health` says which commit it
 - **Tool arguments are plain JSON Schema, not zod.** The SDK depends on zod 4 while the rest of the workspace is on
   zod 3. A second zod as a direct dependency of an app changes which one pnpm hoists for packages that import zod
   without declaring it, which broke `zodResolver` in otta-web. The SDK's `fromJsonSchema` needs no zod here.
-- **No rate limit.** A call is an in-memory lookup, and all of Claude's traffic arrives from one address range, so a
-  per-address limit would throttle every Claude user together. Add a Cloudflare WAF rate rule on the zone if needed.
+- **No per-address limit on `/mcp`.** All of Claude's traffic arrives from one address range, so one would throttle
+  every Claude user together. Add a Cloudflare WAF rate rule on the zone if needed. Every tool is an in-memory lookup
+  except `search_docs`, which asks AI Search first, and those queries are metered. They draw on one shared allowance
+  (`MCP_SEARCH_LIMIT`, one key for every caller, counted per tool call so a batch counts each one). Like every Worker
+  rate limit it counts per Cloudflare location, so it bounds the rate at each location, not a single global ceiling;
+  past it, and where the binding is missing, `search_docs` uses the keyword index and still answers. A hard monthly
+  budget would need a counter the Worker does not have yet.
 - **No Origin or Host check, open CORS.** The docs are public and nothing can be written. A strict Origin check rejects
   Claude's own requests.
 - **Nothing is logged from a request body.** A tool argument is the user's words. Cloudflare's request logs hold the

@@ -7,10 +7,12 @@
 //
 // Open on purpose. The docs are public and the tools only read, so there is no auth, no
 // Origin or Host check (Claude's own requests fail a strict one) and any site may call it.
-// `/mcp` has no rate limit: all of Claude's traffic arrives from one address range, so a
-// per-address limit would throttle every Claude user together (add a WAF rule if it is ever
-// abused). The HTTP API is called from browsers, one address per person, so it is limited per
-// address when the production bindings are there: answers run a model and searches are metered.
+// `/mcp` has no per-address limit: all of Claude's traffic arrives from one address range, so
+// one would throttle every Claude user together (add a WAF rule if it is ever abused). What it
+// does have is one shared allowance (per Cloudflare location) on the metered part, the AI Search query behind
+// `search_docs`: past it, and wherever that allowance is not bound, the tool answers from the
+// keyword index. The HTTP API is called from browsers, one address per person, so it is limited
+// per address when the production bindings are there: answers run a model and searches are metered.
 // ============================================================
 
 import { createMcpHandler } from '@modelcontextprotocol/server';
@@ -50,6 +52,27 @@ async function allowed(limiter: RateLimit | undefined, request: Request): Promis
     const key = request.headers.get('CF-Connecting-IP') ?? 'unknown';
     const { success } = await limiter.limit({ key });
     return success;
+}
+
+/** The key of the one allowance every `search_docs` call on `/mcp` draws on, whoever sends it. */
+const MCP_SEARCH_KEY = 'mcp-search';
+
+/**
+ * The env `search_docs` on `/mcp` searches with: AI Search only while the shared allowance
+ * lasts, else nothing, which leaves the keyword index. Counted per tool call, so every call in a
+ * JSON-RPC batch counts. No allowance bound means no AI Search here: an unmetered route must not
+ * reach a metered service.
+ */
+async function mcpSearchEnv(env: DocsEnv): Promise<DocsEnv> {
+    // Only AI Search is withheld; any other binding a search may read stays available.
+    const keywordOnly: DocsEnv = { ...env, DOCS_SEARCH: undefined };
+    if (!env.DOCS_SEARCH || !env.MCP_SEARCH_LIMIT) return keywordOnly;
+    try {
+        const { success } = await env.MCP_SEARCH_LIMIT.limit({ key: MCP_SEARCH_KEY });
+        return success ? env : keywordOnly;
+    } catch {
+        return keywordOnly;
+    }
 }
 
 const tooMany = () =>
@@ -128,7 +151,10 @@ export function createApp(corpus: Corpus): (request: Request, env?: DocsEnv) => 
     const mcpFor = (env: DocsEnv) => {
         if (mcp?.env !== env) {
             const handler = createMcpHandler(
-                () => createDocsServer(docs(), (query, options) => searchDocs(docs(), env, query, options)),
+                () =>
+                    createDocsServer(docs(), async (query, options) =>
+                        searchDocs(docs(), await mcpSearchEnv(env), query, options),
+                    ),
                 // Never the request: a tool argument is the user's words.
                 { onerror: (error) => console.error('otta-docs-mcp: handler error', redactErrorForLog(error)) },
             );

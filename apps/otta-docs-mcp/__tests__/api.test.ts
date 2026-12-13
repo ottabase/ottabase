@@ -207,10 +207,11 @@ describe('POST /api/ask', () => {
 });
 
 describe('search_docs over MCP with AI Search bound', () => {
-    it('returns the hybrid hits', async () => {
-        const { env } = fakeSearchEnv({
+    it('returns the hybrid hits while the shared allowance lasts', async () => {
+        const search = fakeSearchEnv({
             chunks: [chunk('packages/queue/README.md', 'A failed job is retried with exponential backoff.')],
         });
+        const env: DocsEnv = { ...search.env, MCP_SEARCH_LIMIT: { limit: async () => ({ success: true }) } as any };
         const app = createApp(corpus);
         const client = new Client({ name: 'otta-docs-mcp-test', version: '1.0.0' });
         await client.connect(
@@ -225,6 +226,25 @@ describe('search_docs over MCP with AI Search bound', () => {
         const text = (result.content as Array<{ text: string }>).map((part) => part.text).join('\n');
         expect(text).toContain('@ottabase/queue > Retry');
         expect(text).toContain('id: packages/queue/README.md');
+        expect(search.instance.search).toHaveBeenCalledTimes(1);
+        await client.close();
+    });
+
+    it('answers from the keyword index, without AI Search, when no allowance is bound', async () => {
+        const { env, instance } = fakeSearchEnv({
+            chunks: [chunk('packages/queue/README.md', 'A failed job is retried with exponential backoff.')],
+        });
+        const app = createApp(corpus);
+        const client = new Client({ name: 'otta-docs-mcp-test', version: '1.0.0' });
+        await client.connect(
+            new StreamableHTTPClientTransport(new URL(`${ORIGIN}/mcp`), {
+                fetch: (input, init) => app(new Request(input, init), env),
+            }),
+        );
+        const result = await client.callTool({ name: 'search_docs', arguments: { query: 'queue retry' } });
+        expect(result.isError).toBeFalsy();
+        expect((result.content as Array<{ text: string }>).length).toBeGreaterThan(0);
+        expect(instance.search).not.toHaveBeenCalled();
         await client.close();
     });
 });
