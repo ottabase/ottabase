@@ -18,6 +18,7 @@ describe('handleAdminUserSearch', () => {
             user: {},
             userId: 'admin-1',
             userEmail: null,
+            platformAdmin: false,
             organizationId: 'org-1',
             appId: 'web',
             rbac: {} as any,
@@ -43,6 +44,7 @@ describe('handleAdminUserSearch', () => {
             user: {},
             userId: 'admin-1',
             userEmail: null,
+            platformAdmin: false,
             organizationId: 'org-1',
             appId: 'web',
             rbac: {} as any,
@@ -67,6 +69,7 @@ describe('handleAdminUserSearch', () => {
             user: {},
             userId: 'admin-1',
             userEmail: null,
+            platformAdmin: false,
             organizationId: 'org-1',
             appId: 'web',
             rbac: {} as any,
@@ -111,12 +114,37 @@ describe('handleAdminUserSearch', () => {
         searchSpy.mockRestore();
     });
 
-    it('allows system admins to use broad search by name, email, or id', async () => {
+    it('keeps a system-scoped admin without the platform grant to exact-email lookup', async () => {
+        vi.mocked(requireAdminAccess).mockResolvedValue({
+            user: {},
+            userId: 'admin-2',
+            userEmail: null,
+            platformAdmin: false,
+            organizationId: 'system',
+            appId: 'web',
+            rbac: {} as any,
+            session: {},
+        });
+        const searchSpy = vi.spyOn(User, 'search').mockResolvedValue([] as any);
+
+        const response = await handleAdminUserSearch({
+            request: new Request('http://localhost/api/admin/users/search?q=ada&limit=5'),
+            env: {},
+        } as any);
+
+        expect(searchSpy).not.toHaveBeenCalled();
+        expect(await response.json()).toEqual({ data: [] });
+
+        searchSpy.mockRestore();
+    });
+
+    it('allows a platform admin broad search by name, email, or id, whatever organization they act in', async () => {
         vi.mocked(requireAdminAccess).mockResolvedValue({
             user: {},
             userId: 'admin-1',
             userEmail: null,
-            organizationId: 'system',
+            platformAdmin: true,
+            organizationId: 'org-workspace',
             appId: 'web',
             rbac: {} as any,
             session: {},
@@ -161,6 +189,7 @@ describe('handleAdminUserById', () => {
             user: {},
             userId: 'platform-owner-1',
             userEmail: null,
+            platformAdmin: true,
             organizationId: 'system',
             appId: 'web',
             rbac: {} as any,
@@ -191,6 +220,7 @@ describe('handleAdminUserById', () => {
             user: {},
             userId: 'platform-owner-1',
             userEmail: null,
+            platformAdmin: true,
             organizationId: 'system',
             appId: 'web',
             rbac: {} as any,

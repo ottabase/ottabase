@@ -26,7 +26,12 @@ function ctx(body: unknown) {
 describe('handleAdminRoleUpdate — system-role edit guard', () => {
     beforeEach(() => {
         vi.clearAllMocks();
-        vi.mocked(requireAdminAccess).mockResolvedValue({ user: {}, userId: 'admin-1', userEmail: null } as any);
+        vi.mocked(requireAdminAccess).mockResolvedValue({
+            user: {},
+            userId: 'admin-1',
+            userEmail: null,
+            platformAdmin: false,
+        } as any);
     });
 
     it('REJECTS editing a built-in (isSystem) role — framework-owned, would be reverted by self-heal', async () => {

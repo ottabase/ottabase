@@ -5,8 +5,10 @@ vi.mock('@ottabase/rbac/request-context', () => ({
     getRequestContext: vi.fn(),
 }));
 
-vi.mock('@ottabase/rbac/admin-guard', () => ({
+vi.mock('@ottabase/rbac/admin-guard', async (importOriginal) => ({
     assertAdmin: vi.fn(),
+    // The real check: a platform admin is a SYSTEM-scoped grant, whatever organization is active.
+    isPlatformAdmin: (await importOriginal<typeof import('@ottabase/rbac/admin-guard')>()).isPlatformAdmin,
     SYSTEM_ORGANIZATION_ID: 'system',
 }));
 
@@ -84,12 +86,13 @@ describe('requireAdminAccess', () => {
         const { getRequestContext } = await import('@ottabase/rbac/request-context');
         const { assertAdmin, SYSTEM_ORGANIZATION_ID } = await import('@ottabase/rbac/admin-guard');
         (getRequestContext as any).mockResolvedValue({
-            sessionUser: { id: 'user-1' },
+            sessionUser: { id: 'user-1', email: 'owner@example.com' },
             user: mockUser,
             organizationId: SYSTEM_ORGANIZATION_ID,
             appId: 'web',
             roles: ['platform_owner'],
             permissions: ['*:*'],
+            systemPermissions: ['*:*'],
             isAuthenticated: true,
             isSystemScope: true,
         });
@@ -98,6 +101,8 @@ describe('requireAdminAccess', () => {
         const result = await requireAdminAccess(createContext());
         expect(result).not.toBeInstanceOf(Response);
         expect((result as any).organizationId).toBe(SYSTEM_ORGANIZATION_ID);
+        // The acting user comes from the session: the User model has no id or email property.
+        expect(result).toMatchObject({ userId: 'user-1', userEmail: 'owner@example.com', platformAdmin: true });
     });
 
     it('allows org admin for organization scope', async () => {
@@ -114,7 +119,9 @@ describe('requireAdminAccess', () => {
             organizationId: 'org-123',
             appId: 'web',
             roles: ['admin'],
-            permissions: [],
+            // Everything, but granted in the organization: that is not platform authority.
+            permissions: ['*:*'],
+            systemPermissions: [],
             isAuthenticated: true,
             isSystemScope: false,
         });
@@ -123,5 +130,6 @@ describe('requireAdminAccess', () => {
         const result = await requireAdminAccess(createContext({ request }), { scope: 'organization' });
         expect(result).not.toBeInstanceOf(Response);
         expect((result as any).organizationId).toBe('org-123');
+        expect(result).toMatchObject({ userId: 'user-1', userEmail: null, platformAdmin: false });
     });
 });

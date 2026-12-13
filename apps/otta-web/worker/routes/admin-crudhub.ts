@@ -42,10 +42,6 @@ type HubModel = ModelRegistryEntry['model'] & {
     adminActions?: Record<string, AdminAction<any, CloudflareEnv>>;
 };
 
-function isPlatformAdmin(auth: AdminContext): boolean {
-    return auth.session?.user?.platformAdmin === true;
-}
-
 /**
  * Gate one model for the caller: scope first, then the model's own permission key.
  *
@@ -70,7 +66,8 @@ async function authorize(
         requiredPermissions: permission ? [permission] : undefined,
     });
     if (auth instanceof Response) return auth;
-    // Every hub write and action is audited under the acting user: without one, refuse.
+    // Every hub request acts as someone, and a write or action is audited under them: without an
+    // acting user, refuse. The guard has already found the user, so this is a backstop.
     const { userId } = auth;
     if (!userId) return errorResponse('Unauthorized', 401, { code: 'UNAUTHORIZED' });
     if (mode === 'write' && admin.readOnly) {
@@ -145,7 +142,8 @@ async function audit(
 export async function handleCrudHubModels(context: ApiRouteContext): Promise<Response> {
     const auth = await requireAdminAccess(context, { scope: 'either' });
     if (auth instanceof Response) return auth;
-    const platformAdmin = isPlatformAdmin(auth);
+    // The live grant the guard read, the same one authorize() gates on: not the session's snapshot.
+    const platformAdmin = auth.platformAdmin;
     const permissions = auth.rbac.permissions as string[] | undefined;
     const models = listCrudHubModels().filter((model) => visibleTo(model, platformAdmin, permissions));
     return jsonResponse({ models, total: models.length }, 200, NO_STORE);

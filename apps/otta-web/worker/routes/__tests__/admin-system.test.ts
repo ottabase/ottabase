@@ -41,7 +41,12 @@ describe('GET /api/admin/system/readiness', () => {
     });
 
     it('names the missing required key and its package, and never leaks a secret character', async () => {
-        vi.mocked(requireAdminAccess).mockResolvedValue({ user: {}, userId: 'owner', userEmail: null } as never);
+        vi.mocked(requireAdminAccess).mockResolvedValue({
+            user: {},
+            userId: 'owner',
+            userEmail: null,
+            platformAdmin: false,
+        } as never);
         const response = await handleAdminSystemReadiness(
             context({
                 OBCF_D1: { prepare() {} },

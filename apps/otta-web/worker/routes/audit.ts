@@ -40,10 +40,11 @@ export async function handleAuditLogs(context: AuditRouteContext): Promise<Respo
     const isAdmin = adminContext !== null;
 
     // Audit rows are tenant data: admins — the platform owner included — only see rows for
-    // organizations they are an active member of. A system-scope admin additionally sees
-    // platform-level rows (organization_id 'system' or NULL, e.g. migrations), but never
-    // another tenant's rows.
-    const isSystemAdmin = adminContext?.organizationId === SYSTEM_ORGANIZATION_ID;
+    // organizations they are an active member of. A platform admin additionally sees
+    // platform-level rows (organization_id 'system' or NULL), but never another tenant's rows.
+    // "Platform admin" is the SYSTEM-scoped grant, not the organization the caller is acting in:
+    // a signed-in owner is always acting in a real organization, their workspace.
+    const isSystemAdmin = adminContext?.platformAdmin === true;
     let allowedOrgIds: string[] = [];
     if (adminContext && userId) {
         const memberships = await env.OBCF_D1.prepare(

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../lib/admin-guard', () => ({
-    requireAdminAccess: vi.fn().mockResolvedValue({ user: {}, userId: 'admin', userEmail: null }),
+    requireAdminAccess: vi.fn().mockResolvedValue({ user: {}, userId: 'admin', userEmail: null, platformAdmin: false }),
 }));
 vi.mock('../../lib/db-utils', () => ({ initAdminCron: vi.fn(() => null) }));
 vi.mock('../../lib/utils', () => ({ readJson: vi.fn() }));

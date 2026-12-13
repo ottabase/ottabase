@@ -391,7 +391,9 @@ Policies live in `packages/ottaorm/src/rls/registry.ts`; the hard blocks live in
 
 - organizations, organization_members (membership-scoped)
 - user_groups, user_group_members (group-membership-scoped)
-- audit_logs (org-scoped, platform-admin gated)
+- audit_logs (org-scoped, platform-admin gated). In the viewer an admin sees the rows of the organizations they are an
+  active member of. A platform admin (a system-scoped grant, whatever organization they are acting in) also sees the
+  platform's own rows, those with organization `system` or none, and still no other tenant's rows.
 
 **User-scoped:** users (self only), accounts, sessions
 

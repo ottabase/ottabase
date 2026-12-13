@@ -975,6 +975,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A platform admin sees the platform's own audit rows.** Audit rows written with no organization, or with `system`,
+  never showed in the audit log, even for the platform's owner: the route showed them only when the caller's active
+  organization was `system`, and a signed-in owner is always acting in a real organization, their workspace. The route
+  now asks whether the caller is a platform admin (a system-scoped grant, read live), which the admin guard returns as
+  `platformAdmin`. Tenant rows are unchanged: an admin, the platform owner included, sees only the organizations they
+  are an active member of (#234). Two other admin checks moved to the same live answer: the hub's model list, and who
+  may search every user in `/api/admin/users` (a platform admin acting in their workspace now can; a system-scoped role
+  without the platform grant no longer can).
 - **An organization's owners and admins can open and manage its members again.** Every call to
   `/api/admin/organizations/:id/members` answered 403: the route read the acting user's id as `user.id`, and the admin
   guard hands routes a `User` model, which has no such property. The owner-only rules in the same file read it the same
