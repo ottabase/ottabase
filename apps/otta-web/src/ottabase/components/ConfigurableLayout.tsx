@@ -5,6 +5,7 @@
 
 import { ReferralTracker } from '@/components/ReferralTracker'; // otta:only referrals
 import { PACKAGES_ENABLED } from '@/ottabase/config'; // otta:only referrals
+import { useBrand } from '@ottabase/brand-engine-react';
 import type { LayoutConfig } from '@ottabase/ottalayout';
 import {
     accountPlacement,
@@ -50,7 +51,21 @@ export const ConfigurableLayout = memo(function ConfigurableLayout({ config, chi
     // The account menu sits in the first chrome the layout has; without a header that is the sidebar or drawer.
     const account = accountPlacement({ header, navigation, floatingAccount: config?.floatingAccount });
 
-    const drawerTrigger = useMemo(() => (hasDrawer ? <DrawerNav /> : undefined), [hasDrawer]);
+    // The sidebar header shows links only from a header-nav menu the brand has bound.
+    const { config: brand } = useBrand();
+    const headerNavBound = Boolean((brand?.menuSlots as Record<string, unknown[]> | undefined)?.['header-nav']?.length);
+
+    // Header links are hidden below md, so a layout that keeps its navigation in the header gets the drawer's
+    // menu button there instead. A drawer layout shows the button at every width.
+    const drawerTrigger = useMemo(() => {
+        if (hasDrawer) return <DrawerNav />;
+        if (!navInHeader) return undefined;
+        return (
+            <div className="md:hidden">
+                <DrawerNav forHeaderNav />
+            </div>
+        );
+    }, [hasDrawer, navInHeader]);
 
     return (
         <div className="min-h-screen bg-background font-sans flex flex-col">
@@ -65,7 +80,14 @@ export const ConfigurableLayout = memo(function ConfigurableLayout({ config, chi
                 <TopbarHeader showNav={navInHeader} containerClass={cwClass} leading={drawerTrigger} sticky={sticky} />
             )}
             {header === 'sidebar' && (
-                <TopbarHeader showNav={false} containerClass={cwClass} leading={drawerTrigger} sticky={sticky} />
+                // This header shows no default links, only a bound header-nav menu: without one there is
+                // nothing for a phone menu to stand in for.
+                <TopbarHeader
+                    showNav={false}
+                    containerClass={cwClass}
+                    leading={hasDrawer || headerNavBound ? drawerTrigger : undefined}
+                    sticky={sticky}
+                />
             )}
             {header === 'minimal' && (
                 <MinimalHeader containerClass={cwClass} leading={drawerTrigger} showNav={navInHeader} />

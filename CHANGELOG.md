@@ -975,6 +975,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Layouts with their navigation in the header have a menu on phones.** Below 768 px the header's links are hidden, and
+  the `homepage`, `marketing` and `landing` presets (any layout with `navigation: 'topbar'`) showed nothing in their
+  place, so a phone had no way to reach them. The header now starts with a menu button below 768 px that opens the
+  navigation drawer: the `mobile-nav` menu when one is bound, else the `header-nav` menu, else the default links.
+  Choosing any link closes the drawer, and the button has a name for screen readers. Desktop headers and the drawer and
+  sidebar layouts are unchanged (#232).
 - **A scheduled task no longer spends KV writes on every run.** With a queue bound, each run of a database-scheduled
   task is a `cron:run` queue job, and the queue recorded every finished job in KV: two writes a run, so the every-minute
   `landing:notify-leads` task alone made 2,880 writes a day on an idle app, past the 1,000 a day of Workers Free. A

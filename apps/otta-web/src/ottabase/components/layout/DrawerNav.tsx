@@ -11,8 +11,18 @@ import { createPortal } from 'react-dom';
 import { AccountLinks } from './AccountMenu';
 import { getNavLinks } from './layout.constants';
 
-/** `withAccount` is the headerless layout: the drawer is the only chrome, so it lists the account links too. */
-export function DrawerNav({ withAccount = false }: { withAccount?: boolean }) {
+/**
+ * `withAccount` is the headerless layout: the drawer is the only chrome, so it lists the account links too.
+ * `forHeaderNav` is the phone menu of a layout whose links sit in the header: with no `mobile-nav` menu bound, the
+ * drawer lists the `header-nav` menu, so a phone reaches the same links a desktop header shows.
+ */
+export function DrawerNav({
+    withAccount = false,
+    forHeaderNav = false,
+}: {
+    withAccount?: boolean;
+    forHeaderNav?: boolean;
+}) {
     const { isAuthenticated } = useSession();
     const location = useLocation();
     const { config } = useBrand();
@@ -38,12 +48,27 @@ export function DrawerNav({ withAccount = false }: { withAccount?: boolean }) {
         );
     });
 
-    const navContent = config?.menuSlots ? (
+    const menuSlots = config?.menuSlots as Record<string, ResolvedMenuSlotData[]> | undefined;
+    const options = { isAuthenticated: !!isAuthenticated, pathname: location.pathname };
+    const navContent = menuSlots ? (
         <MenuSlotRenderer
             slot="mobile-nav"
-            menuSlots={config.menuSlots as Record<string, ResolvedMenuSlotData[]> | undefined}
-            options={{ isAuthenticated: !!isAuthenticated, pathname: location.pathname }}
-            fallback={staticNav}
+            menuSlots={menuSlots}
+            options={options}
+            fallback={
+                forHeaderNav ? (
+                    <MenuSlotRenderer
+                        slot="header-nav"
+                        menuSlots={menuSlots}
+                        options={options}
+                        renderType="sidebar"
+                        fallback={staticNav}
+                        className="flex flex-col gap-0.5"
+                    />
+                ) : (
+                    staticNav
+                )
+            }
             className="flex flex-col gap-0.5"
         />
     ) : (
@@ -52,7 +77,16 @@ export function DrawerNav({ withAccount = false }: { withAccount?: boolean }) {
 
     return (
         <>
-            <Button variant="ghost" size="sm" className="h-9 w-9 px-0" onClick={() => setOpen(true)} title="Open menu">
+            <Button
+                variant="ghost"
+                size="sm"
+                className="h-9 w-9 px-0"
+                onClick={() => setOpen(true)}
+                title="Open menu"
+                aria-label="Open menu"
+                aria-haspopup="dialog"
+                aria-expanded={open}
+            >
                 <Menu className="h-5 w-5" />
             </Button>
 
@@ -84,7 +118,15 @@ export function DrawerNav({ withAccount = false }: { withAccount?: boolean }) {
                                     <X className="h-4 w-4" />
                                 </Button>
                             </div>
-                            <nav className="flex flex-col gap-0.5 p-3 overflow-y-auto flex-1">{navContent}</nav>
+                            {/* A link from a bound menu has no handler of its own: choosing any link closes the drawer. */}
+                            <nav
+                                className="flex flex-col gap-0.5 p-3 overflow-y-auto flex-1"
+                                onClick={(event) => {
+                                    if ((event.target as HTMLElement).closest('a')) setOpen(false);
+                                }}
+                            >
+                                {navContent}
+                            </nav>
                             {withAccount && (
                                 <div className="border-t border-border/60 p-3">
                                     <AccountLinks onNavigate={() => setOpen(false)} />
