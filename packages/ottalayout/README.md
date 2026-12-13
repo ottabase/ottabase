@@ -173,6 +173,12 @@ Named positions in the layout where menus can be dynamically bound. Slot assignm
 
 Custom slot names (any string) are also supported for app-specific zones.
 
+**On a phone.** Header links are hidden below 768 px. In otta-web a layout with `navigation: 'topbar'` then shows a menu
+button at the start of its header, which opens the drawer. The drawer lists the `mobile-nav` menu when one is bound,
+else the `header-nav` menu, else the app's default links, so a phone always reaches what the desktop header shows.
+`header: 'sidebar'` shows no default links, so there it has the button only when a `header-nav` menu is bound.
+`navigation: 'drawer'` shows the same button at every width; `navigation: 'sidebar'` has its own strip.
+
 ```typescript
 import { BUILT_IN_MENU_SLOTS, type BuiltInMenuSlotName, type MenuSlotConfig } from '@ottabase/ottalayout';
 
