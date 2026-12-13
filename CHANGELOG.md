@@ -975,6 +975,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The home page is served through the Worker, so forms reached from it pass the bot check.** `/` matched the built
+  `index.html` and Cloudflare served it without running the Worker, so it had no Turnstile site key and no brand CSS. A
+  visitor who opened `/` and followed a link to register or sign in saw no widget and was refused with 403
+  `TURNSTILE_FAILED`; opening `/register` directly worked. Every assets block in `apps/otta-web/wrangler.jsonc` now has
+  `"run_worker_first": ["/"]`. Each visit to `/` is one Worker request (it was none), and the bootstrap gate and the
+  lockdown now cover the home page too. An app created earlier needs the same line in its own `wrangler.jsonc` (#227).
 - **Layouts with their navigation in the header have a menu on phones.** Below 768 px the header's links are hidden, and
   the `homepage`, `marketing` and `landing` presets (any layout with `navigation: 'topbar'`) showed nothing in their
   place, so a phone had no way to reach them. The header now starts with a menu button below 768 px that opens the

@@ -294,6 +294,12 @@ sign-in goes through (logged) behind its rate limit. Preview and staging can use
 `/demo/cloudflare/turnstile`; `packages/cf/README.md` ("Turnstile") has the API for adding it to a new form. If a
 Content-Security-Policy is added later, allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`.
 
+The Worker adds the site key to each page it serves, and every assets block in `wrangler.jsonc` sends the home page
+through it with `"run_worker_first": ["/"]`. Keep that line: without it Cloudflare serves `/` as a static file with no
+key, and a visitor who goes from the home page to a form gets no widget and is refused. It makes each visit to `/` one
+Worker request (it was none), and the bootstrap gate and the lockdown now cover the home page as they cover every other
+page. Scripts, styles and images are still served without the Worker.
+
 ---
 
 ## Troubleshooting
