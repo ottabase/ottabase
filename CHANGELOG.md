@@ -608,6 +608,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Worker uses also strips a handler or a script address that follows a slash or a quote, a closing tag written
   `</script >`, and what is left of script, style, iframe, object, embed, link, meta, base and form tags, closed or not.
   `sanitizeHtmlWithoutDom` exposes that pass so it can be tested where a DOM exists.
+- **`requireEmailVerified` and `disableCredentials` in `ottabase.config.ts` now take effect.** The web template read
+  both rules from the env vars only, so an app that set `features.authBehavior.requireEmailVerified: true` or
+  `disableCredentials: true` in its config file still signed unverified accounts in and still accepted passwords.
+  Sign-in, registration and the login page now ask `getAuthOptions`, which reads the resolved config: the env var where
+  it is set, else the file. An env var wins over the file, `false` included, and `.env.example` now leaves the two empty
+  (an empty value counts as unset) instead of setting them `false`: an `.env.local` made from the older template still
+  sets `false`, so empty those two lines before relying on the file. The login page read `yes` as well as `true` and `1`
+  for `AUTH_DISABLE_CREDENTIALS` while the routes read only `true` or `1`, so `yes` hid the password form yet still let
+  a password through; the routes now follow the same check the form does. Every boolean env var in `@ottabase/config`
+  now reads `true`/`1`/`yes`/`on` as on and `false`/`0`/`no`/`off` as off, and ignores anything else so the file
+  decides; before, every value but `true` and `1` read as off, so a typo such as `AUTH_REQUIRE_EMAIL_VERIFIED=yes`
+  quietly turned off a `true` set in the file. Not changed: the session length still comes from `AUTH_SESSION_MAX_AGE`
+  only.
 - **User HTML could carry a working form.** `sanitizeBlockHtml` kept DOMPurify's html profile whole, forms included, so
   a post could hold a button that POSTs to the app's own routes with the visitor's cookies (a same-origin request that
   passes every origin check). Forms, form fields, buttons and the `action`, `formaction` and `form` attributes are now

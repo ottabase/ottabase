@@ -232,6 +232,11 @@ The package will:
 Other env vars: `AUTH_COOKIE_NAME` (default `ottabase.<APP_ID>.session-token`, so two apps on one host keep their own
 sessions), `AUTH_DISABLE_CREDENTIALS`, `AUTH_REQUIRE_EMAIL_VERIFIED`, `AUTH_SESSION_MAX_AGE`.
 
+`disableCredentials` and `requireEmailVerified` can also be set in `ottabase.config.ts` under `features.authBehavior`.
+Sign-in, registration and the login page read one resolved answer: the env var where it is set (`false` included), else
+the file. An `.env.local` made from an older `.env.example` still carries both variables as `false`: remove those lines
+before relying on the file.
+
 ### App-Specific Overrides
 
 Apps can override behavior by passing a `CreateAuthConfigOptions` object to `handleAuthRequest` / `getSession`:

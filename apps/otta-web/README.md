@@ -160,9 +160,9 @@ EMAIL_FROM=noreply@yourdomain.com
 DEV_EMAIL_TRAP_ENABLED=true
 DEV_EMAIL_TRAP_MAX_EMAILS=50
 
-# Auth toggles
-AUTH_DISABLE_CREDENTIALS=false
-AUTH_REQUIRE_EMAIL_VERIFIED=false
+# Auth toggles: set these two in ottabase.config.ts (features.authBehavior); a value here wins over the file
+# AUTH_DISABLE_CREDENTIALS=false
+# AUTH_REQUIRE_EMAIL_VERIFIED=false
 AUTH_SESSION_MAX_AGE=2592000
 
 # RBAC bootstrap toggles

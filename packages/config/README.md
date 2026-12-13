@@ -128,7 +128,9 @@ const framework: SupportedUIFramework = 'mantine';
 ### Account policy (`features.authBehavior` in `defineOttabaseConfig`)
 
 Next to `sessionMaxAge`, `requireEmailVerified`, `disableCredentials` and `verbose` (each overridable by an env var),
-`features.authBehavior` holds two account-policy settings that only the config file decides:
+`features.authBehavior` holds two account-policy settings that only the config file decides. In the web template,
+`requireEmailVerified` and `disableCredentials` are enforced from the resolved value (env var, else file); the session
+length is read from `AUTH_SESSION_MAX_AGE` only.
 
 | Setting                     | Default   | What it does                                                                                                                                                                                                                                              |
 | --------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

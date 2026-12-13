@@ -96,6 +96,8 @@ export function handleAuthConfig(context: AuthRouteContext): Response {
     const response = jsonResponse(
         {
             ...config,
+            // The password form follows the same answer as the routes behind it (env var, else config file).
+            showCredentials: config.showCredentials && getAuthOptions(env).disableCredentials !== true,
             authSecretConfigured: !!env.AUTH_SECRET,
             // A domain over https, or localhost: browsers refuse passkeys at an IP address.
             passkeys: passkeysAvailable(env as any),
@@ -715,7 +717,9 @@ export async function handleAuthRegister(context: AuthRouteContext): Promise<Res
         );
     }
 
-    if (env.AUTH_DISABLE_CREDENTIALS === 'true' || env.AUTH_DISABLE_CREDENTIALS === '1') {
+    // The same two answers the sign-in routes get: the env var where set, else the config file.
+    const authOptions = getAuthOptions(env);
+    if (authOptions.disableCredentials === true) {
         return withAuthCors(
             errorResponse('Credentials registration is disabled', 403, {
                 code: 'CREDENTIALS_DISABLED',
@@ -891,7 +895,7 @@ export async function handleAuthRegister(context: AuthRouteContext): Promise<Res
         }
         // otta:end referrals
 
-        const requireVerified = env.AUTH_REQUIRE_EMAIL_VERIFIED === 'true' || env.AUTH_REQUIRE_EMAIL_VERIFIED === '1';
+        const requireVerified = authOptions.requireVerifiedEmail === true;
         let verificationSent = false;
 
         if (requireVerified) {

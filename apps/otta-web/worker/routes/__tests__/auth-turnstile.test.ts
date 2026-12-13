@@ -56,7 +56,10 @@ vi.mock('../../lib/auth-utils', () => ({
     bumpProfileVersion: vi.fn(),
     createVerificationToken: vi.fn(async () => ({ token: 'mail-token' })),
     emitAccountEvent: vi.fn(),
-    getAuthOptions: vi.fn(() => ({})),
+    // The real one answers from the resolved config; here the env var stands in for it.
+    getAuthOptions: vi.fn((env: { AUTH_REQUIRE_EMAIL_VERIFIED?: string }) =>
+        env?.AUTH_REQUIRE_EMAIL_VERIFIED === 'true' ? { requireVerifiedEmail: true } : {},
+    ),
     getUserLinkedAccounts: vi.fn(),
     resolveMailer: mocks.resolveMailer,
     sendDemoWelcomeEmail: vi.fn(),

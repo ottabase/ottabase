@@ -126,7 +126,9 @@ export function LoginPage() {
         }
 
         if (!hasCredentials) {
-            newWarnings.push('Credentials login disabled. Set AUTH_DISABLE_CREDENTIALS=false to enable.');
+            newWarnings.push(
+                'Credentials login disabled by features.authBehavior.disableCredentials in ottabase.config.ts or by AUTH_DISABLE_CREDENTIALS.',
+            );
         }
 
         setWarnings(newWarnings);

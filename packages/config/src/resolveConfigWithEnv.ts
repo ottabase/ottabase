@@ -19,10 +19,20 @@ function str(env: EnvLike | undefined, key: string): string | undefined {
     return typeof v === 'string' && v.trim() ? v.trim() : undefined;
 }
 
+const ENV_TRUE = new Set(['true', '1', 'yes', 'on']);
+const ENV_FALSE = new Set(['false', '0', 'no', 'off']);
+
+/**
+ * A boolean env var: `true`/`1`/`yes`/`on` is on, `false`/`0`/`no`/`off` is off (case-insensitive).
+ * Anything else is ignored, so the config file decides: a typo must never quietly turn a setting off,
+ * least of all a security one such as `AUTH_REQUIRE_EMAIL_VERIFIED`.
+ */
 function bool(env: EnvLike | undefined, key: string): boolean | undefined {
-    const v = str(env, key);
+    const v = str(env, key)?.toLowerCase();
     if (v === undefined) return undefined;
-    return v.toLowerCase() === 'true' || v === '1';
+    if (ENV_TRUE.has(v)) return true;
+    if (ENV_FALSE.has(v)) return false;
+    return undefined;
 }
 
 function num(env: EnvLike | undefined, key: string): number | undefined {

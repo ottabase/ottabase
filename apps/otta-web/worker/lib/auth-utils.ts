@@ -5,6 +5,7 @@ import {
     hashToken,
     readSessionIdentity,
 } from '@ottabase/auth/backend';
+import { isCredentialsConfigured } from '@ottabase/auth/config';
 import { userKey } from '@ottabase/cf';
 import { PLATFORM_ORG_SENTINEL } from '@ottabase/config';
 import { invalidateCache, invalidateCacheByPrefix } from '@ottabase/cf/kv-cache';
@@ -113,19 +114,23 @@ export function getAuthOptions(env: CloudflareEnv): CreateAuthConfigOptions {
         options.sessionMaxAge = maxAge;
     }
 
-    const requireVerified = env.AUTH_REQUIRE_EMAIL_VERIFIED === 'true' || env.AUTH_REQUIRE_EMAIL_VERIFIED === '1';
-    if (requireVerified) {
+    // The two sign-in rules come from the resolved config: the env var where one is set
+    // (AUTH_REQUIRE_EMAIL_VERIFIED, AUTH_DISABLE_CREDENTIALS), else `features.authBehavior` in
+    // ottabase.config.ts. Reading only the env vars left the file's values with no effect. Every
+    // route that asks one of these questions asks it here, so the answers cannot drift.
+    const behavior = getOttabaseConfig(env).features.authBehavior;
+    if (behavior.requireEmailVerified) {
         options.requireVerifiedEmail = true;
     }
-
-    const disableCredentials = env.AUTH_DISABLE_CREDENTIALS === 'true' || env.AUTH_DISABLE_CREDENTIALS === '1';
-    if (disableCredentials) {
+    // `isCredentialsConfigured` is what the login page hides the password form on. It reads the env
+    // var a little more widely ("yes"), so it is asked here too: a hidden form is a refused password.
+    if (behavior.disableCredentials || !isCredentialsConfigured(env as never)) {
         options.disableCredentials = true;
     }
 
     // An app that creates users ahead of an email invite lets Google/GitHub sign them in to that row
     // (`features.authBehavior.oauthClaimsUnclaimedUsers`; off by default).
-    options.oauthClaimsUnclaimedUsers = getOttabaseConfig(env).features.authBehavior.oauthClaimsUnclaimedUsers;
+    options.oauthClaimsUnclaimedUsers = behavior.oauthClaimsUnclaimedUsers;
 
     // Sign-in links through the app's own mailer, so DEMO_MODE holds them like any other mail to a stranger.
     options.mailer = () => resolveAppMailer(env);
