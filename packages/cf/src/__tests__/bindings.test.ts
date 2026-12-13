@@ -93,6 +93,52 @@ describe('AiClient', () => {
         const short = await client.embed(['a', 'b']);
         expect(short.success).toBe(false);
     });
+
+    it('asks a decision model, sending the literal body its schema names', async () => {
+        const answers = { spam: { type: 'noul', noul: 0.93 } };
+        ai.run.mockResolvedValueOnce({
+            model: 'clef-2',
+            answers,
+            usage: { input_tokens: 40, output_tokens: 1 },
+        } as never);
+        const plain = createAiClient({ ai: ai as never });
+        const questions = { spam: { type: 'noul' as const, instructions: 'Is this spam?' } };
+
+        const decided = await plain.decide({ comment: 'buy now' }, questions, {
+            images: ['data:image/png;base64,AA=='],
+        });
+
+        expect(decided).toEqual({
+            success: true,
+            data: { model: 'clef-2', answers, usage: { input_tokens: 40, output_tokens: 1 } },
+        });
+        // The wire contract (Cloudflare's schema-input.json): short model id in the body, the
+        // content in `state`, questions keyed by id, images only when there are some.
+        expect(ai.run).toHaveBeenLastCalledWith(
+            '@cf/cloudflare/clef-2',
+            { model: 'clef-2', state: { comment: 'buy now' }, questions, images: ['data:image/png;base64,AA=='] },
+            {},
+        );
+        ai.run.mockResolvedValueOnce({ model: 'clef-2', answers } as never);
+        await plain.decide('text', questions);
+        expect(ai.run).toHaveBeenLastCalledWith(
+            '@cf/cloudflare/clef-2',
+            { model: 'clef-2', state: 'text', questions },
+            {},
+        );
+    });
+
+    it('refuses a decision with no questions or too many, and flags a reply without answers', async () => {
+        const calls = ai.run.mock.calls.length;
+        expect((await client.decide('x', {})).success).toBe(false);
+        const many = Object.fromEntries(
+            Array.from({ length: 65 }, (_, i) => [`q${i}`, { type: 'noul' as const, instructions: 'x' }]),
+        );
+        expect((await client.decide('x', many)).success).toBe(false);
+        expect(ai.run.mock.calls.length).toBe(calls); // neither reached the model
+        ai.run.mockResolvedValueOnce({ response: 'hello' } as never);
+        expect((await client.decide('x', { a: { type: 'noul', instructions: 'x' } })).success).toBe(false);
+    });
 });
 
 describe('BrowserClient', () => {

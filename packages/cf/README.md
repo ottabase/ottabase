@@ -255,6 +255,43 @@ const raw = await ai.run('@cf/openai/whisper', { audio: bytes }); // anything el
 
 For provider routing, customer keys and spend tracking use `@ottabase/ottaai`; this is the raw binding.
 
+`decide()` asks a decision model (Cloudflare's Clef 2 by default) up to 64 questions about one piece of content and
+returns a probability per answer. It moderates, routes, tags and scores; it never writes text.
+
+```typescript
+import { createAiClient } from '@ottabase/cf/ai';
+
+const ai = createAiClient({ ai: env.OBCF_AI });
+const decided = await ai.decide(
+    { ticket: 'Checkout has been failing for every customer for the last hour.' }, // state: text or any JSON
+    {
+        urgent: { type: 'noul', instructions: 'Does this need a person within the hour?' },
+        team: {
+            type: 'choice',
+            instructions: 'Which team should take it?',
+            criteria: { billing: 'Charges and invoices', technical: 'Bugs and outages', sales: 'Plans and quotes' },
+        },
+        severity: {
+            type: 'score',
+            instructions: 'How bad is it?',
+            criteria: ['No impact', 'Minor', 'Major', 'Critical'],
+        },
+    },
+);
+if (decided.success) {
+    const { urgent, team } = decided.data.answers;
+    const needsAPerson = urgent.type === 'noul' && urgent.noul > 0.8; // probability of yes
+    const routeTo = team.type === 'choice' ? team.choice : 'technical'; // the likeliest option
+    console.log({ needsAPerson, routeTo });
+}
+```
+
+- The content goes in `state`, never in a question's `instructions`: instructions are yours, state is the stranger's.
+- Answers are probabilities. Where to cut "yes" is your decision; test it on your own data before it gates anything.
+- Images (`{ images }`, up to 32, PNG/JPEG/WebP as `data:` URLs) are read too. No audio or video.
+- It is billed to the Cloudflare account of the binding, so bound how often a stranger can trigger it.
+- Not a chat model: do not set it as an `@ottabase/ottaai` task model.
+
 ### Browser Rendering
 
 ```typescript
