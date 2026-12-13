@@ -565,6 +565,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   unwired, the author fast-path mints as before. A failed policy lookup is a 503 on the model API, the member routes and
   the audit log; the preview mint and the blog's manage check refuse instead (404) and log it. Not changed: a platform
   administrator still edits any organization through the model API without that organization's policy being asked.
+- **The admin data hub writes app-wide data only for a platform administrator.** A hub model marked `scope: 'org'` let
+  any organization admin write it, and the hub runs none of the model API's own guards. That is right while the model's
+  row rules keep each organization to its own rows. The blog's tags, categories and series are one list for the whole
+  app in platform mode, so any sign-up, an admin of their own workspace, could rename or delete them through
+  `/api/admin/crudhub`. A write or an action on an `org` model whose rows are not kept apart by organization (an
+  app-wide or public policy, a custom one that filters nothing, or none) now needs a platform administrator, for a
+  signed-in admin and for a token's hub action alike; reads are unchanged. The model API's own write path for the blog's
+  vocabulary is the entry on the blog's shared vocabulary; ship the two together.
 - **Password guesses are capped per account.** A per-IP limit does not stop guesses spread over many addresses, so the
   credentials callback in `@ottabase/auth` now counts wrong passwords per normalized email: after ten in fifteen minutes
   the next try answers 429 `TOO_MANY_ATTEMPTS` before the password is looked at, a custom `authorize` included. Counted

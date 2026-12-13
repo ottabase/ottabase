@@ -13,6 +13,7 @@ import {
     describeCrudHubModel,
     executeSecureCrudRequest,
     getCrudHubModel,
+    globalRLS,
     listCrudHubModels,
     loadRelations,
     parseCrudRequest,
@@ -41,6 +42,32 @@ type HubModel = ModelRegistryEntry['model'] & {
     admin?: AdminModelConfig;
     adminActions?: Record<string, AdminAction<any, CloudflareEnv>>;
 };
+
+/**
+ * Whether a model's rows are one set for the whole app, whichever organization the caller is in.
+ * An `org` hub model is an organization's admin running their own organization's rows, and that
+ * holds only while the row rules keep each organization to its own. Under an app-wide or public
+ * policy (the blog's tags, categories and series in platform mode) a write reaches everyone's
+ * data, and `org:admin` in the caller's own workspace, which every sign-up holds, says nothing
+ * about it: such a write needs a platform admin.
+ *
+ * Decided by an allowlist, so anything unknown counts as shared: rows are kept apart only under a
+ * `tenant` or `user` policy, or a `custom` one that filters rows (or demands a platform admin).
+ * A model with no policy, or a `custom` one with no filter, counts as shared.
+ */
+function sharedByWholeApp(model: ModelRegistryEntry['model']): boolean {
+    const entity = (model as { entity?: string }).entity;
+    const policy = entity ? globalRLS.getPolicy(entity)?.policy : undefined;
+    if (!policy) return true;
+    if (policy.level === 'tenant' || policy.level === 'user') return false;
+    if (policy.level === 'custom') return !(policy.filter || policy.requirePlatformAdmin);
+    return true;
+}
+
+const sharedDataRefusal = () =>
+    errorResponse('This data is shared by the whole app: a platform administrator manages it', 403, {
+        code: 'FORBIDDEN',
+    });
 
 /**
  * Gate one model for the caller: scope first, then the model's own permission key.
@@ -72,6 +99,10 @@ async function authorize(
     if (!userId) return errorResponse('Unauthorized', 401, { code: 'UNAUTHORIZED' });
     if (mode === 'write' && admin.readOnly) {
         return errorResponse('This model is read-only in CrudHub', 403, { code: 'CRUDHUB_READ_ONLY' });
+    }
+    // Reads stay open to the organization's admin; see `sharedByWholeApp` for writes and actions.
+    if (mode !== 'read' && admin.scope === 'org' && !auth.platformAdmin && sharedByWholeApp(entry.model)) {
+        return sharedDataRefusal();
     }
     return { ...auth, userId };
 }
@@ -327,6 +358,8 @@ export function authorizeOrgHubAction(model: string, permissions: string[] | und
     ) {
         return errorResponse('Forbidden', 403, { code: 'FORBIDDEN' });
     }
+    // A token acts as an organization member, never as a platform admin.
+    if (sharedByWholeApp(entry.model)) return sharedDataRefusal();
     return null;
 }
 

@@ -114,6 +114,29 @@ beforeAll(async () => {
         getAuthOptions(env),
     );
     cookies.pat = cookie.split(';')[0];
+
+    // Omar runs org-other and nothing else: what every sign-up is in their own workspace.
+    const omar = (await User.create({
+        id: 'omar',
+        email: 'omar@acme.test',
+        name: 'omar',
+        activeOrganizationId: 'org-other',
+    } as never)) as User;
+    await OrganizationMember.create({
+        userId: 'omar',
+        organizationId: 'org-other',
+        role: 'owner',
+        status: 'active',
+        joinedAt: 3,
+    } as never);
+    await omar.assignRole(String(admin.get('id')), undefined, 'org-other');
+    const omarSession = await createSessionCookieForUser(
+        { id: 'omar', email: 'omar@acme.test', name: 'omar', authAt: Date.now() },
+        env as never,
+        new Request(`${ORIGIN}/`),
+        getAuthOptions(env),
+    );
+    cookies.omar = omarSession.cookie.split(';')[0];
 }, 60_000);
 
 describe('GET /api/admin/users/:userId', () => {
@@ -137,6 +160,47 @@ describe('the CrudHub audit row', () => {
         const rows = (await AuditLog.where({ resourceType: 'categories' })).map((row) => row.toJson());
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({ userId: 'pat', userEmail: 'pat@acme.test', action: 'create' });
+    });
+});
+
+// The blog's vocabulary is one list for the whole app here (platform mode), and the hub runs none
+// of the model API's own guards: an organization's admin reads it and does not write it.
+describe('a hub model whose rows are shared by the whole app', () => {
+    it('is read by an organization admin and written only by a platform admin', async () => {
+        const made = await call('/api/admin/crudhub/categories', 'pat', {
+            method: 'POST',
+            body: JSON.stringify({ name: 'Guides', slug: 'guides' }),
+        });
+        expect(made.status).toBeLessThan(300);
+        const id = String(made.body?.id ?? made.body?.data?.id ?? '');
+        expect(id).toBeTruthy();
+
+        expect((await call('/api/admin/crudhub/categories', 'omar')).status).toBe(200);
+
+        const create = await call('/api/admin/crudhub/categories', 'omar', {
+            method: 'POST',
+            body: JSON.stringify({ name: 'Buy now', slug: 'buy-now' }),
+        });
+        expect(create.status).toBe(403);
+        expect(create.body?.code).toBe('FORBIDDEN');
+        expect(create.body?.error ?? create.body?.message).toMatch(/shared by the whole app/);
+        const rename = await call(`/api/admin/crudhub/categories/${id}`, 'omar', {
+            method: 'PATCH',
+            body: JSON.stringify({ name: 'Buy now' }),
+        });
+        expect(rename.status).toBe(403);
+        expect((await call(`/api/admin/crudhub/categories/${id}`, 'omar', { method: 'DELETE' })).status).toBe(403);
+        for (const model of ['post_tags', 'series']) {
+            const res = await call(`/api/admin/crudhub/${model}`, 'omar', {
+                method: 'POST',
+                body: JSON.stringify({ name: 'Buy now', title: 'Buy now', slug: 'buy-now' }),
+            });
+            expect(res.status, model).toBe(403);
+            expect(res.body?.code, model).toBe('FORBIDDEN');
+        }
+
+        const rows = (await AuditLog.where({ resourceType: 'categories' })).map((row) => row.toJson());
+        expect(rows.every((row) => row.userId === 'pat')).toBe(true);
     });
 });
 // otta:end ottablog
