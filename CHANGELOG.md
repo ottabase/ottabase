@@ -975,6 +975,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Closing the media viewer ends the fullscreen it started (#238).** The fullscreen button in `MediaLightbox` and the
+  immersive viewer makes the whole page fullscreen, and closing the viewer left the page that way with the button gone.
+  Both viewers now share one hook, `useViewerFullscreen`: Close, the backdrop, Escape, Back and an unmounting parent all
+  end a fullscreen the viewer asked for, and a page that was already fullscreen is left alone. The button's label also
+  starts from the page's real state.
 - **Calendar invitations sent to an app keep their attachment (#233).** `parseRawEmail` and `parseInboundEmail` in
   `@ottabase/postmaster` returned every `text/calendar` and `application/ics` attachment with a size of 0 and no
   content: the mail parser hands calendar parts over as a typed array, and only an `ArrayBuffer` was accepted. Any typed

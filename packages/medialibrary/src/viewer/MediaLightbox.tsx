@@ -7,11 +7,12 @@ import {
     IconMinimize,
     IconX,
 } from '@tabler/icons-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import type { MediaViewerItem } from '../types';
 import { formatMediaFileSize, getMediaDisplayTitle } from '../utils';
 import { MediaPreview } from './MediaPreview';
+import { useViewerFullscreen } from './useViewerFullscreen';
 import type { ZoomStartGesture } from './ZoomableImage';
 
 export interface MediaLightboxProps {
@@ -55,7 +56,6 @@ export function MediaLightbox({
     onSelectIndex,
 }: MediaLightboxProps) {
     const currentItem = items[activeIndex] ?? null;
-    const [isFullscreen, setIsFullscreen] = useState(false);
     const mediaContainerRef = useRef<HTMLDivElement>(null);
 
     // Pause any <video> inside the media container when navigating or closing.
@@ -70,24 +70,7 @@ export function MediaLightbox({
         });
     }, [activeIndex, isOpen]);
 
-    // Fullscreen state sync
-    useEffect(() => {
-        const handleFullscreenChange = () => {
-            setIsFullscreen(Boolean(document.fullscreenElement));
-        };
-        document.addEventListener('fullscreenchange', handleFullscreenChange);
-        return () => {
-            document.removeEventListener('fullscreenchange', handleFullscreenChange);
-        };
-    }, []);
-
-    const toggleFullscreen = useCallback(() => {
-        if (document.fullscreenElement) {
-            document.exitFullscreen().catch(() => {});
-        } else {
-            document.documentElement.requestFullscreen().catch(() => {});
-        }
-    }, []);
+    const { isFullscreen, toggleFullscreen } = useViewerFullscreen(isOpen);
 
     useEffect(() => {
         if (!isOpen) {
