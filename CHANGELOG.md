@@ -975,6 +975,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Calendar invitations sent to an app keep their attachment (#233).** `parseRawEmail` and `parseInboundEmail` in
+  `@ottabase/postmaster` returned every `text/calendar` and `application/ics` attachment with a size of 0 and no
+  content: the mail parser hands calendar parts over as a typed array, and only an `ArrayBuffer` was accepted. Any typed
+  array is now copied to its own `ArrayBuffer`, and `size` is taken from the result. The parser decodes a calendar part
+  as text, so those bytes are UTF-8 with LF line endings.
 - **The two-factor page tests no longer fail a run now and then.** The six-digit code field re-reads its selection on
   timers at 0, 10 and 50 ms that it never cancels. `TwoFactorPage.test.tsx` and `SecurityPage.test.tsx` both end with
   the field on screen, so on a busy machine a timer could fire after the file's DOM was gone, throw

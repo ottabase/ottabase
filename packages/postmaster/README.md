@@ -61,6 +61,10 @@ subject, text and HTML bodies, message ids, headers, attachments (as `ArrayBuffe
 for the Worker: unknown mailboxes are rejected at SMTP time, oversize or unparseable mail is rejected with a reason, and
 your `onMessage` receives the parsed message. Parsing is `postal-mime`.
 
+Every attachment arrives with its bytes and its `size`, calendar invitations included. The parser decodes a calendar
+part (`text/calendar`, `application/ics`) as text, so its bytes are UTF-8 with LF line endings and may differ in length
+from the part as it was sent.
+
 `headers` keeps the first occurrence of each header (lowercased): every server prepends, so the topmost copy is the
 receiving server's and a copy the sender wrote lower down never replaces it. `edgeHeaders` holds only the headers above
 the topmost `Received` line, which only the receiving server can have written (empty when there is no `Received` line).
