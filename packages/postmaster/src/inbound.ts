@@ -16,6 +16,20 @@ export function normalizeAddress(value: string): string {
 
 type PostalAddress = { address?: string; name?: string } | { group?: unknown; name?: string };
 
+/**
+ * An attachment's bytes as their own `ArrayBuffer`. The parser hands most parts over as an `ArrayBuffer`, but
+ * calendar parts (`text/calendar`, `application/ics`) as a typed array, and text when asked to encode.
+ */
+function attachmentBytes(content: ArrayBuffer | ArrayBufferView | string | undefined): ArrayBuffer {
+    if (typeof content === 'string') return new TextEncoder().encode(content).buffer as ArrayBuffer;
+    if (!content) return new ArrayBuffer(0);
+    // Copy exactly the view's bytes: a view may sit inside a larger buffer.
+    if (ArrayBuffer.isView(content)) {
+        return new Uint8Array(content.buffer, content.byteOffset, content.byteLength).slice().buffer;
+    }
+    return content;
+}
+
 function toAddresses(list: PostalAddress[] | undefined): MailAddress[] {
     const out: MailAddress[] = [];
     for (const entry of list ?? []) {
@@ -91,14 +105,17 @@ export async function parseRawEmail(
         date: parsed.date ?? null,
         headers,
         edgeHeaders,
-        attachments: (parsed.attachments ?? []).map((attachment) => ({
-            filename: attachment.filename ?? null,
-            mimeType: attachment.mimeType,
-            disposition: attachment.disposition ?? null,
-            contentId: attachment.contentId ?? null,
-            size: attachment.content instanceof ArrayBuffer ? attachment.content.byteLength : 0,
-            content: attachment.content instanceof ArrayBuffer ? attachment.content : new ArrayBuffer(0),
-        })),
+        attachments: (parsed.attachments ?? []).map((attachment) => {
+            const content = attachmentBytes(attachment.content);
+            return {
+                filename: attachment.filename ?? null,
+                mimeType: attachment.mimeType,
+                disposition: attachment.disposition ?? null,
+                contentId: attachment.contentId ?? null,
+                size: content.byteLength,
+                content,
+            };
+        }),
         tag: plusTag(envelope.to),
         rawSize: envelope.rawSize ?? size,
     };
