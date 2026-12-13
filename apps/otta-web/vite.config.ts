@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, Plugin } from 'vite';
 import tsconfigPaths from 'vite-tsconfig-paths';
+import { turnstileDev } from './vite.turnstile-dev';
 
 // Resolve __dirname in ESM
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -50,6 +51,7 @@ export default defineConfig(({ command }) => ({
             jsxRuntime: 'automatic',
         }),
         spaFallback(),
+        turnstileDev(__dirname),
     ],
     resolve: {
         alias: {

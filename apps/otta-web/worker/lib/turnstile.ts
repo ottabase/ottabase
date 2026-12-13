@@ -16,15 +16,11 @@
 
 import { requireHuman as checkHuman, type RequireHumanOptions } from '@ottabase/cf/turnstile';
 import { enforceRateLimit } from './rate-limiting';
+import { turnstileMetaTag, turnstileSiteKey } from './turnstile-meta';
+
+export { turnstileMetaTag, turnstileSiteKey };
 
 type TurnstileEnv = Pick<CloudflareEnv, 'TURNSTILE_SITE_KEY' | 'TURNSTILE_SECRET_KEY'>;
-
-/** The site key pages render with, or null when bot checks are off. */
-export function turnstileSiteKey(env: Partial<TurnstileEnv>): string | null {
-    return (
-        (env.TURNSTILE_SITE_KEY?.trim() && env.TURNSTILE_SECRET_KEY?.trim() && env.TURNSTILE_SITE_KEY.trim()) || null
-    );
-}
 
 /** The secret the server checks with, or null when bot checks are off. */
 function turnstileSecret(env: Partial<TurnstileEnv>): string | null {
@@ -64,14 +60,6 @@ export async function guardPublicForm(
     const limited = await enforceRateLimit(request, env, guard.key);
     if (limited) return limited;
     return requireHuman(request, env, guard);
-}
-
-/** The `<meta>` the widget reads its site key from, added to every HTML document when checks are on. */
-export function turnstileMetaTag(env: Partial<TurnstileEnv>): string | null {
-    const siteKey = turnstileSiteKey(env);
-    // Site keys are letters, digits, `_` and `-`; anything else is a misconfiguration, not markup.
-    if (!siteKey || !/^[A-Za-z0-9_-]+$/.test(siteKey)) return null;
-    return `<meta name="turnstile-site-key" content="${siteKey}">`;
 }
 
 /** Add the site key meta to an HTML response. Untouched when checks are off. */

@@ -290,9 +290,10 @@ Cloudflare Turnstile. It is free, invisible for most people, and off until you t
 Checks run only when both keys are set, so a secret alone never locks the forms. Admin → System readiness shows both.
 When Cloudflare cannot be reached, forms that mail an address or create something refuse with a 503, and password
 sign-in goes through (logged) behind its rate limit. Preview and staging can use Cloudflare's test keys (site
-`1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA`), which pass on any hostname. Try it at
-`/demo/cloudflare/turnstile`; `packages/cf/README.md` ("Turnstile") has the API for adding it to a new form. If a
-Content-Security-Policy is added later, allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`.
+`1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA`), which pass on any hostname. They work in
+local development too: put both in `apps/otta-web/.env.local` and the Vite dev server adds the site key to its pages.
+Try it at `/demo/cloudflare/turnstile`; `packages/cf/README.md` ("Turnstile") has the API for adding it to a new form.
+If a Content-Security-Policy is added later, allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`.
 
 The Worker adds the site key to each page it serves, and every assets block in `wrangler.jsonc` sends the home page
 through it with `"run_worker_first": ["/"]`. Keep that line: without it Cloudflare serves `/` as a static file with no

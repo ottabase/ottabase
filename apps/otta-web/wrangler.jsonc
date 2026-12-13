@@ -354,7 +354,9 @@
         // lives here) with TURNSTILE_SECRET_KEY set as a secret. Checks run only when both are set;
         // empty is off. Each env below has its own, so a deploy never inherits the local one.
         // Cloudflare's test keys (always pass: 1x00000000000000000000AA and secret
-        // 1x0000000000000000000000000000000AA) work on localhost.
+        // 1x0000000000000000000000000000000AA) work on localhost: the site key here or in .env.local,
+        // the secret in .env.local. In development the Vite dev server adds the site key to its pages
+        // (vite.turnstile-dev.ts), as the Worker does for the pages it serves.
         "TURNSTILE_SITE_KEY": "",
         // CLOUDFLARE_ACCOUNT_ID: // Set in env.production/env.preview vars (a placeholder otta deploy fills)
     },

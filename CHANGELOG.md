@@ -975,6 +975,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Turnstile works in local development.** With both keys set (Cloudflare's test keys, as the config comment suggests),
+  the local Worker checked every public form, but in development Vite serves the pages and nothing added the site key to
+  them: no widget, and registering or signing in with a password was refused with 403 `TURNSTILE_FAILED`. The Vite dev
+  server now adds the same `<meta name="turnstile-site-key">` the Worker adds in production, reading the keys where
+  `wrangler dev` reads them (`wrangler.jsonc` vars, then `.dev.vars`, else `.env` and `.env.local`). Only the site key
+  reaches the page, and a build is not affected (#228).
 - **The home page is served through the Worker, so forms reached from it pass the bot check.** `/` matched the built
   `index.html` and Cloudflare served it without running the Worker, so it had no Turnstile site key and no brand CSS. A
   visitor who opened `/` and followed a link to register or sign in saw no widget and was refused with 403
