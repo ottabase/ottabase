@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { AnchorHTMLAttributes } from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
     navigate: vi.fn(),
@@ -54,7 +54,14 @@ vi.mock('@tanstack/react-router', () => ({
 
 import { SecurityPage } from '../SecurityPage';
 
+// The code field (input-otp) probes for password-manager badges; jsdom has no layout.
 document.elementFromPoint ??= () => null;
+
+// It also re-reads its selection on timers at 0, 10 and 50 ms and never cancels them. One that fires after
+// this file's DOM is gone throws "window is not defined" and fails the run, so the file outlasts them.
+afterAll(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+});
 
 function factors(overrides: { twoFactor?: Record<string, unknown>; [key: string]: unknown } = {}) {
     const { twoFactor, ...rest } = overrides;

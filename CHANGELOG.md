@@ -962,6 +962,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The two-factor page tests no longer fail a run now and then.** The six-digit code field re-reads its selection on
+  timers at 0, 10 and 50 ms that it never cancels. `TwoFactorPage.test.tsx` and `SecurityPage.test.tsx` both end with
+  the field on screen, so on a busy machine a timer could fire after the file's DOM was gone, throw
+  `window is not defined`, and fail the whole test run with every test passing. Both files now wait out the timers
+  before they finish.
 - **An app's `type-check` checks only that app.** otta-web and otta-worker ran their tsc projects with
   `pnpm run --parallel`, which is a run across the whole workspace: each app's `type-check` also ran every other
   workspace's `type-check:*` scripts. Under turbo, otta-worker's task then type-checked otta-web before otta-web's own
