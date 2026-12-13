@@ -22,6 +22,10 @@
         "./schema": {
             "types": "./src/schema.ts",
             "default": "./src/schema.ts"
+        },
+        "./moderation": {
+            "types": "./src/moderation.ts",
+            "default": "./src/moderation.ts"
         }
     },
     "scripts": {

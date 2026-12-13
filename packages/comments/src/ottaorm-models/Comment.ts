@@ -1,4 +1,5 @@
 import { BaseModel, DomainValidationError, ModelFields, type PackageType } from '@ottabase/ottaorm';
+import { moderateComment } from '../moderation';
 import { COMMENT_AUTHOR_NAME_MAX_LENGTH } from '../types';
 import { commentsTable } from './Comment.schema';
 import { CommentReaction } from './CommentReaction';
@@ -267,6 +268,10 @@ export class Comment extends BaseModel {
      * COMMENT_AUTHOR_NAME_MAX_LENGTH), may carry an `authorEmail`, and starts `pending` unless the
      * caller sets a status itself (generic CRUD cannot: status is not writable on create). A
      * signed-in author's name comes from the account, so both guest fields are dropped.
+     *
+     * A comment that would start `active` by default (a signed-in author, no status given) is
+     * shown to the host's moderator first, when one is registered (`configureComments`); a hold
+     * starts it `pending` like a guest's. A caller that passes a status is not second-guessed.
      */
     static override async create<T extends typeof BaseModel>(
         this: T,
@@ -278,7 +283,33 @@ export class Comment extends BaseModel {
         const author = data.userId
             ? { authorName: null, authorEmail: null }
             : { ...Comment.guestAuthor(data), status: data.status ?? 'pending' };
-        return super.create.call(this, { ...data, ...author, depth }, driver) as Promise<InstanceType<T>>;
+        const row: Record<string, unknown> = { ...data, ...author, depth };
+        // Only a comment about to go live by default is worth a moderator's time (and the host's
+        // money): a guest's is already waiting for a person, and a caller that sets a status itself
+        // (a seed, an import) has decided. A hold makes it wait too; nothing else changes.
+        if (row.status === undefined && typeof row.body === 'string') {
+            const verdict = await moderateComment({
+                // The model's own limit; a longer body is refused by validation right after.
+                body: row.body.slice(0, 10_000),
+                targetType: String(row.targetType ?? ''),
+                targetId: String(row.targetId ?? ''),
+                parentId,
+                organizationId: typeof row.organizationId === 'string' ? row.organizationId : null,
+            });
+            if (verdict) {
+                row.status = 'pending';
+                // Why it is in the queue. The reason is a question id, never the comment.
+                console.info(
+                    JSON.stringify({
+                        event: 'comments.held',
+                        reason: verdict.reason,
+                        targetType: row.targetType ?? null,
+                        targetId: row.targetId ?? null,
+                    }),
+                );
+            }
+        }
+        return super.create.call(this, row, driver) as Promise<InstanceType<T>>;
     }
 
     /**
