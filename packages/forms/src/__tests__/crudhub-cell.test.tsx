@@ -1,6 +1,6 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CrudHubCell, emptyLabel, registerCrudHubRenderer, shortId } from '../components/crudhub/CrudHubCell';
 import { relatedLabel } from '../components/crudhub/CrudHubDetail';
 import { crudHubAbilities, resolveListPrefs } from '../components/crudhub/CrudHubList';
@@ -42,6 +42,23 @@ describe('CrudHubCell', () => {
         expect(link.textContent).toContain('…');
         cell({ a: 1, b: [1, 2], c: 3 }, { type: 'json' });
         expect(screen.getByRole('button').textContent).toContain('a: 1');
+    });
+
+    // A list cell sits inside the table's clipping container, so the quick look must be drawn outside it.
+    it('opens the json quick look outside the cell, so a table cannot clip it', async () => {
+        const row = vi.fn();
+        const { container } = render(
+            <div onClick={row}>
+                <CrudHubCell entity="posts" fieldKey="f" field={{ type: 'json' } as never} value={{ a: 1 }} row={{}} />
+            </div>,
+        );
+        fireEvent.click(screen.getByRole('button'));
+
+        const pretty = await screen.findByText(/"a": 1/);
+        expect(container.contains(pretty)).toBe(false);
+        // Opening it, or clicking inside it, is not a click on the row.
+        fireEvent.click(pretty);
+        expect(row).not.toHaveBeenCalled();
     });
 
     it('prefers a registered client renderer and links the title field', () => {

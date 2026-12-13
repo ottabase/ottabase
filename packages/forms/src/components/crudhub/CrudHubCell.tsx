@@ -10,11 +10,12 @@
 
 import type { ModelFieldDescriptor } from '@ottabase/ottaorm';
 import { JsonEditor, type JsonValue as JsonEditorValue } from '@ottabase/ui/json-editor';
+import { Popover, PopoverContent, PopoverTrigger } from '@ottabase/ui/popover';
 import { sanitizeUrl } from '@ottabase/utils/sanitize';
 import { formatDateForUser } from '@ottabase/utils/timezone';
 import { clsx } from 'clsx';
 import { Check, ExternalLink, Pencil, X } from 'lucide-react';
-import React, { useState } from 'react';
+import React from 'react';
 
 export type CrudHubRenderer = (value: unknown, row: Record<string, unknown>, mode: CrudHubCellMode) => React.ReactNode;
 export type CrudHubCellMode = 'table' | 'details';
@@ -200,7 +201,6 @@ export function CrudHubCell({
 
 /** Arrays and objects: compact inline in tables with a popover viewer; a read-only JsonEditor tree in details. */
 function JsonValue({ value, mode }: { value: unknown; mode: CrudHubCellMode }) {
-    const [open, setOpen] = useState(false);
     const pretty = JSON.stringify(value, null, 2);
     if (mode === 'details') {
         return (
@@ -212,32 +212,31 @@ function JsonValue({ value, mode }: { value: unknown; mode: CrudHubCellMode }) {
             />
         );
     }
-    // A table cell keeps the light quick-look popover: a full tree viewer per cell would be heavy
+    // A table cell keeps the light quick-look popover: a full tree viewer per cell would be heavy.
+    // It is drawn outside the table (a portal), because the table's container clips what is inside it.
     const preview = inlinePreview(value);
     return (
-        <span className="relative inline-block">
-            <button
-                type="button"
-                onClick={(e) => {
-                    e.stopPropagation();
-                    setOpen((o) => !o);
-                }}
-                title={pretty.length > 400 ? `${pretty.slice(0, 400)}…` : pretty}
-                className="rounded bg-muted/50 px-1.5 py-0.5 font-mono text-xs ring-1 ring-border hover:bg-muted"
-            >
-                {preview}
-            </button>
-            {open && (
-                <div
-                    className="absolute left-0 top-full z-50 mt-1 max-h-72 w-[22rem] overflow-auto rounded-lg border border-border/60 bg-popover p-3 text-left shadow-md"
+        <Popover>
+            <PopoverTrigger asChild>
+                <button
+                    type="button"
                     onClick={(e) => e.stopPropagation()}
+                    title={pretty.length > 400 ? `${pretty.slice(0, 400)}…` : pretty}
+                    className="rounded bg-muted/50 px-1.5 py-0.5 font-mono text-xs ring-1 ring-border hover:bg-muted"
                 >
-                    <pre className="text-xs">
-                        <code>{pretty}</code>
-                    </pre>
-                </div>
-            )}
-        </span>
+                    {preview}
+                </button>
+            </PopoverTrigger>
+            <PopoverContent
+                align="start"
+                className="max-h-72 w-[22rem] overflow-auto p-3 text-left"
+                onClick={(e) => e.stopPropagation()}
+            >
+                <pre className="text-xs">
+                    <code>{pretty}</code>
+                </pre>
+            </PopoverContent>
+        </Popover>
     );
 }
 
