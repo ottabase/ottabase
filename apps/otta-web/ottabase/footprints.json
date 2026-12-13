@@ -55,7 +55,12 @@
     "comments": {
         "description": "Comments on blog posts. Their security context resolves the post, so they go with the blog.",
         "needs": ["ottablog"],
-        "paths": ["src/hooks/commentHooks.ts", "src/pages/admin/content/comments"]
+        "paths": [
+            "src/hooks/commentHooks.ts",
+            "src/pages/admin/content/comments",
+            "worker/lib/comment-moderation.ts",
+            "worker/lib/__tests__/comment-moderation.test.ts"
+        ]
     },
     "ottalanding": {
         "description": "The landing site editor and its worker routes.",

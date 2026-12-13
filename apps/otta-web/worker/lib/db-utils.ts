@@ -1,3 +1,4 @@
+import { configureComments } from '@ottabase/comments/moderation'; // otta:only comments
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
 import {
     clearConnection,
@@ -28,6 +29,7 @@ import { configureMedia } from '@ottabase/utils/media';
 import { files } from '../../ottabase/files';
 import { mediaLibraryPolicy } from '../../ottabase/models/mediaLibraryPolicy';
 import { packages } from '../../ottabase/registry';
+import { commentModerator } from './comment-moderation'; // otta:only comments
 import { readJson } from './utils';
 
 let initializedD1Binding: CloudflareEnv['OBCF_D1'] | null = null;
@@ -112,6 +114,8 @@ export function ensureDbConnection(env: CloudflareEnv): void {
     configureOttaORM({ maxAllRows: env.OTTAORM_MAX_ALL_ROWS });
     // The public files base every URL built from a stored key uses (avatars, content images), absolute.
     configureMedia({ publicUrl: files.publicBase(env) });
+    // Comments ask this before a member's comment goes live; null (the default) asks nothing.
+    configureComments({ moderator: commentModerator(env) }); // otta:only comments
 
     // Cloudflare bindings are stable object references within an isolate, so
     // reference equality is sufficient to detect whether this isolate has

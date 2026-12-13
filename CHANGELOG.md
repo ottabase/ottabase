@@ -9,6 +9,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added (Unreleased)
 
+- **Comments can be checked before they go live.** A signed-in member's comment used to publish at once, with no check;
+  only a guest's waited. `configureComments({ moderator })` (`@ottabase/comments/moderation`) registers a function
+  `Comment.create()` asks about every comment that would start `active`: a hold starts it `pending` in the moderation
+  queue, like a guest's. A moderator can only make a comment wait, and one that throws, times out or has no opinion
+  changes nothing. `createDecisionModerator` builds one over a decision model with `spam` and `abuse` questions, to
+  which a host adds its own (a spoiler rule) and its own context. otta-web ships it over Cloudflare's Clef 2 in
+  `worker/lib/comment-moderation.ts`, **off by default**: `COMMENTS_AI_MODERATION=true` turns it on, inside a budget of
+  `COMMENTS_AI_MODERATION_PER_MINUTE` calls across the app (default 30) kept in KV; past the budget the model is not
+  called and members' comments wait for a person until the next minute, and without KV it does not run. Not yet run
+  against the live model.
+- **`AiClient.decide()` in `@ottabase/cf/ai`.** Ask a Workers AI decision model (Clef 2 by default) up to 64 yes/no,
+  pick-one or score questions about one piece of content and get a probability per answer. For moderation, routing,
+  tagging and scoring; it writes no text, so it is not an `@ottabase/ottaai` task model.
 - **Agent access: `@ottabase/mcp`.** An app's records as tools for AI agents. `/api/mcp` is a remote MCP server
   (stateless, the official SDK, modern and legacy revisions): Claude Code, Cursor or a script connects with a personal
   API key and acts as that person inside the organization the key was issued in, with their permissions there, RLS,
