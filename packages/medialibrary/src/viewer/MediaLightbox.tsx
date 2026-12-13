@@ -172,7 +172,12 @@ export function MediaLightbox({
                     </div>
                 </div>
 
-                <div className="relative grid min-h-0 flex-1 grid-cols-1 gap-4 px-4 py-4 md:grid-cols-[minmax(0,1fr)_22rem] md:px-6">
+                {/* The second column belongs to the details panel: without it the media takes the full width. */}
+                <div
+                    className={`relative grid min-h-0 flex-1 grid-cols-1 gap-4 px-4 py-4 md:px-6 ${
+                        showMetadata ? 'md:grid-cols-[minmax(0,1fr)_22rem]' : ''
+                    }`}
+                >
                     <div
                         ref={mediaContainerRef}
                         className="relative flex min-h-0 items-center justify-center overflow-hidden rounded-xl bg-muted/40 p-4 md:p-6"

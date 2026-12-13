@@ -975,6 +975,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **`MediaLightbox` gives the media the full width when `showMetadata` is false (#237).** The details panel was left
+  out, but its 22rem grid column stayed, so from 768 px up the image was narrower than it could be and sat left of
+  centre beside an empty strip. The second column is now declared only when the panel is drawn.
 - **Closing the media viewer ends the fullscreen it started (#238).** The fullscreen button in `MediaLightbox` and the
   immersive viewer makes the whole page fullscreen, and closing the viewer left the page that way with the button gone.
   Both viewers now share one hook, `useViewerFullscreen`: Close, the backdrop, Escape, Back and an unmounting parent all
