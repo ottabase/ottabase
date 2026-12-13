@@ -47,6 +47,11 @@ See [AGENTS.MD](./AGENTS.MD) for full architecture details.
 - Include steps to reproduce, expected behavior, and actual behavior
 - Include your environment details (OS, Node.js version, pnpm version)
 
+### What happens to your report
+
+I use AI tooling to reproduce bug reports and prepare fixes. A fix is merged only with a test that failed before it and
+passes after, and with CI green. If a reply or a fix looks wrong, say so on the issue and I will look at it myself.
+
 ### Suggesting Features
 
 - Use the [Feature Request form](https://github.com/ottabase/ottabase/issues/new/choose)
