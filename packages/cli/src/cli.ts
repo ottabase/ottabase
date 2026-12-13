@@ -304,7 +304,10 @@ program
     .option('--preview <id>', 'With --ci: deploy env.preview as its own Worker <name>-<id> (PR previews: pr-12)')
     .option('--delete-preview <id>', 'Delete the preview Worker <name>-<id>')
     .option('--watch-paths', "Print what the app's deploy depends on (Workers Builds watch paths); deploy nothing")
-    .option('--url <url>', 'The public URL (AUTH_URL) when a custom domain fronts the Worker')
+    .option(
+        '--url <url>',
+        'The public URL when a custom domain fronts the Worker. Stored as AUTH_URL by the first deploy only',
+    )
     .option('--owner-email <email>', 'With --owner-password: bootstrap the empty database and create this owner')
     .option('--owner-password <password>', 'The owner password (or OTTA_OWNER_PASSWORD in the environment)')
     .option('--owner-name <name>', 'The owner display name')
@@ -318,7 +321,7 @@ Examples:
   $ otta deploy my-app
   $ otta deploy my-app --owner-email me@example.com --owner-password 'correct horse'
   $ otta deploy my-app --env demo --set DEMO_URL=https://demo.example.com
-  $ otta deploy my-app --url https://my-app.example.com     # after pointing a custom domain at it
+  $ otta deploy my-app --url https://my-app.example.com     # a first deploy behind a custom domain
   $ otta deploy my-app --ci                                  # Workers Builds' deploy command, or any CI
   $ otta deploy my-app --watch-paths                         # the include list for Workers Builds
   $ otta deploy --all --ci --changed-since "$BEFORE_SHA"     # every deployable app the push changed

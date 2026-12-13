@@ -1,13 +1,14 @@
 import fs from 'fs-extra';
 import os from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
     bootstrap,
     deployApp,
     envSection,
     findPlaceholders,
     generatedSecretNames,
+    nextSteps,
     parseAccountId,
     parseDeployedUrl,
     parseSetOptions,
@@ -233,6 +234,64 @@ describe('deployApp', () => {
         // The owner was given, but the bootstrap secret is not ours to know: nothing was bootstrapped.
         expect(result.bootstrapped).toBe(false);
         expect(requests).toEqual(['GET https://shop.example.com/api/health']);
+    });
+
+    // Issue #229: AUTH_URL is set once and kept. The command must say so, and how to change it.
+    it('says that --url did not change an AUTH_URL that exists, and how to change it', async () => {
+        const root = fixture();
+        const printed: string[] = [];
+        const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+            printed.push(args.join(' '));
+        });
+        try {
+            const result = await deployApp(
+                root,
+                'shop',
+                { skipPackages: true, skipBuild: true, url: 'https://shop.example.com' },
+                fakeExec([], { existingSecrets: ['AUTH_SECRET', 'AUTH_URL', 'MIGRATION_SECRET', 'CRON_SECRET'] }),
+                fakeFetch([]),
+            );
+            expect(result.secretsSet).not.toContain('AUTH_URL');
+        } finally {
+            spy.mockRestore();
+        }
+        const output = printed.join('\n');
+        // A note, not a warning: the value cannot be read back, and on most reruns it is already this URL.
+        expect(output).toContain(
+            'ℹ\u001b[0m AUTH_URL already exists and a deploy never changes it. If it is not https://shop.example.com, set it:',
+        );
+        expect(output).toContain('wrangler secret put AUTH_URL --env production');
+    });
+
+    it('stays quiet about AUTH_URL when --url is stored by a first deploy', async () => {
+        const root = fixture();
+        const printed: string[] = [];
+        const spy = vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+            printed.push(args.join(' '));
+        });
+        try {
+            const result = await deployApp(
+                root,
+                'shop',
+                { skipPackages: true, skipBuild: true, url: 'https://shop.example.com' },
+                fakeExec([]),
+                fakeFetch([]),
+            );
+            expect(result.secretsSet).toContain('AUTH_URL');
+        } finally {
+            spy.mockRestore();
+        }
+        expect(printed.join('\n')).not.toMatch(/was not changed/);
+    });
+
+    it('the next steps give the command that changes AUTH_URL, not a rerun with --url', () => {
+        const steps = nextSteps({ env: 'demo', bootstrapped: true, workerUrl: 'https://shop-demo.me.workers.dev' });
+        const text = steps.join('\n');
+        expect(text).not.toMatch(/rerun with --url/);
+        expect(text).toContain('wrangler secret put AUTH_URL --env demo');
+        // The bootstrap step shows only while the database is empty.
+        expect(text).not.toMatch(/__bootstrap__/);
+        expect(nextSteps({ env: 'demo', bootstrapped: false, workerUrl: null })[0]).toMatch(/__bootstrap__/);
     });
 
     it('refuses a missing placeholder value, a missing env block, and a missing login', async () => {

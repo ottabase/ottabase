@@ -975,6 +975,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **`otta deploy` no longer tells you to rerun with `--url` to move to a custom domain.** The deploy sets `AUTH_URL`
+  once and never overwrites it, so that rerun left the mail links, the OAuth redirect and passkeys on the `workers.dev`
+  address without a word. The next steps now give the command that changes it
+  (`wrangler secret put AUTH_URL --env <env>`), a deploy given `--url` while `AUTH_URL` exists says that it was not
+  changed and prints the same command, and the `--url` help and the README say it is stored by the first deploy only
+  (#229).
 - **`@ottabase/ui-datatable`: the column header menu is no longer cut off by a short table.** The menu was drawn inside
   the table's scrolling container, so with one or two rows, or none, "Descending" and "Hide column" fell below the
   container's edge and could not be clicked, and the table grew a scrollbar. It is now the `@ottabase/ui` dropdown menu,
