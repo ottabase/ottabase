@@ -87,6 +87,9 @@ interface PaginatedDLQResult {
 type TabType = 'overview' | 'pending' | 'processed' | 'failed' | 'dlq';
 
 const MICRO_LABEL = 'text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground';
+
+/** The queue job a scheduled task runs as (`CRON_JOB_TYPE` in `@ottabase/cron`, a Worker-side package). */
+const SCHEDULED_RUN_TYPE = 'cron:run';
 const STATUS_CHIP =
     'inline-flex items-center gap-1.5 rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border';
 
@@ -514,6 +517,9 @@ export function AdminQueuePage() {
                                             </thead>
                                             <tbody className="divide-y divide-border/60">
                                                 {Object.entries(stats.byJobType).map(([type, typeStats]) => {
+                                                    // A scheduled run is counted on its task (Admin › Cron), failed or not, and not
+                                                    // here: only a job that could not run at all is, so a rate would mislead.
+                                                    const scheduled = type === SCHEDULED_RUN_TYPE;
                                                     const total = typeStats.processed + typeStats.failed;
                                                     const rate =
                                                         total > 0
@@ -524,14 +530,24 @@ export function AdminQueuePage() {
                                                             key={type}
                                                             className="transition-colors duration-normal hover:bg-muted/40"
                                                         >
-                                                            <td className="px-4 py-3 font-mono">{type}</td>
+                                                            <td className="px-4 py-3 font-mono">
+                                                                {type}
+                                                                {scheduled && (
+                                                                    <span className="ml-2 font-sans text-xs text-muted-foreground">
+                                                                        scheduled tasks: results are in Cron, only a job
+                                                                        that could not run is counted here
+                                                                    </span>
+                                                                )}
+                                                            </td>
                                                             <td className="px-4 py-3 text-right text-success">
-                                                                {typeStats.processed}
+                                                                {scheduled ? 'n/a' : typeStats.processed}
                                                             </td>
                                                             <td className="px-4 py-3 text-right text-destructive">
                                                                 {typeStats.failed}
                                                             </td>
-                                                            <td className="px-4 py-3 text-right">{rate}%</td>
+                                                            <td className="px-4 py-3 text-right">
+                                                                {scheduled ? 'n/a' : `${rate}%`}
+                                                            </td>
                                                         </tr>
                                                     );
                                                 })}

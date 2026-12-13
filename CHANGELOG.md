@@ -975,6 +975,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A scheduled task no longer spends KV writes on every run.** With a queue bound, each run of a database-scheduled
+  task is a `cron:run` queue job, and the queue recorded every finished job in KV: two writes a run, so the every-minute
+  `landing:notify-leads` task alone made 2,880 writes a day on an idle app, past the 1,000 a day of Workers Free. A
+  scheduled run is now recorded on its task row only (Admin › Cron), where a task that fails already shows its error; a
+  `cron:run` job that could not run or be saved after its retries is still counted, listed and dead-lettered in the
+  queue. Admin › Queues says so on the `cron:run` row. Verified locally against the Worker's own handlers, not on a
+  Cloudflare account (#230).
 - **`otta deploy` no longer tells you to rerun with `--url` to move to a custom domain.** The deploy sets `AUTH_URL`
   once and never overwrites it, so that rerun left the mail links, the OAuth redirect and passkeys on the `workers.dev`
   address without a word. The next steps now give the command that changes it

@@ -155,7 +155,8 @@ that meta tag the widget is absent and no header is sent. The route checks the t
 
 **Notifications** live in otta-web, where the bus and the mail provider are. An every-minute DB-scheduler task
 (`landing:notify-leads`, seeded on install, visible and pausable in Admin › Cron) does two jobs, each on its own marker
-column, so neither holds the other back:
+column, so neither holds the other back. A run with nothing to send writes nothing to KV; it is still one queue message
+a minute, so pause it or slow its expression on an account that is close to its Queues limit:
 
 - **The bus** (`announcedAt`): every new entry goes out once as `lead.created`
   (`{ leadId, kind, email, name, message, pagePath, at }`, `LeadCreatedEvent`; `at` is when it was stored), oldest
