@@ -31,7 +31,7 @@
         "preview": "wrangler dev --local --port 3005",
         "deploy": "pnpm -w otta deploy otta-worker",
         "lint": "eslint worker ottabase",
-        "type-check": "pnpm run --parallel \"/type-check:.*/\"",
+        "type-check": "pnpm run \"/type-check:.*/\"",
         "type-check:worker": "tsc -p tsconfig.json --noEmit",
         "type-check:test": "tsc -p tsconfig.test.json --noEmit",
         "test": "vitest run",

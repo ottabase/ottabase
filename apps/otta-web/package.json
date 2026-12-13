@@ -40,7 +40,7 @@
         "preview": "pnpm build && wrangler dev --assets dist",
         "deploy": "pnpm -w otta deploy otta-web",
         "lint": "eslint src worker ottabase cloudflare-worker.ts",
-        "type-check": "pnpm run --parallel \"/type-check:.*/\"",
+        "type-check": "pnpm run \"/type-check:.*/\"",
         "type-check:app": "tsc -p tsconfig.json --noEmit",
         "type-check:test": "tsc -p tsconfig.test.json --noEmit",
         "type-check:worker": "tsc -p tsconfig.worker.json --noEmit",

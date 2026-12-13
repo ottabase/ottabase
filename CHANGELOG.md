@@ -962,6 +962,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **An app's `type-check` checks only that app.** otta-web and otta-worker ran their tsc projects with
+  `pnpm run --parallel`, which is a run across the whole workspace: each app's `type-check` also ran every other
+  workspace's `type-check:*` scripts. Under turbo, otta-worker's task then type-checked otta-web before otta-web's own
+  dependencies were built, which fails wherever they are not built yet, as on a fresh CI runner. Both scripts now pass
+  the script regex alone, which stays inside the package and still runs its projects side by side.
 - **An account can be created without a name again (#225).** `User.name` carried the `required` rule while the column is
   nullable, so every flow that makes an account before anyone has typed a name was refused by the model: a magic link
   for a new address answered 500 `AUTH_ERROR` (and spent the link), an OAuth profile without a name bounced to the login
