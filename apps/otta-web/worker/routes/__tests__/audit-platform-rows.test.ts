@@ -108,7 +108,7 @@ beforeAll(async () => {
     patWorkspace = String(boot.organizationId);
     expect(patWorkspace).toBeTruthy();
 
-    for (const id of ['org-a', 'org-b']) {
+    for (const id of ['org-a', 'org-b', 'ws-wanda']) {
         await Organization.create({
             id,
             name: id,
@@ -129,10 +129,16 @@ beforeAll(async () => {
     // An org-scoped '*:*' grant: an organization admin, never a platform admin.
     await person('carl', [{ org: 'org-a', role: 'admin', roleId: orgWildcard }]);
     await person('bob', [{ org: 'org-b', role: 'owner', roleId: orgAdmin }]);
+    // The usual shape of an invited member: owner of her own workspace, where she is active by
+    // default and passes the admin guard, and a plain member of org-a.
+    await person('wanda', [
+        { org: 'ws-wanda', role: 'owner', roleId: orgAdmin },
+        { org: 'org-a', role: 'member', roleId: member },
+    ]);
     // A platform admin with no organization at all (a single-tenant install, say).
     const solo = await person('solo', []);
     await solo.assignRole(platform, undefined, 'system');
-    for (const id of ['pat', 'olga', 'mia', 'carl', 'bob', 'solo']) await signIn(id);
+    for (const id of ['pat', 'olga', 'mia', 'carl', 'bob', 'solo', 'wanda']) await signIn(id);
 
     // Rows written the way the app writes them: AuditLog.log, organizationId omitted for platform events.
     await AuditLog.log({ action: 'update', resourceType: 'test', resourceId: 'row-ws', organizationId: patWorkspace });
@@ -143,6 +149,19 @@ beforeAll(async () => {
         resourceId: 'row-a-mia',
         organizationId: 'org-a',
         userId: 'mia',
+    });
+    await AuditLog.log({
+        action: 'update',
+        resourceType: 'test',
+        resourceId: 'row-a-wanda',
+        organizationId: 'org-a',
+        userId: 'wanda',
+    });
+    await AuditLog.log({
+        action: 'update',
+        resourceType: 'test',
+        resourceId: 'row-ws-wanda',
+        organizationId: 'ws-wanda',
     });
     await AuditLog.log({ action: 'update', resourceType: 'test', resourceId: 'row-b', organizationId: 'org-b' });
     await AuditLog.log({ action: 'log', resourceType: 'system', resourceId: 'row-null' });
@@ -184,19 +203,30 @@ describe('the platform owner, signed in with their workspace as the active organ
 describe('everyone else sees no platform rows', () => {
     it('an organization admin sees their organization only', async () => {
         const res = await logs('olga');
-        expect(res.ids).toEqual(['row-a', 'row-a-mia']);
-        expect(res.total).toBe(2);
+        expect(res.ids).toEqual(['row-a', 'row-a-mia', 'row-a-wanda']);
+        expect(res.total).toBe(3);
     });
 
     it('an organization admin asking for the system scope gains nothing', async () => {
-        expect((await logs('olga', '', { 'x-org-id': 'system' })).ids).toEqual(['row-a', 'row-a-mia']);
+        expect((await logs('olga', '', { 'x-org-id': 'system' })).ids).toEqual(['row-a', 'row-a-mia', 'row-a-wanda']);
         expect((await logs('olga', '?organizationId=system')).status).toBe(403);
     });
 
     it("an organization admin holding '*:*' only in their organization is not a platform admin", async () => {
         const res = await logs('carl');
-        expect(res.ids).toEqual(['row-a', 'row-a-mia']);
-        expect((await logs('carl', '', { 'x-org-id': 'system' })).ids).toEqual(['row-a', 'row-a-mia']);
+        expect(res.ids).toEqual(['row-a', 'row-a-mia', 'row-a-wanda']);
+        expect((await logs('carl', '', { 'x-org-id': 'system' })).ids).toEqual(['row-a', 'row-a-mia', 'row-a-wanda']);
+    });
+
+    it('a member of an organization who is an admin only of her own workspace sees only her own rows there', async () => {
+        // Her workspace's rows in full, and of org-a only what she did herself.
+        expect((await logs('wanda')).ids).toEqual(['row-a-wanda', 'row-ws-wanda']);
+        const inOrgA = await logs('wanda', '?organizationId=org-a');
+        expect(inOrgA.status).toBe(200);
+        expect(inOrgA.ids).toEqual(['row-a-wanda']);
+        expect((await logs('wanda', '?organizationId=org-a&userId=mia')).ids).toEqual([]);
+        expect((await logs('wanda', '', { 'x-org-id': 'org-a' })).ids).not.toContain('row-a');
+        expect((await logs('wanda', '?organizationId=org-b')).status).toBe(403);
     });
 
     it('an admin of another organization sees only that one', async () => {

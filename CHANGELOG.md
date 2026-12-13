@@ -544,6 +544,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security (Unreleased)
 
+- **The audit log shows a member only their own rows in an organization they do not run.** `GET /api/audit/logs` gave a
+  caller who passed the admin guard every row of every organization they were an active member of, whatever their role
+  there, and everyone passes that guard as the owner of their own workspace. So a plain member of an organization could
+  read all of its audit rows: who did what, with email, IP address and user agent. Full rows now need an owner or admin
+  membership of that organization; a plain member gets only the rows they made themselves, as a caller who is no admin
+  anywhere already did.
 - **Password guesses are capped per account.** A per-IP limit does not stop guesses spread over many addresses, so the
   credentials callback in `@ottabase/auth` now counts wrong passwords per normalized email: after ten in fifteen minutes
   the next try answers 429 `TOO_MANY_ATTEMPTS` before the password is looked at, a custom `authorize` included. Counted
