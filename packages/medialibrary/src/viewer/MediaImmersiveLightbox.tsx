@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom';
 import type { MediaLightboxProps } from './MediaLightbox';
 import { MediaPreview } from './MediaPreview';
 import { prefersReducedMotion } from './motion';
+import { useViewerFullscreen } from './useViewerFullscreen';
 
 /** Horizontal travel (px) before a press becomes a gallery drag. Below it, the press stays a click/tap. */
 const DRAG_START_SLOP = 8;
@@ -106,7 +107,6 @@ export function MediaImmersiveLightbox({
 }: MediaLightboxProps) {
     const currentItem = items[activeIndex] ?? null;
     const [controlsVisible, setControlsVisible] = useState(true);
-    const [isFullscreen, setIsFullscreen] = useState(false);
     const [counterPulse, setCounterPulse] = useState(false);
     const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const thumbnailStripRef = useRef<HTMLDivElement>(null);
@@ -208,24 +208,7 @@ export function MediaImmersiveLightbox({
         hideTimerRef.current = setTimeout(() => setControlsVisible(false), 3000);
     }, []);
 
-    // Fullscreen state sync
-    useEffect(() => {
-        const handleFullscreenChange = () => {
-            setIsFullscreen(Boolean(document.fullscreenElement));
-        };
-        document.addEventListener('fullscreenchange', handleFullscreenChange);
-        return () => {
-            document.removeEventListener('fullscreenchange', handleFullscreenChange);
-        };
-    }, []);
-
-    const toggleFullscreen = useCallback(() => {
-        if (document.fullscreenElement) {
-            document.exitFullscreen().catch(() => {});
-        } else {
-            document.documentElement.requestFullscreen().catch(() => {});
-        }
-    }, []);
+    const { isFullscreen, toggleFullscreen } = useViewerFullscreen(isOpen);
 
     // Counter pulse animation when activeIndex changes
     useEffect(() => {

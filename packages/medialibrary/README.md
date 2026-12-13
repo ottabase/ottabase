@@ -208,6 +208,10 @@ import { ZoomableImage } from '@ottabase/medialibrary/react';
 Both lightbox variants include a fullscreen toggle button. Clicking it calls the browser Fullscreen API
 (`requestFullscreen` / `exitFullscreen`). The button icon updates to reflect the current state.
 
+The button makes the whole page fullscreen. Closing the viewer (Close, the backdrop, Escape, Back, or the parent
+unmounting it) ends a fullscreen the viewer started. A page that was already fullscreen when the viewer opened stays
+fullscreen.
+
 ## Download
 
 Both lightbox variants include a download button that links directly to the media URL with the original filename. The
