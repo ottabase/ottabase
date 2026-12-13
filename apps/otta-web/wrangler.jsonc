@@ -329,6 +329,10 @@
     "assets": {
         "directory": "public",
         "binding": "OBCF_ASSETS", // Per-deployment binding
+        // "/" matches the built index.html, and a matching asset is served without the Worker. The
+        // Worker is what adds the Turnstile site key and the brand CSS to a page, and applies the
+        // bootstrap gate and the lockdown, so the home page goes through it like every other page.
+        "run_worker_first": ["/"],
     },
 
     // Environment variables
@@ -426,6 +430,8 @@
             "assets": {
                 "binding": "OBCF_ASSETS",
                 "directory": "dist",
+                // The home page goes through the Worker, like every other page (see the top-level block)
+                "run_worker_first": ["/"],
             },
             // Production D1 – the placeholder names the value; otta deploy fills in the real UUID at deploy time
             // Any name works (e.g. "MY_DB_ID") — give CI a value of that name (build variable or secret)
@@ -575,6 +581,8 @@
             "assets": {
                 "binding": "OBCF_ASSETS",
                 "directory": "dist",
+                // The home page goes through the Worker, like every other page (see the top-level block)
+                "run_worker_first": ["/"],
             },
             "d1_databases": [
                 {
@@ -709,6 +717,8 @@
             "assets": {
                 "binding": "OBCF_ASSETS",
                 "directory": "dist",
+                // The home page goes through the Worker, like every other page (see the top-level block)
+                "run_worker_first": ["/"],
             },
             "d1_databases": [
                 {
@@ -839,6 +849,8 @@
             "assets": {
                 "binding": "OBCF_ASSETS",
                 "directory": "dist",
+                // The home page goes through the Worker, like every other page (see the top-level block)
+                "run_worker_first": ["/"],
             },
             // Preview D1 – the placeholder names the value; otta deploy fills it at deploy time
             "d1_databases": [

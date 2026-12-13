@@ -147,15 +147,13 @@ Brand Engine.
 
 ### Static asset routing matters for `/`
 
-The current Wrangler asset binding does not declare `assets.run_worker_first` in
-[`apps/otta-web/wrangler.jsonc`](apps/otta-web/wrangler.jsonc).
+Cloudflare serves a matching static asset before invoking Worker code, and the root `/` matches the built `index.html`.
+Every assets block in [`apps/otta-web/wrangler.jsonc`](apps/otta-web/wrangler.jsonc) therefore declares
+`"run_worker_first": ["/"]`: the home page goes through the Worker, which adds the brand CSS, the runtime configuration
+and the Turnstile site key to it, as it does for every other page. Scripts, styles and images are still served straight
+from the assets.
 
-Cloudflare normally serves a matching static asset before invoking Worker code. The root `/` commonly matches the SPA
-index asset. If runtime configuration or root-level edge SEO must be injected into `/`, selective Worker-first handling
-for `/` will likely be required.
-
-Direct article URLs such as `/my-post` generally miss the static asset and fall through to the Worker, but the homepage
-needs explicit consideration.
+Direct article URLs such as `/my-post` miss the static asset and reach the Worker without that rule.
 
 Cloudflare reference:
 
