@@ -1863,6 +1863,49 @@ describe('createBlogHandlers', () => {
             );
         });
 
+        it("mint denies (404) the caller's OWN post when the post org holds them back", async () => {
+            const organizationHoldsCallerBack = vi.fn(async () => true);
+            const handlers = createBlogHandlers<Env>({ ...previewConfig, organizationHoldsCallerBack });
+            // author-1 owns the post; the author fast-path would mint, but org-strict holds them back.
+            vi.mocked(Post.first).mockResolvedValueOnce(
+                ownPostRow('my-draft', { id: 'p7', organizationId: 'org-strict' }),
+            );
+
+            const response = await handlers.handleBlogPreviewTokenMint(
+                ctxFor('/posts/preview-token', { method: 'POST', body: JSON.stringify({ slug: 'my-draft' }) }),
+            );
+
+            expect(response.status).toBe(404);
+            expect(organizationHoldsCallerBack).toHaveBeenCalledWith(expect.anything(), 'org-strict');
+        });
+
+        it("mint allows the caller's OWN post when the post org does not hold them back", async () => {
+            const organizationHoldsCallerBack = vi.fn(async () => false);
+            const handlers = createBlogHandlers<Env>({ ...previewConfig, organizationHoldsCallerBack });
+            vi.mocked(Post.first).mockResolvedValueOnce(ownPostRow('my-draft', { id: 'p7', organizationId: 'org-ok' }));
+
+            const response = await handlers.handleBlogPreviewTokenMint(
+                ctxFor('/posts/preview-token', { method: 'POST', body: JSON.stringify({ slug: 'my-draft' }) }),
+            );
+
+            expect(response.status).toBe(200);
+            expect(organizationHoldsCallerBack).toHaveBeenCalledWith(expect.anything(), 'org-ok');
+        });
+
+        it("mint skips the org hold check for the caller's OWN platform post (org null)", async () => {
+            const organizationHoldsCallerBack = vi.fn(async () => true);
+            const handlers = createBlogHandlers<Env>({ ...previewConfig, organizationHoldsCallerBack });
+            // A platform-owned post (organizationId null) has no org policy to consult.
+            vi.mocked(Post.first).mockResolvedValueOnce(ownPostRow('my-draft', { id: 'p7', organizationId: null }));
+
+            const response = await handlers.handleBlogPreviewTokenMint(
+                ctxFor('/posts/preview-token', { method: 'POST', body: JSON.stringify({ slug: 'my-draft' }) }),
+            );
+
+            expect(response.status).toBe(200);
+            expect(organizationHoldsCallerBack).not.toHaveBeenCalled();
+        });
+
         it('org mode: the token binds the POST ROW org, not the request org hint', async () => {
             const handlers = createBlogHandlers<Env>({
                 ...previewConfig,

@@ -3,6 +3,7 @@ import {
     bumpProfileVersion as bumpSessionProfileVersion,
     CreateAuthConfigOptions,
     hashToken,
+    readSessionIdentity,
 } from '@ottabase/auth/backend';
 import { userKey } from '@ottabase/cf';
 import { PLATFORM_ORG_SENTINEL } from '@ottabase/config';
@@ -509,6 +510,60 @@ export async function getSecurityContext(
         memberOrganizationIds,
         memberGroupIds,
     };
+}
+
+/**
+ * The organizations, of those given, whose two-factor policy holds this person back: the policy's
+ * date has come and they have no second factor.
+ *
+ * A session is asked this about the organization it is ACTIVE in, and is confined there. A route
+ * that acts on another organization, one named in the URL, a query or a row, has to ask about
+ * that one: otherwise an admin of a strict organization keeps running it from their own workspace,
+ * where no policy applies.
+ *
+ * The policy is asked with the sign-in method of the session on this request, read from its
+ * cookie: the same value the session check used, so the two never disagree about the active
+ * organization, and a policy that exempts a way of signing in (single sign-on) exempts it here
+ * too. A request with no session of this user's (a token caller) asks with null, the strictest
+ * answer a policy gives. With no policy this is one in-memory call per organization. A failed
+ * lookup is a 503, never "no policy".
+ */
+export async function organizationsHoldingBack(
+    env: CloudflareEnv,
+    request: Request,
+    userId: string,
+    organizationIds: readonly string[],
+): Promise<Set<string>> {
+    const held = new Set<string>();
+    try {
+        const identity = await readSessionIdentity(request, env as never);
+        const signInMethod = identity?.userId === userId ? identity.signInMethod : null;
+        const now = Date.now();
+        // One policy question per organization, asked together: a route may name several.
+        const ids = [...new Set(organizationIds)];
+        const answers = await Promise.all(
+            ids.map((organizationId) =>
+                packages.secondFactorRequiredFrom(env, { userId, organizationId, signInMethod }),
+            ),
+        );
+        const due = ids.filter((_, i) => typeof answers[i] === 'number' && now >= (answers[i] as number));
+        if (due.length > 0 && !(await Authenticator.hasTwoFactor(userId))) {
+            for (const organizationId of due) held.add(organizationId);
+        }
+    } catch (error) {
+        throw new SecurityContextUnavailableError('organization', error);
+    }
+    return held;
+}
+
+/** Whether one organization's two-factor policy holds this person back. See `organizationsHoldingBack`. */
+export async function secondFactorHeldBack(
+    env: CloudflareEnv,
+    request: Request,
+    userId: string,
+    organizationId: string,
+): Promise<boolean> {
+    return (await organizationsHoldingBack(env, request, userId, [organizationId])).has(organizationId);
 }
 
 /**

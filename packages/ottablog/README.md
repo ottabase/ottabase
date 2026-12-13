@@ -869,6 +869,15 @@ Apps that keep their own handler module as a test/mock seam (like `otta-web`) ca
 `buildBlogRouter(handlers, { makeContext })` — the canonical route table over an app-supplied `BlogHandlers` object.
 `createBlogHandlers(config)` builds that handlers object from the same injected config.
 
+Two optional hooks decide who may mint a draft's preview link (`POST /api/blog/posts/preview-token`):
+
+- `canManagePost(ctx, post)`: may this caller manage a post they did not write (an editor or administrator grant in the
+  post's own organization, or a platform administrator)? Without it, a caller mints only for their own posts.
+- `organizationHoldsCallerBack(ctx, organizationId)`: does that organization's policy (two-factor, for one) hold this
+  caller back? Asked about the post's organization on every mint, the caller's own posts included; true answers 404, as
+  a missing post does. **Without it, no such policy is applied to the mint**, so an app that enforces an organization
+  policy on its other routes should wire it (`otta-web` uses `previewMintHeldBack` from `worker/lib/content-guard.ts`).
+
 ## Data-Driven Theme Tokens (Brand Contract)
 
 Blog themes can carry data, not just code: each `ottablog_themes` row has a sparse `tokens` JSON column

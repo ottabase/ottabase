@@ -80,12 +80,15 @@ export const notesPackage = definePackage<CloudflareEnv>({
 die with the handler.
 
 `registry.secondFactorRequiredFrom(env, { userId, organizationId, signInMethod })` asks every `auth` contributor and
-returns the earliest date, or null. `organizationId` is the session's ACTIVE organization, so one organization's policy
-never confines someone working in another; `signInMethod` is how the session signed in (`password`, `oauth:google`,
-`sso:<connectionId>`...). The host passes it to `@ottabase/auth` as `secondFactorRequiredFrom`; a contributor that
-throws makes the call throw, so the sign-in fails closed rather than skipping a policy. When a rule changes for a whole
-organization, call `bumpOrganizationVersion(organizationId, env)` from `@ottabase/auth/backend` once: every live session
-in that organization re-reads its snapshot on its next request.
+returns the earliest date, or null. It is asked when a session snapshot is built, about the session's ACTIVE
+organization (so one organization's policy never confines someone working in another), and on a request that names an
+organization other than the active one (its member roster, its audit rows, its blog), about that organization, once per
+organization and in parallel: keep a contributor to one or two reads. `signInMethod` is how the session signed in
+(`password`, `oauth:google`, `sso:<connectionId>`...), or null for a caller with no session cookie. The host passes it
+to `@ottabase/auth` as `secondFactorRequiredFrom`; a contributor that throws makes the call throw, so the sign-in fails
+closed rather than skipping a policy. When a rule changes for a whole organization, call
+`bumpOrganizationVersion(organizationId, env)` from `@ottabase/auth/backend` once: every live session in that
+organization re-reads its snapshot on its next request.
 
 Cron handler names and queue job types are app-wide. Namespace them (`notes:purge`); the registry throws on a clash.
 

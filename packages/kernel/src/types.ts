@@ -106,11 +106,14 @@ export interface ErrorContribution<Env = unknown> {
 export interface AuthContribution<Env = unknown> {
     /**
      * Epoch ms from which this person must have two-factor sign-in on while working in
-     * `organizationId` (their ACTIVE organization: a policy of one organization never confines
-     * someone working in another), or null. `signInMethod` is how the session signed in
-     * (`password`, `oauth:google`, `sso:<connectionId>`...), so a policy may exempt an identity
-     * provider that owns its own MFA. Called when a session snapshot is built, so keep it to one or
-     * two reads. When the answer changes for a whole organization, call `bumpOrganizationVersion`
+     * `organizationId`, or null. `signInMethod` is how the session signed in (`password`,
+     * `oauth:google`, `sso:<connectionId>`...), so a policy may exempt an identity provider that
+     * owns its own MFA; it is null when the caller holds no session cookie (an API key or agent).
+     * Asked in two places: when a session snapshot is built, about the person's ACTIVE organization
+     * (a policy of one organization never confines someone working in another), and on a request
+     * that names an organization other than the active one (its member roster, its audit rows, its
+     * blog), about that organization. The second runs on request paths, once per organization named
+     * and in parallel, so keep it to one or two reads and cache what you can. When the answer changes for a whole organization, call `bumpOrganizationVersion`
      * from `@ottabase/auth/backend` once; for one person, bump their profile version. A throw
      * fails that sign-in closed.
      */

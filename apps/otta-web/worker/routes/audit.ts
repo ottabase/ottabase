@@ -2,7 +2,7 @@ import { getSession } from '@ottabase/auth/backend';
 import { errorResponse } from '@ottabase/utils/http-errors';
 import { paginatedJsonResponse, parsePaginationParams } from '@ottabase/utils/pagination';
 import { requireAdminAccess, SYSTEM_ORGANIZATION_ID } from '../lib/admin-guard';
-import { getAuthOptions } from '../lib/auth-utils';
+import { getAuthOptions, organizationsHoldingBack } from '../lib/auth-utils';
 import { requireSignedIn } from '../lib/utils';
 import type { ApiRouteContext } from './router';
 
@@ -56,9 +56,20 @@ export async function handleAuditLogs(context: AuditRouteContext): Promise<Respo
         )
             .bind(userId)
             .all<any>();
-        for (const row of memberships.results || []) {
+        // An organization whose two-factor policy holds the caller back counts as one they are not in:
+        // the session is only confined for the organization it is active in, and these are the others.
+        const rows = memberships.results || [];
+        const heldBack = await organizationsHoldingBack(
+            env,
+            request,
+            userId,
+            rows.map((row) => String(row.organization_id)),
+        );
+        for (const row of rows) {
+            const organizationId = String(row.organization_id);
+            if (heldBack.has(organizationId)) continue;
             const runsIt = row.role === 'owner' || row.role === 'admin';
-            (runsIt ? allowedOrgIds : ownRowOrgIds).push(String(row.organization_id));
+            (runsIt ? allowedOrgIds : ownRowOrgIds).push(organizationId);
         }
         if (isSystemAdmin && !allowedOrgIds.includes(SYSTEM_ORGANIZATION_ID)) {
             allowedOrgIds.push(SYSTEM_ORGANIZATION_ID);

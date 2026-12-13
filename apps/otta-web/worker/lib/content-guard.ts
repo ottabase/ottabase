@@ -8,9 +8,9 @@
 
 import { hasPermission, isPlatformAdmin } from '@ottabase/rbac/admin-guard';
 import { getRequestContext } from '@ottabase/rbac/request-context';
-import { errorResponse } from '@ottabase/utils/http-errors';
+import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import type { SecurityContext } from '@ottabase/ottaorm';
-import { getAuthOptions, getSecurityContext } from './auth-utils';
+import { getAuthOptions, getSecurityContext, secondFactorHeldBack } from './auth-utils';
 import { initDbConnection } from './db-utils';
 
 export interface ContentGuardContext {
@@ -126,6 +126,17 @@ export async function requireStudioAdminForScope(
         });
     }
 
+    // The target organization is named by the request, not the one the session is active in, so
+    // its two-factor policy is asked here: an admin it holds back does not run its Studio from
+    // another workspace.
+    const userId = (reqCtx.session as { user?: { id?: string | null } } | null | undefined)?.user?.id;
+    if (!userId) return errorResponse('Authentication required', 401, { code: 'UNAUTHORIZED' });
+    if (await secondFactorHeldBack(env, request, userId, target.organizationId)) {
+        return errorResponse('This organization requires two-factor authentication', 403, {
+            code: 'SECOND_FACTOR_REQUIRED',
+        });
+    }
+
     return toAccessResult();
 }
 
@@ -155,8 +166,47 @@ export async function canManagePostInOrg(
         if (isPlatformAdmin(reqCtx)) return true;
         // Platform-owned posts (null org): only a platform admin manages them.
         if (post.organizationId === null) return false;
-        return hasPermission(reqCtx, 'posts:manage') || hasPermission(reqCtx, 'org:admin');
-    } catch {
+        if (!hasPermission(reqCtx, 'posts:manage') && !hasPermission(reqCtx, 'org:admin')) return false;
+        // The post's organization, not the session's active one: its two-factor policy is asked here.
+        const userId = (reqCtx.session as { user?: { id?: string | null } } | null | undefined)?.user?.id;
+        return !!userId && !(await secondFactorHeldBack(env, request, userId, post.organizationId));
+    } catch (error) {
+        // Fails closed (the post is not the caller's to manage), so the request answers 404, not 503.
+        console.error(JSON.stringify({ event: 'blog_manage_check_failed', error: redactErrorForLog(error) }));
         return false;
+    }
+}
+
+/**
+ * Whether the post's organization holds the caller back from minting a preview of their OWN post
+ * in it. The blog mint lets authors mint previews of their own posts without `canManagePostInOrg`
+ * (they need no manage grant for their own work), so the same organization policy (two-factor) is
+ * applied here without that grant requirement. Mirrors `canManagePostInOrg` otherwise: a platform
+ * admin is never held back, a platform-owned post (null org) has no policy, and an unresolvable
+ * policy fails CLOSED (held back), so a preview is never minted on a 503-grade lookup failure.
+ */
+export async function previewMintHeldBack(
+    context: ContentGuardContext,
+    postOrganizationId: string | null,
+): Promise<boolean> {
+    if (!postOrganizationId) return false; // platform-owned post: no organization policy to ask
+    const { request, env } = context;
+    if (!env?.OBCF_D1) return true; // fail closed
+    initDbConnection(env);
+
+    try {
+        const reqCtx = await getRequestContext(request, env as any, {
+            getAuthOptions,
+            allowNullTenant: true,
+            organizationIdOverride: postOrganizationId,
+        });
+        if (!reqCtx.isAuthenticated || !reqCtx.user) return true; // fail closed
+        if (isPlatformAdmin(reqCtx)) return false; // platform admins are never held back
+        const userId = (reqCtx.session as { user?: { id?: string | null } } | null | undefined)?.user?.id;
+        return !userId || (await secondFactorHeldBack(env, request, userId, postOrganizationId));
+    } catch (error) {
+        // Fails closed: an unresolvable policy holds the mint back, so it answers 404, not 503.
+        console.error(JSON.stringify({ event: 'blog_preview_mint_check_failed', error: redactErrorForLog(error) }));
+        return true;
     }
 }

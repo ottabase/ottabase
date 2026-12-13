@@ -39,6 +39,8 @@ vi.mock('../../lib/auth-utils', () => ({
     getAuthOptions: vi.fn(() => ({})),
     getSecurityContext: vi.fn(async () => signedInContext()),
     invalidateMembershipCache: vi.fn(),
+    // No two-factor policy here: its own cases run against a real one in second-factor-target-org.test.ts.
+    secondFactorHeldBack: vi.fn(async () => false),
 }));
 
 // otta:begin ottablog

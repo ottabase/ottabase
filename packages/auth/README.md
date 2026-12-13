@@ -350,6 +350,13 @@ setup page. A throw fails the sign-in closed; a failed refresh keeps the previou
 it from the package registry (`auth.secondFactorRequiredFrom` on a manifest), so an organization policy package needs no
 auth code.
 
+That check covers the organization a session is active in. A route that acts on another organization, one named in the
+URL, a query or a row, asks the policy about that one itself: the web template does so before an owner or admin renames
+or deletes an organization through the model API, reads its audit rows, lists and changes its members, or runs its blog
+Studio (`secondFactorHeldBack` and `organizationsHoldingBack` in its `worker/lib/auth-utils.ts`). They ask with the
+sign-in method of the session on the request (`readSessionIdentity`), as the session check does, so a policy's
+exemptions hold there too. An app that adds such a route does the same.
+
 ## Session Model
 
 The session cookie (`ottabase.<APP_ID>.session-token` by default, `ottabase.session-token` without `APP_ID`, overridable

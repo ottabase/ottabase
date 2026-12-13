@@ -20,7 +20,7 @@ import { hasGrantedPermission } from '@ottabase/utils/permissions';
 import type { FileRecord } from '@ottabase/ottaupload/server';
 import { files } from '../../ottabase/files';
 import { TURNSTILE_ACTIONS } from '../../ottabase/turnstile'; // otta:only comments
-import { getAuthOptions, getSecurityContext, invalidateMembershipCache } from '../lib/auth-utils';
+import { getAuthOptions, getSecurityContext, invalidateMembershipCache, secondFactorHeldBack } from '../lib/auth-utils';
 import { refuseOutsideGrant, type CrudGrant } from '../lib/crud-grant';
 import { guardPublicForm } from '../lib/turnstile'; // otta:only comments
 import { blogTokenSecret, getClientIpAddress } from '../lib/utils'; // otta:only comments
@@ -629,6 +629,14 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
         if (!actorId || !targetOrgId || !(await OrganizationMember.isOwnerOrAdmin(actorId, targetOrgId))) {
             return errorResponse('Only an organization owner or admin can modify or delete the organization', 403, {
                 code: 'FORBIDDEN',
+            });
+        }
+        // The session's two-factor check covered the organization it is active in; the target is
+        // named by the request. Its policy is asked here, so an admin it holds back does not
+        // rename or delete it from another workspace.
+        if (await secondFactorHeldBack(env, request, actorId, targetOrgId)) {
+            return errorResponse('This organization requires two-factor authentication', 403, {
+                code: 'SECOND_FACTOR_REQUIRED',
             });
         }
     }

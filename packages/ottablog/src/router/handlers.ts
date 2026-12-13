@@ -2733,6 +2733,19 @@ ${urls}
             if (!managed) {
                 return errorResponse('Post not found', 404, { code: 'NOT_FOUND' });
             }
+        } else {
+            // An author passes the fast-path above on grants, but an organization policy that bars
+            // them from acting in the post's org (two-factor, say) still bars minting its preview.
+            // `canManagePost` carries that check for other people's posts; ask it for one's own too.
+            const ownPostOrg = (post.get('organizationId') as string | null) ?? null;
+            if (
+                ownPostOrg &&
+                callerId &&
+                config.organizationHoldsCallerBack &&
+                (await config.organizationHoldsCallerBack(context, ownPostOrg))
+            ) {
+                return errorResponse('Post not found', 404, { code: 'NOT_FOUND' });
+            }
         }
 
         // Bind the token to the POST ROW's org scope (not the request's org

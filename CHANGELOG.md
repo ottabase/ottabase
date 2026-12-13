@@ -550,6 +550,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   read all of its audit rows: who did what, with email, IP address and user agent. Full rows now need an owner or admin
   membership of that organization; a plain member gets only the rows they made themselves, as a caller who is no admin
   anywhere already did.
+- **An organization's two-factor policy holds for routes that name the organization.** The policy was asked only about
+  the organization a session is active in. An owner or admin of an organization that requires two-factor, with none set
+  up, could switch to their own workspace and still rename or delete that organization through
+  `/api/ottaorm/organizations`, read its audit rows, list, invite, change and remove its members, and (in org mode) run
+  its blog Studio. Those places now ask the policy about the organization they act on (`secondFactorHeldBack`,
+  `organizationsHoldingBack` in the web template's `auth-utils`), with the sign-in method of the session on the request,
+  so a policy that exempts a way of signing in exempts it here too. The model API, the member routes and the Studio
+  answer 403 `SECOND_FACTOR_REQUIRED`; the audit log treats such an organization as one the caller is not in. The blog
+  preview mint lets an author mint a link for their own post without a manage grant, so the same policy is applied there
+  by a new `organizationHoldsCallerBack` hook on `createBlogHandlers` (the web template wires it to
+  `previewMintHeldBack`, which a platform administrator passes): a preview link for a post in such an organization is
+  not minted. An app that mounts the blog router applies this to own-post previews only once it wires that hook; left
+  unwired, the author fast-path mints as before. A failed policy lookup is a 503 on the model API, the member routes and
+  the audit log; the preview mint and the blog's manage check refuse instead (404) and log it. Not changed: a platform
+  administrator still edits any organization through the model API without that organization's policy being asked.
 - **Password guesses are capped per account.** A per-IP limit does not stop guesses spread over many addresses, so the
   credentials callback in `@ottabase/auth` now counts wrong passwords per normalized email: after ten in fifteen minutes
   the next try answers 429 `TOO_MANY_ATTEMPTS` before the password is looked at, a custom `authorize` included. Counted

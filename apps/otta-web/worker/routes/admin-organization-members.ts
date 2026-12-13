@@ -6,7 +6,7 @@ import { paginatedJsonResponse, parsePaginationParams } from '@ottabase/utils/pa
 import { sanitizeBlockHtml, sanitizeInlineHtml, sanitizeUrl } from '@ottabase/utils/sanitize';
 import { isEmail, stripHtml } from '@ottabase/utils/string';
 import { requireAdminAccess, type AdminContext } from '../lib/admin-guard';
-import { bumpProfileVersion, invalidateMembershipCache, resolveMailer } from '../lib/auth-utils';
+import { bumpProfileVersion, invalidateMembershipCache, resolveMailer, secondFactorHeldBack } from '../lib/auth-utils';
 import { normalizeEmail } from '../lib/utils';
 import { registerAppEmailTemplates } from '../../src/email/templates';
 import type { ApiRouteContext } from './router';
@@ -93,11 +93,23 @@ async function actsAsOwner(auth: AdminContext, organizationId: string): Promise<
  * would let a non-member inject the target org and pass. Mirrors the audit-log boundary, which
  * likewise derives the allowed orgs from membership rather than the request-supplied org.
  */
-async function assertRosterAccess(auth: AdminContext, organizationId: string): Promise<Response | null> {
-    if (auth.userId && (await OrganizationMember.isOwnerOrAdmin(auth.userId, organizationId))) {
-        return null;
+async function assertRosterAccess(
+    auth: AdminContext,
+    organizationId: string,
+    context: ApiRouteContext,
+): Promise<Response | null> {
+    if (!auth.userId || !(await OrganizationMember.isOwnerOrAdmin(auth.userId, organizationId))) {
+        return errorResponse('Forbidden', 403, { code: 'FORBIDDEN' });
     }
-    return errorResponse('Forbidden', 403, { code: 'FORBIDDEN' });
+    // The session's two-factor check covered the organization it is active in. This one is named
+    // in the URL, so its policy is asked here: an admin it holds back does not run its roster from
+    // another workspace.
+    if (await secondFactorHeldBack(context.env, context.request, auth.userId, organizationId)) {
+        return errorResponse('This organization requires two-factor authentication', 403, {
+            code: 'SECOND_FACTOR_REQUIRED',
+        });
+    }
+    return null;
 }
 
 export async function handleAdminOrganizationMembersList(
@@ -107,7 +119,7 @@ export async function handleAdminOrganizationMembersList(
     const auth = await requireAdminAccess(context, { scope: 'either' });
     if (auth instanceof Response) return auth;
 
-    const denied = await assertRosterAccess(auth, organizationId);
+    const denied = await assertRosterAccess(auth, organizationId, context);
     if (denied) return denied;
 
     const url = new URL(context.request.url);
@@ -193,7 +205,7 @@ export async function handleAdminOrganizationInviteMember(
     const auth = await requireAdminAccess(context, { scope: 'either' });
     if (auth instanceof Response) return auth;
 
-    const denied = await assertRosterAccess(auth, organizationId);
+    const denied = await assertRosterAccess(auth, organizationId, context);
     if (denied) return denied;
 
     let body: InviteMemberRequestBody;
@@ -333,7 +345,7 @@ export async function handleAdminOrganizationUpdateMember(
     const auth = await requireAdminAccess(context, { scope: 'either' });
     if (auth instanceof Response) return auth;
 
-    const denied = await assertRosterAccess(auth, organizationId);
+    const denied = await assertRosterAccess(auth, organizationId, context);
     if (denied) return denied;
 
     let body: UpdateMemberRequestBody;
@@ -470,7 +482,7 @@ export async function handleAdminOrganizationRemoveMember(
     const auth = await requireAdminAccess(context, { scope: 'either' });
     if (auth instanceof Response) return auth;
 
-    const denied = await assertRosterAccess(auth, organizationId);
+    const denied = await assertRosterAccess(auth, organizationId, context);
     if (denied) return denied;
 
     const existingMember = await OrganizationMember.first({ id: memberId, organizationId });

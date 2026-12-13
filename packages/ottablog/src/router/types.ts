@@ -170,6 +170,15 @@ export interface BlogRouterConfig<Env = unknown> {
     ) => Promise<boolean>;
 
     /**
+     * Whether an organization's policy (for example two-factor) holds this caller back from acting
+     * in it. Asked for the POST ROW's own organization when a preview token is minted, the caller's
+     * own posts included, so a policy that a route-level guard enforces elsewhere is not skipped on
+     * the author fast-path. True refuses the mint (as a missing post, 404). When absent, no such
+     * policy applies.
+     */
+    organizationHoldsCallerBack?: (ctx: BlogRequestContext<Env>, organizationId: string) => Promise<boolean> | boolean;
+
+    /**
      * Static trusted content for the platform-owner demo seed — sample articles,
      * release notes, and the block kitchensink. When omitted, POST /seed-demo
      * responds 404: apps opt into seeding by supplying content. The handler

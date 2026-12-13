@@ -7,6 +7,13 @@ import {
     handleAdminOrganizationUpdateMember,
 } from '../admin-organization-members';
 
+// No two-factor policy in these cases (the app's package list is not loaded here); a real one is
+// exercised against these routes in second-factor-target-org.test.ts.
+vi.mock('../../lib/auth-utils', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('../../lib/auth-utils')>()),
+    secondFactorHeldBack: vi.fn(async () => false),
+}));
+
 vi.mock('../../lib/admin-guard', () => ({
     requireAdminAccess: vi.fn(),
     SYSTEM_ORGANIZATION_ID: 'system',
