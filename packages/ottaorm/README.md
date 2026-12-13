@@ -1639,13 +1639,15 @@ function BlogDetailPage() {
 
 **Available hooks:**
 
-- `useList()` - List all records (supports filters and pagination via endpoint)
+- `useList()` - List records. Without `limit` or `page` it returns the route's first page (15 rows) and no total, so use
+  it for lists known to be short, and `useInfiniteList()` for anything that can grow
 - `useDetail(id)` - Get by primary key
 - `useFind(field, value)` - Get by field/value
 - `useCreate()` - Create new record
 - `useUpdate()` - Update existing record
 - `useDelete()` - Delete record
-- `useInfiniteList()` - Infinite scroll pagination
+- `useInfiniteList(options, perPage, { enabled })` - One page at a time, for "show more" and infinite scroll. Every page
+  carries `total` and `hasNextPage`
 
 ### Cache & Invalidation
 

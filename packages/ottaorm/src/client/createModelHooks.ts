@@ -311,7 +311,12 @@ export function createModelHooks<T extends { id: string | number }>(config: Mode
         });
     }
 
-    function useInfiniteList(options?: Omit<QueryOptions, 'offset' | 'limit'>, perPage = 10) {
+    /** One page at a time: each page carries `total` and `hasNextPage`, and `fetchNextPage()` loads the next. */
+    function useInfiniteList(
+        options?: Omit<QueryOptions, 'offset' | 'limit'>,
+        perPage = 10,
+        queryOptions?: { enabled?: boolean },
+    ) {
         const client = useModelClient();
         return useInfiniteQuery<
             PaginationResult<T>,
@@ -321,6 +326,7 @@ export function createModelHooks<T extends { id: string | number }>(config: Mode
             number
         >({
             queryKey: queryKeys.infinite(options, perPage),
+            enabled: queryOptions?.enabled !== false,
             queryFn: async (context) =>
                 client.fetchPaginated(context.pageParam, perPage, options, await getStableQuerySignal(context)),
             initialPageParam: 1,

@@ -975,6 +975,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A post shows all of its comments (#231).** The blog post page asked for its thread without a page or a limit, so the
+  list route answered with its first 15 rows, oldest first: from the 16th comment on nothing appeared, the count stopped
+  at 15, and a reader who posted did not see their own comment. The thread now loads 50 at a time with a "Show more
+  comments" button, takes its count from the route's total, and after a post or a reply loads on to the end, where the
+  new comment is. `useInfiniteList` in `@ottabase/ottaorm/client` gains a third argument, `{ enabled }`, and the README
+  says what `useList()` returns when it is given no window.
 - **`MediaLightbox` gives the media the full width when `showMetadata` is false (#237).** The details panel was left
   out, but its 22rem grid column stayed, so from 768 px up the image was narrower than it could be and sat left of
   centre beside an empty strip. The second column is now declared only when the panel is drawn.

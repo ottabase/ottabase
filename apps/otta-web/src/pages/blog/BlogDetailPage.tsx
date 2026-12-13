@@ -6,7 +6,7 @@
  */
 import { SEOHead } from '@/components/SEOHead';
 import { BLOG_DETAIL_QUERY_CONFIG } from '@/config/queryConfig';
-import { useComments, type CommentType } from '@/hooks/commentHooks';
+import { useCommentsInfinite, type CommentType } from '@/hooks/commentHooks';
 import { api, isApiError } from '@/lib/api';
 import { useSession } from '@/lib/auth';
 import { useBlogStudio } from '@/ottabase/blog/BlogStudioContext';
@@ -120,6 +120,8 @@ const blogSeriesHooks = createModelHooks<BlogSeries>({
 });
 
 const COMMENTS_TARGET_TYPE = 'post';
+/** Comments loaded per request. The list route allows at most 100. */
+const COMMENTS_PAGE_SIZE = 50;
 
 function PostLanguageMenu({
     post,
@@ -387,28 +389,43 @@ export function BlogDetailPage() {
         () => (unlockToken ? { 'X-Post-Unlock': unlockToken } : ({} as Record<string, string>)),
         [unlockToken],
     );
+    // The thread loads a page at a time, oldest first: a plain list would stop at the route's first page.
     const {
         data: commentsData,
         isLoading: isLoadingComments,
         error: commentsError,
-        refetch: refetchComments,
-    } = useComments(
-        commentsTargetId
-            ? {
-                  where: { targetType: COMMENTS_TARGET_TYPE, targetId: commentsTargetId, status: 'active' },
-                  orderBy: 'createdAt',
-                  orderDirection: 'asc',
-              }
-            : undefined,
+        refetch: refetchLoadedComments,
+        hasNextPage: hasMoreComments,
+        fetchNextPage: fetchMoreComments,
+        // Any request for the thread, the reload after a post included: a click on "Show more" during
+        // that reload would cancel it and leave the pages already shown stale.
+        isFetching: isFetchingComments,
+    } = useCommentsInfinite(
         {
-            enabled: Boolean(commentsTargetId) && !isLocked && allowComments,
+            where: { targetType: COMMENTS_TARGET_TYPE, targetId: commentsTargetId, status: 'active' },
+            orderBy: 'createdAt',
+            orderDirection: 'asc',
         },
+        COMMENTS_PAGE_SIZE,
+        { enabled: Boolean(commentsTargetId) && !isLocked && allowComments },
     );
 
-    const comments = useMemo<CommentType[]>(() => {
-        if (Array.isArray(commentsData)) return commentsData;
-        return (commentsData as { data?: CommentType[] } | undefined)?.data ?? [];
-    }, [commentsData]);
+    const comments = useMemo<CommentType[]>(
+        () => commentsData?.pages.flatMap((page) => page.data) ?? [],
+        [commentsData],
+    );
+    // Every page reports the thread's size; the last one loaded is the freshest.
+    const commentsTotal = commentsData?.pages.at(-1)?.total ?? comments.length;
+
+    // After the reader posts: reload what is shown, then load on to the end, where the newest comment is.
+    const refetchComments = useCallback(async () => {
+        const reloaded = await refetchLoadedComments();
+        let more = Boolean(reloaded.data?.pages.at(-1)?.hasNextPage);
+        while (more) {
+            const next = await fetchMoreComments();
+            more = Boolean(next.hasNextPage) && !next.isError;
+        }
+    }, [refetchLoadedComments, fetchMoreComments]);
 
     const commentsByParent = useMemo(() => {
         const map = new Map<string | null, CommentType[]>();
@@ -450,7 +467,7 @@ export function BlogDetailPage() {
                     headers: unlockHeaders,
                 });
                 setReplyingToId(null);
-                refetchComments();
+                void refetchComments();
             } catch (err) {
                 setCommentError(err instanceof Error ? err.message : 'Failed to post reply.');
             } finally {
@@ -553,7 +570,7 @@ export function BlogDetailPage() {
             });
             setCommentDraft('');
             setCommentAwaitsModeration(created.status === 'pending');
-            refetchComments();
+            void refetchComments();
         } catch (err) {
             setCommentError(err instanceof Error ? err.message : 'Failed to post comment.');
         } finally {
@@ -808,7 +825,7 @@ export function BlogDetailPage() {
                             <div className="flex items-center justify-between">
                                 <h2 className="text-[0.9375rem] font-semibold">Comments</h2>
                                 <span className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                    {comments.length} comment{comments.length !== 1 ? 's' : ''}
+                                    {commentsTotal} comment{commentsTotal !== 1 ? 's' : ''}
                                 </span>
                             </div>
 
@@ -918,6 +935,21 @@ export function BlogDetailPage() {
                                                 isSubmittingReply={isPostingReply}
                                             />
                                         ))}
+                                        {hasMoreComments && (
+                                            <div className="mt-4 flex justify-center">
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    size="sm"
+                                                    onClick={() => fetchMoreComments()}
+                                                    disabled={isFetchingComments}
+                                                >
+                                                    {isFetchingComments
+                                                        ? 'Loading...'
+                                                        : `Show more comments (${commentsTotal - comments.length} more)`}
+                                                </Button>
+                                            </div>
+                                        )}
                                     </div>
                                 )}
                             </div>
