@@ -117,10 +117,11 @@ page validates codes, labels, duplicates, and the default-language selection.
 
 The post editor exposes the canonical language in Settings. Existing posts expose a Languages tab with a separate rich
 editor for each enabled non-canonical language. Authors can save draft, published, scheduled, or archived translations;
-publishing still requires the normal `posts:publish` capability. A translation has its own title, slug, excerpt, body,
-photo/blurb text, hero/SEO metadata, and schedule. Shared structural fields are inherited from the canonical post when
-omitted, so translating a photo journal does not remove its gallery. Duplicate slugs are returned as validation
-conflicts. Deleting a translation never deletes the canonical post; deleting a post removes its dependent translations.
+publishing still requires the normal right to publish (`posts:publish` in org mode, a platform administrator in platform
+mode). A translation has its own title, slug, excerpt, body, photo/blurb text, hero/SEO metadata, and schedule. Shared
+structural fields are inherited from the canonical post when omitted, so translating a photo journal does not remove its
+gallery. Duplicate slugs are returned as validation conflicts. Deleting a translation never deletes the canonical post;
+deleting a post removes its dependent translations.
 
 Public routes accept `?lang=` or weighted `Accept-Language` ranges. A published translation is selected only when its
 language is enabled; otherwise the configured fallback returns the canonical version. Localized list search includes

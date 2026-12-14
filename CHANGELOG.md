@@ -573,6 +573,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   app-wide or public policy, a custom one that filters nothing, or none) now needs a platform administrator, for a
   signed-in admin and for a token's hub action alike; reads are unchanged. The model API's own write path for the blog's
   vocabulary is the entry on the blog's shared vocabulary; ship the two together.
+- **In platform mode only a platform administrator publishes to the blog.** In platform mode the blog is one public
+  surface for the whole app, but a sign-up who owned a workspace and held `posts:publish` there could set a post to
+  `published` or `scheduled`, and the public blog list (which applies no organization filter in platform mode) then
+  showed that post to everyone. Putting a post at a live status now requires a platform administrator whenever the blog
+  is in platform mode: `posts:publish` inside an organization is no longer enough there. In org mode each organization
+  runs its own blog, so `posts:publish` (or platform admin) stays enough, unchanged. The generic CRUD posts gate in
+  `ottaorm-crud.ts` and every editorial, translation and import path in `@ottabase/ottablog` now share one rule,
+  `mayPublishInMode`; an import by a caller who may not publish lands its live rows as drafts with a warning. Saving a
+  draft, and editing a post that stays a draft, are unchanged. Who else this affects in platform mode: anyone whose
+  publishing came from an organization role, the built-in `editor` included, and the owners and admins of the operator's
+  own organization. They can write drafts but not publish, nor edit or unpublish a post that is already live; only a
+  system-scoped platform grant publishes. Posts a non-administrator put live or scheduled before this change stay as
+  they are (a scheduled one still goes live when due), so move those back to draft if your blog had sign-ups publishing.
 - **Password guesses are capped per account.** A per-IP limit does not stop guesses spread over many addresses, so the
   credentials callback in `@ottabase/auth` now counts wrong passwords per normalized email: after ten in fifteen minutes
   the next try answers 429 `TOO_MANY_ATTEMPTS` before the password is looked at, a custom `authorize` included. Counted

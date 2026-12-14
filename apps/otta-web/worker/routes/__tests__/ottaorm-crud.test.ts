@@ -58,12 +58,32 @@ vi.mock('@ottabase/ottablog', async () => ({
     ...(await vi.importActual<typeof import('../../../../../packages/ottablog/src/preview-token')>(
         '../../../../../packages/ottablog/src/preview-token',
     )),
+    // The real publish rule: the CRUD gate must apply exactly what the blog's own paths apply.
+    ...(await vi.importActual<typeof import('../../../../../packages/ottablog/src/publish-policy')>(
+        '../../../../../packages/ottablog/src/publish-policy',
+    )),
     Post: { find: vi.fn(), first: vi.fn() },
     PostTag: { find: vi.fn() },
     PostCategory: { find: vi.fn() },
     PostTagLink: { find: vi.fn() },
     PostCategoryLink: { find: vi.fn() },
 }));
+
+// The blog mode the CRUD gate reads; platform is the product default. A test may switch it to org.
+const blogMode = vi.hoisted(() => ({ value: 'platform' as 'platform' | 'org' }));
+vi.mock('../../../ottabase/config.loader', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('../../../ottabase/config.loader')>();
+    return {
+        ...actual,
+        getOttabaseConfig: (env?: Parameters<typeof actual.getOttabaseConfig>[0]) => {
+            const config = actual.getOttabaseConfig(env);
+            return {
+                ...config,
+                features: { ...config.features, ottablog: { ...config.features.ottablog, mode: blogMode.value } },
+            };
+        },
+    };
+});
 // otta:end ottablog
 
 // otta:begin comments
@@ -350,8 +370,14 @@ describe('handleOttaormCrud (authorized post mutation policy)', () => {
     it('strips server-owned fields and preserves stored attribution for an authorized editor', async () => {
         const { parseCrudRequest, executeSecureCrudRequest } = await import('@ottabase/ottaorm');
         const { getSecurityContext } = await import('../../lib/auth-utils');
+        // The blog runs in platform mode here, so the editor who may change a live post is a
+        // platform administrator; server-owned fields are stripped for every caller alike.
         (getSecurityContext as any).mockResolvedValueOnce(
-            signedInContext({ userId: 'manager-1', permissions: ['posts:publish', 'posts:manage'] }),
+            signedInContext({
+                userId: 'manager-1',
+                permissions: ['posts:publish', 'posts:manage'],
+                platformAdmin: true,
+            }),
         );
         (parseCrudRequest as any).mockResolvedValue({
             model: 'posts',
@@ -381,6 +407,50 @@ describe('handleOttaormCrud (authorized post mutation policy)', () => {
         expect((await handleOttaormCrud(createContext())).status).toBe(200);
         expect(captured.body).toEqual({ title: 'Manager edit' });
     });
+
+    // An organization member holding posts:publish: in org mode that publishes on the organization's own
+    // blog; in platform mode the blog is one public surface and only a platform administrator publishes.
+    it.each([
+        ['org', 'published', { title: 'Member edit' }, 200],
+        ['org', 'draft', { status: 'published' }, 200],
+        ['org', 'draft', { status: 'scheduled', publishAt: 4_102_444_800_000 }, 200],
+        ['platform', 'published', { title: 'Member edit' }, 403],
+        ['platform', 'draft', { status: 'published' }, 403],
+        ['platform', 'draft', { status: 'scheduled', publishAt: 4_102_444_800_000 }, 403],
+        ['platform', 'draft', { title: 'Still a draft' }, 200],
+    ] as const)(
+        'in %s mode, a posts:publish member on a %s post sending %j gets %i',
+        async (mode, stored, body, expected) => {
+            const { parseCrudRequest, executeSecureCrudRequest } = await import('@ottabase/ottaorm');
+            const { getSecurityContext } = await import('../../lib/auth-utils');
+            blogMode.value = mode;
+            try {
+                (getSecurityContext as any).mockResolvedValueOnce(
+                    signedInContext({ userId: 'manager-1', permissions: ['posts:publish', 'posts:manage'] }),
+                );
+                (parseCrudRequest as any).mockResolvedValue({ model: 'posts', method: 'PATCH', id: 'post-1', body });
+                installAuthorizedPostExecution(executeSecureCrudRequest as any, {
+                    id: 'post-1',
+                    status: stored,
+                    authorId: 'manager-1',
+                    userId: 'manager-1',
+                    organizationId: 'org-1',
+                    appId: 'otta-web',
+                    updatedAt: 1000,
+                });
+
+                const response = await handleOttaormCrud(createContext());
+                expect(response.status).toBe(expected);
+                if (expected === 403 && mode === 'platform') {
+                    expect(((await response.json()) as { error?: string }).error).toBe(
+                        'Only a platform administrator can publish on this blog',
+                    );
+                }
+            } finally {
+                blogMode.value = 'platform';
+            }
+        },
+    );
 
     it('uses the authorized hidden snapshot for password protection', async () => {
         const { parseCrudRequest, executeSecureCrudRequest } = await import('@ottabase/ottaorm');

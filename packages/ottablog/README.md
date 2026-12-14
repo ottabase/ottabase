@@ -171,10 +171,10 @@ customized per language. The API continues to receive the complete slug.
 
 Translation creation is create-only: a duplicate language, including concurrent creates, returns 422 instead of
 overwriting another draft or published version. Use PATCH to edit an existing translation. Updating or deleting
-published/scheduled translations requires `posts:publish`. Admin slug checks use the scoped query client and ignore
-outdated results when the author changes the input. Clearing the original excerpt, series, series order, or
-version-retention limit sends an explicit null so PATCH persists the clear rather than retaining the old value; a zero
-series order is preserved.
+published/scheduled translations requires the right to publish (see Writes below). Admin slug checks use the scoped
+query client and ignore outdated results when the author changes the input. Clearing the original excerpt, series,
+series order, or version-retention limit sends an explicit null so PATCH persists the clear rather than retaining the
+old value; a zero series order is preserved.
 
 ```http
 GET    /api/blog/posts/{postId}/translations
@@ -294,8 +294,8 @@ await thought.updateBlurb('Watched it again. The ending lands differently now.')
 
 Applications should use `POST /api/blog/blurbs` and `PATCH /api/blog/blurbs/{postId}` for editorial writes. Those routes
 derive app/user/organization scope from the verified server context, enforce `posts:create` / `posts:update` and the
-separate `posts:publish` capability, and invoke the fat-model methods above. The Studio content list provides a quick
-composer plus a dedicated blurb editor for status, scheduling, comments, and tags.
+separate right to publish (see Writes below), and invoke the fat-model methods above. The Studio content list provides a
+quick composer plus a dedicated blurb editor for status, scheduling, comments, and tags.
 
 Blurbs, like every other content type, can link their copies on Instagram/X/Facebook — see
 [Crossposts](#crossposts-the-same-post-elsewhere).
@@ -958,9 +958,12 @@ Content-Type: application/json
 
 On `PATCH`, an absent `crossposts` means unchanged; `[]` or `null` clears the list.
 
-Writes are authenticated and RLS-enforced. Published/scheduled status additionally requires `posts:publish`. The
-application adapter must return the same canonical, membership-validated `SecurityContext` used by its OttaORM CRUD
-boundary; an RBAC request context (including its internal `system` sentinel) is authorization input, not row scope.
+Writes are authenticated and RLS-enforced. Published/scheduled status additionally requires the right to publish,
+decided by one rule, `mayPublishInMode`, for every write path: in org mode `posts:publish` in the caller's organization
+(or platform admin); in platform mode, where the blog is one public surface for the whole app, only a platform
+administrator (`posts:publish` inside an organization is not enough). The application adapter must return the same
+canonical, membership-validated `SecurityContext` used by its OttaORM CRUD boundary; an RBAC request context (including
+its internal `system` sentinel) is authorization input, not row scope.
 
 ### Create or Update a Photo Journal
 
@@ -1203,7 +1206,8 @@ editor's rules:
 - Posts are created as the caller, in the caller's app/organization scope, through `Post.create` (full write
   validation). `publishedAt` is kept for published posts, so archives keep their real dates.
 - A slug that already exists is **skipped**, never overwritten, so re-running an import is safe.
-- `published`/`scheduled` posts need `posts:publish`; without it they land as drafts with a note.
+- `published`/`scheduled` posts need the right to publish (in platform mode, a platform administrator); without it they
+  land as drafts with a note.
 - A password-protected post lands as an unprotected **draft** — passwords never leave the server, so it cannot stay
   protected, and it must not go public by accident.
 - Tags, categories, and series are found by slug and linked, but only for callers with `org:admin` or `taxonomy:manage`

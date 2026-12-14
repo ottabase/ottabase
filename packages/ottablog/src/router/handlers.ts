@@ -38,6 +38,7 @@ import {
     type BlogExportPost,
     type BlogImportResult,
 } from '../import-export';
+import { mayPublishInMode } from '../publish-policy';
 import { signPreviewToken, signUnlockToken, verifyPreviewToken } from '../preview-token';
 import { StudioManager } from '../studio';
 import {
@@ -1141,8 +1142,7 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
             });
         if (
             (body.status === 'published' || body.status === 'scheduled') &&
-            !result.securityContext.platformAdmin &&
-            !hasGrantedPermission(result.securityContext.permissions, 'posts:publish')
+            !mayPublishInMode(result.securityContext, resolveMode(context.env))
         )
             return errorResponse('Access denied', 403, { code: 'FORBIDDEN' });
         try {
@@ -1189,9 +1189,7 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
         const body = await readJson<BlogTranslationBody>(context.request);
         const currentStatus = translation.get('status') as PostStatus;
         const effectiveStatus = body.status ?? currentStatus;
-        const mayPublish =
-            result.securityContext.platformAdmin ||
-            hasGrantedPermission(result.securityContext.permissions, 'posts:publish');
+        const mayPublish = mayPublishInMode(result.securityContext, resolveMode(context.env));
         if (
             (currentStatus === 'published' ||
                 currentStatus === 'scheduled' ||
@@ -1236,8 +1234,7 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
         if (!translation) return errorResponse('Translation not found', 404, { code: 'NOT_FOUND' });
         if (
             (translation.get('status') === 'published' || translation.get('status') === 'scheduled') &&
-            !result.securityContext.platformAdmin &&
-            !hasGrantedPermission(result.securityContext.permissions, 'posts:publish')
+            !mayPublishInMode(result.securityContext, resolveMode(context.env))
         ) {
             return errorResponse('Access denied', 403, { code: 'FORBIDDEN' });
         }
@@ -1470,8 +1467,7 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
         const requestedStatus = options.status ?? 'draft';
         if (
             (requestedStatus === 'published' || requestedStatus === 'scheduled') &&
-            !securityContext.platformAdmin &&
-            !hasGrantedPermission(securityContext.permissions, 'posts:publish')
+            !mayPublishInMode(securityContext, resolveMode(context.env))
         ) {
             return errorResponse('Access denied', 403, { code: 'FORBIDDEN' });
         }
@@ -1535,8 +1531,7 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
         const effectiveStatus = options.status ?? currentStatus;
         if (
             (requiresPublishPermission(currentStatus) || requiresPublishPermission(effectiveStatus)) &&
-            !securityContext.platformAdmin &&
-            !hasGrantedPermission(securityContext.permissions, 'posts:publish')
+            !mayPublishInMode(securityContext, resolveMode(context.env))
         ) {
             return errorResponse('Access denied', 403, { code: 'FORBIDDEN' });
         }
@@ -1593,8 +1588,7 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
         const requestedStatus = options.status ?? 'draft';
         if (
             (requestedStatus === 'published' || requestedStatus === 'scheduled') &&
-            !securityContext.platformAdmin &&
-            !hasGrantedPermission(securityContext.permissions, 'posts:publish')
+            !mayPublishInMode(securityContext, resolveMode(context.env))
         ) {
             return errorResponse('Access denied', 403, { code: 'FORBIDDEN' });
         }
@@ -1661,8 +1655,7 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
         const effectiveStatus = options.status ?? currentStatus;
         if (
             (requiresPublishPermission(currentStatus) || requiresPublishPermission(effectiveStatus)) &&
-            !securityContext.platformAdmin &&
-            !hasGrantedPermission(securityContext.permissions, 'posts:publish')
+            !mayPublishInMode(securityContext, resolveMode(context.env))
         ) {
             return errorResponse('Access denied', 403, { code: 'FORBIDDEN' });
         }
@@ -2883,8 +2876,9 @@ ${urls}
     /**
      * Create posts from an export file or converted Markdown, at most BLOG_IMPORT_BATCH_SIZE per
      * request. Every post is created as the caller, in the caller's scope, through the fat model.
-     * Same rules as the editor: published/scheduled rows need `posts:publish` (otherwise they land
-     * as drafts), and taxonomy is linked only for callers who may manage it. Existing slugs are
+     * Same rules as the editor: a caller who may not publish in this mode gets published/scheduled
+     * rows as drafts (in platform mode only a platform administrator may publish; in org mode
+     * `posts:publish` is enough), and taxonomy is linked only for callers who may manage it. Existing slugs are
      * skipped, never overwritten, so re-running an import is safe.
      */
     async function handleBlogImport(context: Ctx): Promise<Response> {
@@ -2923,7 +2917,7 @@ ${urls}
         }
 
         const permissions = securityContext.permissions;
-        const canPublish = Boolean(securityContext.platformAdmin) || hasGrantedPermission(permissions, 'posts:publish');
+        const canPublish = mayPublishInMode(securityContext, resolveMode(context.env));
         // Mirrors generic CRUD: linking a post to its terms needs a content administrator.
         const canManageTaxonomy =
             Boolean(securityContext.platformAdmin) ||
@@ -2983,7 +2977,7 @@ ${urls}
                 status = 'draft';
                 result.warnings.push({
                     slug,
-                    message: 'Imported as a draft: publishing needs the posts:publish permission.',
+                    message: 'Imported as a draft: you are not allowed to publish on this blog.',
                 });
             }
 

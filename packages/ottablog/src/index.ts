@@ -158,6 +158,9 @@ export {
 export { normalizeSlugInput, resolveUniqueSlug } from './slug-utils';
 export type { SlugLifecycleConfig, SlugScope } from './slug-utils';
 
+// Publish policy: the single rule for who may put a post live, shared by every write path (pure)
+export { mayPublishInMode } from './publish-policy';
+
 // Import / export file format + Markdown reader (pure)
 export {
     BLOG_EXPORT_FORMAT,

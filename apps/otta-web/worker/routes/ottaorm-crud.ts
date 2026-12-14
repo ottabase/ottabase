@@ -5,6 +5,7 @@ import { createD1Driver } from '@ottabase/db/drizzle-d1';
 // otta:begin ottablog
 import {
     ContentValidationError,
+    mayPublishInMode,
     Post,
     PostCategory,
     PostCategoryLink,
@@ -14,6 +15,7 @@ import {
     verifyUnlockToken,
 } from '@ottabase/ottablog';
 import { globalRLS, RLSError } from '@ottabase/ottaorm';
+import { getOttabaseConfig } from '../../ottabase/config.loader';
 // otta:end ottablog
 import {
     executeSecureCrudRequest,
@@ -407,12 +409,14 @@ const prepareAuthorizedPostMutation: PrepareAuthorizedMutation = async (mutation
         currentStatus === 'scheduled' ||
         effectiveStatus === 'published' ||
         effectiveStatus === 'scheduled';
-    if (
-        touchesLivePost &&
-        !mutation.context.platformAdmin &&
-        !hasGrantedPermission(mutation.context.permissions as string[] | undefined, 'posts:publish')
-    ) {
-        return postMutationFailure('Forbidden', 403, 'FORBIDDEN');
+    // The one rule the blog's own write paths use. The mode is structural (read from the config file,
+    // never from env), so it is the same value the blog router resolves. In platform mode the blog is
+    // one public surface for the whole app and only a platform administrator may put a post live.
+    const blogMode = getOttabaseConfig().features.ottablog.mode;
+    if (touchesLivePost && !mayPublishInMode(mutation.context, blogMode)) {
+        return blogMode === 'platform'
+            ? postMutationFailure('Only a platform administrator can publish on this blog', 403, 'FORBIDDEN')
+            : postMutationFailure('Forbidden', 403, 'FORBIDDEN');
     }
 
     const hasPasswordInput = Object.prototype.hasOwnProperty.call(next, 'password');

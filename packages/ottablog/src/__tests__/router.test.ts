@@ -520,41 +520,221 @@ describe('createBlogHandlers', () => {
     });
 
     it.each([
-        ['published', false, 403],
-        ['scheduled', false, 403],
-        ['draft', false, 200],
-        ['published', true, 200],
-        ['scheduled', true, 200],
-    ] as const)('checks deletion of %s translation (publisher: %s)', async (status, publisher, expectedStatus) => {
-        const securityContext = {
+        // In org mode each organization runs its own blog, so posts:publish is the publish capability.
+        ['org', 'published', false, false, 403],
+        ['org', 'scheduled', false, false, 403],
+        ['org', 'draft', false, false, 200],
+        ['org', 'published', true, false, 200],
+        ['org', 'scheduled', true, false, 200],
+        // In platform mode the blog is one public surface, so posts:publish is not enough to touch a
+        // live translation: only a platform administrator may. A draft needs no publish capability.
+        ['platform', 'published', true, false, 403],
+        ['platform', 'scheduled', true, false, 403],
+        ['platform', 'draft', true, false, 200],
+        ['platform', 'published', false, true, 200],
+    ] as const)(
+        'in %s mode, deletes a %s translation (publisher: %s, platformAdmin: %s)',
+        async (mode, status, publisher, platformAdmin, expectedStatus) => {
+            const securityContext = {
+                userId: 'u1',
+                organizationId: 'org-1',
+                appId: 'test-app',
+                permissions: publisher ? ['posts:update', 'posts:publish'] : ['posts:update'],
+                platformAdmin,
+            };
+            const post = {
+                get: (field: string) =>
+                    ({ id: 'p1', appId: 'test-app', organizationId: 'org-1', language: 'en' })[field],
+            };
+            vi.mocked(Post.first).mockResolvedValueOnce(post as any);
+            vi.mocked(PostTranslation.findForPost).mockResolvedValueOnce({
+                get: (field: string) => (field === 'status' ? status : 't1'),
+            } as any);
+            const filter = vi.spyOn(globalRLS, 'getReadFilter').mockReturnValue({ organizationId: 'org-1' });
+            try {
+                const handlers = createBlogHandlers<Env>({
+                    ...baseConfig,
+                    mode,
+                    requireContentEditor: async () => ({ session: { user: { id: 'u1' } }, securityContext }),
+                });
+                const response = await handlers.handleBlogPostTranslationDelete(
+                    ctxFor('/posts/p1/translations/ml', { method: 'DELETE' }),
+                    'p1',
+                    'ml',
+                );
+                expect(response.status).toBe(expectedStatus);
+                expect(PostTranslation.delete).toHaveBeenCalledTimes(expectedStatus === 200 ? 1 : 0);
+            } finally {
+                filter.mockRestore();
+            }
+        },
+    );
+
+    describe('in platform mode, publishing is reserved for a platform administrator', () => {
+        const publisher = {
             userId: 'u1',
             organizationId: 'org-1',
             appId: 'test-app',
-            permissions: publisher ? ['posts:update', 'posts:publish'] : ['posts:update'],
+            permissions: ['posts:create', 'posts:update', 'posts:publish'],
         };
-        const post = {
-            get: (field: string) => ({ id: 'p1', appId: 'test-app', organizationId: 'org-1', language: 'en' })[field],
-        };
-        vi.mocked(Post.first).mockResolvedValueOnce(post as any);
-        vi.mocked(PostTranslation.findForPost).mockResolvedValueOnce({
-            get: (field: string) => (field === 'status' ? status : 't1'),
-        } as any);
-        const filter = vi.spyOn(globalRLS, 'getReadFilter').mockReturnValue({ organizationId: 'org-1' });
-        try {
+
+        it('refuses a blurb published by a sign-up with posts:publish', async () => {
+            // RLS is mocked to pass so the only thing that can 403 is the publish gate itself: without it
+            // the handler reaches Post.createBlurb. (No create mock here: a leaked once-value would
+            // corrupt a later test, and the gate stops the call before it is reached.)
+            const validateWrite = vi.spyOn(globalRLS, 'validateWrite').mockImplementation(() => undefined);
             const handlers = createBlogHandlers<Env>({
                 ...baseConfig,
-                requireContentEditor: async () => ({ session: { user: { id: 'u1' } }, securityContext }),
+                mode: 'platform',
+                requireContentCreator: async () => ({ session: { user: { id: 'u1' } }, securityContext: publisher }),
             });
-            const response = await handlers.handleBlogPostTranslationDelete(
-                ctxFor('/posts/p1/translations/ml', { method: 'DELETE' }),
+            const response = await handlers.handleBlogBlurbCreate(
+                ctxFor('/blurbs', { method: 'POST', body: JSON.stringify({ text: 'A thought', status: 'published' }) }),
+            );
+            expect(response.status).toBe(403);
+            expect(Post.createBlurb).not.toHaveBeenCalled();
+            validateWrite.mockRestore();
+        });
+
+        it('lets a platform administrator publish a blurb', async () => {
+            const admin = { ...publisher, organizationId: null, permissions: ['*:*'], platformAdmin: true };
+            vi.mocked(Post.createBlurb).mockResolvedValueOnce({ toJson: () => ({ id: 'b-ok' }) } as any);
+            const validateWrite = vi.spyOn(globalRLS, 'validateWrite').mockImplementation(() => undefined);
+            const handlers = createBlogHandlers<Env>({
+                ...baseConfig,
+                mode: 'platform',
+                requireContentCreator: async () => ({ session: { user: { id: 'u1' } }, securityContext: admin }),
+            });
+            const response = await handlers.handleBlogBlurbCreate(
+                ctxFor('/blurbs', { method: 'POST', body: JSON.stringify({ text: 'Official', status: 'published' }) }),
+            );
+            expect(response.status).toBe(201);
+            validateWrite.mockRestore();
+        });
+
+        it('refuses a photo journal published by a sign-up with posts:publish', async () => {
+            const validateWrite = vi.spyOn(globalRLS, 'validateWrite').mockImplementation(() => undefined);
+            const handlers = createBlogHandlers<Env>({
+                ...baseConfig,
+                mode: 'platform',
+                requireContentCreator: async () => ({ session: { user: { id: 'u1' } }, securityContext: publisher }),
+            });
+            const response = await handlers.handleBlogPhotoJournalCreate(
+                ctxFor('/photo-journals', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                        photos: [{ id: 'm1', image: 'https://img.test/a.jpg' }],
+                        status: 'published',
+                    }),
+                }),
+            );
+            expect(response.status).toBe(403);
+            expect(Post.createPhotoJournal).not.toHaveBeenCalled();
+            validateWrite.mockRestore();
+        });
+
+        it('refuses a translation published by a sign-up with posts:publish', async () => {
+            const post = {
+                get: (field: string) =>
+                    ({ id: 'p1', appId: 'test-app', organizationId: 'org-1', language: 'en' })[field],
+            };
+            vi.mocked(Post.first).mockResolvedValueOnce(post as any);
+            const getReadFilter = vi.spyOn(globalRLS, 'getReadFilter').mockReturnValue({ organizationId: 'org-1' });
+            const handlers = createBlogHandlers<Env>({
+                ...baseConfig,
+                mode: 'platform',
+                requireContentEditor: async () => ({ session: { user: { id: 'u1' } }, securityContext: publisher }),
+            });
+            const response = await handlers.handleBlogPostTranslationCreate(
+                ctxFor('/posts/p1/translations', {
+                    method: 'POST',
+                    body: JSON.stringify({ language: 'ml', title: 'x', status: 'published' }),
+                }),
+                'p1',
+            );
+            expect(response.status).toBe(403);
+            expect(PostTranslation.createForPost).not.toHaveBeenCalled();
+            getReadFilter.mockRestore();
+        });
+
+        it('refuses a sign-up with posts:publish turning a draft blurb live', async () => {
+            const record = {
+                get: (field: string) => (field === 'status' ? 'draft' : undefined),
+                toJson: () => ({ id: 'b1', organizationId: 'org-1', userId: 'u1', contentType: 'blurb' }),
+                updateBlurb: vi.fn(async () => ({ toJson: () => ({}) })),
+            };
+            vi.mocked(Post.first).mockResolvedValueOnce(record as any);
+            const getReadFilter = vi
+                .spyOn(globalRLS, 'getReadFilter')
+                .mockReturnValue({ organizationId: 'org-1', userId: 'u1' });
+            const validateWrite = vi.spyOn(globalRLS, 'validateWrite').mockImplementation(() => undefined);
+            const handlers = createBlogHandlers<Env>({
+                ...baseConfig,
+                mode: 'platform',
+                requireContentEditor: async () => ({ session: { user: { id: 'u1' } }, securityContext: publisher }),
+            });
+            const response = await handlers.handleBlogBlurbUpdate(
+                ctxFor('/blurbs/b1', { method: 'PATCH', body: JSON.stringify({ text: 'x', status: 'published' }) }),
+                'b1',
+            );
+            expect(response.status).toBe(403);
+            expect(record.updateBlurb).not.toHaveBeenCalled();
+            getReadFilter.mockRestore();
+            validateWrite.mockRestore();
+        });
+
+        it('refuses a sign-up with posts:publish turning a draft photo journal live', async () => {
+            const record = {
+                get: (field: string) => (field === 'status' ? 'draft' : undefined),
+                toJson: () => ({ id: 'pj1', organizationId: 'org-1', userId: 'u1', contentType: 'photo' }),
+                updatePhotoJournal: vi.fn(async () => ({ toJson: () => ({}) })),
+            };
+            vi.mocked(Post.first).mockResolvedValueOnce(record as any);
+            const getReadFilter = vi.spyOn(globalRLS, 'getReadFilter').mockReturnValue({ organizationId: 'org-1' });
+            const validateWrite = vi.spyOn(globalRLS, 'validateWrite').mockImplementation(() => undefined);
+            const handlers = createBlogHandlers<Env>({
+                ...baseConfig,
+                mode: 'platform',
+                requireContentEditor: async () => ({ session: { user: { id: 'u1' } }, securityContext: publisher }),
+            });
+            const response = await handlers.handleBlogPhotoJournalUpdate(
+                ctxFor('/photo-journals/pj1', { method: 'PATCH', body: JSON.stringify({ status: 'published' }) }),
+                'pj1',
+            );
+            expect(response.status).toBe(403);
+            expect(record.updatePhotoJournal).not.toHaveBeenCalled();
+            getReadFilter.mockRestore();
+            validateWrite.mockRestore();
+        });
+
+        it('refuses a sign-up with posts:publish turning a draft translation live', async () => {
+            const post = {
+                get: (field: string) =>
+                    ({ id: 'p1', appId: 'test-app', organizationId: 'org-1', language: 'en' })[field],
+            };
+            const stored = { id: 't1', postId: 'p1', language: 'ml', status: 'draft', title: 'x', slug: 'x' };
+            const translation = {
+                get: (field: string) => (stored as Record<string, unknown>)[field],
+                toJson: () => stored,
+                updateContent: vi.fn(async () => translation),
+            };
+            vi.mocked(Post.first).mockResolvedValueOnce(post as any);
+            vi.mocked(PostTranslation.findForPost).mockResolvedValueOnce(translation as any);
+            const getReadFilter = vi.spyOn(globalRLS, 'getReadFilter').mockReturnValue({ organizationId: 'org-1' });
+            const handlers = createBlogHandlers<Env>({
+                ...baseConfig,
+                mode: 'platform',
+                requireContentEditor: async () => ({ session: { user: { id: 'u1' } }, securityContext: publisher }),
+            });
+            const response = await handlers.handleBlogPostTranslationUpdate(
+                ctxFor('/posts/p1/translations/ml', { method: 'PATCH', body: JSON.stringify({ status: 'published' }) }),
                 'p1',
                 'ml',
             );
-            expect(response.status).toBe(expectedStatus);
-            expect(PostTranslation.delete).toHaveBeenCalledTimes(expectedStatus === 200 ? 1 : 0);
-        } finally {
-            filter.mockRestore();
-        }
+            expect(response.status).toBe(403);
+            expect(translation.updateContent).not.toHaveBeenCalled();
+            getReadFilter.mockRestore();
+        });
     });
 
     it('maps invalid translation writes to a validation response instead of a 500', async () => {
@@ -957,7 +1137,8 @@ describe('createBlogHandlers', () => {
         }));
         vi.mocked(Post.createBlurb).mockResolvedValueOnce({ toJson: () => ({ id: 'b2' }) } as any);
         const validateWrite = vi.spyOn(globalRLS, 'validateWrite').mockImplementation(() => undefined);
-        const handlers = createBlogHandlers<Env>({ ...baseConfig, requireContentCreator });
+        // posts:publish publishes in org mode; platform-mode publishing is covered below.
+        const handlers = createBlogHandlers<Env>({ ...baseConfig, mode: 'org', requireContentCreator });
 
         const response = await handlers.handleBlogBlurbCreate(
             ctxFor('/blurbs', {
@@ -1213,6 +1394,7 @@ describe('createBlogHandlers', () => {
         const validateWrite = vi.spyOn(globalRLS, 'validateWrite').mockImplementation(() => undefined);
         const handlers = createBlogHandlers<Env>({
             ...baseConfig,
+            mode: 'org',
             requireContentEditor: async () => ({
                 session: { user: { id: 'u1', organizationId: 'org-1' } },
                 securityContext,
@@ -1282,7 +1464,7 @@ describe('createBlogHandlers', () => {
         const getReadFilter = vi.spyOn(globalRLS, 'getReadFilter').mockReturnValue({ organizationId: 'org-1' });
         const validateWrite = vi.spyOn(globalRLS, 'validateWrite').mockImplementation(() => undefined);
         const auth = async () => ({ session: { user: { id: 'u1', organizationId: 'org-1' } }, securityContext });
-        const handlers = createBlogHandlers<Env>({ ...baseConfig, requireContentEditor: auth });
+        const handlers = createBlogHandlers<Env>({ ...baseConfig, mode: 'org', requireContentEditor: auth });
 
         const blurbResponse = await handlers.handleBlogBlurbUpdate(
             ctxFor('/blurbs/b1', { method: 'PATCH', body: JSON.stringify({ status: 'published' }) }),
@@ -2219,9 +2401,10 @@ describe('author archive, export, and import', () => {
     });
 
     it('imports as the caller, keeps the original date, and skips existing slugs', async () => {
-        const handlers = createBlogHandlers<Env>(
-            configFor({ ...editorContext, permissions: ['posts:create', 'posts:publish'] }),
-        );
+        const handlers = createBlogHandlers<Env>({
+            ...configFor({ ...editorContext, permissions: ['posts:create', 'posts:publish'] }),
+            mode: 'org',
+        });
         vi.mocked(Post.first).mockImplementation(
             async (where: any) => (where?.slug === 'taken' ? record({}) : null) as any,
         );
@@ -2275,6 +2458,20 @@ describe('author archive, export, and import', () => {
             expect(data).not.toHaveProperty('isProtected');
             expect(data).not.toHaveProperty('passwordHash');
         }
+    });
+
+    it('in platform mode, lands a published import as a draft for a sign-up with posts:publish', async () => {
+        const handlers = createBlogHandlers<Env>({
+            ...configFor({ ...editorContext, permissions: ['posts:create', 'posts:publish'] }),
+            mode: 'platform',
+        });
+
+        const response = await handlers.handleBlogImport(importRequest([{ title: 'Live', status: 'published' }]));
+        const result = (await response.json()) as { warnings: Array<{ slug: string }> };
+
+        const calls = vi.mocked(Post.create).mock.calls.map(([data]) => data as Record<string, unknown>);
+        expect(calls.map((data) => data.status)).toEqual(['draft']);
+        expect(result.warnings.map((warning) => warning.slug)).toEqual(['live']);
     });
 
     it('links taxonomy only for callers who may manage it, reusing terms and de-duplicating links', async () => {

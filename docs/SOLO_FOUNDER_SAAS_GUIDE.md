@@ -272,6 +272,10 @@ The wizard's **Roles** step (`POST /__bootstrap__/api/seed`) seeds and heals the
 
 Re-running it is safe: `/__bootstrap__/seed` reconciles the built-in roles without touching your custom ones.
 
+With the blog in platform mode (the default), `posts:publish` held in an organization does not publish to the shared
+public blog: only a platform administrator does, so an `editor` there can write drafts but not put them live. In org
+mode each organization's `editor` publishes on that organization's own blog.
+
 ### Step 3: RBAC Cache (Optional)
 
 Role and permission lookups can be cached in KV. Pass the cache to `getRequestContext` / the model role APIs via the
