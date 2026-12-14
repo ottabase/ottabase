@@ -1060,6 +1060,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The media lightbox is a modal dialog.** Both viewers (`MediaLightbox` and `MediaImmersiveLightbox`) opened as a
+  plain overlay: focus stayed on the button behind it, Tab walked out into the page, and screen readers were not told a
+  viewer had opened. They now render in a modal dialog named after the item: focus moves to Close when it opens, Tab
+  stays inside, Escape closes it and focus goes back to the opener. The full-screen backdrop is a mouse-only click
+  target, no longer a second "Close" button in the tab order. Opened from inside a dialog built on the UI kit's
+  `Dialog`, such as the blog editor's version preview, the viewer stacks above it and Escape closes only the viewer.
+  `@ottabase/medialibrary` now depends on `@radix-ui/react-dialog`, the primitive the UI kit's `Dialog` uses (#236).
 - **A platform admin sees the platform's own audit rows.** Audit rows written with no organization, or with `system`,
   never showed in the audit log, even for the platform's owner: the route showed them only when the caller's active
   organization was `system`, and a signed-in owner is always acting in a real organization, their workspace. The route

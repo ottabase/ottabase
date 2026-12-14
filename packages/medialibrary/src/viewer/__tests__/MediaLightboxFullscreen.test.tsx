@@ -100,10 +100,9 @@ function toolbarClose(): HTMLElement {
     return close;
 }
 
+/** The backdrop is a mouse-only click target, hidden from screen readers (#236). */
 function backdrop(): HTMLElement {
-    const button = screen
-        .getAllByRole('button', { name: 'Close media viewer' })
-        .find((candidate) => !candidate.querySelector('svg'));
+    const button = document.querySelector<HTMLElement>('[data-medialightbox] > button[aria-hidden="true"]');
     if (!button) throw new Error('no backdrop');
     return button;
 }
@@ -134,7 +133,7 @@ describe('MediaLightbox fullscreen on close (#238)', () => {
         openViewer();
         await enterFullscreenFromViewer();
 
-        fireEvent.keyDown(window, { key: 'Escape' });
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 
         expect(document.querySelector('[data-medialightbox]')).toBeNull();
         await waitFor(() => expect(document.fullscreenElement).toBeNull());
@@ -235,7 +234,7 @@ describe('MediaImmersiveLightbox fullscreen on close (#238)', () => {
         openViewer({ variant: 'immersive' });
         await enterFullscreenFromViewer();
 
-        fireEvent.keyDown(window, { key: 'Escape' });
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 
         await waitFor(() => expect(document.fullscreenElement).toBeNull());
     });

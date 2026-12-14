@@ -1893,6 +1893,9 @@ importers:
       '@ottabase/utils':
         specifier: workspace:*
         version: link:../utils
+      '@radix-ui/react-dialog':
+        specifier: ^1.1.4
+        version: 1.1.15(@types/react-dom@19.2.3(@types/react@19.2.7))(@types/react@19.2.7)(react-dom@19.2.4(react@19.2.4))(react@19.2.4)
     devDependencies:
       '@tabler/icons-react':
         specifier: 'catalog:'
