@@ -67,7 +67,7 @@ describe('MediaLightboxProvider', () => {
             expect(window.location.search).toContain('mgi=gallery-b');
         });
 
-        fireEvent.keyDown(window, { key: 'Escape' });
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
 
         await waitFor(() => {
             expect(onClose).toHaveBeenCalledTimes(1);

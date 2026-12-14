@@ -21,7 +21,8 @@
         "type-check": "tsc --noEmit"
     },
     "dependencies": {
-        "@ottabase/utils": "workspace:*"
+        "@ottabase/utils": "workspace:*",
+        "@radix-ui/react-dialog": "^1.1.4"
     },
     "peerDependencies": {
         "@tabler/icons-react": "catalog:",

@@ -227,7 +227,7 @@ describe('MediaImmersiveLightbox drag navigation', () => {
         const { onClose, onNext } = renderLightbox();
 
         dragLeft(viewport());
-        fireEvent.keyDown(window, { key: 'Escape' });
+        fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
         act(() => {
             vi.advanceTimersByTime(220);
         });

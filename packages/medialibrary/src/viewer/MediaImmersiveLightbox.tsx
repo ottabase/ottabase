@@ -7,7 +7,8 @@ import {
     IconX,
 } from '@tabler/icons-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { getMediaDisplayTitle } from '../utils';
+import { LightboxDialog, LightboxTitle } from './LightboxDialog';
 import type { MediaLightboxProps } from './MediaLightbox';
 import { MediaPreview } from './MediaPreview';
 import { prefersReducedMotion } from './motion';
@@ -112,6 +113,7 @@ export function MediaImmersiveLightbox({
     const thumbnailStripRef = useRef<HTMLDivElement>(null);
     const mediaContainerRef = useRef<HTMLDivElement>(null);
     const viewportRef = useRef<HTMLDivElement>(null);
+    const closeButtonRef = useRef<HTMLButtonElement>(null);
 
     const dragRef = useRef<DragState | null>(null);
     /** Every pointer currently down on the media area — a second one means pinch, not swipe. */
@@ -232,16 +234,11 @@ export function MediaImmersiveLightbox({
             return undefined;
         }
 
-        const originalOverflow = document.body.style.overflow;
-        document.body.style.overflow = 'hidden';
         resetHideTimer();
 
+        // Escape, focus and the scroll lock belong to LightboxDialog.
         const handleKeyDown = (event: KeyboardEvent) => {
             resetHideTimer();
-            if (event.key === 'Escape') {
-                handleClose();
-                return;
-            }
             if (isBusy) return;
             if (event.key === 'ArrowLeft' && canGoPrevious) {
                 onPrevious();
@@ -258,14 +255,13 @@ export function MediaImmersiveLightbox({
         window.addEventListener('pointermove', handlePointerMove);
 
         return () => {
-            document.body.style.overflow = originalOverflow;
             window.removeEventListener('keydown', handleKeyDown);
             window.removeEventListener('pointermove', handlePointerMove);
             if (hideTimerRef.current) {
                 clearTimeout(hideTimerRef.current);
             }
         };
-    }, [canGoNext, canGoPrevious, handleClose, isBusy, isOpen, onNext, onPrevious, resetHideTimer]);
+    }, [canGoNext, canGoPrevious, isBusy, isOpen, onNext, onPrevious, resetHideTimer]);
 
     /** Spring an uncommitted drag back to rest (animated, unlike {@link cancelDragNavigation}). */
     const springBack = useCallback(
@@ -461,20 +457,31 @@ export function MediaImmersiveLightbox({
         ];
     });
 
-    return createPortal(
-        <div
+    const title = getMediaDisplayTitle({
+        title: currentItem.title ?? null,
+        originalName: currentItem.originalName ?? '',
+        storageKey: currentItem.url,
+    });
+
+    return (
+        <LightboxDialog
             className="pointer-events-auto fixed inset-0 overflow-hidden bg-black"
-            style={{ zIndex }}
-            data-medialightbox
+            zIndex={zIndex}
+            initialFocusRef={closeButtonRef}
+            onClose={handleClose}
             onPointerMove={resetHideTimer}
             onClick={resetHideTimer}
+            onFocus={resetHideTimer}
         >
-            {/* Backdrop (click to close) */}
+            <LightboxTitle className="sr-only">{title}</LightboxTitle>
+
+            {/* Backdrop: a click target for the mouse only. Keyboard users close with Escape or the Close button. */}
             <button
                 type="button"
                 className="absolute inset-0 h-full w-full"
                 onClick={handleClose}
-                aria-label="Close gallery"
+                tabIndex={-1}
+                aria-hidden="true"
             />
 
             {/* ── Top bar ────────────────────────────────────────────── */}
@@ -514,6 +521,7 @@ export function MediaImmersiveLightbox({
                         <IconArrowBarToDown className="h-5 w-5" />
                     </a>
                     <button
+                        ref={closeButtonRef}
                         type="button"
                         onClick={(e) => {
                             e.stopPropagation();
@@ -656,7 +664,6 @@ export function MediaImmersiveLightbox({
                     </div>
                 </div>
             )}
-        </div>,
-        document.body,
+        </LightboxDialog>
     );
 }
