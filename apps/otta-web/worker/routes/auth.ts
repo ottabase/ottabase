@@ -145,19 +145,7 @@ export async function handleVerifyEmailResend(context: AuthRouteContext): Promis
         );
     }
 
-    if (await isMailCoolingDown(env, 'verify-resend', email)) {
-        return withAuthCors(jsonResponse({ success: true, sent: true }));
-    }
-
-    const user = await User.first({ email });
-    if (!user) {
-        return withAuthCors(jsonResponse({ success: true, sent: true }));
-    }
-
-    if (user.get('emailVerified')) {
-        return withAuthCors(jsonResponse({ success: true, alreadyVerified: true }));
-    }
-
+    // The mail check comes before the address is looked up, so every valid address gets the same answer.
     const { mailer, from } = await resolveMailer(env);
     if (!mailer) {
         return withAuthCors(
@@ -165,6 +153,18 @@ export async function handleVerifyEmailResend(context: AuthRouteContext): Promis
                 code: 'CONFIG_ERROR',
             }),
         );
+    }
+
+    if (await isMailCoolingDown(env, 'verify-resend', email)) {
+        return withAuthCors(jsonResponse({ success: true, sent: true }));
+    }
+
+    // Nothing to send for an unknown or verified address, but the cooldown starts all the same, so
+    // a repeat takes the same short path whatever the address.
+    const user = await User.first({ email });
+    if (!user || user.get('emailVerified')) {
+        await startMailCooldown(env, 'verify-resend', email);
+        return withAuthCors(jsonResponse({ success: true, sent: true }));
     }
 
     registerAppEmailTemplates();
@@ -293,15 +293,7 @@ export async function handlePasswordResetRequest(context: AuthRouteContext): Pro
         );
     }
 
-    if (await isMailCoolingDown(env, 'password-reset', email)) {
-        return withAuthCors(jsonResponse({ success: true, sent: true }));
-    }
-
-    const user = await User.first({ email });
-    if (!user) {
-        return withAuthCors(jsonResponse({ success: true, sent: true }));
-    }
-
+    // The mail check comes before the address is looked up, so every valid address gets the same answer.
     const { mailer, from } = await resolveMailer(env);
     if (!mailer) {
         return withAuthCors(
@@ -309,6 +301,18 @@ export async function handlePasswordResetRequest(context: AuthRouteContext): Pro
                 code: 'CONFIG_ERROR',
             }),
         );
+    }
+
+    if (await isMailCoolingDown(env, 'password-reset', email)) {
+        return withAuthCors(jsonResponse({ success: true, sent: true }));
+    }
+
+    // Nothing to send for an unknown address, but the cooldown starts all the same, so a repeat
+    // takes the same short path whatever the address.
+    const user = await User.first({ email });
+    if (!user) {
+        await startMailCooldown(env, 'password-reset', email);
+        return withAuthCors(jsonResponse({ success: true, sent: true }));
     }
 
     registerAppEmailTemplates();

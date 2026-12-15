@@ -607,6 +607,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   own organization. They can write drafts but not publish, nor edit or unpublish a post that is already live; only a
   system-scoped platform grant publishes. Posts a non-administrator put live or scheduled before this change stay as
   they are (a scheduled one still goes live when due), so move those back to draft if your blog had sign-ups publishing.
+- **The verify-email resend and the password reset request answer alike for every address.** The resend answered
+  `alreadyVerified` for a verified account, and with no mail provider both routes answered 500 for an account but `sent`
+  for an unknown address, so either could be asked which addresses hold an account. Both now check for a mail provider
+  before they look the address up, so with none every valid address gets the 500, and a verified account gets the same
+  `sent` as any other. The one-minute cooldown now starts for every address too, not only one that was mailed, so a
+  repeat takes the same short path whatever the address.
 - **Password guesses are capped per account.** A per-IP limit does not stop guesses spread over many addresses, so the
   credentials callback in `@ottabase/auth` now counts wrong passwords per normalized email: after ten in fifteen minutes
   the next try answers 429 `TOO_MANY_ATTEMPTS` before the password is looked at, a custom `authorize` included. Counted
