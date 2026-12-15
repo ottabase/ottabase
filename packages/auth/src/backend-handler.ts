@@ -44,6 +44,7 @@ import {
     resolveSecureCookie,
     resolveSessionCookieName,
     revokeSession,
+    sessionRefusal,
 } from './session-store';
 import {
     announce,
@@ -241,6 +242,12 @@ async function handleCsrf(env: AuthEnv, request: Request): Promise<Response> {
 
 async function handleGetSession(request: Request, env: AuthEnv, options: CreateAuthConfigOptions): Promise<Response> {
     const session = await getSession(request, env, options);
+    // Its refresh failed for now: a null here would read as signed out. 503 is retried by the client.
+    if (!session && sessionRefusal(request) === 'unavailable') {
+        return errorResponse('Security context temporarily unavailable', 503, {
+            code: 'SECURITY_CONTEXT_UNAVAILABLE',
+        });
+    }
     if (session?.user?.id && options.onSession) {
         try {
             await options.onSession({ userId: session.user.id, email: session.user.email ?? null });

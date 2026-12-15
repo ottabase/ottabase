@@ -346,9 +346,12 @@ When the answer changes for one person, bump their profile version (`bumpProfile
 organization, call `bumpOrganizationVersion(organizationId, env)` once, and every live session in it re-reads its
 snapshot on its next request. Once the time passes, `getSession` returns null for that session everywhere except
 `/api/auth/*` and `/api/users/me`, and the session read carries `twoFactorSetupRequired: true` so the app shows its
-setup page. A throw fails the sign-in closed; a failed refresh keeps the previous snapshot. Apps built on Ottabase wire
-it from the package registry (`auth.secondFactorRequiredFrom` on a manifest), so an organization policy package needs no
-auth code.
+setup page. A throw fails the sign-in closed. A refresh that fails (the policy hook throws, or any database read behind
+the person's organization, roles or factors) refuses that request with the refusal `unavailable`, since the old snapshot
+may still carry a revoked role or miss a new requirement; the session is kept, and the next request tries again. This
+fails closed: a policy hook that throws every time, or a database that stays down, keeps each session whose versions
+moved at 503 until it answers. Apps built on Ottabase wire it from the package registry (`auth.secondFactorRequiredFrom`
+on a manifest), so an organization policy package needs no auth code.
 
 That check covers the organization a session is active in. A route that acts on another organization, one named in the
 URL, a query or a row, asks the policy about that one itself: the web template does so before an owner or admin renames
@@ -463,8 +466,10 @@ what an erasure needs, since a "revoked since" marker alone leaves the records u
 `wasSessionRevoked(request, env)` answers why a request with a validly signed cookie failed: true when its jti was
 tombstoned (revoked from another session) or it predates a "revoked since" marker (password change). Call it only on a
 request that already failed authentication; it costs two KV reads. Cheaper first: `sessionRefusal(request)` returns what
-`getSession` already concluded about that same `Request` object (`'revoked'`, `'two-factor-setup'`, null for no reason
-worth telling, `undefined` when `getSession` never saw it), so a 401 handler probes only on `undefined`.
+`getSession` already concluded about that same `Request` object (`'revoked'`, `'two-factor-setup'`, `'unavailable'`,
+null for no reason worth telling, `undefined` when `getSession` never saw it), so a 401 handler probes only on
+`undefined`. Answer `'unavailable'` with a 503, not a 401: the session is fine, its refresh failed for now, and a 401
+would sign the person out. The web template does this in `worker/routes/router.ts`.
 
 ### Locale and timezone defaults for new accounts
 

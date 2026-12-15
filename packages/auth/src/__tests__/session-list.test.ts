@@ -74,7 +74,7 @@ function requestWithCookie(token: string, env: AuthEnv): Request {
 }
 
 beforeEach(() => {
-    userFind.mockResolvedValue({ get: () => null, imageUrl: () => null, getUserRoles: async () => [] });
+    userFind.mockResolvedValue({ get: () => null, imageUrl: () => null, roles: async () => [] });
     memberWhere.mockResolvedValue([]);
 });
 

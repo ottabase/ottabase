@@ -190,18 +190,18 @@ export class Role extends BaseModel {
     // ============================================================
 
     /**
-     * Get permissions as array
+     * The role's permissions: always an array of strings, whatever the stored value holds.
      */
     getPermissions(): string[] {
-        const permissions = this.get('permissions');
+        let permissions: unknown = this.get('permissions');
         if (typeof permissions === 'string') {
             try {
-                return JSON.parse(permissions);
+                permissions = JSON.parse(permissions);
             } catch {
                 return [];
             }
         }
-        return Array.isArray(permissions) ? permissions : [];
+        return Array.isArray(permissions) ? permissions.filter((p): p is string => typeof p === 'string') : [];
     }
 
     /**

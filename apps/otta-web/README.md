@@ -748,8 +748,10 @@ with `useNotice()` and renders it itself: the login page does this for `email-ve
 When a session ends, the next API call that gets a 401 sends the person to `/login?notice=session-revoked` or
 `?notice=session-expired`. The worker tells the two apart: every 401 passes through `handleApiRequest`, which adds
 `X-Session-Ended: revoked` when the cookie is validly signed but its session was revoked from another device (the
-sessions page) or by a password change. Only 401s pay the two KV reads. A cold load with a dead cookie shows the
-signed-out state without a notice, since no API call fails.
+sessions page) or by a password change. Only 401s pay the two KV reads. A session whose snapshot could not be re-read
+after a role, factor or policy change is not ended: that request gets 503 `SECURITY_CONTEXT_UNAVAILABLE` instead of the
+401, and the person stays signed in. A cold load with a dead cookie shows the signed-out state without a notice, since
+no API call fails.
 
 ## System readiness (`/admin`)
 

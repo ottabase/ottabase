@@ -550,6 +550,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   read all of its audit rows: who did what, with email, IP address and user agent. Full rows now need an owner or admin
   membership of that organization; a plain member gets only the rows they made themselves, as a caller who is no admin
   anywhere already did.
+- **A session is not served from its old snapshot when the re-read after a change fails.** After a role, factor or
+  two-factor policy change, each live session re-reads its snapshot on its next request. When that read failed (a
+  database fault, or a policy hook that threw), or a failed read of the person's organization or roles was taken for
+  "none", the session went on with the snapshot it had, which could still carry a revoked role or miss a new two-factor
+  requirement. Such a request is now refused with the new refusal `unavailable`: the web template answers it 503
+  `SECURITY_CONTEXT_UNAVAILABLE`, and so does `/api/auth/session`, so the person is not signed out and the next request
+  tries again. An app that turns refusals into 401s itself should answer `unavailable` with a 503. `Role.getPermissions`
+  now always returns a list of strings, so a role stored with something else in its permissions grants nothing rather
+  than failing every refresh of its holders.
 - **An organization's two-factor policy holds for routes that name the organization.** The policy was asked only about
   the organization a session is active in. An owner or admin of an organization that requires two-factor, with none set
   up, could switch to their own workspace and still rename or delete that organization through
