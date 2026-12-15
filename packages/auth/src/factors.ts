@@ -321,6 +321,24 @@ export function normalizeRecoveryCode(code: string): string | null {
     return normalized.length === RECOVERY_CODE_LENGTH ? normalized : null;
 }
 
+/**
+ * Which set the person's recovery codes belong to: one row whose token is the set's id, replaced
+ * with every new set and removed with the codes. A spent code goes back only into the set it came
+ * from (restoreRecoveryCode).
+ */
+const recoverySetIdentifier = (userId: string) => `recovery-set:${userId}`;
+
+/** The id of the person's current set of recovery codes, or null when none was marked. */
+export async function currentRecoverySet(userId: string): Promise<string | null> {
+    const row = await VerificationToken.first({ identifier: recoverySetIdentifier(userId) });
+    return row ? String(row.get('token')) : null;
+}
+
+/** Remove the person's recovery codes and the mark of their set, in one statement. */
+async function removeRecoveryCodes(userId: string): Promise<number> {
+    return VerificationToken.deleteByIdentifiers([recoveryIdentifier(userId), recoverySetIdentifier(userId)]);
+}
+
 /** Replace the person's recovery codes; returns the new ones, shown once and stored only hashed. */
 async function issueRecoveryCodes(userId: string): Promise<string[]> {
     const codes = Array.from({ length: RECOVERY_CODE_COUNT }, () =>
@@ -328,16 +346,27 @@ async function issueRecoveryCodes(userId: string): Promise<string[]> {
         base32Encode(randomBytes(10)).toLowerCase(),
     );
     const hashes = await Promise.all(codes.map((code) => hashToken(code)));
-    await VerificationToken.replaceForIdentifier(recoveryIdentifier(userId), hashes, RECOVERY_CODE_EXPIRES);
+    // The codes and the mark of their set change together (one atomic batch).
+    await VerificationToken.replaceMarkedSet(
+        recoveryIdentifier(userId),
+        hashes,
+        { identifier: recoverySetIdentifier(userId), token: crypto.randomUUID() },
+        RECOVERY_CODE_EXPIRES,
+    );
     return codes.map((code) => code.match(/.{4}/g)!.join('-'));
 }
 
-/** Put a consumed recovery code back (its sign-in failed after the code was spent). */
-export async function restoreRecoveryCode(userId: string, hash: string): Promise<void> {
-    await VerificationToken.create({
-        identifier: recoveryIdentifier(userId),
-        token: hash,
-        expires: RECOVERY_CODE_EXPIRES,
+/**
+ * Put a consumed recovery code back (its sign-in failed after the code was spent), but only into
+ * the set it came from: `set` is `currentRecoverySet` as read before the code was spent. The check
+ * and the insert are one statement, so a regeneration or a removal since, however the steps fall,
+ * leaves the code spent. A code from a set with no mark stays spent too.
+ */
+export async function restoreRecoveryCode(userId: string, hash: string, set: string | null): Promise<void> {
+    if (!set) return;
+    await VerificationToken.insertIfMarked(recoveryIdentifier(userId), hash, RECOVERY_CODE_EXPIRES, {
+        identifier: recoverySetIdentifier(userId),
+        token: set,
     });
 }
 
@@ -456,7 +485,7 @@ async function factorChanged(
 
 /** Two-factor just turned off: the recovery codes go with it. */
 async function lastFactorRemoved(userId: string): Promise<void> {
-    await VerificationToken.deleteByIdentifier(recoveryIdentifier(userId));
+    await removeRecoveryCodes(userId);
 }
 
 /**
@@ -474,7 +503,7 @@ export async function resetTwoFactor(
     ensureOrmConnection(env);
     const [removedFactors, removedCodes] = await Promise.all([
         Authenticator.removeAllForUser(userId),
-        VerificationToken.deleteByIdentifier(recoveryIdentifier(userId)),
+        removeRecoveryCodes(userId),
     ]);
     await bumpProfileVersion(userId, env, options);
     const removed = removedFactors + removedCodes > 0;

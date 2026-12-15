@@ -29,6 +29,7 @@ import {
     checkPasskey,
     clearAttempts,
     consumeChallenge,
+    currentRecoverySet,
     fail,
     issueChallenge,
     logRefused,
@@ -87,7 +88,7 @@ async function verifyProof(
     proof: Proof,
     env: AuthEnv,
     options: CreateAuthConfigOptions,
-): Promise<{ refused: Response } | { recoveryHash: string | null }> {
+): Promise<{ refused: Response } | { recoveryHash: string | null; recoverySet?: string | null }> {
     const { userId } = pending;
 
     if (proof.kind === 'passkey') {
@@ -124,8 +125,11 @@ async function verifyProof(
     const normalized = normalizeRecoveryCode(proof.code);
     if (!normalized) return { refused: secondFactorInvalid() };
     const hash = await hashToken(normalized);
+    // Read before the code is spent: a regeneration after this point moves the mark, and the code
+    // then stays spent if the sign-in fails (restoreRecoveryCode).
+    const recoverySet = await currentRecoverySet(userId);
     const used = await VerificationToken.consumeByIdentifierAndToken(recoveryIdentifier(userId), hash);
-    return used ? { recoveryHash: hash } : { refused: secondFactorInvalid() };
+    return used ? { recoveryHash: hash, recoverySet } : { refused: secondFactorInvalid() };
 }
 
 async function handleChallengeState(request: Request, env: AuthEnv, options: CreateAuthConfigOptions) {
@@ -162,7 +166,8 @@ async function handleChallenge(request: Request, env: AuthEnv, options: CreateAu
     // From here the proof is spent. A recovery code goes back if the sign-in does not finish, so
     // a person locked out of everything else does not lose one to a failure of ours.
     const restore = async () => {
-        if (verdict.recoveryHash) await restoreRecoveryCode(pending.userId, verdict.recoveryHash);
+        if (verdict.recoveryHash)
+            await restoreRecoveryCode(pending.userId, verdict.recoveryHash, verdict.recoverySet ?? null);
     };
     let completed;
     try {

@@ -582,3 +582,148 @@ describe('a change that lands while a session is being created', () => {
         expect(sessionRefusal(things)).toBe('two-factor-setup');
     });
 });
+
+// ---------------------------------------------------------------------------------------------
+describe('a recovery code given back after a failed sign-in', () => {
+    /** The owner regenerates their codes inside a recovery-code sign-in that then fails. */
+    async function failedSignInAcrossRegeneration() {
+        const { secret, recoveryCodes } = await enrollTotp();
+        const owner = await signInWithCode(secret);
+        const { b } = await passwordSignIn();
+        expect(b.hasPending()).toBe(true);
+
+        // The hook's own failures are swallowed into a failed sign-in, so what it saw is kept here.
+        const regenerated = { status: 0, codes: [] as string[] };
+        options = {
+            onSignIn: async () => {
+                const response = await owner.post('/api/auth/factors/recovery-codes');
+                const body = (await response.json()) as { recoveryCodes?: string[] };
+                regenerated.status = response.status;
+                regenerated.codes = body.recoveryCodes ?? [];
+                throw new Error('workspace unavailable');
+            },
+        };
+        const failed = await b.post('/api/auth/two-factor/challenge', { recoveryCode: recoveryCodes[0] });
+        options = {};
+        expect(failed.status).toBe(500);
+        expect(regenerated.status).toBe(200);
+        expect(regenerated.codes).toHaveLength(10);
+        return { oldCode: recoveryCodes[0], newCodes: regenerated.codes };
+    }
+
+    it('leaves exactly the ten new codes (the spent old one is not put back)', async () => {
+        await failedSignInAcrossRegeneration();
+        expect(await recoveryCount()).toBe(10);
+    });
+
+    it('refuses the regenerated-away code afterwards (401)', async () => {
+        const { oldCode, newCodes } = await failedSignInAcrossRegeneration();
+        const { b } = await passwordSignIn();
+        const again = await b.post('/api/auth/two-factor/challenge', { recoveryCode: oldCode });
+        expect(again.status).toBe(401);
+        // The new set is what works.
+        const fresh = await passwordSignIn();
+        expect((await fresh.b.post('/api/auth/two-factor/challenge', { recoveryCode: newCodes[0] })).status).toBe(200);
+    });
+
+    it('control: a failed sign-in with no regeneration gives the code back, and it works once', async () => {
+        const { recoveryCodes } = await enrollTotp();
+        const { b } = await passwordSignIn();
+        options = {
+            onSignIn: () => {
+                throw new Error('workspace unavailable');
+            },
+        };
+        const failed = await b.post('/api/auth/two-factor/challenge', { recoveryCode: recoveryCodes[0] });
+        expect(failed.status).toBe(500);
+        options = {};
+        expect(await recoveryCount()).toBe(10);
+
+        const retry = await passwordSignIn();
+        expect((await retry.b.post('/api/auth/two-factor/challenge', { recoveryCode: recoveryCodes[0] })).status).toBe(
+            200,
+        );
+        expect(await recoveryCount()).toBe(9);
+    });
+
+    it('a reset of two-factor inside the failed sign-in leaves no recovery code behind', async () => {
+        const { recoveryCodes } = await enrollTotp();
+        const userId = await anaId();
+        const { b } = await passwordSignIn();
+        let reset: { removed: boolean } | null = null;
+        options = {
+            onSignIn: async () => {
+                reset = await resetTwoFactor(userId, env);
+                throw new Error('workspace unavailable');
+            },
+        };
+        const failed = await b.post('/api/auth/two-factor/challenge', { recoveryCode: recoveryCodes[0] });
+        options = {};
+        expect(failed.status).toBe(500);
+        expect(reset).toEqual({ removed: true });
+        expect(await Authenticator.hasTwoFactor(userId)).toBe(false);
+        expect(await recoveryCount()).toBe(0);
+    });
+    it('keeps a code spent when its set has no mark', async () => {
+        const { recoveryCodes } = await enrollTotp();
+        await VerificationToken.deleteByIdentifier(`recovery-set:${await anaId()}`);
+        const { b } = await passwordSignIn();
+        options = {
+            onSignIn: () => {
+                throw new Error('workspace unavailable');
+            },
+        };
+        expect((await b.post('/api/auth/two-factor/challenge', { recoveryCode: recoveryCodes[0] })).status).toBe(500);
+        options = {};
+        expect(await recoveryCount()).toBe(9);
+    });
+
+    it('keeps one mark per person however often the codes are regenerated', async () => {
+        const { secret } = await enrollTotp();
+        const owner = await signInWithCode(secret);
+        const results = await Promise.all([1, 2, 3].map(() => owner.post('/api/auth/factors/recovery-codes')));
+        expect(results.map((r) => r.status)).toEqual([200, 200, 200]);
+        expect(await VerificationToken.countByIdentifier(`recovery-set:${await anaId()}`)).toBe(1);
+        expect(await recoveryCount()).toBe(10);
+    });
+
+    it('removing the last factor inside the failed sign-in leaves no recovery code behind', async () => {
+        const { secret, recoveryCodes } = await enrollTotp();
+        const owner = await signInWithCode(secret);
+        const { b } = await passwordSignIn();
+        let removedStatus = 0;
+        options = {
+            onSignIn: async () => {
+                removedStatus = (await owner.post('/api/auth/factors/totp', {}, 'DELETE')).status;
+                throw new Error('workspace unavailable');
+            },
+        };
+        const failed = await b.post('/api/auth/two-factor/challenge', { recoveryCode: recoveryCodes[0] });
+        options = {};
+        expect(failed.status).toBe(500);
+        expect(removedStatus).toBe(200);
+        expect(await Authenticator.hasTwoFactor(await anaId())).toBe(false);
+        expect(await recoveryCount()).toBe(0);
+    });
+
+    // remove and enrol again inside the failed sign-in; only the new set stands.
+    it('a remove-and-re-enrol inside the failed sign-in does not bring the old code back', async () => {
+        const { secret, recoveryCodes } = await enrollTotp();
+        const owner = await signInWithCode(secret);
+        const { b } = await passwordSignIn();
+        const seen = { removed: 0, codes: [] as string[] };
+        options = {
+            onSignIn: async () => {
+                seen.removed = (await owner.post('/api/auth/factors/totp', {}, 'DELETE')).status;
+                seen.codes = (await enrollTotpWith(owner)).recoveryCodes;
+                throw new Error('workspace unavailable');
+            },
+        };
+        const failed = await b.post('/api/auth/two-factor/challenge', { recoveryCode: recoveryCodes[0] });
+        options = {};
+        expect(failed.status).toBe(500);
+        expect(seen.removed).toBe(200);
+        expect(seen.codes).toHaveLength(10);
+        expect(await recoveryCount()).toBe(10);
+    });
+});

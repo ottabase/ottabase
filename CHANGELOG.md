@@ -588,6 +588,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   app-wide or public policy, a custom one that filters nothing, or none) now needs a platform administrator, for a
   signed-in admin and for a token's hub action alike; reads are unchanged. The model API's own write path for the blog's
   vocabulary is the entry on the blog's shared vocabulary; ship the two together.
+- **A recovery code goes back only into the set it came from.** A recovery code spent on a sign-in that then failed was
+  put back without checking whether the person had regenerated their codes in the meantime, so a code they had replaced
+  to cancel it could come back and work again. Each set of codes now has an id, kept beside them in
+  `verification_tokens` and written with them in one batch (`VerificationToken.replaceMarkedSet`), and a spent code is
+  put back only while its set is still the current one, checked and inserted in one statement
+  (`VerificationToken.insertIfMarked`). A code spent while two-factor was reset or turned off stays spent too.
 - **In platform mode only a platform administrator publishes to the blog.** In platform mode the blog is one public
   surface for the whole app, but a sign-up who owned a workspace and held `posts:publish` there could set a post to
   `published` or `scheduled`, and the public blog list (which applies no organization filter in platform mode) then

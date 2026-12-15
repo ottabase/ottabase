@@ -253,7 +253,9 @@ counted as a guess) and the person uses a recovery code or a passkey, then sets 
 **Recovery codes.** Ten, `xxxx-xxxx-xxxx-xxxx` (80 bits each), handed out when two-factor first turns on: the TOTP
 confirm or the first passkey answers with `recoveryCodes`. Shown once, stored as SHA-256 hashes in
 `verification_tokens`, single-use, regenerable, deleted when the last factor goes. A recovery code spent on a sign-in
-that then fails (the app's `onSignIn` threw) is put back.
+that then fails (the app's `onSignIn` threw) is put back, but only into the set it came from: each set has an id (a
+`recovery-set:<userId>` row, written in one batch with the codes), and a code whose set was regenerated or removed in
+the meantime stays spent. The check and the give-back are one statement (`VerificationToken.insertIfMarked`).
 
 **Attempt limits.** Every code and recovery code is counted BEFORE it is checked, as a row in `verification_tokens`
 inserted then counted (`VerificationToken.recordAttempts`), so parallel guesses cannot all slip under the limit: more

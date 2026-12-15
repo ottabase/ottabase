@@ -195,6 +195,60 @@ export class VerificationToken extends BaseModel {
     }
 
     /**
+     * Replace every token of an identifier, and the one-row mark kept beside them, in one atomic
+     * batch: a fresh set of recovery codes and the id of that set. No reader sees the new codes
+     * under the old mark, or the old codes under the new one.
+     */
+    static async replaceMarkedSet(
+        identifier: string,
+        tokens: string[],
+        mark: { identifier: string; token: string },
+        expires: number,
+    ): Promise<void> {
+        const db = this.getDriver().getDb();
+        const t = verificationTokensTable;
+        const statements = [
+            db.delete(t).where(inArray(t.identifier, [identifier, mark.identifier])),
+            db.insert(t).values({ identifier: mark.identifier, token: mark.token, expires }),
+        ];
+        if (tokens.length > 0) {
+            statements.push(db.insert(t).values(tokens.map((token) => ({ identifier, token, expires }))));
+        }
+        await db.batch(statements);
+    }
+
+    /**
+     * Insert one token only while the mark row still holds this value. One statement, so no other
+     * writer comes between the check and the insert. True when the token was inserted.
+     */
+    static async insertIfMarked(
+        identifier: string,
+        token: string,
+        expires: number,
+        mark: { identifier: string; token: string },
+    ): Promise<boolean> {
+        // Plain SQL: the query builder's insert-from-select wants every column of the table.
+        const result = await this.getDriver().executeRaw(
+            'INSERT INTO verification_tokens (identifier, token, expires) SELECT ?, ?, ? ' +
+                'WHERE EXISTS (SELECT 1 FROM verification_tokens WHERE identifier = ? AND token = ?) RETURNING token',
+            [identifier, token, expires, mark.identifier, mark.token],
+        );
+        const rows = Array.isArray(result) ? result : result?.results;
+        return Array.isArray(rows) && rows.length > 0;
+    }
+
+    /** Delete every token of these identifiers in one statement; returns the rows removed. */
+    static async deleteByIdentifiers(identifiers: string[]): Promise<number> {
+        if (identifiers.length === 0) return 0;
+        const db = this.getDriver().getDb();
+        const deleted = await db
+            .delete(verificationTokensTable)
+            .where(inArray(verificationTokensTable.identifier, identifiers))
+            .returning();
+        return Array.isArray(deleted) ? deleted.length : 0;
+    }
+
+    /**
      * Count one attempt against each of these identifiers, then answer how many live attempts
      * each holds now, this one included. Insert-then-count is what makes a limit race-safe: of
      * any number of parallel attempts, the k-th insert sees at least k rows, so no more than
