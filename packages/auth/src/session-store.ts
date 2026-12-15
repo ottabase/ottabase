@@ -169,6 +169,12 @@ function orgVersionKey(organizationId: string): string {
 
 interface UserContext {
     organizationId: string | null;
+    /**
+     * That organization's version counter, read as soon as the organization was chosen and before
+     * its roles and policy were. A change that lands while they are read leaves the stamp behind,
+     * so the next request refreshes instead of keeping what this load missed.
+     */
+    orgVersion: number;
     roles: string[];
     permissions: string[];
     /** True when a SYSTEM-scoped grant carries platform:admin/'*:*' — the platform-admin flag. */
@@ -193,8 +199,6 @@ interface UserContext {
 interface SessionAuth {
     /** How the session signed in, from the JWT; handed to the policy hook. */
     signInMethod: string | null;
-    /** The two-factor flag when the caller already read it (a sign-in), saving the query. */
-    twoFactor?: boolean;
 }
 
 /**
@@ -241,8 +245,10 @@ async function loadTwoFactorState(
     env: AuthEnv,
     options?: CreateAuthConfigOptions,
 ): Promise<{ twoFactor: boolean; twoFactorRequiredFrom: number | null }> {
+    // Always read fresh, never carried in from an earlier step of a sign-in: a reset that lands in
+    // between must show.
     const [twoFactor, requiredFrom] = await Promise.all([
-        auth.twoFactor ?? Authenticator.hasTwoFactor(userId),
+        Authenticator.hasTwoFactor(userId),
         options?.secondFactorRequiredFrom
             ? options.secondFactorRequiredFrom(env, { userId, organizationId, signInMethod: auth.signInMethod })
             : null,
@@ -295,6 +301,7 @@ async function loadUserContext(
             .first<any>();
         if (systemRole) organizationId = SYSTEM_ORGANIZATION_ID;
     }
+    const orgVersion = await readOrgVersion(organizationId, env);
 
     let roles: string[] = [];
     let permissions: string[] = [];
@@ -363,6 +370,7 @@ async function loadUserContext(
 
     return {
         organizationId,
+        orgVersion,
         roles,
         permissions,
         platformAdmin,
@@ -419,11 +427,6 @@ export interface CreateSessionInput {
     authAt?: number | null;
     /** How the session signed in (`password`, `sso:<connectionId>`...). Stored on the session, immutable. */
     signInMethod?: string | null;
-    /**
-     * The two-factor flag when the caller already read it (a sign-in did), so session creation
-     * does not query it again. Internal to the sign-in tail; leave it unset elsewhere.
-     */
-    twoFactorEnabled?: boolean;
 }
 
 export interface CreatedSession {
@@ -506,15 +509,15 @@ export async function createSessionForUser(
     }
 
     const signInMethod = input.signInMethod ?? null;
-    const context = await loadUserContext(input.id, { signInMethod, twoFactor: input.twoFactorEnabled }, env, options);
+    // The versions are read BEFORE what they stamp: a role, factor or policy change that lands while
+    // the context loads leaves the stamp behind it, and the session's next request refreshes.
+    const profileVersion = await readProfileVersion(input.id, env);
+    const context = await loadUserContext(input.id, { signInMethod }, env, options);
+    const orgVersion = context.orgVersion;
 
     const maxAgeSeconds = resolveSessionMaxAge(env, options);
     const jti = crypto.randomUUID();
     const secret = resolveAuthSecret(env);
-    const [profileVersion, orgVersion] = await Promise.all([
-        readProfileVersion(input.id, env),
-        readOrgVersion(context.organizationId, env),
-    ]);
     const createdMs = Date.now();
 
     // The cookie JWT carries only identity + small display fields. Roles/permissions
@@ -671,11 +674,9 @@ async function refreshSnapshotIfStale(
 
     try {
         const context = await loadUserContext(userId, auth, env, options);
-        // A refresh that changed the active organization reflects that organization's version.
-        const orgVersion =
-            context.organizationId === snapshot.organizationId
-                ? versions.org
-                : await readOrgVersion(context.organizationId, env);
+        // A refresh that changed the active organization reflects that organization's version, as
+        // read when the organization was chosen.
+        const orgVersion = context.organizationId === snapshot.organizationId ? versions.org : context.orgVersion;
         const refreshed: RegistrySnapshot = {
             ...snapshotFrom(context, snapshot.c, versions.profile, orgVersion),
             createdAt: context.createdAt ?? snapshot.createdAt,
@@ -913,10 +914,7 @@ async function resolveSession(
         if (!env.OBCF_D1) return none;
         try {
             const context = await loadUserContext(payload.sub, auth, env, options);
-            const orgVersion =
-                context.organizationId === issuedOrgId
-                    ? Number(orgVersionRaw) || 0
-                    : await readOrgVersion(context.organizationId, env);
+            const orgVersion = context.organizationId === issuedOrgId ? Number(orgVersionRaw) || 0 : context.orgVersion;
             snapshot = snapshotFrom(context, createdMsClaim || Date.now(), currentVersion, orgVersion);
         } catch (error) {
             console.warn(JSON.stringify({ event: 'auth_session_context_failed', error: redactErrorForLog(error) }));

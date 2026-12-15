@@ -574,6 +574,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   unwired, the author fast-path mints as before. A failed policy lookup is a 503 on the model API, the member routes and
   the audit log; the preview mint and the blog's manage check refuse instead (404) and log it. Not changed: a platform
   administrator still edits any organization through the model API without that organization's policy being asked.
+- **A change made while a session is being created applies to it.** A new session took its roles and two-factor state
+  from one read and its version stamp from a later one, and a sign-in passed on the two-factor flag it had read when the
+  code was checked. A role change, a two-factor reset or an organization's new policy that landed in between was stamped
+  as already applied, so the session went on without it until the next change or its expiry. The stamp is now read
+  before what it covers, and the two-factor flag is read fresh when the session is made: `completeSignIn` and
+  `createSessionForUser` no longer take a `twoFactorEnabled` option.
 - **The admin data hub writes app-wide data only for a platform administrator.** A hub model marked `scope: 'org'` let
   any organization admin write it, and the hub runs none of the model API's own guards. That is right while the model's
   row rules keep each organization to its own rows. The blog's tags, categories and series are one list for the whole

@@ -173,7 +173,6 @@ async function handleChallenge(request: Request, env: AuthEnv, options: CreateAu
         }
         completed = await completeSignIn(authorizedUserFrom(user), env, request, options, {
             signInMethod: pending.signInMethod,
-            twoFactorEnabled: true,
         });
     } catch (error) {
         await restore();

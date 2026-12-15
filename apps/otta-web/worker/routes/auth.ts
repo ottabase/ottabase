@@ -954,8 +954,7 @@ export async function handleAuthRegister(context: AuthRouteContext): Promise<Res
                 env as any,
                 request,
                 getAuthOptions(env),
-                // A brand-new account has no factor yet: nothing to read.
-                { signInMethod: 'register', twoFactorEnabled: false },
+                { signInMethod: 'register' },
             );
             if (!signedIn) {
                 // The account and its workspace stand; only the session is missing, and signing in retries it.

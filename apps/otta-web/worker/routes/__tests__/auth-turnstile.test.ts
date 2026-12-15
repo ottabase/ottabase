@@ -309,7 +309,7 @@ describe('register signs the new account in itself', () => {
             expect.any(Request),
             expect.anything(),
             // Stamped as a registration, with no factor to look up.
-            { signInMethod: 'register', twoFactorEnabled: false },
+            { signInMethod: 'register' },
         );
     });
 

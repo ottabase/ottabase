@@ -103,8 +103,6 @@ export interface CompletedSignIn {
 export interface CompleteSignInDetails {
     /** Stored on the session (`register` for the app's sign-up route). */
     signInMethod?: SignInMethod;
-    /** The two-factor flag when the caller already read it, so session creation skips the query. */
-    twoFactorEnabled?: boolean;
 }
 
 /**
@@ -139,7 +137,6 @@ export async function completeSignIn(
             emailVerified: user.emailVerified,
             authAt: Date.now(),
             signInMethod: details.signInMethod ?? null,
-            twoFactorEnabled: details.twoFactorEnabled,
         },
         env,
         request,
@@ -266,8 +263,8 @@ export function jsonForOutcome(outcome: SignInOutcome, extraCookies: string[] = 
 
 /**
  * The tail of every interactive sign-in. A passkey signs straight in; any other method signs in
- * when the account has no second factor, and otherwise gets the pending cookie. The two-factor
- * flag read here rides along to the session, so it is read once per sign-in.
+ * when the account has no second factor, and otherwise gets the pending cookie. The session reads
+ * the flag again when it is created, so a factor reset in between shows on it.
  */
 export async function signInOrChallenge(
     user: AuthorizedUser,
@@ -277,11 +274,10 @@ export async function signInOrChallenge(
     method: SignInMethod,
 ): Promise<SignInOutcome> {
     ensureOrmConnection(env);
-    // A passkey sign-in means the account has a passkey, so two-factor is on by definition.
-    const twoFactorEnabled = method === 'passkey' ? true : await Authenticator.hasTwoFactor(user.id);
-    if (method !== 'passkey' && twoFactorEnabled) {
+    // A passkey is a second factor itself, so a passkey sign-in is never challenged.
+    if (method !== 'passkey' && (await Authenticator.hasTwoFactor(user.id))) {
         return { kind: 'second-factor', cookie: await pendingSecondFactorCookie(user.id, method, env, request) };
     }
-    const completed = await completeSignIn(user, env, request, options, { signInMethod: method, twoFactorEnabled });
+    const completed = await completeSignIn(user, env, request, options, { signInMethod: method });
     return completed ? { kind: 'session', ...completed } : { kind: 'failed' };
 }

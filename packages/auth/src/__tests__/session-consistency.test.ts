@@ -403,3 +403,182 @@ describe('a session whose refresh is due and fails', () => {
         });
     });
 });
+
+// ---------------------------------------------------------------------------------------------
+describe('a change that lands while a session is being created', () => {
+    it('a two-factor reset during the sign-in (onSignIn) leaves the new session confined under a policy', async () => {
+        const { secret } = await enrollTotp();
+        const userId = await anaId();
+        const required = async () => past();
+        let reset: { removed: boolean } | null = null;
+        // Set only after enrolment, so the hook fires on the challenge's sign-in alone.
+        options = {
+            secondFactorRequiredFrom: required,
+            onSignIn: async () => {
+                reset = await resetTwoFactor(userId, env);
+            },
+        };
+        const { b } = await passwordSignIn();
+        expect(b.hasPending()).toBe(true);
+        const finished = await b.post('/api/auth/two-factor/challenge', { code: await codeFor(secret, 1) });
+        expect(finished.status).toBe(200);
+        expect(b.hasSession()).toBe(true);
+
+        options = { secondFactorRequiredFrom: required };
+        expect(reset).toEqual({ removed: true });
+        expect(await Authenticator.hasTwoFactor(userId)).toBe(false);
+        // The policy applies and no factor is left, so the session is confined to setup.
+        const things = b.request('/api/things');
+        expect(await getSession(things, env, options)).toBeNull();
+        expect(sessionRefusal(things)).toBe('two-factor-setup');
+    });
+
+    it('control: a sign-in after the reset is confined', async () => {
+        await enrollTotp();
+        const userId = await anaId();
+        const required = async () => past();
+        expect(await resetTwoFactor(userId, env)).toEqual({ removed: true });
+        options = { secondFactorRequiredFrom: required };
+        const { b } = await passwordSignIn();
+        expect(b.hasSession()).toBe(true);
+        const things = b.request('/api/things');
+        expect(await getSession(things, env, options)).toBeNull();
+        expect(sessionRefusal(things)).toBe('two-factor-setup');
+    });
+
+    it('a role revoked between loadUserContext and the version reads is not stamped as applied', async () => {
+        await joinOrganizations(['org-a'], 'org-a');
+        await grantRole('editor', ['posts:write'], 'org-a');
+        const userId = await anaId();
+        // The policy hook runs at the end of loadUserContext, after the roles were read and before
+        // the session is stamped with its versions. One shot.
+        let armed = true;
+        let revokedInGap = false;
+        options = {
+            secondFactorRequiredFrom: async () => {
+                if (armed) {
+                    armed = false;
+                    await revokeRole('editor');
+                    await bumpProfileVersion(userId, env);
+                    revokedInGap = true;
+                }
+                return null;
+            },
+        };
+        const { b, response } = await passwordSignIn();
+        expect(response.status).toBe(200);
+        expect(revokedInGap).toBe(true);
+
+        const session = await getSession(b.request('/api/things'), env, options);
+        expect(session).not.toBeNull();
+        expect(session?.user.permissions).not.toContain('posts:write');
+    });
+
+    it('control: a role revoked in onSignIn (before loadUserContext) is not granted', async () => {
+        await joinOrganizations(['org-a'], 'org-a');
+        await grantRole('editor', ['posts:write'], 'org-a');
+        const userId = await anaId();
+        options = {
+            onSignIn: async () => {
+                await revokeRole('editor');
+                await bumpProfileVersion(userId, env);
+            },
+        };
+        const { b, response } = await passwordSignIn();
+        expect(response.status).toBe(200);
+        const session = await getSession(b.request('/api/things'), env, options);
+        expect(session?.user.permissions).not.toContain('posts:write');
+    });
+
+    it('an organization policy that changes while the session is created applies on the next request', async () => {
+        await joinOrganizations(['org-a'], 'org-a');
+        let required = false;
+        let armed = true;
+        options = {
+            secondFactorRequiredFrom: async (_env, input) => {
+                if (armed && input.organizationId === 'org-a') {
+                    // The organization adopts the policy while this sign-in reads it.
+                    armed = false;
+                    required = true;
+                    await bumpOrganizationVersion('org-a', env);
+                    return null;
+                }
+                return required ? past() : null;
+            },
+        };
+        const { b, response } = await passwordSignIn();
+        expect(response.status).toBe(200);
+        expect(armed).toBe(false);
+
+        const things = b.request('/api/things');
+        expect(await getSession(things, env, options)).toBeNull();
+        expect(sessionRefusal(things)).toBe('two-factor-setup');
+    });
+
+    // A refresh that moves the session to another organization stamps that organization's version
+    // as read before its policy.
+    it('a policy change on the organization a refresh moves to, landing during that refresh, applies next request', async () => {
+        await joinOrganizations(['org-a', 'org-b'], 'org-a');
+        let required = false;
+        let armed = false;
+        options = {
+            secondFactorRequiredFrom: async (_env, input) => {
+                if (armed && input.organizationId === 'org-b') {
+                    armed = false;
+                    required = true;
+                    await bumpOrganizationVersion('org-b', env);
+                    return null;
+                }
+                return required && input.organizationId === 'org-b' ? past() : null;
+            },
+        };
+        const { b } = await passwordSignIn();
+        await User.update(await anaId(), { activeOrganizationId: 'org-b' });
+        await bumpProfileVersion(await anaId(), env);
+        armed = true;
+        // The refresh that moves the session to org-b; the policy lands while it reads it.
+        expect(await getSession(b.request('/api/things'), env, options)).not.toBeNull();
+        expect(armed).toBe(false);
+
+        const next = b.request('/api/things');
+        expect(await getSession(next, env, options)).toBeNull();
+        expect(sessionRefusal(next)).toBe('two-factor-setup');
+    });
+
+    // A passkey sign-in is never challenged, and its session reads the factors fresh too.
+    it('a passkey sign-in whose factors are reset in onSignIn is confined under a policy', async () => {
+        const { signInOrChallenge, authorizedUserFrom } = await import('../sign-in');
+        const userId = await anaId();
+        await Authenticator.addPasskey({
+            userId,
+            name: 'Laptop',
+            credentialId: 'cred-ana',
+            publicKey: 'pk',
+            algorithm: -7,
+            counter: 0,
+            transports: ['internal'],
+        });
+        const required = async () => past();
+        options = {
+            secondFactorRequiredFrom: required,
+            onSignIn: async () => {
+                await resetTwoFactor(userId, env);
+            },
+        };
+        const outcome = await signInOrChallenge(
+            authorizedUserFrom((await User.find(userId))! as never),
+            env,
+            new Request(`${ORIGIN}/api/auth/callback/passkey`, { headers: { Origin: ORIGIN } }),
+            options,
+            'passkey',
+        );
+        expect(outcome.kind).toBe('session');
+        options = { secondFactorRequiredFrom: required };
+        expect(await Authenticator.hasTwoFactor(userId)).toBe(false);
+
+        const cookie = (outcome as { cookie: string }).cookie.split(';')[0];
+        const things = new Request(`${ORIGIN}/api/things`, { headers: { Cookie: cookie } });
+        expect(await getSession(things, env, options)).toBeNull();
+        expect(sessionRefusal(things)).toBe('two-factor-setup');
+    });
+});
