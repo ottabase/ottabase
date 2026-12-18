@@ -1095,6 +1095,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A platform admin who picks Platform in the organization switcher keeps it after a reload.** The app's session sync
+  ran on the first render, before the session had loaded, found no user and cleared the stored choice. When the session
+  arrived the switcher went back to the admin's own workspace and requests carried its id in `x-org-id`, with nothing on
+  screen saying so. The sync now waits for the first session read before it resolves or stores the active organization.
+  The same wait keeps a remembered organization when the session that arrives names none. Requests sent before that
+  first read settles name the remembered choice in `x-org-id` too, before the cached session's workspace (#251).
 - **`otta new` reports only npm packages as dropped dependencies.** Since strip drops a footprint's `package.json`
   scripts, `otta new --minimal` listed `script gen:screenshots` among the dependencies it dropped, because it read them
   from the plan's text, and `otta presets check` then looked for imports of that name. The strip plan now returns
