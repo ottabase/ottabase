@@ -149,14 +149,18 @@ export function SecurityPage() {
     const codeInput = useRef<HTMLInputElement>(null);
     const checking = useRef(false);
 
-    /** Show a failure. A stale session re-reads (the alert at the top then says what to do). */
-    const failed = (result: { error: string; code?: string }) => {
+    /**
+     * Show a failure. A stale session re-reads (the alert at the top then says what to do).
+     * `reread` re-reads the factors too, for a failure after which the page may no longer match
+     * the server (a setup step that failed midway).
+     */
+    const failed = (result: { error: string; code?: string }, reread = false) => {
         if (result.code === 'REAUTH_REQUIRED') {
             void reload();
             return;
         }
         toast.error(result.error);
-        if (result.code === 'TWO_FACTOR_REQUIRED') void reload();
+        if (reread || result.code === 'TWO_FACTOR_REQUIRED') void reload();
     };
 
     const afterChange = () => Promise.all([reload(), refreshSession()]);
@@ -171,7 +175,7 @@ export function SecurityPage() {
         setBusy(true);
         const result = await startTotpSetup();
         setBusy(false);
-        if (!result.success) return failed(result);
+        if (!result.success) return failed(result, true);
         setSetup({ secret: result.secret, uri: result.uri });
         setSetupError(null);
         setCode('');
@@ -187,7 +191,11 @@ export function SecurityPage() {
             setCode('');
             codeInput.current?.focus();
             if (result.code === 'REAUTH_REQUIRED') failed(result);
-            else setSetupError(result.error);
+            else {
+                setSetupError(result.error);
+                // Read the factors again: the page must show what the server now holds.
+                void reload();
+            }
             return;
         }
         setSetup(null);
@@ -227,7 +235,7 @@ export function SecurityPage() {
         const result = await addPasskey();
         setBusy(false);
         if ('cancelled' in result) return;
-        if (!result.success) return failed(result);
+        if (!result.success) return failed(result, true);
         // The first passkey of an account with no authenticator app turns two-factor on.
         if (result.recoveryCodes?.length) setCodes(result.recoveryCodes);
         toast.success('Passkey added');

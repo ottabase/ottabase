@@ -20,8 +20,12 @@ export function createSqliteD1(): D1Database {
                 params = norm(p);
                 return stmt;
             },
-            async all() {
+            /** Synchronous, so a batch runs its statements with nothing else in between. */
+            allSync() {
                 return { results: db.prepare(sql).all(...params), success: true, meta: {} };
+            },
+            async all() {
+                return stmt.allSync();
             },
             async raw() {
                 return db
@@ -43,7 +47,18 @@ export function createSqliteD1(): D1Database {
 
     return {
         prepare,
-        batch: async (stmts: Array<{ all(): Promise<unknown> }>) => Promise.all(stmts.map((s) => s.all())),
+        // As in D1, a batch is one transaction: one failing statement rolls back the others.
+        batch: async (stmts: Array<{ allSync(): unknown }>) => {
+            db.exec('BEGIN');
+            try {
+                const results = stmts.map((s) => s.allSync());
+                db.exec('COMMIT');
+                return results;
+            } catch (error) {
+                db.exec('ROLLBACK');
+                throw error;
+            }
+        },
         exec: async (sql: string) => {
             db.exec(sql);
             return { count: 0, duration: 0 };

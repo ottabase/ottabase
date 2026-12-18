@@ -1095,6 +1095,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Two-factor sign-in never turns on without its recovery codes.** Confirming an authenticator app switched it on in
+  the same write that accepted the code, and the recovery codes were saved after. If saving them failed, the person saw
+  "Internal server error" with two-factor already on and no codes, the next code answered "Start the setup again" and
+  starting again "An authenticator app is already set up"; someone who believed the error and deleted the app was locked
+  out. A first passkey had the same gap. The code's step is still accepted on its own (one statement, so a code works
+  once), but the app is now confirmed in one batch with the codes, and a first passkey is stored in one batch with them:
+  when the batch fails nothing turns on and the next code, or passkey, finishes the setup. The confirm matches only the
+  app as it was checked (still pending, same secret, the step just accepted): a setup restarted, removed or finished by
+  another code in between is refused with 409 `NO_PENDING_SETUP`, and the codes are written only when the confirm
+  matched and no other factor is on, so a passkey or an app added at the same moment keeps the codes it came with.
+  `VerificationToken.markedSetStatements` builds the codes' statements under a condition, `Authenticator.confirmTotp`
+  confirms the app, and `Authenticator.addPasskeyWith` stores a first passkey with them. The Security page reads the
+  factors again after a setup step that failed (#245).
 - **A mail the provider refuses fails the `send-email` job instead of being logged as sent.** The providers report a
   refusal as `{ success: false }`, not a throw, and the job never looked: it logged "Email sent to" the recipient and
   completed, so the mail was not retried, never reached the dead-letter store, and its reason was lost. With no provider

@@ -14,6 +14,7 @@ export {
     type AuthenticatorKind,
     type AuthenticatorType,
     type NewAuthenticatorType,
+    type PasskeyInput,
 } from './Authenticator';
 export {
     VerificationToken,

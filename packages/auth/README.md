@@ -280,7 +280,9 @@ it.
 (`RECENT_SIGN_IN_MS`), else `403 REAUTH_REQUIRED`: a stolen cookie cannot add its own passkey or remove the app, and a
 password change does not reopen the window. `requireRecentSignIn(request, env, options)` gives a host route the same
 check (null, or the 401/403 to send). Removing the last factor while the active organization's policy applies is 409
-`TWO_FACTOR_REQUIRED`.
+`TWO_FACTOR_REQUIRED`. The factor that turns two-factor on (the app's confirm, or a first passkey) is written in one
+batch with the first recovery codes: when that write fails, two-factor stays off and the next code (or passkey) finishes
+the setup.
 
 | Route                                | Method        | Body / answer                                                                                                                                                   |
 | ------------------------------------ | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -307,7 +309,7 @@ Every failure is an `errorResponse` with a stable `code`:
 | `PASSKEY_REFUSED`             | 401/400 | a passkey that does not check out (sign-in, challenge) / cannot be added               |
 | `PASSKEY_EXISTS`              | 409     | that passkey is already added                                                          |
 | `ALREADY_ENABLED`             | 409     | an authenticator app is already set up                                                 |
-| `NO_PENDING_SETUP`            | 409     | confirm without a started setup                                                        |
+| `NO_PENDING_SETUP`            | 409     | confirm without a started setup, or one restarted, removed or finished meanwhile       |
 | `NOT_ENABLED`                 | 409     | recovery codes asked for while two-factor is off                                       |
 | `NOT_FOUND`                   | 404     | no such passkey (of the caller's), no app to remove, no passkey on the pending account |
 | `VALIDATION_ERROR`            | 400     | a missing name or proof                                                                |
