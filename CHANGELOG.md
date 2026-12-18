@@ -147,6 +147,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Crypto only, no new dependency in the package. One table, `authenticators` (core, denied to generic CRUD, one
   authenticator app per person); TOTP secrets sealed under `AUTH_FACTOR_KEY` (else `AUTH_SECRET`; rotating it breaks
   authenticator apps, which then answer `AUTHENTICATOR_UNREADABLE` and leave recovery codes and passkeys working).
+  **Upgrading: run init straight after the deploy** (`POST /api/ottaorm/init` with `MIGRATION_SECRET`): every password,
+  magic-link and OAuth sign-in looks at `authenticators`, so nobody can sign in until the table exists (an admin whose
+  session is already open can still reach Admin > Migrations). A database set up before 2026-10-13 still holds an older,
+  empty `authenticators` table from the Auth.js adapter: init then reports `success: false`, sign-in works, and
+  two-factor and passkeys answer 500. Run `DROP TABLE authenticators` on the database, then init again. Allowing
+  destructive changes instead rebuilds every table whose columns drifted, not only this one, and drops the columns it
+  rebuilds without: use it only if the plain init's "Detected removed columns" lines name `authenticators` alone.
   Guesses are limited race-free in D1: five per pending sign-in, thirty an hour per account; a passkey is never blocked.
   Changing a factor needs a sign-in under fifteen minutes old, measured from the session's `authAt`, which a password
   change does not refresh. Every failure answers a stable `code`. otta-web gets `/login/two-factor`, and `/security`
@@ -966,8 +973,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - otta-web queue DLQ: entries are keyed by job id (`queue:dlq:<jobId>`), so lookup, retry and delete are one KV read
   instead of listing up to 1000 keys. Listings are ordered by `failedAt` per page.
 - `@ottabase/ottaorm`: removed the Auth.js adapter leftovers `Session`/`sessions` and `Authenticator`/`authenticators`
-  (model, schema, core migration, RLS policy, app registration). Nothing read or wrote them: a session is a signed
-  cookie plus a KV registry entry, and there is no passkey support. Also removed core migrations
+  (model, schema, core migration, RLS policy, app registration). No framework code read or wrote them: a session is a
+  signed cookie plus a KV registry entry, and there is no passkey support. The tables stay in an existing database; the
+  later two-factor `authenticators` table needs the old one gone (see its upgrade note). Also removed core migrations
   `003_create_posts_table` and `005_create_post_tags_table`, which predate `Post` moving to `@ottabase/ottablog` and
   only created stray tables when the blog was disabled.
 - **otta-web Worker type-checks are green** (`tsconfig.worker.json`, `tsconfig.worker-test.json`), still without the DOM
