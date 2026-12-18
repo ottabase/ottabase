@@ -1087,6 +1087,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **`otta strip` takes a script with what it runs.** The web template's `gen:screenshots` script runs
+  `scripts/gen-screenshots.mjs`, which needs `@ottabase/screenshot`. Stripping `demo` (every preset does) deleted the
+  file and kept the script; stripping `screenshot` kept both, with the package gone. A footprint can now list the
+  `package.json` `scripts` it owns, and strip removes them in the same edit as its dependencies. `demo` and `screenshot`
+  both list `gen:screenshots`; the file stays with `demo`, whose pages it shoots.
 - **A new app is called by its own name.** `otta new web my-app` renamed the app in `ottabase.config.ts` only. Init and
   the bootstrap wizard still created the default brand kit as "Ottabase" (which social images use before the app's
   name), `index.html` kept "Ottabase Template App" as the tab's title, and the legal pages spoke of the features
