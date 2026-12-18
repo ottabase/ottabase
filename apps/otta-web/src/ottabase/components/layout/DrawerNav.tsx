@@ -3,11 +3,10 @@ import { useBrand } from '@ottabase/brand-engine-react';
 import type { ResolvedMenuSlotData } from '@ottabase/ottamenu/render';
 import { MenuSlotRenderer } from '@ottabase/ottamenu/render';
 import { APP_META } from '@/ottabase/config';
-import { Button } from '@ottabase/ui';
+import { Button, Sheet, SheetContent, SheetTitle, SheetTrigger } from '@ottabase/ui';
 import { Link, useLocation } from '@tanstack/react-router';
-import { Menu, X } from 'lucide-react';
+import { Menu } from 'lucide-react';
 import { useState } from 'react';
-import { createPortal } from 'react-dom';
 import { AccountLinks } from './AccountMenu';
 import { getNavLinks } from './layout.constants';
 
@@ -75,67 +74,39 @@ export function DrawerNav({
         staticNav
     );
 
+    // A modal Sheet (portalled to <body>, so the sticky header's blur does not clip it): focus moves in on open, Tab
+    // stays inside, Escape closes it, and the trigger gets focus back on close.
     return (
-        <>
-            <Button
-                variant="ghost"
-                size="sm"
-                className="h-9 w-9 px-0"
-                onClick={() => setOpen(true)}
-                title="Open menu"
-                aria-label="Open menu"
-                aria-haspopup="dialog"
-                aria-expanded={open}
+        <Sheet open={open} onOpenChange={setOpen}>
+            <SheetTrigger asChild>
+                <Button variant="ghost" size="sm" className="h-9 w-9 px-0" title="Open menu" aria-label="Open menu">
+                    <Menu className="h-5 w-5" />
+                </Button>
+            </SheetTrigger>
+            <SheetContent
+                side="left"
+                aria-describedby={undefined}
+                className="w-64 gap-0 border-border/60 bg-sidebar p-0 sm:max-w-64"
             >
-                <Menu className="h-5 w-5" />
-            </Button>
-
-            {/* Portal to document.body so the overlay is not clipped by the
-                sticky header's backdrop-blur-sm stacking context */}
-            {open &&
-                createPortal(
-                    <>
-                        <div
-                            className="fixed inset-0 bg-black/40 z-50"
-                            onClick={() => setOpen(false)}
-                            role="presentation"
-                        />
-                        <div
-                            className="fixed inset-y-0 left-0 w-64 bg-sidebar border-r border-border/60 shadow-lg z-50 flex flex-col animate-in slide-in-from-left duration-normal"
-                            role="dialog"
-                            aria-modal="true"
-                            aria-label="Navigation Menu"
-                        >
-                            <div className="flex items-center justify-between p-4 border-b border-border/60">
-                                <span className="text-sm font-semibold">{APP_META.appName}</span>
-                                <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="h-8 w-8 px-0"
-                                    onClick={() => setOpen(false)}
-                                    aria-label="Close menu"
-                                >
-                                    <X className="h-4 w-4" />
-                                </Button>
-                            </div>
-                            {/* A link from a bound menu has no handler of its own: choosing any link closes the drawer. */}
-                            <nav
-                                className="flex flex-col gap-0.5 p-3 overflow-y-auto flex-1"
-                                onClick={(event) => {
-                                    if ((event.target as HTMLElement).closest('a')) setOpen(false);
-                                }}
-                            >
-                                {navContent}
-                            </nav>
-                            {withAccount && (
-                                <div className="border-t border-border/60 p-3">
-                                    <AccountLinks onNavigate={() => setOpen(false)} />
-                                </div>
-                            )}
-                        </div>
-                    </>,
-                    document.body,
+                <SheetTitle className="sr-only">Navigation Menu</SheetTitle>
+                <div className="flex items-center p-4 pr-12 border-b border-border/60">
+                    <span className="text-sm font-semibold">{APP_META.appName}</span>
+                </div>
+                {/* A link from a bound menu has no handler of its own: choosing any link closes the drawer. */}
+                <nav
+                    className="flex flex-col gap-0.5 p-3 overflow-y-auto flex-1"
+                    onClick={(event) => {
+                        if ((event.target as HTMLElement).closest('a')) setOpen(false);
+                    }}
+                >
+                    {navContent}
+                </nav>
+                {withAccount && (
+                    <div className="border-t border-border/60 p-3">
+                        <AccountLinks onNavigate={() => setOpen(false)} />
+                    </div>
                 )}
-        </>
+            </SheetContent>
+        </Sheet>
     );
 }

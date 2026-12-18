@@ -59,46 +59,55 @@ vi.mock('@/ottabase/config', () => ({
 vi.mock('@/ottabase/config/i18n.config', () => ({
     i18nConfig: { enabledLanguages: ['en'] },
 }));
-vi.mock('@ottabase/ui', () => ({
-    useLocalStorage: () => [undefined, vi.fn()],
-    cn: (...inputs: unknown[]) => inputs.filter(Boolean).join(' '),
-    buttonVariants: () => '',
-    AlertDialog: ({ children }: any) => <div data-testid="alert-dialog">{children}</div>,
-    AlertDialogAction: ({ children, onClick, ...props }: any) => (
-        <button data-testid="alert-dialog-action" onClick={onClick} {...props}>
-            {children}
-        </button>
-    ),
-    AlertDialogCancel: ({ children, ...props }: any) => (
-        <button data-testid="alert-dialog-cancel" {...props}>
-            {children}
-        </button>
-    ),
-    AlertDialogContent: ({ children }: any) => <div data-testid="alert-dialog-content">{children}</div>,
-    AlertDialogDescription: ({ children }: any) => <div>{children}</div>,
-    AlertDialogFooter: ({ children }: any) => <div>{children}</div>,
-    AlertDialogHeader: ({ children }: any) => <div>{children}</div>,
-    AlertDialogTitle: ({ children }: any) => <div>{children}</div>,
-    Avatar: ({ children, className }: any) => <div className={className}>{children}</div>,
-    AvatarFallback: ({ children }: any) => <span>{children}</span>,
-    AvatarImage: ({ src }: any) => <img src={src} alt="" />,
-    Button: React.forwardRef(({ children, asChild, variant, size, ...props }: any, ref: any) => (
-        <button ref={ref} data-variant={variant} {...props}>
-            {children}
-        </button>
-    )),
-    // The account menu's logout confirmation is covered by AccountMenu.test
-    ConfirmDialog: () => null,
-    DarkModeToggle: (props: any) => <button data-testid="dark-mode-toggle" {...props} />,
-    // Account menu: render everything inline so menu items are queryable without opening
-    DropdownMenu: ({ children }: any) => <div data-testid="account-menu">{children}</div>,
-    DropdownMenuTrigger: ({ children }: any) => <div>{children}</div>,
-    DropdownMenuContent: ({ children }: any) => <div>{children}</div>,
-    DropdownMenuItem: ({ children, asChild, onSelect }: any) =>
-        asChild ? children : <button onClick={onSelect}>{children}</button>,
-    DropdownMenuLabel: ({ children }: any) => <div>{children}</div>,
-    DropdownMenuSeparator: () => <hr />,
-}));
+vi.mock('@ottabase/ui', async () => {
+    // The phone menu is the real Sheet, so it opens, names itself and closes as in the app.
+    const { Sheet, SheetContent, SheetTitle, SheetTrigger } =
+        await import('../../../../../../packages/ui/components/ui/sheet');
+    return {
+        Sheet,
+        SheetContent,
+        SheetTitle,
+        SheetTrigger,
+        useLocalStorage: () => [undefined, vi.fn()],
+        cn: (...inputs: unknown[]) => inputs.filter(Boolean).join(' '),
+        buttonVariants: () => '',
+        AlertDialog: ({ children }: any) => <div data-testid="alert-dialog">{children}</div>,
+        AlertDialogAction: ({ children, onClick, ...props }: any) => (
+            <button data-testid="alert-dialog-action" onClick={onClick} {...props}>
+                {children}
+            </button>
+        ),
+        AlertDialogCancel: ({ children, ...props }: any) => (
+            <button data-testid="alert-dialog-cancel" {...props}>
+                {children}
+            </button>
+        ),
+        AlertDialogContent: ({ children }: any) => <div data-testid="alert-dialog-content">{children}</div>,
+        AlertDialogDescription: ({ children }: any) => <div>{children}</div>,
+        AlertDialogFooter: ({ children }: any) => <div>{children}</div>,
+        AlertDialogHeader: ({ children }: any) => <div>{children}</div>,
+        AlertDialogTitle: ({ children }: any) => <div>{children}</div>,
+        Avatar: ({ children, className }: any) => <div className={className}>{children}</div>,
+        AvatarFallback: ({ children }: any) => <span>{children}</span>,
+        AvatarImage: ({ src }: any) => <img src={src} alt="" />,
+        Button: React.forwardRef(({ children, asChild, variant, size, ...props }: any, ref: any) => (
+            <button ref={ref} data-variant={variant} {...props}>
+                {children}
+            </button>
+        )),
+        // The account menu's logout confirmation is covered by AccountMenu.test
+        ConfirmDialog: () => null,
+        DarkModeToggle: (props: any) => <button data-testid="dark-mode-toggle" {...props} />,
+        // Account menu: render everything inline so menu items are queryable without opening
+        DropdownMenu: ({ children }: any) => <div data-testid="account-menu">{children}</div>,
+        DropdownMenuTrigger: ({ children }: any) => <div>{children}</div>,
+        DropdownMenuContent: ({ children }: any) => <div>{children}</div>,
+        DropdownMenuItem: ({ children, asChild, onSelect }: any) =>
+            asChild ? children : <button onClick={onSelect}>{children}</button>,
+        DropdownMenuLabel: ({ children }: any) => <div>{children}</div>,
+        DropdownMenuSeparator: () => <hr />,
+    };
+});
 vi.mock('@/lib/report-problem', () => ({
     canReportProblem: () => false,
     isReportable: () => false,
