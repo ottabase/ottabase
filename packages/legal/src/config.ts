@@ -61,7 +61,7 @@ export function validateLegalConfig(config: LegalConfig): string[] {
         config.jurisdiction?.trim() && !PLACEHOLDER.test(config.jurisdiction),
         'jurisdiction is missing or still a placeholder.',
     );
-    for (const field of ['companyName', 'companyAddress', 'siteUrl'] as const) {
+    for (const field of ['companyName', 'companyAddress', 'siteUrl', 'contactEmail', 'privacyEmail'] as const) {
         const v = config[field];
         if (v && PLACEHOLDER.test(v)) gaps.push(`${field} looks like a placeholder: "${v}".`);
     }

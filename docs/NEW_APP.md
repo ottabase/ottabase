@@ -39,6 +39,8 @@ the root `AGENTS.MD` it does not follow, so agents working in it do not pull it 
 | Dev ports                  | 3003 (Vite), 3004 (Worker)              | the first free ones above them (`otta new` prints them) |
 | `appId`, `appName`         | `otta-web`, `Ottabase Template App`     | `my-app`, `My App` (`ottabase/ottabase.config.ts`)      |
 | `APP_ID` in `.env.example` | `otta-web`                              | `my-app`                                                |
+| Page title (`index.html`)  | `Ottabase Template App`                 | `My App`                                                |
+| Legal `siteUrl`            | `https://ottabase.com`                  | `https://example.com`, until you set yours              |
 | Auth cookies in dev        | `ottabase.otta-web.session-token`       | `ottabase.my-app.session-token` (from `APP_ID`)         |
 
 Why each matters: two apps on one D1 or bucket share data; two apps on one CI value deploy against one database (CI's

@@ -99,7 +99,7 @@ export async function handleOttaormInit(context: OttaormInitContext): Promise<Re
     if (result.success) {
         initDbConnection(env);
         // Default brand kit + route mappings for the current app (brand kits are always app-scoped)
-        await ensureAppBrandDefaults('Ottabase', ottabaseConfig.appId);
+        await ensureAppBrandDefaults(ottabaseConfig.appName, ottabaseConfig.appId);
         // Every package's scheduled housekeeping (audit retention, …), once per app
         const seededTasks = await ensurePackageSchedules(packages, ottabaseConfig.appId);
         // onInstall / onUpgrade for packages seen for the first time or at a new version

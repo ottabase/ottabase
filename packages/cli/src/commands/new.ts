@@ -316,6 +316,21 @@ function nameIdentity(targetDir: string, appName: string): void {
         const text = fs.readFileSync(envExample, 'utf8');
         fs.writeFileSync(envExample, text.replace(/^APP_ID=.*$/m, `APP_ID=${appName}`), 'utf8');
     }
+
+    // The tab's title on every page that sets none of its own.
+    const indexHtml = path.join(targetDir, 'index.html');
+    if (fs.existsSync(indexHtml)) {
+        const html = fs.readFileSync(indexHtml, 'utf8');
+        fs.writeFileSync(indexHtml, html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`), 'utf8');
+    }
+
+    // The legal pages speak of the app's site. A placeholder the `legal:config` health check reports, not the
+    // framework's own address.
+    const legalConfig = path.join(targetDir, 'ottabase', 'legal.config.ts');
+    if (fs.existsSync(legalConfig)) {
+        const text = fs.readFileSync(legalConfig, 'utf8');
+        fs.writeFileSync(legalConfig, text.replace(/(\bsiteUrl:\s*)(['"])[^'"]*\2/, `$1'https://example.com'`), 'utf8');
+    }
 }
 
 /**
