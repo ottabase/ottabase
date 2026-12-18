@@ -189,8 +189,7 @@ export function scaffoldApp(
 
         const plan = planStrip(root, appName, keysToStrip(targetDir, preset));
         applyStrip(root, plan);
-        const dropped = plan.steps.find((step) => step.file.endsWith('/package.json') && step.action === 'edit');
-        const dependenciesDropped = dropped ? dropped.detail.replace(/^drop /, '').split(', ') : [];
+        const { dependenciesDropped } = plan;
         fs.writeFileSync(
             path.join(targetDir, 'README.md'),
             presetReadme(appName, options.preset as string, preset.keep),

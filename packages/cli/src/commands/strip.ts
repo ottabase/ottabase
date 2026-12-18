@@ -58,6 +58,10 @@ export interface StripPlan {
     /** Every key removed: the ones asked for plus the ones that needed them. */
     keys: string[];
     steps: StripStep[];
+    /** The npm packages dropped from the app's package.json. */
+    dependenciesDropped: string[];
+    /** The package.json scripts dropped with them. */
+    scriptsDropped: string[];
 }
 
 /** `otta:only k`, `otta:begin k`, `otta:end k`, `otta:unless k`; several keys separated by spaces or commas. */
@@ -371,7 +375,7 @@ export function planStrip(root: string, appName: string, requested: string[]): S
         else edit(recordFile, `forget the templates of ${keys.join(', ')}`, content);
     }
 
-    return { app: appName, appDir, keys, steps };
+    return { app: appName, appDir, keys, steps, dependenciesDropped: gone, scriptsDropped: goneScripts };
 }
 
 export function applyStrip(root: string, plan: StripPlan): void {

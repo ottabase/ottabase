@@ -1095,6 +1095,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **`otta new` reports only npm packages as dropped dependencies.** Since strip drops a footprint's `package.json`
+  scripts, `otta new --minimal` listed `script gen:screenshots` among the dependencies it dropped, because it read them
+  from the plan's text, and `otta presets check` then looked for imports of that name. The strip plan now returns
+  `dependenciesDropped` and `scriptsDropped` as lists, and `otta new` reads the first. The CLI README says that
+  `otta add` brings back a footprint's paths, not its other dependencies or scripts.
 - **`otta strip` takes a script with what it runs.** The web template's `gen:screenshots` script runs
   `scripts/gen-screenshots.mjs`, which needs `@ottabase/screenshot`. Stripping `demo` (every preset does) deleted the
   file and kept the script; stripping `screenshot` kept both, with the package gone. A footprint can now list the
