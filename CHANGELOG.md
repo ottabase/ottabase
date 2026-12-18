@@ -1087,6 +1087,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A new app is called by its own name.** `otta new web my-app` renamed the app in `ottabase.config.ts` only. Init and
+  the bootstrap wizard still created the default brand kit as "Ottabase" (which social images use before the app's
+  name), `index.html` kept "Ottabase Template App" as the tab's title, and the legal pages spoke of the features
+  "described at https://ottabase.com". The brand kit now takes the config's `appName`, and `otta new` writes the app's
+  name into `index.html` and `https://example.com` into the legal `siteUrl`, which the `legal:config` health check
+  reports until it is set. That check now also names a placeholder `contactEmail` or `privacyEmail`, such as the
+  template's `noreply@example.com` sender.
 - **The i18n language-switch tests hold on a slow machine.** Four of them clicked before React had run the effect in
   which react-i18next starts to listen for language changes, so now and then the switch was lost and the test failed.
   They await the first render in `act` now, and a new test forces that gap and checks the switch is still shown.

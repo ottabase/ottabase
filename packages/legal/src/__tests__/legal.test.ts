@@ -333,4 +333,17 @@ describe('legalConfigFromApp and validateLegalConfig', () => {
         );
         expect(gaps.some((g) => g.includes('for the Terms of Service'))).toBe(false);
     });
+    it('names a placeholder contact or privacy address, as a template sender leaves it', () => {
+        const gaps = validateLegalConfig({
+            ...base,
+            contactEmail: 'noreply@example.com',
+            privacyEmail: 'privacy@example.com',
+        });
+        expect(gaps).toEqual(
+            expect.arrayContaining([
+                'contactEmail looks like a placeholder: "noreply@example.com".',
+                'privacyEmail looks like a placeholder: "privacy@example.com".',
+            ]),
+        );
+    });
 });

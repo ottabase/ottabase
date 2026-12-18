@@ -482,8 +482,8 @@ async function handleSeed(context: BootstrapContext): Promise<Response> {
         ensureOrmConnection(env);
 
         // Seed default brand kit + route mappings for current app (brand kits are always app-scoped)
-        const appId = getOttabaseConfig(env).appId;
-        await ensureAppBrandDefaults('Ottabase', appId);
+        const { appId, appName } = getOttabaseConfig(env);
+        await ensureAppBrandDefaults(appName, appId);
 
         // Seed default roles (platform_owner, owner, admin, editor, viewer, member) AND reconcile
         // existing system-role permission sets to the canonical definitions in place (e.g. after a
