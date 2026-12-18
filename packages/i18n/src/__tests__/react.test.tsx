@@ -158,11 +158,14 @@ describe('React Integration', () => {
                 );
             }
 
-            render(
-                <I18nProvider defaultLanguage="en">
-                    <Switcher />
-                </I18nProvider>,
-            );
+            // Awaited, so the effects that subscribe to language changes have run before the click.
+            await act(async () => {
+                render(
+                    <I18nProvider defaultLanguage="en">
+                        <Switcher />
+                    </I18nProvider>,
+                );
+            });
 
             // Initial state
             await waitFor(() => {

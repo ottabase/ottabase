@@ -61,11 +61,14 @@ describe('Integration Tests', () => {
             }
 
             // Initial render with English (supportedLngs so we get 'en' even if previous test left another lang)
-            render(
-                <I18nProvider defaultLanguage="en" supportedLngs={['en', 'fr', 'de']}>
-                    <App />
-                </I18nProvider>,
-            );
+            // Awaited, so the effects that subscribe to language changes have run before the first click.
+            await act(async () => {
+                render(
+                    <I18nProvider defaultLanguage="en" supportedLngs={['en', 'fr', 'de']}>
+                        <App />
+                    </I18nProvider>,
+                );
+            });
 
             await waitFor(() => {
                 expect(screen.getByTestId('title')).toHaveTextContent('Welcome to Ottabase');
@@ -131,11 +134,14 @@ describe('Integration Tests', () => {
                 );
             }
 
-            render(
-                <I18nProvider defaultLanguage="en" resources={appResources}>
-                    <App />
-                </I18nProvider>,
-            );
+            // Awaited, so the effects that subscribe to language changes have run before the first click.
+            await act(async () => {
+                render(
+                    <I18nProvider defaultLanguage="en" resources={appResources}>
+                        <App />
+                    </I18nProvider>,
+                );
+            });
 
             await waitFor(() => {
                 // Should use app's custom welcome message
@@ -234,11 +240,14 @@ describe('Integration Tests', () => {
                 );
             }
 
-            render(
-                <I18nProvider defaultLanguage="en">
-                    <App />
-                </I18nProvider>,
-            );
+            // Awaited, so the effects that subscribe to language changes have run before the first click.
+            await act(async () => {
+                render(
+                    <I18nProvider defaultLanguage="en">
+                        <App />
+                    </I18nProvider>,
+                );
+            });
 
             await waitFor(() => {
                 expect(screen.getByTestId('comp-a')).toHaveTextContent('Welcome to Ottabase');
