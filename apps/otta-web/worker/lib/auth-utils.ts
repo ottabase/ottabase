@@ -29,7 +29,7 @@ import { events } from '../../ottabase/events';
 import { packages } from '../../ottabase/registry';
 import { SUPPORTED_LANGUAGES } from '../../ottabase/locale';
 import { registerAppEmailTemplates } from '../../src/email/templates';
-import { resolveAppMailer } from './email-provider';
+import { logMailRefused, resolveAppMailer } from './email-provider';
 import { ensurePersonalOrganization } from './user-provisioning';
 import { createSecureToken, isDemoMode } from './utils';
 
@@ -56,7 +56,7 @@ export async function sendDemoWelcomeEmail(env: CloudflareEnv, to: string): Prom
                 : '';
 
         registerAppEmailTemplates();
-        await sendTemplatedEmail(mailer, {
+        const sent = await sendTemplatedEmail(mailer, {
             from,
             to,
             template: 'minimalist',
@@ -69,6 +69,8 @@ ${demoLink}${cta}`,
                 footer: `<p>This is a public demo. Treat what you store here as temporary.</p>`,
             },
         });
+        // The providers report a refusal as { success: false }, not a throw.
+        if (!sent.success) logMailRefused('demo-welcome', sent);
     } catch (error) {
         console.warn(JSON.stringify({ event: 'demo_welcome_email_failed', error: redactErrorForLog(error) }));
     }

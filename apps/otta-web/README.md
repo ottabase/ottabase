@@ -277,7 +277,9 @@ const bulk = await resolveAppMailer(env, { stream: 'bulk' }); // mailer is null,
 own from `data`, and `default` (also used when no template is named) writes `data.body`. A template name nobody
 registered gets `default`, with a warning in the log. `subject` and `body` are sent as typed, braces included. A job
 with nothing to write fails instead of mailing an empty message; a `queue:send-email` cron task with nothing to write
-fails its run in the cron admin and queues nothing.
+fails its run in the cron admin and queues nothing. A mail the provider refuses, or a job run with no provider
+configured, fails the job too: the queue retries it, then keeps it in the dead-letter store, and the log has the
+provider's reason and the job id, never the address.
 
 ### First-user + admin guard
 

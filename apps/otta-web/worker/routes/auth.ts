@@ -39,6 +39,7 @@ import {
     resolveMailer,
     sendDemoWelcomeEmail,
 } from '../lib/auth-utils';
+import { logMailRefused } from '../lib/email-provider';
 import { enforceRateLimit } from '../lib/rate-limiting';
 import { guardPublicForm, requireHuman } from '../lib/turnstile';
 import { provisionDefaultOrganizationForUser, signupRoleFallbacks } from '../lib/user-provisioning';
@@ -176,7 +177,7 @@ export async function handleVerifyEmailResend(context: AuthRouteContext): Promis
     verifyUrl.searchParams.set('token', token);
     verifyUrl.searchParams.set('email', email);
 
-    await sendTemplatedEmail(mailer, {
+    const sent = await sendTemplatedEmail(mailer, {
         from,
         to: email,
         template: 'minimalist',
@@ -190,6 +191,8 @@ export async function handleVerifyEmailResend(context: AuthRouteContext): Promis
             footer: `<p>For security, this link expires in 24 hours.</p>`,
         },
     });
+    // Logged only: the answer and the cooldown stay the same for every address (no enumeration).
+    if (!sent.success) logMailRefused('verify-resend', sent);
     await startMailCooldown(env, 'verify-resend', email);
 
     return withAuthCors(jsonResponse({ success: true, sent: true }));
@@ -324,7 +327,7 @@ export async function handlePasswordResetRequest(context: AuthRouteContext): Pro
     resetUrl.searchParams.set('token', token);
     resetUrl.searchParams.set('email', email);
 
-    await sendTemplatedEmail(mailer, {
+    const sent = await sendTemplatedEmail(mailer, {
         from,
         to: email,
         template: 'minimalist',
@@ -338,6 +341,8 @@ export async function handlePasswordResetRequest(context: AuthRouteContext): Pro
             footer: `<p>This link expires in 60 minutes.</p>`,
         },
     });
+    // Logged only: the answer and the cooldown stay the same for every address (no enumeration).
+    if (!sent.success) logMailRefused('password-reset', sent);
     await startMailCooldown(env, 'password-reset', email);
 
     return withAuthCors(jsonResponse({ success: true, sent: true }));
@@ -921,7 +926,7 @@ export async function handleAuthRegister(context: AuthRouteContext): Promise<Res
             verifyUrl.searchParams.set('token', token);
             verifyUrl.searchParams.set('email', email);
 
-            await sendTemplatedEmail(mailer, {
+            const sent = await sendTemplatedEmail(mailer, {
                 from,
                 to: email,
                 template: 'minimalist',
@@ -935,7 +940,9 @@ export async function handleAuthRegister(context: AuthRouteContext): Promise<Res
                     footer: `<p>This link expires in 24 hours.</p>`,
                 },
             });
-            verificationSent = true;
+            // The page says the mail went out only when it did (it offers a resend otherwise).
+            verificationSent = sent.success;
+            if (!sent.success) logMailRefused('verify-signup', sent);
         } else {
             // Public demo: the verification mail doubles as the welcome when one is required.
             await sendDemoWelcomeEmail(env, email);

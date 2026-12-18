@@ -20,7 +20,8 @@ const mocks = vi.hoisted(() => ({
     userFirst: vi.fn(),
     userCreate: vi.fn(),
     provisionOrganization: vi.fn(),
-    sendTemplatedEmail: vi.fn(),
+    // What the real one answers for a delivered mail (a refusal is { success: false }, never a throw).
+    sendTemplatedEmail: vi.fn(async () => ({ provider: 'test', success: true })),
     resolveMailer: vi.fn(),
 }));
 

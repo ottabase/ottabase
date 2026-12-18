@@ -1095,6 +1095,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A mail the provider refuses fails the `send-email` job instead of being logged as sent.** The providers report a
+  refusal as `{ success: false }`, not a throw, and the job never looked: it logged "Email sent to" the recipient and
+  completed, so the mail was not retried, never reached the dead-letter store, and its reason was lost. With no provider
+  configured it logged a warning and completed too. Both now fail the job, so the queue retries it and then keeps it in
+  the dead-letter store, and the log carries the provider's reason (addresses taken out, URL-encoded ones too) and the
+  job id, never the address. On a public demo, mail held from a stranger still reports as sent when the dev-mail store
+  cannot keep its copy (the failure is logged), so the job does not retry held mail. The other sends that ignored the
+  answer now log a refusal as one `mail_refused` event without the address: the verification resend and the password
+  reset (their answers and cooldown stay the same for every address), registration (which now answers
+  `verificationSent: false` when the mail was refused), the organization invite and the demo welcome (#247).
 - **The studio offers publishing only to someone who may publish.** In platform mode (the default) only a platform
   administrator may put a post live, but every writer saw Publish now in the editor, Publish in the short-post box, the
   blurb and photo journal editors, and Published and Scheduled in their status selects. Pressing one answered 403, saved
