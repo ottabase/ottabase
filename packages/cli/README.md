@@ -87,7 +87,9 @@ declares as the key's:
 
 A package's pages copied from its `app/` folder are deleted only while they are still the shipped copy; an edited one is
 left and named in the plan. `otta add <key> <app>` later copies the key's footprint paths back from `apps/otta-web`
-(what is marked there is not copied: the plan says so).
+(what is marked there is not copied: the plan says so). It adds the package itself as a dependency, but not a
+footprint's other `dependencies` or its `scripts`: a script may run a file that belongs to another key the app does not
+have. Copy those from `apps/otta-web/package.json` by hand when the app has what they run.
 
 `pnpm otta presets check [preset…]` scaffolds each preset into `apps/preset-check-<preset>`, borrows otta-web's
 `node_modules`, and runs every tsconfig, the linter and the tests on the result, plus a check that no import of a

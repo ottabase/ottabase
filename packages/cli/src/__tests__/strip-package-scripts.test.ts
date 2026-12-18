@@ -129,8 +129,21 @@ describe('otta strip takes a package.json script out with what it runs', { timeo
 
     it('the minimal preset leaves no broken script', () => {
         const root = realTemplateRoot();
-        scaffoldApp(root, 'web', 'my-min', { preset: 'minimal' });
+        const made = scaffoldApp(root, 'web', 'my-min', { preset: 'minimal' });
         expect(brokenOnDisk(path.join(root, 'apps/my-min'))).toEqual([]);
+        // What otta new reports as dropped dependencies (presets check scans for their imports) is npm
+        // packages only; the script goes in the plan's own list.
+        expect(made.dependenciesDropped.length).toBeGreaterThan(0);
+        expect(made.dependenciesDropped.filter((name) => !/^(@[a-z0-9-]+\/)?[a-z0-9.-]+$/.test(name))).toEqual([]);
+    });
+
+    it('strip reports the scripts it drops apart from the dependencies', () => {
+        const root = realTemplateRoot();
+        scaffoldApp(root, 'web', 'my-app');
+        const plan = planStrip(root, 'my-app', ['screenshot']);
+        expect(plan.scriptsDropped).toEqual(['gen:screenshots']);
+        expect(plan.dependenciesDropped).toContain('@ottabase/screenshot');
+        expect(plan.dependenciesDropped).not.toContain('gen:screenshots');
     });
 
     it('no footprint key, stripped alone, leaves a broken script (sweep)', () => {
