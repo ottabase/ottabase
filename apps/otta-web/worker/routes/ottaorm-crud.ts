@@ -1188,8 +1188,9 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
                 row._user = userMap.get(row.userId) ?? null;
                 row.reactions = reactionsMap.get(row.id) ?? {};
             }
-        } catch {
-            // Non-fatal: comments still returned without user/reaction enrichment
+        } catch (error) {
+            // Non-fatal: comments still returned without user/reaction enrichment, but said in the log
+            console.error(JSON.stringify({ event: 'comment_list_enrichment_failed', error: redactErrorForLog(error) }));
         }
     }
     // otta:end comments

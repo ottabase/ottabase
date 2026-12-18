@@ -1087,6 +1087,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A long comment list keeps its authors and reactions.** `GET /api/ottaorm/comments` with more than 100 rows came back
+  with no `_user` and no `reactions` on any row, still as a 200: the reactions were read with one `IN (...)` of every
+  comment id, D1 binds at most 100 parameters, and the error ended in an empty `catch`. `CommentReaction.reactionsFor`
+  now asks in groups of 90, and a failed lookup is logged. Verified locally against the same limit, not on a deployed
+  Worker.
 - **Leaving a blog post clears its title and head tags.** A post opened by its address comes from the Worker with its
   title and its canonical, description, Open Graph, Twitter and JSON-LD tags in `<head>`. After a link to Home or Login,
   the tab still showed the post's title and the head kept every one of those tags: `SEOHead` took the post's title for
