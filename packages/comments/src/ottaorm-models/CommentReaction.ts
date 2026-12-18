@@ -10,6 +10,9 @@ export {
     type NewCommentReactionRecord,
 } from './CommentReaction.schema';
 
+/** Comment ids per reactions query: under D1's 100 bound parameters, as the other chunked lookups. */
+const REACTION_LOOKUP_CHUNK = 90;
+
 /**
  * Normalized per-user emoji reactions on a comment (comment_id, emoji, user_id).
  *
@@ -89,17 +92,23 @@ export class CommentReaction extends BaseModel {
         const result = new Map<string, ReactionsMap>();
         if (commentIds.length === 0) return result;
 
+        // D1 binds at most 100 parameters per query and a list page holds up to 1,000 comments,
+        // so the ids are asked for in groups that stay under that limit.
         const db = this.getDriver().getDb();
-        const rows = await db
-            .select({
-                commentId: commentReactionsTable.commentId,
-                emoji: commentReactionsTable.emoji,
-                userId: commentReactionsTable.userId,
-            })
-            .from(commentReactionsTable)
-            .where(inArray(commentReactionsTable.commentId, commentIds));
+        const rows: Array<{ commentId: string; emoji: string; userId: string }> = [];
+        for (let i = 0; i < commentIds.length; i += REACTION_LOOKUP_CHUNK) {
+            const chunk = await db
+                .select({
+                    commentId: commentReactionsTable.commentId,
+                    emoji: commentReactionsTable.emoji,
+                    userId: commentReactionsTable.userId,
+                })
+                .from(commentReactionsTable)
+                .where(inArray(commentReactionsTable.commentId, commentIds.slice(i, i + REACTION_LOOKUP_CHUNK)));
+            rows.push(...(chunk as typeof rows));
+        }
 
-        for (const row of rows as Array<{ commentId: string; emoji: string; userId: string }>) {
+        for (const row of rows) {
             const map = result.get(row.commentId) ?? {};
             const users = map[row.emoji] ?? [];
             users.push(row.userId);
