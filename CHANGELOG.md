@@ -1087,6 +1087,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Leaving a blog post clears its title and head tags.** A post opened by its address comes from the Worker with its
+  title and its canonical, description, Open Graph, Twitter and JSON-LD tags in `<head>`. After a link to Home or Login,
+  the tab still showed the post's title and the head kept every one of those tags: `SEOHead` took the post's title for
+  the page's original one and put it back, and removed only the tags it had made itself. It now restores the app's name
+  and removes the Worker's tags (`data-blog-seo`) when the post's page goes, so the blog list no longer keeps the post's
+  canonical and Article JSON-LD either.
 - **The phone menu is a real modal.** The header's menu on phones said it was a modal dialog but did not act as one:
   focus stayed on the menu button, Tab walked the page under the overlay, Escape did nothing and Close dropped focus on
   `<body>`. It is built on the UI kit's `Sheet` now, like the admin area's phone menu: focus moves in when it opens, Tab
