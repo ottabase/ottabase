@@ -1095,6 +1095,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The studio offers publishing only to someone who may publish.** In platform mode (the default) only a platform
+  administrator may put a post live, but every writer saw Publish now in the editor, Publish in the short-post box, the
+  blurb and photo journal editors, and Published and Scheduled in their status selects. Pressing one answered 403, saved
+  nothing, and the editor said "Failed to save post. Please try again." A shared `useCanPublishBlogPosts` hook now
+  follows the server's rule (a platform administrator in platform mode, `posts:publish` or a platform administrator in
+  org mode): someone who may not publish is offered drafts only, a status an item already has stays selectable, and a
+  short line says who publishes. The translations panel follows the same rule. A draft with a publish date is no longer
+  turned into a scheduled post for them, and the schedule field is disabled. When the server refuses a save with 403,
+  the editor now shows the server's reason (#249).
 - **The blog's Settings page and tab are offered only to someone who may use them.** In platform mode (the default) only
   a platform administrator may change the blog's languages, themes and plugins, but `/studio/settings` and the Settings
   tab asked only for `org:admin`, which every new sign-up holds in their own workspace. They got the whole page, and

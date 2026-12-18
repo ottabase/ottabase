@@ -53,7 +53,8 @@
             "worker/lib/__tests__/content-guard.test.ts",
             "worker/routes/__tests__/blog-unlock.test.ts",
             "worker/routes/__tests__/ottaorm-taxonomy.test.ts",
-            "worker/routes/__tests__/platform-blog-publish.test.ts"
+            "worker/routes/__tests__/platform-blog-publish.test.ts",
+            "worker/routes/__tests__/platform-blog-signup-owner-refusals.test.ts"
         ]
     },
     "comments": {

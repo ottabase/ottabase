@@ -64,6 +64,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { BlogAdminNav } from './BlogAdminNav';
 import { BlogImportExport } from './BlogImportExport';
 import { getPublicContentPath, useBlogSurface } from './blogAdminPaths';
+import { useCanPublishBlogPosts, whoPublishesNote } from './blogVocabulary';
 
 /** Debounce delay for search input (ms) */
 const SEARCH_DEBOUNCE_MS = 300;
@@ -102,6 +103,7 @@ const CONTENT_TYPE_TABS: Array<{ value: ContentType | 'all'; label: string }> = 
 
 export function AdminBlogListPage() {
     const surface = useBlogSurface();
+    const canPublish = useCanPublishBlogPosts();
     const [searchInput, setSearchInput] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [statusFilter, setStatusFilter] = useState<PostStatus | 'all'>('all');
@@ -333,7 +335,9 @@ export function AdminBlogListPage() {
                         maxLength={BLURB_MAX_LENGTH + 1}
                         className="resize-y bg-background text-base leading-relaxed"
                     />
-                    <div className="mt-3 flex flex-wrap justify-end gap-2">
+                    <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                        {/* Someone who may not publish is offered drafts only (the server refuses the rest). */}
+                        {!canPublish && <p className="mr-auto text-xs text-muted-foreground">{whoPublishesNote()}</p>}
                         <Button
                             variant="outline"
                             onClick={() => void handleCreateBlurb('draft')}
@@ -341,17 +345,21 @@ export function AdminBlogListPage() {
                         >
                             Save draft
                         </Button>
-                        <Button
-                            onClick={() => void handleCreateBlurb('published')}
-                            disabled={!blurbText.trim() || blurbText.length > BLURB_MAX_LENGTH || createBlurb.isPending}
-                        >
-                            {createBlurb.isPending ? (
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            ) : (
-                                <Send className="mr-2 h-4 w-4" />
-                            )}
-                            Publish
-                        </Button>
+                        {canPublish && (
+                            <Button
+                                onClick={() => void handleCreateBlurb('published')}
+                                disabled={
+                                    !blurbText.trim() || blurbText.length > BLURB_MAX_LENGTH || createBlurb.isPending
+                                }
+                            >
+                                {createBlurb.isPending ? (
+                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                                ) : (
+                                    <Send className="mr-2 h-4 w-4" />
+                                )}
+                                Publish
+                            </Button>
+                        )}
                     </div>
                 </section>
             )}

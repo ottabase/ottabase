@@ -254,6 +254,32 @@ describe('AdminBlogTranslationsPanel', () => {
         );
     });
 
+    it('offers no live status to someone who may not publish, and says who publishes', async () => {
+        const basePost = {
+            id: 'post-1',
+            language: 'en',
+            title: 'Hello',
+            slug: 'hello',
+            excerpt: null,
+            content: null,
+            contentType: 'blog' as const,
+            status: 'draft' as const,
+        };
+        const note = 'A platform administrator publishes on this blog. You can save drafts.';
+        const view = render(<AdminBlogTranslationsPanel postId="post-1" basePost={basePost} publishNote={note} />);
+        expect(await screen.findByText(note)).toBeTruthy();
+        expect(screen.getByText('Draft')).toBeTruthy();
+        expect(screen.getByText('Archived')).toBeTruthy();
+        expect(screen.queryByText('Published')).toBeNull();
+        expect(screen.queryByText('Scheduled')).toBeNull();
+
+        // Someone who may publish (no note) is offered every status.
+        view.rerender(<AdminBlogTranslationsPanel postId="post-1" basePost={basePost} />);
+        expect(await screen.findByText('Published')).toBeTruthy();
+        expect(screen.getByText('Scheduled')).toBeTruthy();
+        expect(screen.queryByText(note)).toBeNull();
+    });
+
     it('asks before switching languages when the current translation is dirty', async () => {
         render(
             <AdminBlogTranslationsPanel

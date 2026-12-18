@@ -1,10 +1,11 @@
 /**
  * Who may change the blog's vocabulary (tags, categories, series) and its settings (languages,
- * themes, plugins), for the pages that show them. Kept apart from blogAdminPaths so that file stays
- * free of the session and the app config.
+ * themes, plugins), and who may put a post live, for the pages that show them. Kept apart from
+ * blogAdminPaths so that file stays free of the session and the app config.
  */
 import { isOrgAdmin, isPlatformAdmin, useSession } from '@/lib/auth';
 import { getOttabaseConfig } from '@/ottabase/config';
+import { hasGrantedPermission } from '@ottabase/utils/permissions';
 
 /** What the vocabulary pages say to someone who may read the list and not change it. */
 export const SHARED_VOCABULARY_NOTE = 'This list is shared by the whole app. A platform administrator manages it.';
@@ -35,4 +36,24 @@ export function blogSettingsNeedPlatformAdmin(): boolean {
 export function useCanManageBlogStudio(): boolean {
     const { user } = useSession();
     return blogSettingsNeedPlatformAdmin() ? isPlatformAdmin(user) : isOrgAdmin(user);
+}
+
+/**
+ * Whether this person may put a post live (published or scheduled). The server's rule is
+ * `mayPublishInMode` in @ottabase/ottablog: in platform mode only a platform administrator
+ * publishes; in org mode `posts:publish` in the active organization (or platform admin) is enough.
+ * A courtesy: the server decides, this keeps the editors from offering a button that is refused.
+ */
+export function useCanPublishBlogPosts(): boolean {
+    const { user } = useSession();
+    if (isPlatformAdmin(user)) return true;
+    if (getOttabaseConfig().features.ottablog.mode === 'platform') return false;
+    return hasGrantedPermission(user?.permissions, 'posts:publish');
+}
+
+/** What the editors say to someone who may write but not publish. */
+export function whoPublishesNote(): string {
+    return getOttabaseConfig().features.ottablog.mode === 'platform'
+        ? 'A platform administrator publishes on this blog. You can save drafts.'
+        : 'Someone with permission to publish puts posts live. You can save drafts.';
 }

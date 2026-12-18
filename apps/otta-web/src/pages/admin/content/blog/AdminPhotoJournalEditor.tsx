@@ -72,6 +72,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useBlogSurface } from './blogAdminPaths';
+import { offersPostStatus } from './blogStatuses';
+import { useCanPublishBlogPosts, whoPublishesNote } from './blogVocabulary';
 import { photoFromPick, PRIVATE_IMAGE_MESSAGE, typedImageAddress } from './blogImages';
 
 export interface PhotoJournalEditorPost {
@@ -157,6 +159,7 @@ function initialPublishAt(value: number | null | undefined): string {
 
 export function AdminPhotoJournalEditor({ initialData }: { initialData?: PhotoJournalEditorPost }) {
     const surface = useBlogSurface();
+    const canPublish = useCanPublishBlogPosts();
     const navigate = useNavigate();
     const { user } = useSession();
     const isEditMode = Boolean(initialData);
@@ -493,7 +496,8 @@ export function AdminPhotoJournalEditor({ initialData }: { initialData?: PhotoJo
                         </p>
                     </div>
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                    {!canPublish && <p className="text-xs text-muted-foreground">{whoPublishesNote()}</p>}
                     <Button variant="outline" onClick={() => void handleSave(false)} disabled={isSaving || !isDirty}>
                         {isSaving ? (
                             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -502,14 +506,16 @@ export function AdminPhotoJournalEditor({ initialData }: { initialData?: PhotoJo
                         )}
                         Save
                     </Button>
-                    <Button onClick={() => void handleSave(true)} disabled={isSaving || photos.length === 0}>
-                        {isSaving ? (
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        ) : (
-                            <Send className="mr-2 h-4 w-4" />
-                        )}
-                        Publish
-                    </Button>
+                    {canPublish && (
+                        <Button onClick={() => void handleSave(true)} disabled={isSaving || photos.length === 0}>
+                            {isSaving ? (
+                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                            ) : (
+                                <Send className="mr-2 h-4 w-4" />
+                            )}
+                            Publish
+                        </Button>
+                    )}
                 </div>
             </div>
 
@@ -843,11 +849,13 @@ export function AdminPhotoJournalEditor({ initialData }: { initialData?: PhotoJo
                                     onChange={(event) => setStatus(event.target.value as PostStatus)}
                                     wrapperClassName="w-full"
                                 >
-                                    {Object.entries(POST_STATUSES).map(([value, option]) => (
-                                        <NativeSelectOption key={value} value={value}>
-                                            {option.label}
-                                        </NativeSelectOption>
-                                    ))}
+                                    {Object.entries(POST_STATUSES)
+                                        .filter(([value]) => offersPostStatus(value, canPublish, initialData?.status))
+                                        .map(([value, option]) => (
+                                            <NativeSelectOption key={value} value={value}>
+                                                {option.label}
+                                            </NativeSelectOption>
+                                        ))}
                                 </NativeSelect>
                             </div>
                             {status === 'scheduled' && (
