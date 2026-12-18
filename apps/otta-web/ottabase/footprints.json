@@ -42,6 +42,7 @@
             "src/hooks/blogHooks.ts",
             "src/types/blog.ts",
             "src/components/editor/CrosspostsField.tsx",
+            "src/components/__tests__/SEOHead.worker-injected-head.test.tsx",
             "worker/routes/blog.ts",
             "worker/lib/blog-seo-inject.ts",
             "worker/lib/blog-theme-inject.ts",

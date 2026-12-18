@@ -6,6 +6,7 @@
  */
 import { fileUrl, type FileSource } from '@ottabase/utils/media';
 import { sanitizeUrl } from '@ottabase/utils/sanitize';
+import { APP_META } from '@/ottabase/config';
 import { useEffect } from 'react';
 
 export interface SEOHeadProps {
@@ -72,10 +73,17 @@ export function SEOHead({
     const ogImageUrl = sanitizeUrl(fileUrl(ogImage));
     const safeOgImage = ogImageUrl === '#' ? null : new URL(ogImageUrl, window.location.origin).href;
 
-    useEffect(() => {
-        // Store original values to restore on unmount
-        const originalTitle = document.title;
+    // A post opened by its address comes from the Worker with its <title> and its own head tags
+    // (`data-blog-seo`) already in place. They belong to that first page only: when this page goes,
+    // they go too, so the next page does not carry the post's canonical, Open Graph tags or JSON-LD.
+    useEffect(
+        () => () => {
+            document.querySelectorAll('[data-blog-seo]').forEach((el) => el.remove());
+        },
+        [],
+    );
 
+    useEffect(() => {
         // Update document title
         if (title) {
             document.title = title;
@@ -205,7 +213,8 @@ export function SEOHead({
 
         // Cleanup on unmount
         return () => {
-            document.title = originalTitle;
+            // The app's own title, not the one found on mount: that may be the title the Worker gave a post.
+            document.title = APP_META.appName;
 
             // Remove all SEO-managed meta and link tags
             document.querySelectorAll('[data-seo-managed]').forEach((el) => {
