@@ -53,30 +53,39 @@ vi.mock('@/ottabase/config', () => ({
 vi.mock('@/ottabase/config/i18n.config', () => ({
     i18nConfig: { enabledLanguages: ['en'] },
 }));
-vi.mock('@ottabase/ui', () => ({
-    useLocalStorage: () => [undefined, vi.fn()],
-    // The header-nav menu renderers (navbar, mega) call this for every item
-    useClickOutside: () => undefined,
-    cn: (...inputs: unknown[]) => inputs.filter(Boolean).join(' '),
-    buttonVariants: () => '',
-    Avatar: ({ children, className }: any) => <div className={className}>{children}</div>,
-    AvatarFallback: ({ children }: any) => <span>{children}</span>,
-    AvatarImage: ({ src }: any) => <img src={src} alt="" />,
-    Button: React.forwardRef(({ children, asChild, variant, size, ...props }: any, ref: any) => (
-        <button ref={ref} data-variant={variant} {...props}>
-            {children}
-        </button>
-    )),
-    ConfirmDialog: () => null,
-    DarkModeToggle: (props: any) => <button data-testid="dark-mode-toggle" {...props} />,
-    DropdownMenu: ({ children }: any) => <div data-testid="account-menu">{children}</div>,
-    DropdownMenuTrigger: ({ children }: any) => <div>{children}</div>,
-    DropdownMenuContent: ({ children }: any) => <div>{children}</div>,
-    DropdownMenuItem: ({ children, asChild, onSelect }: any) =>
-        asChild ? children : <button onClick={onSelect}>{children}</button>,
-    DropdownMenuLabel: ({ children }: any) => <div>{children}</div>,
-    DropdownMenuSeparator: () => <hr />,
-}));
+vi.mock('@ottabase/ui', async () => {
+    // The phone menu is the real Sheet, so it opens, names itself and closes as in the app.
+    const { Sheet, SheetContent, SheetTitle, SheetTrigger } =
+        await import('../../../../../../packages/ui/components/ui/sheet');
+    return {
+        Sheet,
+        SheetContent,
+        SheetTitle,
+        SheetTrigger,
+        useLocalStorage: () => [undefined, vi.fn()],
+        // The header-nav menu renderers (navbar, mega) call this for every item
+        useClickOutside: () => undefined,
+        cn: (...inputs: unknown[]) => inputs.filter(Boolean).join(' '),
+        buttonVariants: () => '',
+        Avatar: ({ children, className }: any) => <div className={className}>{children}</div>,
+        AvatarFallback: ({ children }: any) => <span>{children}</span>,
+        AvatarImage: ({ src }: any) => <img src={src} alt="" />,
+        Button: React.forwardRef(({ children, asChild, variant, size, ...props }: any, ref: any) => (
+            <button ref={ref} data-variant={variant} {...props}>
+                {children}
+            </button>
+        )),
+        ConfirmDialog: () => null,
+        DarkModeToggle: (props: any) => <button data-testid="dark-mode-toggle" {...props} />,
+        DropdownMenu: ({ children }: any) => <div data-testid="account-menu">{children}</div>,
+        DropdownMenuTrigger: ({ children }: any) => <div>{children}</div>,
+        DropdownMenuContent: ({ children }: any) => <div>{children}</div>,
+        DropdownMenuItem: ({ children, asChild, onSelect }: any) =>
+            asChild ? children : <button onClick={onSelect}>{children}</button>,
+        DropdownMenuLabel: ({ children }: any) => <div>{children}</div>,
+        DropdownMenuSeparator: () => <hr />,
+    };
+});
 vi.mock('@/lib/report-problem', () => ({
     canReportProblem: () => false,
     isReportable: () => false,

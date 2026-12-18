@@ -1087,6 +1087,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The phone menu is a real modal.** The header's menu on phones said it was a modal dialog but did not act as one:
+  focus stayed on the menu button, Tab walked the page under the overlay, Escape did nothing and Close dropped focus on
+  `<body>`. It is built on the UI kit's `Sheet` now, like the admin area's phone menu: focus moves in when it opens, Tab
+  stays inside, Escape closes it and focus goes back to the menu button. This is the phone menu of every layout with
+  links in the header, and of the drawer layouts.
 - **Mail goes out from the sender in `ottabase.config.ts`.** `email.from` and `email.sesRegion` were read by nothing
   that sends mail: the app sent from `noreply@example.com` and called SES in `us-east-1` unless `EMAIL_FROM` and
   `AWS_REGION` were set, so a provider refused the mail of an app that set its sender only in the file. The app's mailer
