@@ -1087,6 +1087,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The i18n language-switch tests hold on a slow machine.** Four of them clicked before React had run the effect in
+  which react-i18next starts to listen for language changes, so now and then the switch was lost and the test failed.
+  They await the first render in `act` now, and a new test forces that gap and checks the switch is still shown.
 - **A long comment list keeps its authors and reactions.** `GET /api/ottaorm/comments` with more than 100 rows came back
   with no `_user` and no `reactions` on any row, still as a 200: the reactions were read with one `IN (...)` of every
   comment id, D1 binds at most 100 parameters, and the error ended in an empty `catch`. `CommentReaction.reactionsFor`
