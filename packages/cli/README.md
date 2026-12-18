@@ -64,8 +64,9 @@ pnpm otta strip demo my-app --dry-run    # the plan, nothing written
 declares as the key's:
 
 - **`ottabase/footprints.json`**: per key, the `paths` (files and folders) that exist only for it, the npm
-  `dependencies` only it uses, and the keys it `needs` (a key that needs a stripped one is stripped along: `comments`
-  needs `ottablog`, `ottaai` needs `meter`). A `description` says what the key is.
+  `dependencies` only it uses, the `package.json` `scripts` that run them (JSON holds no markers), and the keys it
+  `needs` (a key that needs a stripped one is stripped along: `comments` needs `ottablog`, `ottaai` needs `meter`). A
+  `description` says what the key is.
 - **Markers** in the files the app keeps, on the lines a key owns there (a route, a nav entry, an import, a
   `packages.has()` branch):
 

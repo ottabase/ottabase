@@ -1,5 +1,5 @@
 {
-    "$comment": "What `otta strip <key>` removes from this app beyond the wiring `otta add` wrote: the files and folders that exist only for the key, the npm dependencies only it uses, and the keys that cannot stay without it. Lines inside shared files are marked `otta:only <key>` / `otta:begin <key> … otta:end <key>` instead. `otta add <key> <other-app>` copies these paths from here. See packages/cli/README.md, Stripping.",
+    "$comment": "What `otta strip <key>` removes from this app beyond the wiring `otta add` wrote: the files and folders that exist only for the key, the npm dependencies only it uses, the package.json scripts that run them, and the keys that cannot stay without it. Lines inside shared files are marked `otta:only <key>` / `otta:begin <key> … otta:end <key>` instead. `otta add <key> <other-app>` copies these paths from here. See packages/cli/README.md, Stripping.",
     "demo": {
         "description": "The demo gallery, the docs pages, the marketing home page, the demo API routes, the Todo sample model, the seed content and the public-demo deployment.",
         "paths": [
@@ -28,7 +28,8 @@
             "__tests__/blog-kitchensink-fixture.test.ts",
             "__tests__/demo-seed-fixtures.test.ts"
         ],
-        "dependencies": ["three", "@types/three"]
+        "dependencies": ["three", "@types/three"],
+        "scripts": ["gen:screenshots"]
     },
     "ottablog": {
         "description": "The blog, the changelog and the studio: pages, admin pages, worker routes, SEO and theme injection.",
@@ -139,7 +140,10 @@
         "paths": ["src/pages/admin/infrastructure/VaultPage.tsx"]
     },
     "fleet": { "description": "The fleet report for Tower. Composition only." },
-    "screenshot": { "description": "Screenshots through Browser Rendering. Composition only." },
+    "screenshot": {
+        "description": "Screenshots through Browser Rendering: the composition, and the package.json script that shoots the demo's screenshots with it (its file goes with demo).",
+        "scripts": ["gen:screenshots"]
+    },
     "og": {
         "description": "Social images through Browser Rendering: the composition, and the blog's card for posts without a hero image."
     },

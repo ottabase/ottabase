@@ -3,8 +3,8 @@ import path from 'path';
 
 /**
  * The app's footprint map, `ottabase/footprints.json`: for each strippable key, the files and
- * folders that exist only for it, the npm packages only it needs, and the keys that cannot stay
- * without it. `otta strip` reads it to know what to remove; `otta add` reads the reference app's to
+ * folders that exist only for it, the npm packages only it needs, the package.json scripts that
+ * run them, and the keys that cannot stay without it. `otta strip` reads it to know what to remove; `otta add` reads the reference app's to
  * know what to copy. The format and the markers that complete it are described in strip.ts.
  */
 export interface Footprint {
@@ -16,6 +16,8 @@ export interface Footprint {
     needs?: string[];
     /** npm dependencies only this key uses, removed from the app's package.json. */
     dependencies?: string[];
+    /** `package.json` scripts that run what this key brings, removed with it. */
+    scripts?: string[];
 }
 
 export type Footprints = Record<string, Footprint>;
@@ -37,7 +39,7 @@ export function readFootprints(appDir: string): Footprints {
         if (!PACKAGE_KEY.test(key)) throw new Error(`${FOOTPRINTS_FILE}: "${key}" is not a package key.`);
         if (!value || typeof value !== 'object') throw new Error(`${FOOTPRINTS_FILE}: "${key}" must be an object.`);
         const entry = value as Footprint;
-        for (const field of ['paths', 'needs', 'dependencies'] as const) {
+        for (const field of ['paths', 'needs', 'dependencies', 'scripts'] as const) {
             const list = entry[field];
             if (list !== undefined && (!Array.isArray(list) || list.some((item) => typeof item !== 'string'))) {
                 throw new Error(`${FOOTPRINTS_FILE}: "${key}".${field} must be a list of strings.`);
