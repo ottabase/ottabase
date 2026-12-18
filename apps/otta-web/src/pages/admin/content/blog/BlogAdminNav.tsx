@@ -4,14 +4,16 @@
  * Persistent navigation across all admin blog pages.
  * Highlights the current section based on the URL.
  */
-import { isOrgAdmin, useSession } from '@/lib/auth';
+import { isPlatformAdmin, useSession } from '@/lib/auth';
 import { Link, useLocation } from '@tanstack/react-router';
 import { FileText, FolderTree, Layers, Settings, Tag } from 'lucide-react';
 import { useBlogSurface } from './blogAdminPaths';
+import { useCanManageBlogStudio } from './blogVocabulary';
 
 export function BlogAdminNav() {
     const { pathname } = useLocation();
     const { user } = useSession();
+    const canManageSettings = useCanManageBlogStudio();
     const surface = useBlogSurface();
 
     // Links resolve against the active surface (/admin/content/blog or /studio),
@@ -21,13 +23,14 @@ export function BlogAdminNav() {
         { to: surface.tagsPath, label: 'Tag', icon: Tag, exact: false },
         { to: surface.categoriesPath, label: 'Category', icon: FolderTree, exact: false },
         { to: surface.seriesPath, label: 'Series', icon: Layers, exact: false },
-        // Theme/plugin management is studio-ADMIN only server-side. Under /admin/content/blog
-        // the surface itself is already org:admin-gated, so it always applies there; under
-        // /studio (content-permission gated, no admin requirement) a plain author/editor
-        // would otherwise see a nav item that 403s on every action — hide it for them instead.
-        ...(surface.inStudio && !isOrgAdmin(user)
-            ? []
-            : [{ to: surface.settingsPath, label: 'Settings', icon: Settings, exact: false }]),
+        // Language/theme/plugin management is studio-ADMIN only server-side: a platform admin in
+        // platform mode, an org admin in org mode. Anyone else would see a tab whose page is
+        // refused, so it is hidden for them. /admin/content/blog admits any org admin, but its
+        // settings page is a platform-scoped admin route in every mode, so there the tab also
+        // needs a platform admin (an org admin in org mode manages settings from /studio).
+        ...(canManageSettings && (surface.inStudio || isPlatformAdmin(user))
+            ? [{ to: surface.settingsPath, label: 'Settings', icon: Settings, exact: false }]
+            : []),
     ] as const;
 
     const isActive = (to: string, exact?: boolean) => {

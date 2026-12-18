@@ -8,6 +8,7 @@ import { usePageViewTracking } from '@/hooks/usePageViewTracking';
 import { ConfigurableLayout } from '@/ottabase/components/ConfigurableLayout';
 import { MEDIA_LIBRARY_ENABLED } from '@/ottabase/config';
 import { PACKAGE_ADMIN_PAGES, PACKAGE_ROUTES, PACKAGES_ENABLED } from '@/ottabase/config/packages';
+import { blogSettingsNeedPlatformAdmin } from '@/pages/admin/content/blog/blogVocabulary'; // otta:only ottablog
 import { DEMO_ACCOUNT_GATES } from '@/pages/demo/demoAccountGates'; // otta:only demo
 import { BrandPathSync, LayoutResolver } from '@ottabase/brand-engine-react';
 import { tanstackRouterAdapter } from '@ottabase/brand-engine-react/routers';
@@ -61,10 +62,10 @@ function AdminPrivilegeFallback() {
 
 // otta:begin ottablog
 /** Distinct from AdminPrivilegeFallback: /studio is gated by a CONTENT permission, never admin. */
-function StudioPrivilegeFallback() {
+function StudioPrivilegeFallback({ privilege = 'content editing' }: { privilege?: string }) {
     return (
         <div className="flex min-h-[50vh] items-center justify-center text-sm text-muted-foreground">
-            Missing privilege: content editing
+            Missing privilege: {privilege}
         </div>
     );
 }
@@ -187,11 +188,21 @@ function makeStudioRoute<const TPath extends string, TSearch = Record<string, un
     exportName: string,
     options: Partial<{
         validateSearch: (s: Record<string, unknown>) => TSearch;
-        /** ANDed with posts:update for sub-routes whose server-side actions require more (org:admin). */
+        /** ANDed with posts:update for sub-routes whose server-side actions require more. */
         extraPermissions: string[];
+        /**
+         * The page's actions need a studio admin server-side (requireStudioAdminForScope): a
+         * platform admin when the blog is in platform mode, else org:admin of the active org.
+         */
+        requireStudioAdmin: boolean;
     }> = {},
 ) {
-    const requiredPermissions = ['posts:update', ...(options.extraPermissions ?? [])];
+    const platformOnly = options.requireStudioAdmin === true && blogSettingsNeedPlatformAdmin();
+    const requiredPermissions = [
+        'posts:update',
+        ...(options.extraPermissions ?? []),
+        ...(options.requireStudioAdmin && !platformOnly ? ['org:admin'] : []),
+    ];
     return new Route({
         getParentRoute: () => rootRoute,
         path,
@@ -203,7 +214,12 @@ function makeStudioRoute<const TPath extends string, TSearch = Record<string, un
                     default: () => (
                         <ProtectedRoute
                             requiredPermissions={requiredPermissions}
-                            fallback={<StudioPrivilegeFallback />}
+                            requirePlatformAdmin={platformOnly}
+                            fallback={
+                                <StudioPrivilegeFallback
+                                    privilege={options.requireStudioAdmin ? 'blog administration' : undefined}
+                                />
+                            }
                         >
                             <StudioShell>
                                 <Comp />
@@ -499,10 +515,10 @@ const studioSettingsRoute = makeStudioRoute(
     '/studio/settings',
     () => import('@/pages/admin/content/blog/AdminBlogSettingsPage'),
     'AdminBlogSettingsPage',
-    // Theme/plugin management is studio-ADMIN only server-side (requireStudioAdminForScope:
-    // platform admin, or org:admin of the target org) — a plain author/editor otherwise gets a
-    // page that silently degrades to a read-only skeleton and 403s on every action.
-    { extraPermissions: ['org:admin'] },
+    // Language/theme/plugin management is studio-ADMIN only server-side (requireStudioAdminForScope:
+    // a platform admin in platform mode, org:admin of the target org in org mode). Anyone else gets
+    // a page that silently degrades to a read-only skeleton and 403s on every action.
+    { requireStudioAdmin: true },
 );
 
 const adminChangelogRoute = makeAdminRoute(

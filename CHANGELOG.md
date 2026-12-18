@@ -1095,6 +1095,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The blog's Settings page and tab are offered only to someone who may use them.** In platform mode (the default) only
+  a platform administrator may change the blog's languages, themes and plugins, but `/studio/settings` and the Settings
+  tab asked only for `org:admin`, which every new sign-up holds in their own workspace. They got the whole page, and
+  every save answered 403. The page now asks for a platform administrator in platform mode (`org:admin` stays the rule
+  in org mode), and the tab follows the same rule through a shared `useCanManageBlogStudio` hook. Under
+  `/admin/content/blog` the tab now also needs a platform administrator, since the page it opens is a platform-only
+  admin page in every mode (#252).
 - **A platform admin who picks Platform in the organization switcher keeps it after a reload.** The app's session sync
   ran on the first render, before the session had loaded, found no user and cleared the stored choice. When the session
   arrived the switcher went back to the admin's own workspace and requests carried its id in `x-org-id`, with nothing on
