@@ -154,7 +154,8 @@ GITHUB_CLIENT_SECRET=...
 # in wrangler.jsonc (Cloudflare Email Service, no key), or one of these. See "Email" below.
 EMAIL_RESEND_API_KEY=...
 EMAIL_SERVER=smtp://user:pass@smtp.example.com:587
-EMAIL_FROM=noreply@yourdomain.com
+# The sender: set email.from in ottabase.config.ts (and email.sesRegion for SES); a value here wins over the file
+# EMAIL_FROM=noreply@yourdomain.com
 
 # Local dev catchall inbox
 DEV_EMAIL_TRAP_ENABLED=true

@@ -1087,6 +1087,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Mail goes out from the sender in `ottabase.config.ts`.** `email.from` and `email.sesRegion` were read by nothing
+  that sends mail: the app sent from `noreply@example.com` and called SES in `us-east-1` unless `EMAIL_FROM` and
+  `AWS_REGION` were set, so a provider refused the mail of an app that set its sender only in the file. The app's mailer
+  now takes both from the resolved config, where the env variables still win. The template's `.env.example` no longer
+  sets `EMAIL_FROM` and `AWS_REGION`, so a copied env file does not shadow the config.
 - **The media lightbox is a modal dialog.** Both viewers (`MediaLightbox` and `MediaImmersiveLightbox`) opened as a
   plain overlay: focus stayed on the button behind it, Tab walked out into the page, and screen readers were not told a
   viewer had opened. They now render in a modal dialog named after the item: focus moves to Close when it opens, Tab

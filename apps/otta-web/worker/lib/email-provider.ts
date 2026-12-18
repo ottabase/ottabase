@@ -29,6 +29,7 @@ import { createDevEmailTrapMailer, type DevEmailTrapStore } from '@ottabase/emai
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
 import { registerConnection } from '@ottabase/ottaorm';
 import { User } from '@ottabase/ottaorm/models';
+import { getOttabaseConfig } from '../../ottabase/config.loader';
 import { isDemoMode } from './utils';
 
 export type AppEmailProvider = EmailProvider | 'auto';
@@ -60,11 +61,25 @@ export async function resolveAppMailer(
     env: CloudflareEnv,
     options: PickEmailProviderOptions = {},
 ): Promise<ResolvedMailerResult> {
-    const result = await resolveMailer(env, options);
+    const result = await resolveMailer(withConfiguredSender(env), options);
     if (!result.mailer || result.provider === 'dev-trap' || !isDemoMode(env)) return result;
     return {
         ...result,
         mailer: holdMailToStrangers(result.mailer, getDevEmailTrapStore(env), (email) => hasAccount(env, email)),
+    };
+}
+
+/**
+ * The sender and SES region from `ottabase.config.ts` (`email.from`, `email.sesRegion`), handed to
+ * the resolver as its env. The resolved config already prefers `EMAIL_FROM` and `AWS_REGION` when
+ * they are set, so env still wins over the file, and the file wins over the built-in fallbacks.
+ */
+function withConfiguredSender(env: CloudflareEnv): CloudflareEnv {
+    const email = getOttabaseConfig(env).email;
+    return {
+        ...env,
+        ...(email?.from ? { EMAIL_FROM: email.from } : {}),
+        ...(email?.sesRegion ? { AWS_REGION: email.sesRegion } : {}),
     };
 }
 
