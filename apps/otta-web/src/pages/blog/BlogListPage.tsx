@@ -151,8 +151,8 @@ export function BlogListPage() {
     if (requestedLanguage) blogListParams.set('lang', requestedLanguage);
 
     // useApiQuery with entity:'posts' namespaces the key as ['posts', 'list', { ... }].
-    // Any mutation on the posts entity (admin create/update/delete) auto-busts this cache
-    // via the global mutation observer in OttaQueryProvider — no manual coordination needed.
+    // The posts model hooks (create/update/delete) invalidate the ['posts', 'list'] family, so their
+    // writes refresh this cache. There is no provider-level mutation observer.
     const { data: listResponse, isLoading } = useApiQuery<BlogListResponse>({
         entity: 'posts',
         queryKey: [

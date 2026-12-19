@@ -190,6 +190,18 @@ export function useDeleteOrganization() {
 // Organization Members — Query Hooks
 // ============================================================================
 
+const MEMBERS_ENTITY = 'organization_members';
+
+/**
+ * The cache key of an organization's members list as `useApiQuery` stores it (the entity comes
+ * first), every page included: what the member mutations below refresh.
+ */
+function organizationMembersKey(organizationId?: string) {
+    return organizationId === undefined
+        ? [MEMBERS_ENTITY, 'admin-organization-members']
+        : [MEMBERS_ENTITY, 'admin-organization-members', organizationId];
+}
+
 export function useOrganizationMembers(organizationId: string, page = 1, perPage = 25) {
     const queryParams = new URLSearchParams({
         page: String(page),
@@ -197,7 +209,8 @@ export function useOrganizationMembers(organizationId: string, page = 1, perPage
     }).toString();
 
     return useApiQuery<PaginatedResponse<OrganizationMemberRecord>>({
-        entity: 'organization_members',
+        entity: MEMBERS_ENTITY,
+        // useApiQuery puts the entity in front, which gives organizationMembersKey(organizationId).
         queryKey: ['admin-organization-members', organizationId, page, perPage],
         endpoint: `/api/admin/organizations/${organizationId}/members?${queryParams}`,
         queryOptions: {
@@ -250,7 +263,7 @@ export function useInviteMember() {
         },
         onSuccess: async (_member, variables) => {
             await queryClient.invalidateQueries({
-                queryKey: ['admin-organization-members', variables.organizationId],
+                queryKey: organizationMembersKey(variables.organizationId),
             });
             if (variables.userId) await refreshSessionAfterRbacChange(variables.userId);
         },
@@ -289,7 +302,7 @@ export function useUpdateMember() {
         },
         onSuccess: async (_member, variables) => {
             await queryClient.invalidateQueries({
-                queryKey: ['admin-organization-members', variables.organizationId],
+                queryKey: organizationMembersKey(variables.organizationId),
             });
             await refreshSessionAfterRbacChange(variables.userId);
         },
@@ -323,7 +336,7 @@ export function useUpdateMemberRole() {
         },
         onSuccess: async (_member, { organizationId, userId }) => {
             await queryClient.invalidateQueries({
-                queryKey: ['admin-organization-members', organizationId],
+                queryKey: organizationMembersKey(organizationId),
             });
             await refreshSessionAfterRbacChange(userId);
         },
@@ -357,7 +370,7 @@ export function useUpdateMemberStatus() {
         },
         onSuccess: async (_member, { organizationId, userId }) => {
             await queryClient.invalidateQueries({
-                queryKey: ['admin-organization-members', organizationId],
+                queryKey: organizationMembersKey(organizationId),
             });
             await refreshSessionAfterRbacChange(userId);
         },
@@ -388,7 +401,7 @@ export function useRemoveMember() {
         },
         onSuccess: async (_data, { organizationId, userId }) => {
             await queryClient.invalidateQueries({
-                queryKey: ['admin-organization-members', organizationId],
+                queryKey: organizationMembersKey(organizationId),
             });
             if (userId) await refreshSessionAfterRbacChange(userId);
         },
@@ -578,6 +591,6 @@ export function useInvalidateRBAC() {
         orgInvalidate.invalidateAll();
         memberInvalidate.invalidateAll();
         roleInvalidate.invalidateAll();
-        void queryClient.invalidateQueries({ queryKey: ['admin-organization-members'] });
+        void queryClient.invalidateQueries({ queryKey: organizationMembersKey() });
     };
 }

@@ -742,7 +742,8 @@ invalidateAll(); // After major changes
 ### Cache Strategies
 
 - Organizations and roles use the `createModelHooks` keys for their entity; members use
-  `['admin-organization-members', orgId, page, perPage]`.
+  `['organization_members', 'admin-organization-members', orgId, page, perPage]` (`useApiQuery` puts the entity first),
+  and the member mutations refresh every page of that organization's list.
 - Audit logs: 1 min `staleTime`; everything else uses the provider defaults.
 - `useInvalidateRBAC()` invalidates all of the above after a bulk change.
 

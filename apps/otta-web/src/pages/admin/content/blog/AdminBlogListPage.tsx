@@ -43,6 +43,7 @@ import {
     Textarea,
     useDebouncedCallback,
 } from '@ottabase/ui';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
 import {
     ChevronDown,
@@ -142,14 +143,16 @@ export function AdminBlogListPage() {
         return params.toString();
     }, [currentPage, debouncedSearch, statusFilter, contentTypeFilter]);
 
-    // Fetch posts with pagination and server-side filtering + search
+    // Fetch posts with pagination and server-side filtering + search. The key sits under
+    // ['posts', 'list'], the family the posts model hooks refresh, so a delete, a highlight or an
+    // editor's save brings this list back in step with the server.
     const {
         data: postsResponse,
         isLoading,
         error,
     } = useApiQuery<PaginatedResponse<BlogPost>>({
         entity: 'posts',
-        queryKey: ['admin-posts', queryParams],
+        queryKey: ['list', 'admin', queryParams],
         endpoint: `/api/ottaorm/posts?${queryParams}`,
         queryOptions: ADMIN_LIST_QUERY_CONFIG,
     });
@@ -168,7 +171,13 @@ export function AdminBlogListPage() {
         ? Math.min(pagination.page * pagination.perPage, pagination.total)
         : Math.min(currentPage * POSTS_PER_PAGE, posts.length);
 
-    const updatePost = blogPostHooks.useUpdate();
+    const queryClient = useQueryClient();
+    // The highlight button stays disabled until the list has been read again, so a second press
+    // acts on the stored value. The hook has already started that read; this only waits for it.
+    const updatePost = blogPostHooks.useUpdate({
+        onSuccess: () =>
+            queryClient.invalidateQueries({ queryKey: ['posts', 'list', 'admin'] }, { cancelRefetch: false }),
+    });
     const deletePost = blogPostHooks.useDelete();
     const createBlurb = useApiMutation<BlogPost, { text: string; status: 'draft' | 'published' }>({
         endpoint: '/api/blog/blurbs',

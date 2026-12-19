@@ -301,7 +301,10 @@ export function AdminBrandKitsListPage() {
     const deleteMutation = useMutation({
         meta: { entity: 'brand_kits' },
         mutationFn: (id: string) => brandKitApi.delete(id),
-        onSuccess: () => toast.success('Brand Kit deleted'),
+        onSuccess: () => {
+            toast.success('Brand Kit deleted');
+            queryClient.invalidateQueries({ queryKey: ['brand_kits'] });
+        },
         onError: () => toast.error('Failed to delete'),
     });
 
