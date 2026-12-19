@@ -38,7 +38,11 @@ function getAppId(): string | null {
 
 /**
  * Get current organization ID from global state.
- * Falls back to localStorage if state not yet initialized.
+ * Falls back to localStorage if state not yet initialized: the remembered choice first (the org
+ * switcher's value, the Platform scope included), then the cached session's organization. Until
+ * the first session read settles the active-org atom is empty (see useAppSessionState), and the
+ * cached session would name the person's workspace instead of what they chose. The server still
+ * checks whatever is named.
  */
 function getOrganizationId(): string | null {
     // Never send org context when not authenticated.
@@ -56,6 +60,14 @@ function getOrganizationId(): string | null {
         if (orgId) return orgId;
     } catch {
         // State not yet initialized, try localStorage fallback
+    }
+
+    try {
+        // Stored as JSON by the shared storage helpers (see getStoredOrganizationId in ./auth).
+        const remembered = JSON.parse(localStorage.getItem(CURRENT_ORG_KEY) ?? 'null') as unknown;
+        if (typeof remembered === 'string' && remembered) return remembered;
+    } catch {
+        // A malformed value: fall through to the cached session
     }
 
     try {

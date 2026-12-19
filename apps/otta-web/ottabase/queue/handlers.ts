@@ -20,7 +20,7 @@ import { globalKey } from '@ottabase/cf/cache-keys';
 import { getEmailTemplate, sendTemplatedEmail, type EmailStream } from '@ottabase/email';
 import type { JobHandler } from '@ottabase/queue';
 import { registerAppEmailTemplates } from '../../src/email/templates';
-import { resolveAppMailer } from '../../worker/lib/email-provider';
+import { mailRefusalReason, resolveAppMailer } from '../../worker/lib/email-provider';
 
 /**
  * Email job payload
@@ -67,21 +67,23 @@ export function assertEmailJobHasContent({
  */
 export const sendEmailHandler: JobHandler<SendEmailPayload, CloudflareEnv> = async (job, ctx) => {
     const { to, subject, body, template, data, stream } = job.payload;
-    const { mailer, from } = await resolveAppMailer(ctx.env, { stream: stream === 'bulk' ? 'bulk' : 'transactional' });
+    const { mailer, from, error } = await resolveAppMailer(ctx.env, {
+        stream: stream === 'bulk' ? 'bulk' : 'transactional',
+    });
 
-    if (!mailer) {
-        console.warn(`[Queue:send-email] No email provider configured, skipping email to ${to}`);
-        return;
-    }
+    // A throw fails the job: the queue retries it, then dead-letters it, so a mail is never lost
+    // silently. No address in these messages or the logs (the job id identifies the mail).
+    if (!mailer) throw new Error(`send-email: no mail provider configured (${error ?? 'none'})`);
 
+    let sent;
     if (body && !template) {
-        await mailer.send({ from, to, subject, html: body });
+        sent = await mailer.send({ from, to, subject, html: body });
     } else {
         const named = jobTemplate(template);
         if (!named) console.warn(`[Queue:send-email] Unknown template "${template}", using "default"`);
         const chosen = named ?? getEmailTemplate('default')!;
         assertEmailJobHasContent(job.payload);
-        await sendTemplatedEmail(mailer, {
+        sent = await sendTemplatedEmail(mailer, {
             from,
             to,
             template: body ? { ...chosen, body: '{{{body}}}' } : chosen,
@@ -90,7 +92,12 @@ export const sendEmailHandler: JobHandler<SendEmailPayload, CloudflareEnv> = asy
         });
     }
 
-    console.log(`[Queue:send-email] Email sent to ${to}`);
+    // The providers report a refusal as { success: false }, not a throw.
+    if (!sent.success) {
+        throw new Error(`send-email: the mail provider (${sent.provider}) refused it: ${mailRefusalReason(sent)}`);
+    }
+
+    console.log(`[Queue:send-email] Email sent (job ${job.meta?.id ?? 'unknown'})`);
 };
 
 /**

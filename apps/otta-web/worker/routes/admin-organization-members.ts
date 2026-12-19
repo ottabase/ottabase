@@ -7,6 +7,7 @@ import { sanitizeBlockHtml, sanitizeInlineHtml, sanitizeUrl } from '@ottabase/ut
 import { isEmail, stripHtml } from '@ottabase/utils/string';
 import { requireAdminAccess, type AdminContext } from '../lib/admin-guard';
 import { bumpProfileVersion, invalidateMembershipCache, resolveMailer, secondFactorHeldBack } from '../lib/auth-utils';
+import { logMailRefused } from '../lib/email-provider';
 import { normalizeEmail } from '../lib/utils';
 import { registerAppEmailTemplates } from '../../src/email/templates';
 import type { ApiRouteContext } from './router';
@@ -175,7 +176,7 @@ async function sendOrgInviteEmail(
             alreadyHasAccount: params.alreadyHasAccount,
         });
 
-        await sendTemplatedEmail(mailer, {
+        const sent = await sendTemplatedEmail(mailer, {
             from,
             to: params.toEmail,
             template: 'minimalist',
@@ -188,6 +189,8 @@ async function sendOrgInviteEmail(
                 footer: '',
             },
         });
+        // The providers report a refusal as { success: false }, not a throw.
+        if (!sent.success) logMailRefused('organization-invite', sent);
     } catch (error) {
         console.warn(
             JSON.stringify({

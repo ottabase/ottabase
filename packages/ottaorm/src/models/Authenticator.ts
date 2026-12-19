@@ -2,9 +2,20 @@
 // @ottabase/ottaorm - Authenticator Model (passkeys and authenticator apps)
 // ============================================================
 
-import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { BaseModel, ModelFields, type PackageType } from '../base/BaseModel';
 import { authenticatorsTable, type AuthenticatorType } from './Authenticator.schema';
+
+/** What a new passkey is stored with (the verified registration). */
+export interface PasskeyInput {
+    userId: string;
+    name: string;
+    credentialId: string;
+    publicKey: string;
+    algorithm: number;
+    counter: number;
+    transports: string[];
+}
 
 /** User ids per `withTwoFactor` statement: D1 binds at most 100 parameters. */
 const WITH_TWO_FACTOR_CHUNK = 90;
@@ -132,26 +143,74 @@ export class Authenticator extends BaseModel {
     /**
      * Record that a code for `step` was accepted. One statement, so of two requests carrying the
      * same code exactly one wins: the row only moves forward when `step` is newer than the last
-     * accepted one, and the first accepted code confirms the app in the same write. False when
-     * the step was already used.
+     * accepted one. False when the step was already used. It does not confirm an app still being
+     * set up: that is {@link confirmTotp}, written together with the first recovery codes.
+     * `secret`, when given, must still be the row's sealed secret (the one the code was checked
+     * against), so a setup restarted meanwhile is not touched.
      */
-    static async acceptTotpStep(id: string, step: number): Promise<boolean> {
-        const now = Date.now();
+    static async acceptTotpStep(id: string, step: number, secret?: string): Promise<boolean> {
         const rows = await this.qb()
             .update(authenticatorsTable)
-            .set({
-                lastStep: step,
-                lastUsedAt: now,
-                confirmedAt: sql`coalesce(${authenticatorsTable.confirmedAt}, ${now})`,
-            })
+            .set({ lastStep: step, lastUsedAt: Date.now() })
             .where(
                 and(
                     eq(authenticatorsTable.id, id),
                     or(isNull(authenticatorsTable.lastStep), lt(authenticatorsTable.lastStep, step)),
+                    secret === undefined ? undefined : eq(authenticatorsTable.secret, secret),
                 ),
             )
             .returning({ id: authenticatorsTable.id });
         return (rows as unknown[]).length > 0;
+    }
+
+    /**
+     * True, as a statement runs, while the person has no confirmed factor other than `id`: the
+     * factor `id` is the one turning two-factor on, so its first recovery codes may be written.
+     */
+    private static onlyConfirmedFactor(userId: string, id: string): SQL {
+        const t = authenticatorsTable;
+        return sql`not exists (select 1 from ${t} where ${t.userId} = ${userId} and ${t.confirmedAt} is not null and ${t.id} <> ${id})`;
+    }
+
+    /** Rows a batch statement returned (the last one, with `at: -1`). */
+    private static batchRows(results: unknown[], at: number): unknown[] {
+        const rows = results[at < 0 ? results.length + at : at];
+        return Array.isArray(rows) ? rows : [];
+    }
+
+    /**
+     * Confirm an authenticator app whose first code was accepted, in one atomic batch with the
+     * person's first recovery codes when this turns two-factor on. The confirm matches only the
+     * app as checked: still unconfirmed, still holding `secret`, and with `step` as its last
+     * accepted step, so a setup restarted, removed or finished by another code meanwhile is left
+     * alone. `firstCodes` builds the codes' statements (VerificationToken.markedSetStatements)
+     * under the condition it is given, which holds only when this confirm matched and no other
+     * factor is on: when it does not, no code is written. If the batch fails nothing changes, so
+     * the setup stays pending and the next code finishes it.
+     */
+    static async confirmTotp(
+        totp: { id: string; userId: string; secret: string; step: number },
+        firstCodes?: (onlyIf: SQL) => unknown[],
+    ): Promise<{ confirmed: boolean; codesWritten: boolean }> {
+        const db = this.qb();
+        const t = authenticatorsTable;
+        const now = Date.now();
+        const confirm = db
+            .update(t)
+            .set({ confirmedAt: now })
+            .where(and(eq(t.id, totp.id), isNull(t.confirmedAt), eq(t.secret, totp.secret), eq(t.lastStep, totp.step)))
+            .returning({ id: t.id });
+        // This confirm's own mark: the row holding this secret, confirmed at `now` with this step. A
+        // sealed secret is new on every setup and a step is accepted once per secret, so a setup
+        // restarted on the same row and confirmed in the same millisecond does not match.
+        const confirmedHere = sql`exists (select 1 from ${t} where ${t.id} = ${totp.id} and ${t.secret} = ${totp.secret} and ${t.confirmedAt} = ${now} and ${t.lastStep} = ${totp.step})`;
+        const codes = firstCodes?.(sql`${confirmedHere} and ${this.onlyConfirmedFactor(totp.userId, totp.id)}`) ?? [];
+        const results = (await db.batch([confirm, ...codes])) as unknown[];
+        const confirmed = this.batchRows(results, 0).length > 0;
+        return {
+            confirmed,
+            codesWritten: confirmed && codes.length > 0 && this.batchRows(results, -1).length > 0,
+        };
     }
 
     /** Remove the authenticator app, confirmed or not. */
@@ -172,18 +231,29 @@ export class Authenticator extends BaseModel {
         return (rows as unknown[]).length;
     }
 
-    static async addPasskey(input: {
-        userId: string;
-        name: string;
-        credentialId: string;
-        publicKey: string;
-        algorithm: number;
-        counter: number;
-        transports: string[];
-    }): Promise<AuthenticatorType> {
-        const rows = await this.qb()
+    /** Store a passkey (confirmed when added). */
+    static async addPasskey(input: PasskeyInput): Promise<AuthenticatorType> {
+        return (await this.addPasskeyWith(input)).passkey;
+    }
+
+    /**
+     * Store a passkey, and with it, in the same atomic batch, the person's first recovery codes
+     * when this passkey turns two-factor on: a failure leaves neither. `firstCodes` builds the
+     * codes' statements (VerificationToken.markedSetStatements) under the condition it is given,
+     * which holds only while no other factor is on, so a passkey or an app that landed meanwhile
+     * keeps the codes it came with.
+     */
+    static async addPasskeyWith(
+        input: PasskeyInput,
+        firstCodes?: (onlyIf: SQL) => unknown[],
+    ): Promise<{ passkey: AuthenticatorType; codesWritten: boolean }> {
+        const db = this.qb();
+        // Named here, so the codes' condition can tell this passkey from any other factor.
+        const id = crypto.randomUUID();
+        const insert = db
             .insert(authenticatorsTable)
             .values({
+                id,
                 userId: input.userId,
                 kind: 'passkey',
                 name: input.name,
@@ -195,7 +265,18 @@ export class Authenticator extends BaseModel {
                 confirmedAt: Date.now(),
             })
             .returning();
-        return this.firstRow(rows as AuthenticatorType[]) as AuthenticatorType;
+        const codes = firstCodes?.(this.onlyConfirmedFactor(input.userId, id)) ?? [];
+        if (codes.length === 0) {
+            return {
+                passkey: this.firstRow((await insert) as AuthenticatorType[]) as AuthenticatorType,
+                codesWritten: false,
+            };
+        }
+        const results = (await db.batch([insert, ...codes])) as unknown[];
+        return {
+            passkey: this.firstRow(this.batchRows(results, 0) as AuthenticatorType[]) as AuthenticatorType,
+            codesWritten: this.batchRows(results, -1).length > 0,
+        };
     }
 
     /**

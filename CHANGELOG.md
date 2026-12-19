@@ -1095,6 +1095,51 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Two-factor sign-in never turns on without its recovery codes.** Confirming an authenticator app switched it on in
+  the same write that accepted the code, and the recovery codes were saved after. If saving them failed, the person saw
+  "Internal server error" with two-factor already on and no codes, the next code answered "Start the setup again" and
+  starting again "An authenticator app is already set up"; someone who believed the error and deleted the app was locked
+  out. A first passkey had the same gap. The code's step is still accepted on its own (one statement, so a code works
+  once), but the app is now confirmed in one batch with the codes, and a first passkey is stored in one batch with them:
+  when the batch fails nothing turns on and the next code, or passkey, finishes the setup. The confirm matches only the
+  app as it was checked (still pending, same secret, the step just accepted): a setup restarted, removed or finished by
+  another code in between is refused with 409 `NO_PENDING_SETUP`, and the codes are written only when the confirm
+  matched and no other factor is on, so a passkey or an app added at the same moment keeps the codes it came with.
+  `VerificationToken.markedSetStatements` builds the codes' statements under a condition, `Authenticator.confirmTotp`
+  confirms the app, and `Authenticator.addPasskeyWith` stores a first passkey with them. The Security page reads the
+  factors again after a setup step that failed (#245).
+- **A mail the provider refuses fails the `send-email` job instead of being logged as sent.** The providers report a
+  refusal as `{ success: false }`, not a throw, and the job never looked: it logged "Email sent to" the recipient and
+  completed, so the mail was not retried, never reached the dead-letter store, and its reason was lost. With no provider
+  configured it logged a warning and completed too. Both now fail the job, so the queue retries it and then keeps it in
+  the dead-letter store, and the log carries the provider's reason (addresses taken out, URL-encoded ones too) and the
+  job id, never the address. On a public demo, mail held from a stranger still reports as sent when the dev-mail store
+  cannot keep its copy (the failure is logged), so the job does not retry held mail. The other sends that ignored the
+  answer now log a refusal as one `mail_refused` event without the address: the verification resend and the password
+  reset (their answers and cooldown stay the same for every address), registration (which now answers
+  `verificationSent: false` when the mail was refused), the organization invite and the demo welcome (#247).
+- **The studio offers publishing only to someone who may publish.** In platform mode (the default) only a platform
+  administrator may put a post live, but every writer saw Publish now in the editor, Publish in the short-post box, the
+  blurb and photo journal editors, and Published and Scheduled in their status selects. Pressing one answered 403, saved
+  nothing, and the editor said "Failed to save post. Please try again." A shared `useCanPublishBlogPosts` hook now
+  follows the server's rule (a platform administrator in platform mode, `posts:publish` or a platform administrator in
+  org mode): someone who may not publish is offered drafts only, a status an item already has stays selectable, and a
+  short line says who publishes. The translations panel follows the same rule. A draft with a publish date is no longer
+  turned into a scheduled post for them, and the schedule field is disabled. When the server refuses a save with 403,
+  the editor now shows the server's reason (#249).
+- **The blog's Settings page and tab are offered only to someone who may use them.** In platform mode (the default) only
+  a platform administrator may change the blog's languages, themes and plugins, but `/studio/settings` and the Settings
+  tab asked only for `org:admin`, which every new sign-up holds in their own workspace. They got the whole page, and
+  every save answered 403. The page now asks for a platform administrator in platform mode (`org:admin` stays the rule
+  in org mode), and the tab follows the same rule through a shared `useCanManageBlogStudio` hook. Under
+  `/admin/content/blog` the tab now also needs a platform administrator, since the page it opens is a platform-only
+  admin page in every mode (#252).
+- **A platform admin who picks Platform in the organization switcher keeps it after a reload.** The app's session sync
+  ran on the first render, before the session had loaded, found no user and cleared the stored choice. When the session
+  arrived the switcher went back to the admin's own workspace and requests carried its id in `x-org-id`, with nothing on
+  screen saying so. The sync now waits for the first session read before it resolves or stores the active organization.
+  The same wait keeps a remembered organization when the session that arrives names none. Requests sent before that
+  first read settles name the remembered choice in `x-org-id` too, before the cached session's workspace (#251).
 - **`otta new` reports only npm packages as dropped dependencies.** Since strip drops a footprint's `package.json`
   scripts, `otta new --minimal` listed `script gen:screenshots` among the dependencies it dropped, because it read them
   from the plan's text, and `otta presets check` then looked for imports of that name. The strip plan now returns

@@ -219,4 +219,42 @@ describe('SecurityPage', () => {
             'otpauth://totp/x',
         );
     });
+
+    it('reads the factors again after a confirm that failed, so the page matches the server', async () => {
+        h.factors.current = factors({ twoFactor: { enabled: false, totp: false } });
+        h.api.startTotpSetup.mockResolvedValue({ success: true, secret: 'JBSWY3DPEHPK3PXP', uri: 'otpauth://totp/x' });
+        h.api.confirmTotpSetup.mockResolvedValue({
+            success: false,
+            error: 'Internal server error',
+            code: 'AUTH_ERROR',
+        });
+        render(<SecurityPage />);
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+        });
+        h.reload.mockClear();
+        const input = (await screen.findByLabelText('Six-digit code')) as HTMLInputElement;
+        await act(async () => {
+            fireEvent.change(input, { target: { value: '123456' } });
+        });
+
+        await waitFor(() => expect(screen.getByText('Internal server error')).toBeTruthy());
+        expect(h.reload).toHaveBeenCalledOnce();
+    });
+
+    it('reads the factors again after a setup start or a passkey that failed', async () => {
+        h.factors.current = factors({ twoFactor: { enabled: false, totp: false, recoveryCodesLeft: 0 } });
+        h.api.startTotpSetup.mockResolvedValue({ success: false, error: 'Already set up', code: 'ALREADY_ENABLED' });
+        h.api.addPasskey.mockResolvedValue({ success: false, error: 'Internal server error', code: 'AUTH_ERROR' });
+        render(<SecurityPage />);
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Set up' }));
+        });
+        expect(h.reload).toHaveBeenCalledOnce();
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'Add a passkey' }));
+        });
+        expect(h.reload).toHaveBeenCalledTimes(2);
+        expect(h.toast.error).toHaveBeenCalledTimes(2);
+    });
 });

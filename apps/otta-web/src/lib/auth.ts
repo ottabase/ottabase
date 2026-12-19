@@ -126,6 +126,11 @@ function useAppSessionState(sessionData: SessionState): SessionState {
         setGlobalIsAuthenticated(sessionData.isAuthenticated);
         setAppId(APP_ID);
 
+        // Until the first session read settles there is nothing to resolve against: the user is
+        // missing or a cached copy. Resolving now would drop the remembered choice (the Platform
+        // scope, or an org the session does not name) before the real session can keep it.
+        if (!sessionData.isInitialized) return;
+
         // Prefer the server-persisted active org (survives across devices) unless the
         // platform-scope sentinel is stuck client-side (see resolveEffectiveOrgId), then
         // the session's organizationId, then the locally-remembered value.
@@ -139,6 +144,7 @@ function useAppSessionState(sessionData: SessionState): SessionState {
     }, [
         sessionData.user,
         sessionData.isAuthenticated,
+        sessionData.isInitialized,
         setGlobalUser,
         setGlobalIsAuthenticated,
         setAppId,

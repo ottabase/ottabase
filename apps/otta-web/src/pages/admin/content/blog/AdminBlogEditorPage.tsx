@@ -11,7 +11,8 @@ import { AdminPhotoJournalEditor } from './AdminPhotoJournalEditor';
 import { AdminBlogTranslationsPanel } from './AdminBlogTranslationsPanel';
 import { heroFromPick, heroFromUpload, PRIVATE_IMAGE_MESSAGE, typedImageAddress } from './blogImages';
 import { getPublicContentPath, useBlogSurface } from './blogAdminPaths';
-import { useCanEditBlogVocabulary } from './blogVocabulary';
+import { offersPostStatus } from './blogStatuses';
+import { useCanEditBlogVocabulary, useCanPublishBlogPosts, whoPublishesNote } from './blogVocabulary';
 import { MediaLibraryBrowser } from '@/components/media-library/MediaLibraryBrowser';
 import { SERIES_LIST_QUERY_CONFIG, VERSION_HISTORY_QUERY_CONFIG } from '@/config/queryConfig';
 import { useEditorLeaveGuard } from '@/hooks/useEditorLeaveGuard';
@@ -537,6 +538,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
     }, [tagLinks, tagLinksData, isEditMode]);
 
     const canEditVocabulary = useCanEditBlogVocabulary();
+    const canPublish = useCanPublishBlogPosts();
     const createTag = blogTagHooks.useCreate();
     const createTagLink = blogTagLinkHooks.useCreate();
     const deleteTagLink = blogTagLinkHooks.useDelete();
@@ -1096,7 +1098,10 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
             }
 
             const publishAtValue = publishAt ? new Date(publishAt).getTime() : null;
-            const shouldAutoSchedule = Boolean(publishAtValue) && (status === 'draft' || status === 'scheduled');
+            // A draft with a publish date becomes scheduled, which puts it live later. Someone who may
+            // not publish keeps a draft: the server would refuse the schedule and save nothing.
+            const shouldAutoSchedule =
+                canPublish && Boolean(publishAtValue) && (status === 'draft' || status === 'scheduled');
             const resolvedStatus: PostStatus = publishNow ? 'published' : shouldAutoSchedule ? 'scheduled' : status;
 
             if (resolvedStatus === 'scheduled' && !publishAtValue) {
@@ -1274,6 +1279,11 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                 });
                 return;
             }
+            // A refusal (403) is not fixed by trying again: show the server's reason instead.
+            if (isApiError(error) && error.status === 403 && error.message) {
+                setAlertDialog({ open: true, title: 'Not saved', message: error.message });
+                return;
+            }
             setAlertDialog({ open: true, title: 'Error', message: 'Failed to save post. Please try again.' });
         }
     };
@@ -1394,7 +1404,10 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                         )}
                         {isSaving ? 'Saving…' : status === 'draft' ? 'Save draft' : 'Save changes'}
                     </Button>
-                    {status !== 'published' && (
+                    {!canPublish && (
+                        <p className="w-full text-xs text-muted-foreground sm:w-auto">{whoPublishesNote()}</p>
+                    )}
+                    {canPublish && status !== 'published' && (
                         <Button onClick={() => handleSave(true)} disabled={isSaving}>
                             {isSaving ? (
                                 <Loader2 className="mr-2 h-4 w-4 animate-spin" />
@@ -1457,6 +1470,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                             selectedLanguage={writingLanguage ?? baseLanguage}
                             onDirtyChange={setTranslationDirty}
                             actionsTarget={translationActionsTarget}
+                            publishNote={canPublish ? undefined : whoPublishesNote()}
                         />
                     )}
                     <div className={isWritingTranslation ? 'hidden' : 'space-y-6'}>
@@ -1999,20 +2013,24 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                                     onChange={(e) => setStatus(e.target.value as PostStatus)}
                                     wrapperClassName="w-full"
                                 >
-                                    {Object.entries(POST_STATUSES).map(([value, { label }]) => (
-                                        <NativeSelectOption key={value} value={value}>
-                                            {label}
-                                        </NativeSelectOption>
-                                    ))}
+                                    {Object.entries(POST_STATUSES)
+                                        .filter(([value]) => offersPostStatus(value, canPublish, initialData?.status))
+                                        .map(([value, { label }]) => (
+                                            <NativeSelectOption key={value} value={value}>
+                                                {label}
+                                            </NativeSelectOption>
+                                        ))}
                                 </NativeSelect>
                             </div>
 
                             <div className="space-y-2">
                                 <Label>Original post schedule</Label>
+                                {/* A schedule puts the post live, so only someone who may publish sets one. */}
                                 <Input
                                     type="datetime-local"
                                     value={publishAt}
                                     onChange={(e) => setPublishAt(e.target.value)}
+                                    disabled={!canPublish}
                                 />
                                 {initialData?.publishedAt && (
                                     <p className="text-xs text-muted-foreground">

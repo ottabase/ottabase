@@ -31,6 +31,7 @@ import {
 import { Eye, Languages, Loader2, Save, Trash2 } from 'lucide-react';
 import { sanitizeUrl } from '@ottabase/utils/sanitize';
 import { getPublicContentPath } from './blogAdminPaths';
+import { offersPostStatus } from './blogStatuses';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -95,6 +96,11 @@ interface Props {
     selectedLanguage?: string;
     onDirtyChange?: (dirty: boolean) => void;
     actionsTarget?: HTMLElement | null;
+    /**
+     * Set when this person may not publish (see useCanPublishBlogPosts): live statuses are not
+     * offered, except the one a translation already has, and this note says who publishes.
+     */
+    publishNote?: string;
 }
 
 interface TranslationFormValues {
@@ -120,6 +126,7 @@ function TranslationEditor({
     onDirtyChange,
     languageLabel,
     actionsTarget,
+    publishNote,
 }: {
     postId: string;
     basePost: BasePost;
@@ -128,7 +135,9 @@ function TranslationEditor({
     onDirtyChange: (dirty: boolean) => void;
     languageLabel?: string;
     actionsTarget?: HTMLElement | null;
+    publishNote?: string;
 }) {
+    const canPublish = !publishNote;
     const languageName = languageLabel ?? language;
     const slugPrefix = `${basePost.slug}-`;
     const initialValues = useMemo<TranslationFormValues>(
@@ -335,13 +344,16 @@ function TranslationEditor({
                                 <SelectValue />
                             </SelectTrigger>
                             <SelectContent>
-                                {Object.entries(POST_STATUSES).map(([value, option]) => (
-                                    <SelectItem key={value} value={value}>
-                                        {option.label}
-                                    </SelectItem>
-                                ))}
+                                {Object.entries(POST_STATUSES)
+                                    .filter(([value]) => offersPostStatus(value, canPublish, existing?.status))
+                                    .map(([value, option]) => (
+                                        <SelectItem key={value} value={value}>
+                                            {option.label}
+                                        </SelectItem>
+                                    ))}
                             </SelectContent>
                         </Select>
+                        {publishNote && <p className="text-xs text-muted-foreground">{publishNote}</p>}
                     </div>
                     <div className="space-y-2">
                         <Label htmlFor="translation-publish-at">Publish at (for scheduled)</Label>
@@ -435,6 +447,7 @@ export function AdminBlogTranslationsPanel({
     selectedLanguage,
     onDirtyChange,
     actionsTarget,
+    publishNote,
 }: Props) {
     // Saving shared settings must not reinitialize an in-progress translation from the refreshed original.
     const [sourcePost] = useState(basePost);
@@ -569,6 +582,7 @@ export function AdminBlogTranslationsPanel({
                     existing={existing}
                     onDirtyChange={setTranslationDirty}
                     actionsTarget={actionsTarget}
+                    publishNote={publishNote}
                 />
             ) : null}
             <ConfirmDialog

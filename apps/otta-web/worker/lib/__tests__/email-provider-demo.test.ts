@@ -5,7 +5,7 @@ vi.mock('@ottabase/ottaorm', () => ({ registerConnection: vi.fn() }));
 vi.mock('@ottabase/db/drizzle-d1', () => ({ createD1Driver: vi.fn() }));
 vi.mock('@ottabase/ottaorm/models', () => ({ User: { findByEmail: vi.fn() } }));
 
-import { holdMailToStrangers, resolveAppMailer } from '../email-provider';
+import { holdMailToStrangers, logMailRefused, mailRefusalReason, resolveAppMailer } from '../email-provider';
 
 const message = (to: SendEmailInput['to'], extra: Partial<SendEmailInput> = {}): SendEmailInput => ({
     from: 'noreply@example.com',
@@ -56,6 +56,55 @@ describe('holdMailToStrangers (DEMO_MODE mail policy)', () => {
 
         expect(real.send).not.toHaveBeenCalled();
         expect(result).toEqual({ provider: 'demo-held', success: true });
+    });
+
+    it('reports held mail as sent even when the dev-mail store cannot keep it, and logs that', async () => {
+        const real: Mailer = { provider: 'resend', send: vi.fn() };
+        const store = { storeMessage: vi.fn(async () => Promise.reject(new Error('KV down'))) };
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        const guarded = holdMailToStrangers(real, store, async () => false);
+
+        const result = await guarded.send(message('stranger@example.org'));
+        const lines = warn.mock.calls.map((call) => String(call[0]));
+        warn.mockRestore();
+
+        expect(real.send).not.toHaveBeenCalled();
+        // A failure here would make the send-email job retry held mail.
+        expect(result).toEqual({ provider: 'demo-held', success: true });
+        expect(lines.map((line) => JSON.parse(line).event)).toEqual(['demo_mail_held', 'demo_mail_store_failed']);
+        expect(lines.some((line) => line.includes('stranger@example.org'))).toBe(false);
+    });
+});
+
+describe('a refused mail, as logs see it', () => {
+    it('keeps the provider code and reason, and takes out anything that looks like an address', () => {
+        expect(
+            mailRefusalReason({ error: 'E_RECIPIENT_PLAN_RESTRICTED: <Ana.B+news@Example.com> not allowed by plan' }),
+        ).toBe('E_RECIPIENT_PLAN_RESTRICTED: <[address]> not allowed by plan');
+        // URL-encoded, as an address quoted inside a link or a query string appears.
+        expect(mailRefusalReason({ error: 'Bounced: /unsubscribe?to=ana.b%40example.com&x=1' })).toBe(
+            'Bounced: /unsubscribe?to=[address]&x=1',
+        );
+        expect(mailRefusalReason({ error: 'rcpt ANA%40EXAMPLE.COM refused' })).toBe('rcpt [address] refused');
+        expect(mailRefusalReason({})).toBe('the mail provider refused the message');
+        expect(mailRefusalReason({ error: 'x'.repeat(1000) })).toHaveLength(300);
+    });
+
+    it('logs one event with the mail, the provider and the reason, never the address', () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        logMailRefused('password-reset', {
+            provider: 'resend',
+            success: false,
+            error: 'Rejected recipient ana@example.com',
+        });
+        expect(warn).toHaveBeenCalledOnce();
+        expect(JSON.parse(String(warn.mock.calls[0]![0]))).toEqual({
+            event: 'mail_refused',
+            mail: 'password-reset',
+            provider: 'resend',
+            reason: 'Rejected recipient [address]',
+        });
+        warn.mockRestore();
     });
 });
 
