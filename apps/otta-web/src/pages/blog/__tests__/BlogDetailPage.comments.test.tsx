@@ -20,10 +20,10 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+const { api, session } = vi.hoisted(() => ({ api: vi.fn(), session: { user: null as { id: string } | null } }));
 
 vi.mock('@/lib/api', () => ({ api, isApiError: () => false }));
-vi.mock('@/lib/auth', () => ({ useSession: () => ({ user: null }) }));
+vi.mock('@/lib/auth', () => ({ useSession: () => ({ user: session.user }) }));
 vi.mock('@tanstack/react-router', () => ({
     Link: ({ children, to }: { children: ReactNode; to?: string }) => <a href={to}>{children}</a>,
     useParams: () => ({ slug: 'hello-world' }),
@@ -98,11 +98,14 @@ async function seedComments(count: number) {
 
 /** Set to keep every comments request waiting, so a test can look at the page while one is in flight. */
 let commentsGate: Promise<void> | null = null;
+/** Every comments list request the page made, as sent. */
+const commentRequests: string[] = [];
 
 /** The framework API client: the post from the public blog route, comments from the real CRUD handler. */
 async function apiClient(url: string, init?: { method?: string }) {
     if (url.startsWith('/api/blog/posts/by-slug/')) return POST;
     if (url.startsWith('/api/ottaorm/comments') && (init?.method ?? 'GET') === 'GET') {
+        commentRequests.push(url);
         if (commentsGate) await commentsGate;
         const full = new URL(url, 'https://app.test');
         const crudRequest = await parseCrudRequest(new Request(full), full);
@@ -144,6 +147,8 @@ beforeEach(async () => {
     clearModelRegistry();
     registerModel(Comment);
     api.mockReset();
+    session.user = null;
+    commentRequests.length = 0;
 });
 
 afterEach(() => {
@@ -247,6 +252,118 @@ describe('BlogDetailPage comment thread', () => {
             release();
         }
         expect(await screen.findByText('Comment 53')).toBeInTheDocument();
+    });
+});
+
+/** One comment row as the comments routes store it (a deleted one already has its body blanked). */
+async function seedRow(row: {
+    id: string;
+    body: string;
+    parentId?: string;
+    status: string;
+    depth: number;
+    at: number;
+}) {
+    await d1
+        .prepare(
+            'INSERT INTO comments (id, body, target_type, target_id, parent_id, author_name, status, depth, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        )
+        .bind(
+            row.id,
+            row.body,
+            'post',
+            POST_ID,
+            row.parentId ?? null,
+            `Writer ${row.id}`,
+            row.status,
+            row.depth,
+            Date.UTC(2026, 11, 1, 0, row.at),
+            Date.UTC(2026, 11, 1, 0, row.at),
+        )
+        .run();
+}
+
+/**
+ * A: a question; B: an answer to A; C: thanks, in reply to B; D: another comment. `aStatus` is
+ * what became of A: 'deleted' (the row stays, body "[deleted]") or 'hidden'. Either way A is not
+ * in the active list the page asks for.
+ */
+async function seedThreadWithRemovedParent(aStatus: 'deleted' | 'hidden') {
+    await seedRow({
+        id: 'a',
+        body: aStatus === 'deleted' ? '[deleted]' : 'A question',
+        status: aStatus,
+        depth: 0,
+        at: 1,
+    });
+    await seedRow({ id: 'b', body: 'A useful answer', parentId: 'a', status: 'active', depth: 1, at: 2 });
+    await seedRow({ id: 'c', body: 'Thanks for the answer', parentId: 'b', status: 'active', depth: 2, at: 3 });
+    await seedRow({ id: 'd', body: 'Another comment', status: 'active', depth: 0, at: 4 });
+}
+
+/** The smallest element around `text` that also holds every one of `inside`. */
+function subtreeOf(text: string, inside: string[]): HTMLElement | null {
+    let node: HTMLElement | null = screen.getByText(text);
+    const targets = inside.map((body) => screen.getByText(body));
+    while (node && !targets.every((target) => node!.contains(target))) node = node.parentElement;
+    return node;
+}
+
+describe('BlogDetailPage comment thread, when a comment with replies is removed', () => {
+    it.each(['deleted', 'hidden'] as const)(
+        'shows the replies to a %s comment under a "not shown" line, and counts the active comments',
+        async (aStatus) => {
+            await seedThreadWithRemovedParent(aStatus);
+            renderPage();
+
+            expect(await screen.findByText('Thanks for the answer')).toBeInTheDocument();
+            expect(screen.getAllByText('This comment is not shown')).toHaveLength(1);
+            // B and C sit under the placeholder; D stays a top-level comment of its own.
+            const placeholder = subtreeOf('This comment is not shown', ['A useful answer', 'Thanks for the answer']);
+            expect(placeholder).not.toBeNull();
+            expect(placeholder!.contains(screen.getByText('Another comment'))).toBe(false);
+            // Nothing of A is drawn.
+            expect(screen.queryByText('[deleted]')).toBeNull();
+            expect(screen.queryByText('A question')).toBeNull();
+            expect(screen.queryByText('Writer a')).toBeNull();
+            expect(screen.getByText('3 comments')).toBeInTheDocument();
+        },
+    );
+
+    it('asks for active comments only', async () => {
+        await seedThreadWithRemovedParent('deleted');
+        renderPage();
+        expect(await screen.findByText('Thanks for the answer')).toBeInTheDocument();
+
+        const wheres = commentRequests.map((url) =>
+            JSON.parse(new URL(url, 'https://app.test').searchParams.get('where') ?? '{}'),
+        );
+        expect(wheres.length).toBeGreaterThan(0);
+        for (const where of wheres) expect(where.status).toBe('active');
+    });
+
+    it('offers Reply on each reply under the placeholder, and none on the placeholder', async () => {
+        await seedThreadWithRemovedParent('hidden');
+        session.user = { id: 'u-reader' };
+        renderPage();
+
+        expect(await screen.findByText('Thanks for the answer')).toBeInTheDocument();
+        expect(screen.getByText('Writer b')).toBeInTheDocument();
+        // One Reply for each active comment (B, C and D).
+        expect(screen.getAllByRole('button', { name: 'Reply' })).toHaveLength(3);
+    });
+
+    it('draws a reply on a later page under its parent, never under a "not shown" line', async () => {
+        await seedComments(50);
+        await seedRow({ id: 'late', body: 'A late reply', parentId: 'c1', status: 'active', depth: 1, at: 60 });
+        renderPage();
+
+        expect(await screen.findByText('Comment 50')).toBeInTheDocument();
+        fireEvent.click(screen.getByRole('button', { name: 'Show more comments (1 more)' }));
+
+        expect(await screen.findByText('A late reply')).toBeInTheDocument();
+        expect(screen.queryByText('This comment is not shown')).toBeNull();
+        expect(subtreeOf('Comment 1', ['A late reply'])!.contains(screen.getByText('Comment 2'))).toBe(false);
     });
 });
 

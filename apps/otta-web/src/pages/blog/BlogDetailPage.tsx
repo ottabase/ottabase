@@ -207,6 +207,38 @@ function getInitials(name?: string | null): string {
     return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
 }
 
+/** What the thread draws in the place of a parent that is not in the list, above its replies. */
+const MISSING_PARENT_TEXT = 'This comment is not shown';
+
+/** A top-level entry of the thread: a comment without a parent, or the place of a parent not in the list. */
+type CommentThreadRoot = { kind: 'comment'; comment: CommentType } | { kind: 'missing'; parentId: string };
+
+/**
+ * The thread's top level, in list order: each comment without a parent, and, for a reply whose
+ * parent is not in the list (deleted, hidden, whatever the reason), a "not shown" entry in the
+ * parent's place where its first such reply falls. The replies are drawn under that entry, so
+ * none drops out of the thread with the comment it answered.
+ *
+ * The list is read oldest first from the start, and a reply is newer than its parent, so a parent
+ * is almost always loaded before its replies. Only a parent and reply stored in the same
+ * millisecond can fall on either side of a page break; the reply then sits under the "not shown"
+ * line until the next page brings the parent, and moves under it.
+ */
+function commentThreadRoots(comments: CommentType[]): CommentThreadRoot[] {
+    const ids = new Set(comments.map((comment) => comment.id));
+    const roots: CommentThreadRoot[] = [];
+    const placedMissing = new Set<string>();
+    for (const comment of comments) {
+        const parentId = comment.parentId ?? null;
+        if (parentId === null) roots.push({ kind: 'comment', comment });
+        else if (!ids.has(parentId) && !placedMissing.has(parentId)) {
+            placedMissing.add(parentId);
+            roots.push({ kind: 'missing', parentId });
+        }
+    }
+    return roots;
+}
+
 interface CommentNodeProps {
     comment: CommentType;
     depth: number;
@@ -437,6 +469,7 @@ export function BlogDetailPage() {
         }
         return map;
     }, [comments]);
+    const threadRoots = useMemo(() => commentThreadRoots(comments), [comments]);
 
     // Stable references (useCallback) so CommentNode's React.memo can actually skip
     // re-rendering unaffected nodes — a new function identity on every BlogDetailPage render
@@ -922,19 +955,42 @@ export function BlogDetailPage() {
                                     </p>
                                 ) : (
                                     <div>
-                                        {(commentsByParent.get(null) ?? []).map((comment) => (
-                                            <CommentNode
-                                                key={comment.id}
-                                                comment={comment}
-                                                depth={0}
-                                                commentsByParent={commentsByParent}
-                                                canReply={!!user?.id}
-                                                replyingToId={replyingToId}
-                                                onToggleReply={toggleReply}
-                                                onSubmitReply={handleSubmitReply}
-                                                isSubmittingReply={isPostingReply}
-                                            />
-                                        ))}
+                                        {threadRoots.map((root) => {
+                                            const nodeProps = {
+                                                commentsByParent,
+                                                canReply: !!user?.id,
+                                                replyingToId,
+                                                onToggleReply: toggleReply,
+                                                onSubmitReply: handleSubmitReply,
+                                                isSubmittingReply: isPostingReply,
+                                            };
+                                            if (root.kind === 'comment') {
+                                                return (
+                                                    <CommentNode
+                                                        key={root.comment.id}
+                                                        comment={root.comment}
+                                                        depth={0}
+                                                        {...nodeProps}
+                                                    />
+                                                );
+                                            }
+                                            // The place of a parent not in the list, its replies below.
+                                            return (
+                                                <div key={`missing-${root.parentId}`} className="py-4">
+                                                    <p className="text-sm italic text-muted-foreground">
+                                                        {MISSING_PARENT_TEXT}
+                                                    </p>
+                                                    {(commentsByParent.get(root.parentId) ?? []).map((reply) => (
+                                                        <CommentNode
+                                                            key={reply.id}
+                                                            comment={reply}
+                                                            depth={1}
+                                                            {...nodeProps}
+                                                        />
+                                                    ))}
+                                                </div>
+                                            );
+                                        })}
                                         {hasMoreComments && (
                                             <div className="mt-4 flex justify-center">
                                                 <Button
