@@ -1095,6 +1095,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The blog's own write routes answer a field the models refuse with a 4xx, never a 500.** A photo journal titled with
+  one or two letters, created or renamed, answered "Internal server error", because the `Post` model wants 3 characters
+  and the route did not check it; a lead photograph labelled "NY" did the same for an untitled journal. A blog import
+  with a short or overlong title, or a tag, category or series name its model refuses, failed the whole request after
+  writing the posts before it, and a Studio theme or plugin id sent as a number answered 500. A typed journal title
+  shorter than 3 characters now answers 400 "Photo journal title must be at least 3 characters" (422 with
+  `fieldErrors.title` through `/api/ottaorm/posts`). Without a typed title the lead photograph's title is used, else its
+  caption, whichever first fits a title, else the date title. Import checks titles and term names against the models'
+  own rules first: a refused title skips that post with the reason, a refused term name is left off with a warning
+  naming it. The theme and plugin ids answer 400 when they are not text. Any other model field rule a blurb or photo
+  journal route meets now answers 422 with the field errors, as `/api/ottaorm/posts` does (#263).
 - **A scheduled `queue:send-email` task keeps the mail's stream.** The task built its `send-email` job from `to`,
   `subject`, `body`, `template` and `data` only, so a newsletter scheduled with `stream: 'bulk'` was queued without a
   stream and sent as transactional mail: through Cloudflare Email Service when that was configured, from `EMAIL_FROM`,

@@ -1,93 +1,101 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { DomainValidationError, globalRLS } from '@ottabase/ottaorm';
+import { DomainValidationError, globalRLS, ValidationError } from '@ottabase/ottaorm';
 import { buildBlogRouter, createBlogHandlers } from '../router';
 import type { BlogHandlers } from '../router';
 import { BlurbValidationError } from '../types';
 
 // Model layer is mocked so handler tests can assert on query shapes without a DB.
 // Router-table tests below use stub handlers and never touch these mocks.
-vi.mock('../ottaorm-models', () => ({
-    Post: {
-        entity: 'posts',
-        // The real static. List handlers read it to normalize the columns a collection read skips.
-        deferred: ['content', 'footnotes', 'privateNotes'],
-        first: vi.fn(async () => null),
-        where: vi.fn(async () => []),
-        paginate: vi.fn(async () => ({ data: [], page: 1, perPage: 15, total: 0, totalPages: 0 })),
-        search: vi.fn(async () => []),
-        searchPostIds: vi.fn(async () => []),
-        find: vi.fn(async () => null),
-        related: vi.fn(async () => []),
-        publishScheduled: vi.fn(async () => ({ posts: [], hasMore: false })),
-        findBySlug: vi.fn(async () => null),
-        create: vi.fn(),
-        createBlurb: vi.fn(),
-        createPhotoJournal: vi.fn(),
-    },
-    PostCategory: {
-        entity: 'categories',
-        find: vi.fn(async () => null),
-        findBySlug: vi.fn(async () => null),
-        first: vi.fn(async () => null),
-        whereIn: vi.fn(async () => []),
-        create: vi.fn(),
-    },
-    PostCategoryLink: {
-        entity: 'post_category_links',
-        where: vi.fn(async () => []),
-        whereIn: vi.fn(async () => []),
-        create: vi.fn(),
-    },
-    PostSeries: {
-        entity: 'series',
-        find: vi.fn(async () => null),
-        findBySlug: vi.fn(async () => null),
-        first: vi.fn(async () => null),
-        whereIn: vi.fn(async () => []),
-        create: vi.fn(),
-    },
-    PostTag: {
-        entity: 'post_tags',
-        findBySlug: vi.fn(async () => null),
-        first: vi.fn(async () => null),
-        whereIn: vi.fn(async () => []),
-        create: vi.fn(),
-    },
-    PostTagLink: {
-        entity: 'post_tag_links',
-        where: vi.fn(async () => []),
-        whereIn: vi.fn(async () => []),
-        create: vi.fn(),
-    },
-    OttablogSettings: {
-        forScope: vi.fn(async () => null),
-        forScopeOrPlatform: vi.fn(async () => null),
-        ensure: vi.fn(async () => ({
-            config: () => ({
-                defaultLanguage: 'en',
-                supportedLanguages: [
-                    { code: 'en', name: 'English' },
-                    { code: 'ml', name: 'Malayalam' },
-                ],
-                fallbackToDefault: true,
-            }),
-        })),
-    },
-    PostTranslation: {
-        forPost: vi.fn(async () => []),
-        forPostSummary: vi.fn(async () => []),
-        forPublicPosts: vi.fn(async () => []),
-        forPublicFeed: vi.fn(async () => []),
-        searchPostIds: vi.fn(async () => []),
-        publishScheduled: vi.fn(async () => ({ translations: [], hasMore: false })),
-        findForPost: vi.fn(async () => null),
-        findBySlug: vi.fn(async () => null),
-        createForPost: vi.fn(),
-        delete: vi.fn(),
-    },
-    OttablogTheme: { create: vi.fn(), findByThemeId: vi.fn(async () => null), where: vi.fn(async () => []) },
-    OttablogPlugin: { create: vi.fn(), findByPluginId: vi.fn(async () => null), where: vi.fn(async () => []) },
-}));
+vi.mock('../ottaorm-models', async () => {
+    // The real field rules: import reads titles and term names against them before any write.
+    const actual = await vi.importActual<typeof import('../ottaorm-models')>('../ottaorm-models');
+    return {
+        Post: {
+            entity: 'posts',
+            getFields: () => actual.Post.getFields(),
+            // The real static. List handlers read it to normalize the columns a collection read skips.
+            deferred: ['content', 'footnotes', 'privateNotes'],
+            first: vi.fn(async () => null),
+            where: vi.fn(async () => []),
+            paginate: vi.fn(async () => ({ data: [], page: 1, perPage: 15, total: 0, totalPages: 0 })),
+            search: vi.fn(async () => []),
+            searchPostIds: vi.fn(async () => []),
+            find: vi.fn(async () => null),
+            related: vi.fn(async () => []),
+            publishScheduled: vi.fn(async () => ({ posts: [], hasMore: false })),
+            findBySlug: vi.fn(async () => null),
+            create: vi.fn(),
+            createBlurb: vi.fn(),
+            createPhotoJournal: vi.fn(),
+        },
+        PostCategory: {
+            entity: 'categories',
+            getFields: () => actual.PostCategory.getFields(),
+            find: vi.fn(async () => null),
+            findBySlug: vi.fn(async () => null),
+            first: vi.fn(async () => null),
+            whereIn: vi.fn(async () => []),
+            create: vi.fn(),
+        },
+        PostCategoryLink: {
+            entity: 'post_category_links',
+            where: vi.fn(async () => []),
+            whereIn: vi.fn(async () => []),
+            create: vi.fn(),
+        },
+        PostSeries: {
+            entity: 'series',
+            getFields: () => actual.PostSeries.getFields(),
+            find: vi.fn(async () => null),
+            findBySlug: vi.fn(async () => null),
+            first: vi.fn(async () => null),
+            whereIn: vi.fn(async () => []),
+            create: vi.fn(),
+        },
+        PostTag: {
+            entity: 'post_tags',
+            getFields: () => actual.PostTag.getFields(),
+            findBySlug: vi.fn(async () => null),
+            first: vi.fn(async () => null),
+            whereIn: vi.fn(async () => []),
+            create: vi.fn(),
+        },
+        PostTagLink: {
+            entity: 'post_tag_links',
+            where: vi.fn(async () => []),
+            whereIn: vi.fn(async () => []),
+            create: vi.fn(),
+        },
+        OttablogSettings: {
+            forScope: vi.fn(async () => null),
+            forScopeOrPlatform: vi.fn(async () => null),
+            ensure: vi.fn(async () => ({
+                config: () => ({
+                    defaultLanguage: 'en',
+                    supportedLanguages: [
+                        { code: 'en', name: 'English' },
+                        { code: 'ml', name: 'Malayalam' },
+                    ],
+                    fallbackToDefault: true,
+                }),
+            })),
+        },
+        PostTranslation: {
+            forPost: vi.fn(async () => []),
+            forPostSummary: vi.fn(async () => []),
+            forPublicPosts: vi.fn(async () => []),
+            forPublicFeed: vi.fn(async () => []),
+            searchPostIds: vi.fn(async () => []),
+            publishScheduled: vi.fn(async () => ({ translations: [], hasMore: false })),
+            findForPost: vi.fn(async () => null),
+            findBySlug: vi.fn(async () => null),
+            createForPost: vi.fn(),
+            delete: vi.fn(),
+        },
+        OttablogTheme: { create: vi.fn(), findByThemeId: vi.fn(async () => null), where: vi.fn(async () => []) },
+        OttablogPlugin: { create: vi.fn(), findByPluginId: vi.fn(async () => null), where: vi.fn(async () => []) },
+    };
+});
 
 vi.mock('../studio', () => ({
     StudioManager: {
@@ -1200,6 +1208,40 @@ describe('createBlogHandlers', () => {
         );
 
         expect(response.status).toBe(400);
+        validateWrite.mockRestore();
+    });
+
+    it('answers 422 with the field errors when a model field rule refuses a blurb or photo journal write', async () => {
+        const requireContentCreator = vi.fn(async () => ({
+            session: { user: { id: 'u1', organizationId: 'org-1' } },
+            securityContext: { userId: 'u1', organizationId: 'org-1', appId: 'test-app' },
+        }));
+        const validateWrite = vi.spyOn(globalRLS, 'validateWrite').mockImplementation(() => undefined);
+        const refused = () => new ValidationError({ title: 'Title must be at least 3 characters' });
+        vi.mocked(Post.createBlurb).mockRejectedValueOnce(refused());
+        vi.mocked(Post.createPhotoJournal).mockRejectedValueOnce(refused());
+        const handlers = createBlogHandlers<Env>({ ...baseConfig, requireContentCreator });
+
+        const responses = [
+            await handlers.handleBlogBlurbCreate(
+                ctxFor('/blurbs', { method: 'POST', body: JSON.stringify({ text: 'A thought', status: 'draft' }) }),
+            ),
+            await handlers.handleBlogPhotoJournalCreate(
+                ctxFor('/photo-journals', {
+                    method: 'POST',
+                    body: JSON.stringify({ photos: [{ id: 'm1', image: 'https://img.test/a.jpg' }], status: 'draft' }),
+                }),
+            ),
+        ];
+
+        for (const response of responses) {
+            expect(response.status).toBe(422);
+            expect(await response.json()).toMatchObject({
+                error: 'Validation failed: Title must be at least 3 characters',
+                code: 'VALIDATION_ERROR',
+                fieldErrors: { title: ['Title must be at least 3 characters'] },
+            });
+        }
         validateWrite.mockRestore();
     });
 

@@ -312,7 +312,11 @@ function normalizeWriteDataForCrud(
         return normalizeWriteData(data, operation, current);
     } catch (error) {
         if (error instanceof ContentValidationError) {
-            throw new DomainValidationError(error.message, { status: 422 });
+            // Keep the field the failure is about, so a form keyed on it shows the error inline.
+            throw new DomainValidationError(error.message, {
+                status: 422,
+                ...(error.field ? { fieldErrors: { [error.field]: [error.message] } } : {}),
+            });
         }
         throw error;
     }
