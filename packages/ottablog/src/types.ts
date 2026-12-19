@@ -202,9 +202,13 @@ export const BLURB_MAX_LENGTH = 1000;
  * site to be found and edited before its error stops being a 500.
  */
 export class ContentValidationError extends Error {
-    constructor(message: string) {
+    /** The post field the failure is about, when it is about one: forms key their inline error on it. */
+    readonly field?: string;
+
+    constructor(message: string, field?: string) {
         super(message);
         this.name = 'ContentValidationError';
+        this.field = field;
     }
 }
 
@@ -370,8 +374,8 @@ export const PHOTO_JOURNAL_ALBUM_MAX_BYTES = 512 * 1024;
 
 /** Expected author-input failure that may safely be exposed as a 4xx response. */
 export class PhotoJournalValidationError extends ContentValidationError {
-    constructor(message: string) {
-        super(message);
+    constructor(message: string, field?: string) {
+        super(message, field);
         this.name = 'PhotoJournalValidationError';
     }
 }
@@ -419,12 +423,12 @@ export function validatePostContent(value: unknown): EditorJSData | null {
     return value as EditorJSData;
 }
 
-function optionalPhotoText(value: unknown, label: string, maxLength: number): string | null {
+function optionalPhotoText(value: unknown, label: string, maxLength: number, field?: string): string | null {
     if (value === undefined || value === null || value === '') return null;
-    if (typeof value !== 'string') throw new PhotoJournalValidationError(`${label} must be text`);
+    if (typeof value !== 'string') throw new PhotoJournalValidationError(`${label} must be text`, field);
     const normalized = value.replace(/\r\n?/g, '\n').trim();
     if (normalized.length > maxLength) {
-        throw new PhotoJournalValidationError(`${label} must be ${maxLength} characters or fewer`);
+        throw new PhotoJournalValidationError(`${label} must be ${maxLength} characters or fewer`, field);
     }
     return normalized || null;
 }
@@ -645,15 +649,35 @@ function validateSeoMetaImage(value: unknown): SeoMeta {
     return { ...rest, ogImage: validateImageSource(ogImage, 'Open Graph image') };
 }
 
+/** The shortest photo journal title: the `Post` model's `title` rule (`min:3`). */
+const PHOTO_JOURNAL_TITLE_MIN = 3;
+/** The longest photo journal title. */
+const PHOTO_JOURNAL_TITLE_MAX = 180;
+
 export function createPhotoJournalTitle(
     value: unknown,
     leadPhoto?: Pick<PhotoJournalItem, 'title' | 'caption'>,
     timestamp = Date.now(),
 ): string {
-    const supplied = optionalPhotoText(value, 'Photo journal title', 180);
-    if (supplied) return supplied;
-    const photoLabel = optionalPhotoText(leadPhoto?.title ?? leadPhoto?.caption, 'Lead photograph title', 180);
-    return photoLabel || `Photo journal · ${new Date(timestamp).toISOString().slice(0, 10)}`;
+    const supplied = optionalPhotoText(value, 'Photo journal title', PHOTO_JOURNAL_TITLE_MAX, 'title');
+    if (supplied) {
+        // The post title rule (`min:3`) applies to journals too: say so here, as the maximum is said.
+        if (supplied.length < PHOTO_JOURNAL_TITLE_MIN) {
+            throw new PhotoJournalValidationError(
+                `Photo journal title must be at least ${PHOTO_JOURNAL_TITLE_MIN} characters`,
+                'title',
+            );
+        }
+        return supplied;
+    }
+    // No typed title: the lead frame's title, else its caption, whichever first fits a journal
+    // title. A label that does not fit is passed over rather than refused, since nobody typed it as
+    // a title; with none, the journal takes the date title.
+    for (const label of [leadPhoto?.title, leadPhoto?.caption]) {
+        const text = typeof label === 'string' ? label.replace(/\r\n?/g, '\n').trim() : '';
+        if (text.length >= PHOTO_JOURNAL_TITLE_MIN && text.length <= PHOTO_JOURNAL_TITLE_MAX) return text;
+    }
+    return `Photo journal · ${new Date(timestamp).toISOString().slice(0, 10)}`;
 }
 
 export function createPhotoJournalExcerpt(note: string | null, items: PhotoJournalItem[], maxLength = 240): string {

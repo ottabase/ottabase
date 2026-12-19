@@ -13,8 +13,11 @@ import {
     DomainValidationError,
     globalRLS,
     MAX_SEARCH_TERM_BYTES,
+    normalizeValidationFailure,
     RLSError,
     User,
+    validateField,
+    ValidationError,
     type SecurityContext,
 } from '@ottabase/ottaorm';
 import {
@@ -194,7 +197,28 @@ const IMPORT_FIELD_TYPES = {
     seriesOrder: 'number',
 } as const;
 
-const MAX_TERM_NAME_LENGTH = 100;
+/** A model's own rule for one field: its message when `value` breaks it, null when it passes. */
+function modelFieldProblem(Model: Pick<typeof Post, 'getFields'>, field: string, value: unknown): string | null {
+    const descriptor = Model.getFields()[field];
+    return descriptor ? validateField(descriptor, value) : null;
+}
+
+/** Where an import's term names are checked: each kind's model and the field its name is stored in. */
+const IMPORT_TERM_RULES = {
+    tag: { label: 'Tag', Model: PostTag, field: 'name' },
+    category: { label: 'Category', Model: PostCategory, field: 'name' },
+    series: { label: 'Series', Model: PostSeries, field: 'title' },
+} as const;
+
+/**
+ * A 422 with the field errors, the answer generic CRUD gives, for a model rule a route did not
+ * check first (a title too short, say). Null when `error` is not a validation failure.
+ */
+function modelValidationResponse(error: unknown): Response | null {
+    const failure = normalizeValidationFailure(error);
+    if (!failure) return null;
+    return errorResponse(failure.message, failure.status, { code: failure.code, fieldErrors: failure.fieldErrors });
+}
 
 interface ImportPostInput {
     data: Record<string, unknown>;
@@ -202,6 +226,8 @@ interface ImportPostInput {
     categories: string[];
     series: string;
     isProtected: boolean;
+    /** One line per term name the models would refuse: the name is dropped, the post still imports. */
+    droppedTerms: string[];
 }
 
 /** Shape-check one untrusted import item. Returns the reason as a string when it is unusable. */
@@ -216,22 +242,39 @@ function readImportPost(raw: unknown): ImportPostInput | string {
         data[field] = value;
     }
     if (typeof data.title !== 'string' || !data.title.trim()) return 'Each post needs a title';
+    // The Post model's title rule, checked here so a refused title skips this post, not the batch.
+    const titleProblem = modelFieldProblem(Post, 'title', data.title);
+    if (titleProblem) return titleProblem;
     if (data.status !== undefined && !Object.prototype.hasOwnProperty.call(POST_STATUSES, data.status as string)) {
         return `Unknown status "${String(data.status)}"`;
     }
-    const names = (value: unknown) =>
-        Array.isArray(value)
-            ? value
-                  .filter((name): name is string => typeof name === 'string')
-                  .map((name) => name.trim())
-                  .filter((name) => name && name.length <= MAX_TERM_NAME_LENGTH)
-            : [];
+    const droppedTerms: string[] = [];
+    // Each name against its own model's rule (a tag's length is not a category's): a name the
+    // model would refuse is dropped here with a line saying so, instead of failing mid-write.
+    const names = (value: unknown, kind: keyof typeof IMPORT_TERM_RULES) => {
+        if (!Array.isArray(value)) return [];
+        const { label, Model, field } = IMPORT_TERM_RULES[kind];
+        return value
+            .filter((name): name is string => typeof name === 'string')
+            .map((name) => name.trim())
+            .filter((name) => {
+                if (!name) return false;
+                const problem = modelFieldProblem(Model, field, name);
+                if (!problem) return true;
+                const shown = name.length > 60 ? `${name.slice(0, 59)}…` : name;
+                droppedTerms.push(
+                    `${label} "${shown}" was left out: ${problem.charAt(0).toLowerCase()}${problem.slice(1)}`,
+                );
+                return false;
+            });
+    };
     return {
         data,
-        tags: names(input.tags),
-        categories: names(input.categories),
-        series: names([input.series])[0] ?? '',
+        tags: names(input.tags, 'tag'),
+        categories: names(input.categories, 'category'),
+        series: names([input.series], 'series')[0] ?? '',
         isProtected: input.isProtected === true,
+        droppedTerms,
     };
 }
 
@@ -261,6 +304,7 @@ export function demoSeedProblems(seeds: readonly BlogDemoPostSeed[]): string[] {
         if (typeof item === 'string') problems.push(`"${seed.slug}": ${item}`);
         // The write rules too (image shapes, album, body), so a bad seed fails here, not mid-seed.
         else {
+            for (const dropped of item.droppedTerms) problems.push(`"${seed.slug}": ${dropped}`);
             try {
                 validatePostWrite(item.data);
             } catch (error) {
@@ -1252,10 +1296,14 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
         const admin = await requireStudioAdmin(context, organizationId);
         if (admin instanceof Response) return admin;
         const orgScope = organizationId !== undefined ? { organizationId } : {};
-        const body = await readJson<{ themeId: string }>(request);
+        const body = await readJson<{ themeId: unknown }>(request);
         const themeId = body?.themeId;
         if (!themeId) {
             return errorResponse('themeId is required', 400, { code: 'VALIDATION_ERROR' });
+        }
+        // The id becomes the row's name, a string field: a number would be refused mid-write.
+        if (typeof themeId !== 'string') {
+            return errorResponse('themeId must be a string', 400, { code: 'VALIDATION_ERROR' });
         }
 
         let themeRow = await OttablogTheme.findByThemeId(themeId, { appId: appId ?? undefined, organizationId });
@@ -1285,12 +1333,16 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
         const admin = await requireStudioAdmin(context, organizationId);
         if (admin instanceof Response) return admin;
         const orgScope = organizationId !== undefined ? { organizationId } : {};
-        const body = await readJson<{ pluginId: string; enabled: boolean }>(request);
+        const body = await readJson<{ pluginId: unknown; enabled: boolean }>(request);
         const pluginId = body?.pluginId;
         const enabled = body?.enabled ?? true;
 
         if (!pluginId) {
             return errorResponse('pluginId is required', 400, { code: 'VALIDATION_ERROR' });
+        }
+        // The id becomes the row's name, a string field: a number would be refused mid-write.
+        if (typeof pluginId !== 'string') {
+            return errorResponse('pluginId must be a string', 400, { code: 'VALIDATION_ERROR' });
         }
 
         let pluginRow = await OttablogPlugin.findByPluginId(pluginId, { appId: appId ?? undefined, organizationId });
@@ -1496,6 +1548,8 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
             if (error instanceof ContentValidationError) {
                 return errorResponse(error.message, 400, { code: 'VALIDATION_ERROR' });
             }
+            const invalid = modelValidationResponse(error);
+            if (invalid) return invalid;
             if (error instanceof RLSError) {
                 return errorResponse('Access denied', 403, { code: 'FORBIDDEN' });
             }
@@ -1550,6 +1604,8 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
             if (error instanceof ContentValidationError) {
                 return errorResponse(error.message, 400, { code: 'VALIDATION_ERROR' });
             }
+            const invalid = modelValidationResponse(error);
+            if (invalid) return invalid;
             if (error instanceof RLSError) {
                 return errorResponse('Access denied', 403, { code: 'FORBIDDEN' });
             }
@@ -1620,6 +1676,8 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
             if (error instanceof ContentValidationError) {
                 return errorResponse(error.message, 400, { code: 'VALIDATION_ERROR' });
             }
+            const invalid = modelValidationResponse(error);
+            if (invalid) return invalid;
             if (error instanceof RLSError) return errorResponse('Access denied', 403, { code: 'FORBIDDEN' });
             throw error;
         }
@@ -1678,6 +1736,8 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
             if (error instanceof ContentValidationError) {
                 return errorResponse(error.message, 400, { code: 'VALIDATION_ERROR' });
             }
+            const invalid = modelValidationResponse(error);
+            if (invalid) return invalid;
             if (error instanceof RLSError) return errorResponse('Access denied', 403, { code: 'FORBIDDEN' });
             throw error;
         }
@@ -2950,7 +3010,9 @@ ${urls}
         for (const raw of body.posts) {
             const item = readImportPost(raw);
             if (typeof item === 'string') {
-                result.skipped.push({ slug: '', reason: item });
+                // Name the item when it carries a slug or a title, so the author can find it.
+                const named = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+                result.skipped.push({ slug: importSlug(named.slug, named.title), reason: item });
                 continue;
             }
             const slug = importSlug(item.data.slug, item.data.title);
@@ -3005,7 +3067,11 @@ ${urls}
                     ...scope,
                 });
             } catch (error) {
-                if (error instanceof ContentValidationError || error instanceof DomainValidationError) {
+                if (
+                    error instanceof ContentValidationError ||
+                    error instanceof DomainValidationError ||
+                    error instanceof ValidationError
+                ) {
                     result.skipped.push({ slug, reason: error.message });
                     continue;
                 }
@@ -3017,13 +3083,22 @@ ${urls}
             }
             const postId = post.get('id') as string;
             result.created.push({ slug, id: postId });
+            if (canManageTaxonomy) {
+                for (const message of item.droppedTerms) result.warnings.push({ slug, message });
+            }
 
             if (!linkTaxonomy) continue;
             try {
                 termsLeftOut += await taxonomy.linkTerms(postId, item.tags, item.categories);
             } catch (error) {
-                if (!(error instanceof RLSError)) throw error;
-                result.warnings.push({ slug, message: 'Tags or categories could not be linked: access denied.' });
+                // The post exists by now: a term the rules refuse costs its links, not the post.
+                if (error instanceof ValidationError) {
+                    result.warnings.push({ slug, message: `Tags or categories could not be linked: ${error.message}` });
+                } else if (error instanceof RLSError) {
+                    result.warnings.push({ slug, message: 'Tags or categories could not be linked: access denied.' });
+                } else {
+                    throw error;
+                }
             }
             if (termsLeftOut > 0) result.warnings.push({ slug, message: NOT_CREATED });
         }

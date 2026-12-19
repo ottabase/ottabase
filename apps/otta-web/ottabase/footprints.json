@@ -51,6 +51,7 @@
             "worker/lib/__tests__/blog-seo-inject.test.ts",
             "worker/lib/__tests__/blog-theme-inject.test.ts",
             "worker/lib/__tests__/content-guard.test.ts",
+            "worker/routes/__tests__/blog-editorial-field-rules.test.ts",
             "worker/routes/__tests__/blog-unlock.test.ts",
             "worker/routes/__tests__/ottaorm-taxonomy.test.ts",
             "worker/routes/__tests__/platform-blog-publish.test.ts",

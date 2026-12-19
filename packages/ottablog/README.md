@@ -366,9 +366,11 @@ const journal = await Post.createPhotoJournal(
 
 The ordered `photoAlbum` supports 1 to 60 photographs. Each frame is an `image` (a `FileSource`, whose stored file
 carries the size) plus optional title, alt text, caption, location, and capture date; a stored frame without its own
-`id` takes the file's id. The model derives `heroImage` from the first frame for existing featured cards, Open Graph
-previews, and RSS enclosure support. It also owns the permalink, excerpt, reading stats, publication dates, and
-article-only field resets.
+`id` takes the file's id. A typed title is 3 to 180 characters (a shorter or longer one answers 400, or 422 with
+`fieldErrors.title` through generic CRUD); without one, the lead frame's title is used, else its caption, whichever
+first has 3 to 180 characters, else a title made from the date. The model derives `heroImage` from the first frame for
+existing featured cards, Open Graph previews, and RSS enclosure support. It also owns the permalink, excerpt, reading
+stats, publication dates, and article-only field resets.
 
 Applications should use `POST /api/blog/photo-journals` and `PATCH /api/blog/photo-journals/{postId}`. The endpoints
 derive ownership from the verified server context, enforce create/update and separate publish capabilities, validate the
@@ -1206,6 +1208,9 @@ editor's rules:
 - Posts are created as the caller, in the caller's app/organization scope, through `Post.create` (full write
   validation). `publishedAt` is kept for published posts, so archives keep their real dates.
 - A slug that already exists is **skipped**, never overwritten, so re-running an import is safe.
+- Titles and term names are checked against the models' own rules before anything is written: a post whose title the
+  `Post` model refuses (3 to 200 characters) is skipped with the reason, and a tag, category or series name its model
+  refuses is left off the post with a note naming it. One bad item never fails the batch.
 - `published`/`scheduled` posts need the right to publish (in platform mode, a platform administrator); without it they
   land as drafts with a note.
 - A password-protected post lands as an unprotected **draft** — passwords never leave the server, so it cannot stay

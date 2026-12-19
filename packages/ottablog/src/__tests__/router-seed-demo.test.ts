@@ -6,38 +6,46 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createBlogHandlers, demoSeedProblems } from '../router';
 
-vi.mock('../ottaorm-models', () => ({
-    Post: {
-        findBySlug: vi.fn(async () => null),
-        first: vi.fn(async () => null),
-        create: vi.fn(),
-    },
-    PostCategory: {
-        findBySlug: vi.fn(async () => null),
-        first: vi.fn(async () => null),
-        create: vi.fn(async () => ({ get: () => 'category-1' })),
-    },
-    PostCategoryLink: { where: vi.fn(async () => []), create: vi.fn() },
-    PostSeries: {
-        findBySlug: vi.fn(async () => null),
-        first: vi.fn(async () => null),
-        create: vi.fn(async () => ({ get: () => 'series-1' })),
-    },
-    PostTag: {
-        findBySlug: vi.fn(async () => null),
-        first: vi.fn(async () => null),
-        create: vi.fn(async () => ({ get: () => 'tag-1' })),
-    },
-    PostTagLink: { where: vi.fn(async () => []), create: vi.fn() },
-    OttablogSettings: { forScope: vi.fn(async () => null), forScopeOrPlatform: vi.fn(async () => null) },
-    PostTranslation: {
-        forPost: vi.fn(async () => []),
-        findForPost: vi.fn(async () => null),
-        findBySlug: vi.fn(async () => null),
-    },
-    OttablogTheme: {},
-    OttablogPlugin: {},
-}));
+vi.mock('../ottaorm-models', async () => {
+    // The real field rules: the seed check reads titles and term names against them.
+    const actual = await vi.importActual<typeof import('../ottaorm-models')>('../ottaorm-models');
+    return {
+        Post: {
+            getFields: () => actual.Post.getFields(),
+            findBySlug: vi.fn(async () => null),
+            first: vi.fn(async () => null),
+            create: vi.fn(),
+        },
+        PostCategory: {
+            getFields: () => actual.PostCategory.getFields(),
+            findBySlug: vi.fn(async () => null),
+            first: vi.fn(async () => null),
+            create: vi.fn(async () => ({ get: () => 'category-1' })),
+        },
+        PostCategoryLink: { where: vi.fn(async () => []), create: vi.fn() },
+        PostSeries: {
+            getFields: () => actual.PostSeries.getFields(),
+            findBySlug: vi.fn(async () => null),
+            first: vi.fn(async () => null),
+            create: vi.fn(async () => ({ get: () => 'series-1' })),
+        },
+        PostTag: {
+            getFields: () => actual.PostTag.getFields(),
+            findBySlug: vi.fn(async () => null),
+            first: vi.fn(async () => null),
+            create: vi.fn(async () => ({ get: () => 'tag-1' })),
+        },
+        PostTagLink: { where: vi.fn(async () => []), create: vi.fn() },
+        OttablogSettings: { forScope: vi.fn(async () => null), forScopeOrPlatform: vi.fn(async () => null) },
+        PostTranslation: {
+            forPost: vi.fn(async () => []),
+            findForPost: vi.fn(async () => null),
+            findBySlug: vi.fn(async () => null),
+        },
+        OttablogTheme: {},
+        OttablogPlugin: {},
+    };
+});
 
 vi.mock('../studio', () => ({ StudioManager: { getState: vi.fn(async () => ({ themes: [], plugins: [] })) } }));
 

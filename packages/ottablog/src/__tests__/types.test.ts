@@ -18,6 +18,7 @@ import {
     normalizeLanguageCode,
     MAX_CROSSPOSTS,
     PHOTO_JOURNAL_MAX_ITEMS,
+    PhotoJournalValidationError,
     validateCrossposts,
     validatePhotoJournalItems,
     validatePhotoJournalNote,
@@ -207,6 +208,35 @@ describe('ottablog helpers', () => {
             expect(createPhotoJournalTitle('', photo, Date.UTC(2026, 0, 2))).toBe('After the last train');
             expect(createPhotoJournalExcerpt(null, [photo])).toBe('After the last train');
             expect(validatePhotoJournalNote('  Rain and blue hour.  ')).toBe('Rain and blue hour.');
+        });
+
+        it('keeps the post title minimum: a typed title is refused, a short photo label gives the date title', () => {
+            const at = Date.UTC(2026, 0, 2);
+            expect(() => createPhotoJournalTitle(' NY ', photo, at)).toThrow(PhotoJournalValidationError);
+            expect(() => createPhotoJournalTitle('NY', photo, at)).toThrow(
+                'Photo journal title must be at least 3 characters',
+            );
+            expect(createPhotoJournalTitle('NYC', photo, at)).toBe('NYC');
+            expect(createPhotoJournalTitle('', { title: 'NY' }, at)).toBe('Photo journal · 2026-01-02');
+            expect(createPhotoJournalTitle(null, { caption: 'ok' }, at)).toBe('Photo journal · 2026-01-02');
+        });
+
+        it('passes over a lead-photo title that does not fit to the caption, then to the date title', () => {
+            const at = Date.UTC(2026, 0, 2);
+            expect(createPhotoJournalTitle('', { title: 'NY', caption: 'After the rain' }, at)).toBe('After the rain');
+            expect(createPhotoJournalTitle('', { title: 'NY', caption: 'ok' }, at)).toBe('Photo journal · 2026-01-02');
+            expect(createPhotoJournalTitle('', { caption: 'c'.repeat(181) }, at)).toBe('Photo journal · 2026-01-02');
+        });
+
+        it('names the title field on a typed title the rule refuses', () => {
+            const refused = (() => {
+                try {
+                    createPhotoJournalTitle('NY');
+                } catch (error) {
+                    return error as PhotoJournalValidationError;
+                }
+            })();
+            expect(refused?.field).toBe('title');
         });
 
         it('rejects empty, oversized, unsafe, and protocol-relative albums', () => {
