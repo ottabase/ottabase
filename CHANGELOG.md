@@ -1095,6 +1095,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The replies to a deleted or hidden comment stay on the post.** The post page asked for active comments only and drew
+  a reply under the comment it answers, so when a comment was deleted or hidden its replies, and everything below them,
+  vanished from the page although they were still active, and the count above the thread still included them. A reply
+  whose parent is not in the list, whatever the reason, is now drawn at the top level under a "This comment is not
+  shown" line in the parent's place, with its own replies below it. The page still reads active comments only, so the
+  count and "Show more" stay exact (#262).
 - **The studio's posts list shows a delete or a highlight as soon as the server confirms it.** The list was cached under
   a key the posts model hooks never refresh, so a deleted post stayed listed with its buttons, and a highlighted one
   kept "Highlight this post", until the page was reloaded; a second press sent the same change again. A post deleted in

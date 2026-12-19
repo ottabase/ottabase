@@ -116,6 +116,10 @@ await comment.softDelete(); // status → 'deleted', body → '[deleted]'
 await comment.restore(); // status → 'active' (also publishes a pending comment)
 ```
 
+otta-web's post page reads active comments only. A reply whose parent is not in that list (deleted, hidden, whatever the
+reason) is drawn at the top level under a "This comment is not shown" line, with its own replies below it, so no reply
+drops out of the thread with the comment it answered. The count above the thread is of active comments.
+
 ### Moderation before a comment is stored
 
 A member's comment goes live at once; only a guest's waits. To catch spam and abuse from signed-in accounts, register a
