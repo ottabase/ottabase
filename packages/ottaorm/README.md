@@ -1665,6 +1665,18 @@ operation-specific cache behavior:
 
 This avoids refetching unrelated detail records while keeping every collection representation current.
 
+The model hooks refresh only the `[entityName, 'list']`, `[entityName, 'infinite']` and `[entityName, 'find']` keys. A
+list of the same entity read with `useApiQuery` (a custom endpoint or extra filters) is refreshed by them only when its
+key sits under one of those, `useApiQuery` putting the entity in front:
+
+```typescript
+// Stored as ['posts', 'list', 'admin', params]: a delete or update through the posts hooks reloads it.
+useApiQuery({ entity: 'posts', queryKey: ['list', 'admin', params], endpoint: `/api/ottaorm/posts?${params}` });
+```
+
+A key outside those families (`['posts', 'admin-posts', params]`) stays stale after the hooks' writes until the page
+invalidates it itself.
+
 #### `createModelHooks` — automatic, zero config
 
 All model hooks use the mandatory provider client, forward TanStack cancellation signals for reads, URL-encode resource

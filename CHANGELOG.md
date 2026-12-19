@@ -1095,6 +1095,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The studio's posts list shows a delete or a highlight as soon as the server confirms it.** The list was cached under
+  a key the posts model hooks never refresh, so a deleted post stayed listed with its buttons, and a highlighted one
+  kept "Highlight this post", until the page was reloaded; a second press sent the same change again. A post deleted in
+  the article, blurb or photo journal editor was still listed after the editor returned to the list. The list now sits
+  under `['posts', 'list']`, the family the hooks refresh, and the highlight button stays disabled until the list has
+  been read again. The same kind of slip hit two other screens: the organization members list did not reload after a
+  member was invited, changed or removed (the hooks refreshed a key no query used), and a deleted Brand Kit stayed in
+  the gallery. Both reload now. The OttaORM README says which keys the model hooks refresh (#261).
 - **The blog's own write routes answer a field the models refuse with a 4xx, never a 500.** A photo journal titled with
   one or two letters, created or renamed, answered "Internal server error", because the `Post` model wants 3 characters
   and the route did not check it; a lead photograph labelled "NY" did the same for an untitled journal. A blog import
