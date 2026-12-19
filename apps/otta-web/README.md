@@ -275,11 +275,13 @@ const bulk = await resolveAppMailer(env, { stream: 'bulk' }); // mailer is null,
 **Queued mail** (the `send-email` job, `ottabase/queue/handlers.ts`). `{ to, subject, template: 'default', body }` puts
 `body` (HTML) in the default layout; without `template`, `body` is sent as is. Without `body`, the template writes its
 own from `data`, and `default` (also used when no template is named) writes `data.body`. A template name nobody
-registered gets `default`, with a warning in the log. `subject` and `body` are sent as typed, braces included. A job
-with nothing to write fails instead of mailing an empty message; a `queue:send-email` cron task with nothing to write
-fails its run in the cron admin and queues nothing. A mail the provider refuses, or a job run with no provider
-configured, fails the job too: the queue retries it, then keeps it in the dead-letter store, and the log has the
-provider's reason and the job id, never the address.
+registered gets `default`, with a warning in the log. `subject` and `body` are sent as typed, braces included.
+`stream: 'bulk'` sends the job down the bulk stream (transactional without it). A job with nothing to write fails
+instead of mailing an empty message; a `queue:send-email` cron task with nothing to write fails its run in the cron
+admin and queues nothing. That task takes the same fields as the job, `stream` included, and fails its run for a
+`stream` other than `bulk` or `transactional`. A mail the provider refuses, or a job run with no provider configured,
+fails the job too: the queue retries it, then keeps it in the dead-letter store, and the log has the provider's reason
+and the job id, never the address.
 
 ### First-user + admin guard
 

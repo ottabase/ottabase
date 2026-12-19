@@ -1095,6 +1095,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A scheduled `queue:send-email` task keeps the mail's stream.** The task built its `send-email` job from `to`,
+  `subject`, `body`, `template` and `data` only, so a newsletter scheduled with `stream: 'bulk'` was queued without a
+  stream and sent as transactional mail: through Cloudflare Email Service when that was configured, from `EMAIL_FROM`,
+  and the task reported success. The job now carries `stream` when it is `bulk` or `transactional`, leaves it out when
+  the payload has none, and fails the run with `payload.stream must be "bulk" or "transactional"` for any other value,
+  so a misspelt stream never goes out as transactional (#260).
 - **Two-factor sign-in never turns on without its recovery codes.** Confirming an authenticator app switched it on in
   the same write that accepted the code, and the recovery codes were saved after. If saving them failed, the person saw
   "Internal server error" with two-factor already on and no codes, the next code answered "Start the setup again" and

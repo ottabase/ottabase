@@ -131,6 +131,14 @@ const queueBridge: Record<string, CronContribution<CloudflareEnv>> = {
                 template: optionalString(input, 'template'),
                 data: optionalObject(input, 'data'),
             };
+            // Bulk mail must reach a bulk provider: the job's consumer treats a missing stream as transactional.
+            const stream = input.stream;
+            if (stream !== undefined && stream !== null && stream !== '') {
+                if (stream !== 'bulk' && stream !== 'transactional') {
+                    throw new Error('payload.stream must be "bulk" or "transactional"');
+                }
+                data.stream = stream;
+            }
             assertEmailJobHasContent(data);
             await dispatchQueuedCronJob(env, 'send-email', data);
         },
