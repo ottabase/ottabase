@@ -852,12 +852,21 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
                 });
             }
 
-            const parentId = typeof body.parentId === 'string' && body.parentId ? body.parentId : null;
-            const replyContext = await Comment.validateReplyParent(parentId, {
-                targetType: body.targetType as string,
-                targetId: body.targetId as string,
-                organizationId: orgResolution.organizationId,
-            });
+            // parentId must be a string. Anything else is refused, so it cannot skip the check below.
+            const rawParent = body.parentId;
+            const malformedParent = rawParent !== undefined && rawParent !== null && typeof rawParent !== 'string';
+            const parentId = typeof rawParent === 'string' && rawParent ? rawParent : null;
+            if (!parentId) body.parentId = null;
+            const replyContext = malformedParent
+                ? ({ ok: false } as const)
+                : await Comment.validateReplyParent(parentId, {
+                      targetType: body.targetType as string,
+                      targetId: body.targetId as string,
+                      organizationId: orgResolution.organizationId,
+                      // Only the author and moderators can reply to a pending or hidden comment.
+                      canSeeUnpublished: (parent) =>
+                          isCommentOwnerOrModerator(parent, userId, securityContext, orgResolution.organizationId),
+                  });
             if (!replyContext.ok) {
                 return errorResponse('parentId does not belong to this target', 400, {
                     code: 'VALIDATION_ERROR',
@@ -898,7 +907,9 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
                 userId,
                 securityContext,
             );
-            if (!orgResolution.ok) return orgResolution.response;
+            // The caller cannot reach what this comment is on (signed out, no active org, or the
+            // post is gone). Say "not found", so the answer does not reveal that the comment exists.
+            if (!orgResolution.ok) return errorResponse('Comment not found', 404, { code: 'NOT_FOUND' });
             if ((comment.get('organizationId') ?? null) !== orgResolution.organizationId) {
                 // The row's org doesn't match its own target's real org (or the caller can't
                 // establish that org) — fail closed as not-found rather than leaking existence.
@@ -906,9 +917,9 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
             }
             effectiveSecurityContext = orgResolution.securityContext;
 
-            // A pending or hidden comment exists only for its author and moderators.
+            // Only the author and moderators can see a pending or hidden comment. Everyone else
+            // gets "not found", whether they read it, edit it or react to it.
             if (
-                crudRequest.method === 'GET' &&
                 (UNPUBLISHED_COMMENT_STATUSES as readonly unknown[]).includes(comment.get('status')) &&
                 !isCommentOwnerOrModerator(comment, userId, securityContext, orgResolution.organizationId)
             ) {
@@ -922,6 +933,15 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
                 if (emoji && typeof emoji === 'string') {
                     if (!userId) {
                         return errorResponse('Authentication required', 401, { code: 'UNAUTHENTICATED' });
+                    }
+                    if (comment.get('status') === 'deleted') {
+                        return errorResponse('This comment was deleted', 409, { code: 'COMMENT_DELETED' });
+                    }
+                    if (!Comment.isAllowedReaction(emoji)) {
+                        return errorResponse('Unknown reaction', 400, {
+                            code: 'VALIDATION_ERROR',
+                            fieldErrors: { _reaction: ['Not one of the reactions comments accept'] },
+                        });
                     }
                     try {
                         await comment.toggleReaction(emoji, userId);

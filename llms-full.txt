@@ -15064,8 +15064,9 @@ GET /api/ottaorm/comments?where={"status":"pending"}&orderBy=createdAt&orderDire
 >    tenants.
 > 2. **Reactions** are not directly writable via PATCH. Send `_reaction: "<emoji>"` instead; the server calls
 >    `comment.toggleReaction(emoji, userId)`, scoping the change to the authenticated user only. Sending a raw
->    `reactions` map in a PATCH body is silently ignored by the OttaORM sanitizer. The response includes the aggregated
->    map even though it is not persisted on the comment row.
+>    `reactions` map in a PATCH body is refused, as the field is not writable. The response includes the aggregated map
+>    even though it is not persisted on the comment row. Only the six reactions in `DEFAULT_REACTIONS` are accepted;
+>    anything else gets 400 `VALIDATION_ERROR`. Reacting to a deleted comment gets 409 `COMMENT_DELETED`.
 > 3. **Anonymous POST** (no session, no API key) is a public form: a per-IP rate limit (`comments:create:<ip>`), then
 >    Turnstile with the action `comment` (header `X-Turnstile-Token`; 403 `TURNSTILE_FAILED` without a valid one, 503
 >    `TURNSTILE_UNAVAILABLE` when Cloudflare cannot be reached). Bot checks run only when the app sets both
@@ -15073,9 +15074,11 @@ GET /api/ottaorm/comments?where={"status":"pending"}&orderBy=createdAt&orderDire
 > 4. **The post decides**: a post with `allowComments: false` refuses every comment (403 `COMMENTS_CLOSED`). A post that
 >    allows comments accepts them from guests too; there is no separate "signed-in only" switch.
 > 5. **Moderation**: `pending` and `hidden` comments are listed to moderators only (a platform admin, or
->    `comments:moderate` in the comment's org), whatever `status` the caller asks for, and a single read of one answers
->    404 to anyone but its author and moderators. Only a moderator may change a status, except an author deleting their
->    own comment. `authorEmail` cannot be filtered, looked up (`field`) or sorted on (400).
+>    `comments:moderate` in the comment's org), whatever `status` the caller asks for. Anyone but the author and
+>    moderators gets 404 when they read, edit or react to one, the same as for a comment that does not exist. They
+>    cannot reply to one either: pass `canSeeUnpublished` to `validateReplyParent` to say who can. Only a moderator may
+>    change a status, except an author deleting their own comment. `authorEmail` cannot be filtered, looked up (`field`)
+>    or sorted on (400).
 > 6. **A list names its target** (`targetType` + `targetId`, else 400), except a moderator's queue: a moderator of the
 >    caller's own scope may list without a target and gets every comment in that scope, in the app. The scope is the
 >    ambient one, from the org switcher: the active org (where they hold `comments:moderate`), or for a platform admin

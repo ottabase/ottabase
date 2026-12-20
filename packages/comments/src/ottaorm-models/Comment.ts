@@ -1,6 +1,11 @@
 import { BaseModel, DomainValidationError, ModelFields, type PackageType } from '@ottabase/ottaorm';
 import { moderateComment } from '../moderation';
-import { COMMENT_AUTHOR_NAME_MAX_LENGTH } from '../types';
+import {
+    COMMENT_AUTHOR_NAME_MAX_LENGTH,
+    DEFAULT_REACTIONS,
+    type DefaultReaction,
+    UNPUBLISHED_COMMENT_STATUSES,
+} from '../types';
 import { commentsTable } from './Comment.schema';
 import { CommentReaction } from './CommentReaction';
 
@@ -242,10 +247,22 @@ export class Comment extends BaseModel {
      * Toggle a user's reaction on this comment — adds if absent, removes if present.
      * Delegates to CommentReaction.toggle, which is a single atomic row DELETE-or-INSERT
      * against the normalized comment_reactions table (no read-modify-write race).
+     * Only the reactions in DEFAULT_REACTIONS are accepted. Anything else throws.
      */
     async toggleReaction(emoji: string, userId: string): Promise<{ added: boolean }> {
+        if (!Comment.isAllowedReaction(emoji)) {
+            throw new DomainValidationError('Unknown reaction', {
+                status: 400,
+                fieldErrors: { _reaction: [`Use one of ${DEFAULT_REACTIONS.join(' ')}`] },
+            });
+        }
         const id = this.get('id') as string;
         return CommentReaction.toggle(id, emoji, userId);
+    }
+
+    /** True when `value` is in DEFAULT_REACTIONS. */
+    static isAllowedReaction(value: unknown): value is DefaultReaction {
+        return (DEFAULT_REACTIONS as readonly unknown[]).includes(value);
     }
 
     /** Check if this is a top-level comment (not a reply) */
@@ -361,7 +378,16 @@ export class Comment extends BaseModel {
      */
     static async validateReplyParent(
         parentId: string | null,
-        context: { targetType: string; targetId: string; organizationId: string | null },
+        context: {
+            targetType: string;
+            targetId: string;
+            organizationId: string | null;
+            /**
+             * Says if this person can see a pending or hidden parent (its author or a moderator).
+             * Leave it out and nobody can reply to one.
+             */
+            canSeeUnpublished?: (parent: Comment) => boolean;
+        },
     ): Promise<{ ok: true; depth: number } | { ok: false }> {
         if (!parentId) return { ok: true, depth: 0 };
 
@@ -373,6 +399,9 @@ export class Comment extends BaseModel {
             parent.get('targetId') === context.targetId &&
             (parent.get('organizationId') ?? null) === (context.organizationId ?? null);
         if (!sameTarget) return { ok: false };
+
+        const unpublished = (UNPUBLISHED_COMMENT_STATUSES as readonly unknown[]).includes(parent.get('status'));
+        if (unpublished && !context.canSeeUnpublished?.(parent)) return { ok: false };
 
         return { ok: true, depth: ((parent.get('depth') as number) ?? 0) + 1 };
     }

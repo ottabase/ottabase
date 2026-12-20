@@ -66,7 +66,8 @@
             "src/pages/admin/content/comments",
             "worker/lib/comment-moderation.ts",
             "worker/lib/__tests__/comment-moderation.test.ts",
-            "worker/routes/__tests__/comments-list-enrichment-binding-limit.test.ts"
+            "worker/routes/__tests__/comments-list-enrichment-binding-limit.test.ts",
+            "worker/routes/__tests__/comments-unpublished-doors.test.ts"
         ]
     },
     "ottalanding": {

@@ -266,6 +266,19 @@ describe('@ottabase/comments', () => {
                 expect(toggleSpy).toHaveBeenCalledWith('c1', '❤️', 'user-1');
                 expect(result).toEqual({ added: true });
             });
+
+            it('refuses a reaction outside DEFAULT_REACTIONS and stores nothing', async () => {
+                const comment = makeStub({ id: 'c1' });
+                const toggleSpy = vi.spyOn(CommentReaction, 'toggle').mockResolvedValue({ added: true });
+                toggleSpy.mockClear();
+                for (const value of ['🔥', '<b>buy now</b>', '']) {
+                    await expect(comment.toggleReaction(value, 'user-1')).rejects.toMatchObject({
+                        status: 400,
+                        code: 'VALIDATION_ERROR',
+                    });
+                }
+                expect(toggleSpy).not.toHaveBeenCalled();
+            });
         });
 
         describe('isTopLevel / isActive', () => {

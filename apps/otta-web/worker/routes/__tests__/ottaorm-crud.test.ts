@@ -88,7 +88,11 @@ vi.mock('../../../ottabase/config.loader', async (importOriginal) => {
 
 // otta:begin comments
 vi.mock('@ottabase/comments', () => ({
-    Comment: { find: vi.fn(), validateReplyParent: vi.fn() },
+    Comment: {
+        find: vi.fn(),
+        validateReplyParent: vi.fn(),
+        isAllowedReaction: (value: unknown) => ['👍', '👎', '❤️', '😂', '😮', '😢'].includes(value as string),
+    },
     CommentReaction: { toggle: vi.fn(), deleteForComment: vi.fn(), reactionsFor: vi.fn() },
     UNPUBLISHED_COMMENT_STATUSES: ['pending', 'hidden'],
 }));

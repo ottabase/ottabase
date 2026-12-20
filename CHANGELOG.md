@@ -557,6 +557,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   read all of its audit rows: who did what, with email, IP address and user agent. Full rows now need an owner or admin
   membership of that organization; a plain member gets only the rows they made themselves, as a caller who is no admin
   anywhere already did.
+- **Only the author and moderators can see a pending or hidden comment.** Reading one was already blocked, but reacting
+  to one still returned its text. Now everyone else gets "Comment not found", whether they read it, react to it or edit
+  it, and they cannot reply to it. Comments accept only the six reactions in `DEFAULT_REACTIONS`, and a deleted comment
+  accepts none.
 - **A session is not served from its old snapshot when the re-read after a change fails.** After a role, factor or
   two-factor policy change, each live session re-reads its snapshot on its next request. When that read failed (a
   database fault, or a policy hook that threw), or a failed read of the person's organization or roles was taken for

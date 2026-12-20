@@ -7,7 +7,7 @@ export const UNPUBLISHED_COMMENT_STATUSES = ['pending', 'hidden'] as const satis
 /** The longest display name an anonymous commenter may give. */
 export const COMMENT_AUTHOR_NAME_MAX_LENGTH = 80;
 
-/** Available emoji reactions (extensible — any string key works) */
+/** The only reactions a comment accepts. */
 export const DEFAULT_REACTIONS = ['👍', '👎', '❤️', '😂', '😮', '😢'] as const;
 export type DefaultReaction = (typeof DEFAULT_REACTIONS)[number];
 
