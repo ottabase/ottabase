@@ -293,14 +293,8 @@ async function handleCredentialsCallback(
     if (!user) {
         return errorResponse('Invalid email or password', 401, { code: 'INVALID_CREDENTIALS' });
     }
-    // The password was right: a failed clear only means the old guesses run out on their own.
-    if (email) {
-        await clearPasswordAttempts(email).catch((error) =>
-            console.warn(
-                JSON.stringify({ event: 'auth_password_attempts_clear_failed', error: redactErrorForLog(error) }),
-            ),
-        );
-    }
+    // The password was right. The clear never throws: a failure is logged inside it.
+    if (email) await clearPasswordAttempts(email);
 
     if (options.requireVerifiedEmail && !user.emailVerified) {
         return errorResponse('Please verify your email before signing in', 401, { code: 'EMAIL_UNVERIFIED' });

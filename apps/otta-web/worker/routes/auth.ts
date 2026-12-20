@@ -442,9 +442,9 @@ export async function handlePasswordResetConfirm(context: AuthRouteContext): Pro
         );
     }
 
-    // Wrong guesses may have locked sign-in: the new password must work now. The reset itself is
-    // done, so a failure here only means waiting out the window.
-    await clearPasswordAttempts(email).catch((error) => logAuthFailure('auth_password_attempts_clear_failed', error));
+    // Wrong guesses may have locked sign-in: the new password must work now. The clear never
+    // throws; a failure is logged inside it and only means waiting out the window.
+    await clearPasswordAttempts(email);
 
     return withAuthCors(jsonResponse({ success: true }));
 }
@@ -530,6 +530,7 @@ export async function handlePasswordChange(context: AuthRouteContext): Promise<R
             }),
         );
     }
+    // Never throws, as at the reset: a failed clear is logged and the change goes on.
     await clearPasswordAttempts(userId, 'change');
 
     const isSamePassword = await verifyPassword(newPassword, existingHash);

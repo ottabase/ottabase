@@ -1095,6 +1095,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A right password or code goes through when the count of wrong tries cannot be cleared.** The password change in
+  otta-web cleared that count with nothing to catch a failure, so one failed database write answered 500 and kept the
+  old password although everything typed was right. The same clear at the second sign-in step lost a recovery code for
+  good (spent, no session, refused on the next try), and an authenticator code there or at the app setup confirm
+  answered 500. `clearPasswordAttempts` and the second-factor clear now never throw: a failure is logged as
+  `auth_password_attempts_clear_failed` or `auth_factor_attempts_clear_failed` (a warning, also at the reset), with the
+  counter's identifier left out, and the stale count only refuses sooner until its window runs out. Counting a try still
+  fails closed (#264).
+
 - **The replies to a deleted or hidden comment stay on the post.** The post page asked for active comments only and drew
   a reply under the comment it answers, so when a comment was deleted or hidden its replies, and everything below them,
   vanished from the page although they were still active, and the count above the thread still included them. A reply
