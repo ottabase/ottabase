@@ -277,12 +277,36 @@ export async function attemptRefused(userId: string, pending?: { jti: string; ex
     return counts.some((count, i) => count > scopes[i].limit);
 }
 
-/** A guess succeeded: the person starts from zero on both counters. */
+/**
+ * A guess succeeded: the person starts from zero on both counters. Never throws: the proof was
+ * right, so what it was sent for goes on. A failed clear is logged, and the stale count only
+ * refuses sooner until its window runs out.
+ */
 export async function clearAttempts(userId: string, pendingJti?: string): Promise<void> {
     await Promise.all([
         VerificationToken.deleteByIdentifier(attemptIdentifier.account(userId)),
         pendingJti ? VerificationToken.deleteByIdentifier(attemptIdentifier.signIn(pendingJti)) : null,
-    ]);
+    ]).catch((error) =>
+        // The query error repeats its parameters, which hold the user id (unhashed, unlike the password one).
+        logClearFailed('auth_factor_attempts_clear_failed', error, [userId, pendingJti]),
+    );
+}
+
+function logClearFailed(event: string, error: unknown, hide: Array<string | undefined> = []): void {
+    try {
+        const scrub = (text: string) =>
+            hide.reduce<string>((out, value) => (value ? out.split(value).join('[id]') : out), text);
+        const { name, message, stack } = redactErrorForLog(error);
+        console.warn(
+            JSON.stringify({
+                event,
+                error: { name, message: scrub(message), ...(stack ? { stack: scrub(stack) } : {}) },
+            }),
+        );
+    } catch {
+        // The clears promise never to throw, so an error that cannot be described is logged bare.
+        console.warn(JSON.stringify({ event }));
+    }
 }
 
 // ---------- password guesses ----------
@@ -315,9 +339,20 @@ export async function passwordAttemptRefused(who: string, scope = 'sign-in'): Pr
     return count > PASSWORD_ATTEMPT_LIMIT;
 }
 
-/** The password was right, or was just reset: `who` starts from zero. */
+/**
+ * The password was right, or was just reset: `who` starts from zero. Never throws: a failed clear
+ * is logged (`auth_password_attempts_clear_failed`), and the old guesses run out on their own.
+ */
 export async function clearPasswordAttempts(who: string, scope = 'sign-in'): Promise<void> {
-    await VerificationToken.deleteByIdentifier(await passwordAttemptIdentifier(who, scope));
+    let identifier: string | undefined;
+    try {
+        identifier = await passwordAttemptIdentifier(who, scope);
+        await VerificationToken.deleteByIdentifier(identifier);
+    } catch (error) {
+        // The query error repeats its parameters: the identifier holds an unkeyed hash of an email
+        // address or user id, which a list of addresses could be matched against, so it is left out.
+        logClearFailed('auth_password_attempts_clear_failed', error, [identifier]);
+    }
 }
 
 // ---------- recovery codes ----------

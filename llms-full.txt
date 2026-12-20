@@ -11763,7 +11763,9 @@ A host app that sets or checks passwords itself uses the same counter, from `@ot
 `clearPasswordAttempts(email)` after a password reset (or the new password stays locked out), and
 `passwordAttemptRefused(who, scope)` before checking a password anywhere else. The scope (default `sign-in`) keeps
 counters apart: give one written in your code, never one from the request. otta-web does both: its password change
-counts the user id under `change`.
+counts the user id under `change`. `clearPasswordAttempts` never throws: when the write fails it logs
+`auth_password_attempts_clear_failed` and the old count runs out on its own, so call it without a `catch`. The
+second-factor counters are cleared the same way (`auth_factor_attempts_clear_failed`).
 
 ## First-user provisioning
 
