@@ -173,6 +173,16 @@ function at(ms: number) {
     vi.setSystemTime(ms);
 }
 
+/**
+ * Revoke Ana's sessions one millisecond after the sign-in just made. On a fast machine the two can
+ * land in the same millisecond, and a tie is not older (a password change's own new session is
+ * created right after its revocation and must survive it), so the case would test nothing.
+ */
+async function revokeAnaAfterSignIn() {
+    at(Date.now() + 1);
+    await revokeAllUserSessions(await idOf('ana@example.com'), env, options);
+}
+
 beforeAll(async () => {
     const driver = createD1Driver(d1);
     const result = await autoInit({
@@ -217,7 +227,7 @@ describe(
             const { secret } = await enrollTotp();
             const { b, body } = await passwordSignIn();
             expect(body).toEqual({ twoFactorRequired: true, code: 'SECOND_FACTOR_REQUIRED' });
-            await revokeAllUserSessions(await idOf('ana@example.com'), env, options);
+            await revokeAnaAfterSignIn();
 
             await expectRefused(b, await b.post('/api/auth/two-factor/challenge', { code: await codeFor(secret, 1) }));
         });
@@ -225,7 +235,7 @@ describe(
         it('refuses a recovery code, and does not spend it', async () => {
             const { recoveryCodes } = await enrollTotp();
             const { b } = await passwordSignIn();
-            await revokeAllUserSessions(await idOf('ana@example.com'), env, options);
+            await revokeAnaAfterSignIn();
 
             await expectRefused(b, await b.post('/api/auth/two-factor/challenge', { recoveryCode: recoveryCodes[0] }));
             expect(await recoveryCount()).toBe(10);
@@ -238,7 +248,7 @@ describe(
             const { challenge } = (await (await b.post('/api/auth/two-factor/passkey-options')).json()) as {
                 challenge: string;
             };
-            await revokeAllUserSessions(await idOf('ana@example.com'), env, options);
+            await revokeAnaAfterSignIn();
 
             const assertion = await signInWithPasskey(passkey, RP, challenge);
             await expectRefused(b, await b.post('/api/auth/two-factor/challenge', { passkey: assertion }));
