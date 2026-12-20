@@ -194,6 +194,9 @@ describe('user sessions listing', () => {
         const a = await createSessionForUser({ id: 'u1', email: 'a@x', device: { ip: '1.2.3.x' } }, env);
         await createSessionForUser({ id: 'u1', email: 'a@x' }, env);
         await createSessionForUser({ id: 'u2', email: 'b@x' }, env);
+        // The purge revokes everything older than its marker; a session made in the same millisecond
+        // is not older, so step past it.
+        await new Promise((resolve) => setTimeout(resolve, 2));
         expect(await purgeUserSessions('u1', env)).toBe(2);
         expect(await listUserSessions('u1', env)).toEqual([]);
         expect(await getSession(requestWithCookie(a.token, env), env)).toBeNull();
