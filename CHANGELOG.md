@@ -9,6 +9,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added (Unreleased)
 
+- **A renamed column keeps its data.** Init could not tell a renamed column from a removed one, so it added a new, empty
+  column, and allowing destructive changes then deleted the old one with everything in it. A package can now declare the
+  rename in its manifest (`renameMap: { notes: { body: 'content' } }`), and init renames the column in place, without
+  `allowDestructive`. Where init already ran without the entry, it copies the old values once into the rows whose new
+  column is empty or at its default. A destructive run now deletes columns last, after the custom migrations, deletes
+  nothing if a rename, a new column or a migration failed, keeps the indexes and triggers a migration made (except those
+  that name a deleted column), and names what it deleted (`columnsDropped`) instead of answering "No changes detected".
+  A migration that inserts into a table now still sees the columns about to be deleted. The `ottabase-migration` skill
+  told agents to edit the model and run init again, which lost the data in a deployed app; it now explains the rename.
 - **Comments can be checked before they go live.** A signed-in member's comment used to publish at once, with no check;
   only a guest's waited. `configureComments({ moderator })` (`@ottabase/comments/moderation`) registers a function
   `Comment.create()` asks about every comment that would start `active`: a hold starts it `pending` in the moderation

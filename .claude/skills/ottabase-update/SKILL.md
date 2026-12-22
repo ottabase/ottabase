@@ -249,8 +249,8 @@ across reviewers by area) and give each entry one verdict:
 Then check the rest by hand:
 
 - **Schema.** New models or columns ship with the update. Tables change only when `POST /api/ottaorm/init` runs in each
-  environment (production needs `MIGRATION_SECRET`). Renames and drops need `allowDestructive`: never run that against
-  real data; list it for the owner.
+  environment (production needs `MIGRATION_SECRET`). A rename in a package's `renameMap` runs with it and keeps the
+  data. Drops need `allowDestructive`, which deletes data: never run that against real data; list it for the owner.
 - **Bindings and env.**
   `git -C .upstream/ottabase diff $BASE $NEW -- '*wrangler.jsonc' '*cloudflare-env.d.ts' '*.env.example' '*.dev.vars.example'`.
   New bindings, vars or secrets go in the report; `wrangler.jsonc` and `cloudflare-env.d.ts` change together.

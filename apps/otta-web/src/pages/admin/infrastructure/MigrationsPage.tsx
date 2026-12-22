@@ -11,6 +11,8 @@ interface InitResult {
     details: {
         tablesCreated: string[];
         columnsAdded: string[];
+        columnsRenamed: string[];
+        columnsDropped: string[];
         customMigrationsRun: string[];
         customMigrationsSkipped: string[];
         tablesDetected: string[];
@@ -228,9 +230,10 @@ export function MigrationStatusPage() {
                     </p>
                     {allowDestructive && (
                         <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
-                            <strong className="font-semibold">Warning:</strong> Destructive mode will remove columns
-                            that exist in the database but not in the schema. Make sure you have a backup before
-                            proceeding.
+                            <strong className="font-semibold">Warning:</strong> Destructive mode deletes the columns
+                            that exist in the database but not in the schema, with their data. The errors below name
+                            them. If you renamed one, add it to <code>renameMap</code> in its package first. Make sure
+                            you have a backup before proceeding.
                         </div>
                     )}
                 </div>
@@ -279,6 +282,8 @@ export function MigrationStatusPage() {
                                         <p>• {initResult.details.tablesCreated.length} new table(s) created</p>
                                         <p>• {initResult.details.tablesSkipped.length} table(s) already exist</p>
                                         <p>• {initResult.details.columnsAdded.length} column(s) added</p>
+                                        <p>• {initResult.details.columnsRenamed.length} column(s) renamed</p>
+                                        <p>• {initResult.details.columnsDropped.length} column(s) deleted</p>
                                         <p>
                                             • {initResult.details.customMigrationsRun.length} custom migration(s)
                                             executed

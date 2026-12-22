@@ -431,7 +431,8 @@ This can also be called from the bootstrap process for new tenants and from Admi
 - Create new tables
 - Add columns to existing tables
 - New NOT NULL columns need DEFAULT values
-- Cannot rename/drop columns (use custom migration)
+- Rename a column: rename it in the model and add it to its package's `renameMap`, or its data is lost
+- Drop a column: only with `allowDestructive`, which deletes its data
 
 ### Client Hooks
 

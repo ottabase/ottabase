@@ -432,6 +432,7 @@ async function handleInit(context: BootstrapContext): Promise<Response> {
             // Indexes a package's migration dropped on purpose (org-mode blog slugs); autoInit's
             // ensure step would otherwise re-create them on every run of this wizard step.
             suppressIndexes: packages.suppressIndexes(),
+            renameMap: packages.renameMap(),
         });
 
         // 5. Run core SQL migrations (users, sessions, accounts, RBAC, multi-tenant)

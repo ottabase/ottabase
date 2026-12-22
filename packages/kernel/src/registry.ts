@@ -54,6 +54,7 @@ export function createPackageRegistry<Env = unknown>(options: PackageRegistryOpt
     const queueOwners = new Map<string, string>();
     const files: FilePurposeContribution[] = [];
     const fileOwners = new Map<string, string>();
+    const renameMap: Record<string, Record<string, string>> = {};
     for (const pkg of packages) {
         for (const [name, table] of Object.entries(pkg.tables ?? {})) {
             assertUnique('Table', tableOwners, name, pkg.key);
@@ -66,6 +67,17 @@ export function createPackageRegistry<Env = unknown>(options: PackageRegistryOpt
         for (const [type, handler] of Object.entries(pkg.queue ?? {})) {
             assertUnique('Queue job type', queueOwners, type, pkg.key);
             queue[type] = handler;
+        }
+        for (const [table, renames] of Object.entries(pkg.renameMap ?? {})) {
+            const merged = (renameMap[table] ??= {});
+            for (const [from, to] of Object.entries(renames)) {
+                if (merged[from] !== undefined && merged[from] !== to) {
+                    throw new Error(
+                        `[kernel] Column "${table}.${from}" is renamed to both "${merged[from]}" and "${to}" (package "${pkg.key}").`,
+                    );
+                }
+                merged[from] = to;
+            }
         }
         for (const purpose of pkg.files ?? []) {
             assertUnique('File purpose', fileOwners, purpose.purpose, pkg.key);
@@ -111,6 +123,7 @@ export function createPackageRegistry<Env = unknown>(options: PackageRegistryOpt
         tables: () => ({ ...tables }),
         migrations: () => flat<Migration>((pkg) => pkg.migrations),
         suppressIndexes: () => [...new Set(flat<string>((pkg) => pkg.suppressIndexes))],
+        renameMap: () => structuredClone(renameMap),
         models: () => flat<ModelEntry>((pkg) => pkg.models),
         policies: () => flat<ModelRLSConfig>((pkg) => pkg.policies),
         files: () => [...files],

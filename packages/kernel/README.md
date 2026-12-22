@@ -61,6 +61,7 @@ export const notesPackage = definePackage<CloudflareEnv>({
 | `tables`          | Merged into auto-init and the drizzle schema                                       |
 | `migrations`      | Appended after the tables                                                          |
 | `suppressIndexes` | Index names auto-init must not create                                              |
+| `renameMap`       | Renamed columns, `{ notes: { body: 'content' } }`: init moves their data           |
 | `models`          | Registered with OttaORM at boot                                                    |
 | `policies`        | RLS policies registered after `initRLS()`                                          |
 | `files`           | File purposes the app's files service stores (see below)                           |

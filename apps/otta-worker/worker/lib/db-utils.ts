@@ -55,6 +55,7 @@ export async function initDatabase(env: CloudflareEnv) {
         schema: getAllSchemas(),
         customMigrations: packages.migrations(),
         suppressIndexes: packages.suppressIndexes(),
+        renameMap: packages.renameMap(),
         allowDestructive: destructive === '1' || destructive === 'true',
         verbose: false,
     });

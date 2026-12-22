@@ -80,6 +80,7 @@ describe('createPackageRegistry', () => {
                     tables: { notesTable },
                     migrations: [migration],
                     suppressIndexes: ['notes_unique_slug'],
+                    renameMap: { notes: { body: 'content' } },
                     models: [model],
                     policies: [policy],
                     routes: [{ basePath: '/api/notes', build: () => new Router() }],
@@ -98,7 +99,12 @@ describe('createPackageRegistry', () => {
                         },
                     ],
                 }),
-                pkg({ key: 'users', tables: { usersTable }, env: { required: ['OBCF_D1'] } }),
+                pkg({
+                    key: 'users',
+                    tables: { usersTable },
+                    renameMap: { notes: { heading: 'title' }, users: { nick: 'name' } },
+                    env: { required: ['OBCF_D1'] },
+                }),
             ],
         });
 
@@ -109,6 +115,11 @@ describe('createPackageRegistry', () => {
         expect(registry.tables()).toEqual({ notesTable, usersTable });
         expect(registry.migrations()).toEqual([migration]);
         expect(registry.suppressIndexes()).toEqual(['notes_unique_slug']);
+        // Merged per table: a second package's rename does not replace the first one's
+        expect(registry.renameMap()).toEqual({
+            notes: { body: 'content', heading: 'title' },
+            users: { nick: 'name' },
+        });
         expect(registry.models()).toEqual([model]);
         expect(registry.policies()).toEqual([policy]);
         expect(registry.routes().map((r) => [r.packageKey, r.basePath])).toEqual([['notes', '/api/notes']]);

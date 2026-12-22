@@ -903,17 +903,59 @@ export const appMigrations: Migration[] = [
 
 ### Limitations
 
-SQLite's `ALTER TABLE` can only add columns. So a **non-destructive** run (the default) **cannot**:
+A default run never deletes data. So it **cannot**:
 
-- ✗ **Change column types** — requires a table rebuild
-- ✗ **Rename columns** — requires a table rebuild
-- ✗ **Drop columns** — requires a table rebuild
-- ◑ **Add NOT NULL columns** — must have a `DEFAULT` value
+- ✗ **Change column types**: use a custom migration
+- ✗ **Drop columns**: needs `allowDestructive: true`
+- ◑ **Add NOT NULL columns**: they must have a `DEFAULT` value
 
-For type changes, renames, and drops, run with `allowDestructive: true` (plus `renameMap` for renames). The generator
-rebuilds the table (create new → copy intersecting columns → drop old → rename), **preserving primary keys, unique
-constraints, and indexes**. Destructive rebuilds are **off by default** — enable them deliberately (ideally gated behind
-your `MIGRATION_SECRET`). For anything complex, prefer a custom migration.
+With `allowDestructive: true`, every table that has a column its model no longer has is rebuilt with the model's columns
+only (create new, copy the columns both have, drop old, rename), **keeping primary keys, unique constraints, indexes and
+triggers**. The deleted columns take their data with them, and the result names them in `columnsDropped`; an index or
+trigger that names a deleted column goes too. This happens last, after the custom migrations, and not at all if a
+rename, a new column or a migration failed. It is **off by default**: enable it deliberately, ideally behind your
+`MIGRATION_SECRET`.
+
+A custom migration therefore still sees the columns that are about to go. If one of them is `NOT NULL` without a
+default, a migration that inserts into the table has to drop that column itself first. An older migration that names a
+renamed column has to check that it is still there, or it fails on every init.
+
+### Renaming a Column
+
+Init cannot tell a renamed column from a removed one and a new one. Rename it in the model and declare it in the same
+change, in the `renameMap` of the package that owns the table (the names are the ones in the database):
+
+```typescript
+export const appPackage = definePackage({
+    // ...
+    renameMap: { notes: { body: 'content' } },
+});
+```
+
+The next init renames the column in place, with its data, constraints and indexes, and without `allowDestructive`. Its
+type, `NOT NULL` and default stay what they were. Keep the entry until every database has run init; a new database
+ignores it. An entry that cannot be right is an error, and nothing is deleted: a new name the model does not have, or an
+old name the table does not have while it has another column nobody knows. Calling `autoInit()` yourself? Pass it as
+`renameMap`.
+
+If init already ran without the entry, both columns exist. Init then copies the old values, once, into the rows whose
+new column is empty or still at its default, and keeps the old column. Look at the rows before the next destructive run,
+which deletes it. A new value that happens to be the default is overwritten too.
+
+To change the values on the way, write a custom migration that copies them instead. It needs two checks: that the old
+column is there, because a new database never had it, and which rows are still empty. A new column with a default starts
+at that default, not at `NULL` (here `''`):
+
+```typescript
+{
+    name: '0003_notes_body_to_content',
+    up: async (db) => {
+        const { results } = await db.executeRaw('PRAGMA table_info("notes")');
+        if (!results.some((column: { name: string }) => column.name === 'body')) return;
+        await db.executeRaw("UPDATE notes SET content = trim(body) WHERE content IS NULL OR content = ''");
+    },
+}
+```
 
 **Example:**
 
