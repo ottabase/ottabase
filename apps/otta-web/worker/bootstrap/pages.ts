@@ -1516,6 +1516,8 @@ wrangler secret put MIGRATION_SECRET</code>
             if (auto.tablesCreated && auto.tablesCreated.length) log('log-init', 'Created ' + auto.tablesCreated.length + (auto.tablesCreated.length === 1 ? ' table: ' : ' tables: ') + auto.tablesCreated.join(', '), 'ok');
             if (auto.tablesSkipped && auto.tablesSkipped.length) log('log-init', 'Already present: ' + auto.tablesSkipped.join(', '), '');
             if (auto.columnsAdded && auto.columnsAdded.length) log('log-init', 'Added columns: ' + auto.columnsAdded.join(', '), 'ok');
+            if (auto.columnsRenamed && auto.columnsRenamed.length) log('log-init', 'Renamed columns: ' + auto.columnsRenamed.join(', '), 'ok');
+            if (auto.columnsDropped && auto.columnsDropped.length) log('log-init', 'Deleted columns: ' + auto.columnsDropped.join(', '), 'ok');
             if (auto.customMigrationsRun && auto.customMigrationsRun.length) log('log-init', 'Ran migrations: ' + auto.customMigrationsRun.join(', '), 'ok');
             if (auto.errors && auto.errors.length) auto.errors.forEach(function (msg) { log('log-init', 'Warning: ' + msg, 'err'); });
           }

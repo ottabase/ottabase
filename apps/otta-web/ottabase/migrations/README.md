@@ -33,8 +33,9 @@ works across your entire monorepo. It handles:
 │              autoInit()                                      │
 │         (from @ottabase/ottaorm)                            │
 │  • Creates missing tables                                   │
-│  • Adds new columns                                         │
+│  • Renames declared columns, adds new columns               │
 │  • Runs custom migrations                                   │
+│  • Deletes removed columns, only if you allow it            │
 │  • Tracks history in _ottabase_migrations                   │
 └─────────────────────────────────────────────────────────────┘
                               │
@@ -50,7 +51,7 @@ works across your entire monorepo. It handles:
 1. **`ottabase/packages.ts`**
     - The installed packages: one manifest each
     - A manifest provides its tables, optional migrations and the indexes auto-init must not re-create
-    - `packages.tables()` / `packages.migrations()` / `packages.suppressIndexes()` collect them
+    - `packages.tables()` / `packages.migrations()` / `packages.suppressIndexes()` / `packages.renameMap()` collect them
 
 2. **`ottabase/db/schemas-helper.ts`**
     - Collects all schemas from different sources
@@ -267,6 +268,13 @@ special SQL.
 ### Q: How do I add a new column?
 
 **A:** Just add it to your Model and run `/api/ottaorm/init`. It will be automatically added to existing tables.
+
+### Q: How do I rename a column?
+
+**A:** Rename it in your Model and, in the same change, add it to the `renameMap` of the package that owns the table
+(`ottabase/packages/app.ts` for the app's own): `renameMap: { your_table: { old_name: 'new_name' } }`. Init renames the
+column and its data stays. Without the entry, init adds a new, empty column, and allowing destructive changes deletes
+the old one with its data.
 
 ### Q: What about drizzle-kit?
 

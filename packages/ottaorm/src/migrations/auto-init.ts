@@ -61,13 +61,15 @@ export interface AutoInitConfig {
      */
     verbose?: boolean;
     /**
-     * Allow destructive migrations (drops/renames). Default: false.
+     * Delete the columns that left their models, with their data. Default: false.
+     * It happens last, and not at all if a rename or a migration failed.
      */
     allowDestructive?: boolean;
 
     /**
-     * Optional rename mapping for tables. Example:
-     * { posts: { old_col_name: 'new_col_name' } }
+     * Columns that got a new name: table name, old column name, new column name (as in the database).
+     * Example: { posts: { old_col_name: 'new_col_name' } }
+     * The data moves with the column, and a rename does not need `allowDestructive`.
      */
     renameMap?: Record<string, Record<string, string>>;
 }
@@ -101,6 +103,8 @@ export async function autoInit(config: AutoInitConfig): Promise<{
     details: {
         tablesCreated: string[];
         columnsAdded: string[];
+        columnsRenamed: string[];
+        columnsDropped: string[];
         indexesEnsured: string[];
         customMigrationsRun: string[];
         customMigrationsSkipped: string[];
@@ -144,6 +148,8 @@ export async function autoInit(config: AutoInitConfig): Promise<{
             details: {
                 tablesCreated: [],
                 columnsAdded: [],
+                columnsRenamed: [],
+                columnsDropped: [],
                 indexesEnsured: [],
                 customMigrationsRun: [],
                 customMigrationsSkipped: [],
@@ -176,6 +182,8 @@ export async function autoInit(config: AutoInitConfig): Promise<{
         console.log(`  Tables created: ${result.details.tablesCreated.length}`);
         console.log(`  Tables skipped (already exist): ${result.details.tablesSkipped.length}`);
         console.log(`  Columns added: ${result.details.columnsAdded.length}`);
+        console.log(`  Columns renamed: ${result.details.columnsRenamed.length}`);
+        console.log(`  Columns deleted: ${result.details.columnsDropped.length}`);
         console.log(`  Indexes ensured: ${result.details.indexesEnsured.length}`);
         console.log(`  Custom migrations run: ${result.details.customMigrationsRun.length}`);
         console.log(`  Custom migrations skipped: ${result.details.customMigrationsSkipped.length}`);

@@ -94,6 +94,7 @@ export async function handleOttaormInit(context: OttaormInitContext): Promise<Re
         // Indexes a package's migration dropped on purpose (org-mode blog slugs); autoInit's
         // ensure step would otherwise re-create them on every run.
         suppressIndexes: packages.suppressIndexes(),
+        renameMap: packages.renameMap(),
     });
 
     if (result.success) {

@@ -87,14 +87,15 @@ export interface RuntimeMigrationConfig {
      */
     verbose?: boolean;
     /**
-     * Whether destructive operations (drops/renames) are allowed.
+     * Whether a column that left its model may be deleted, with its data.
      * Default: false
      */
     allowDestructive?: boolean;
 
     /**
-     * Optional rename mapping for tables. Example:
-     * { posts: { old_col_name: 'new_col_name' } }
+     * Columns that got a new name: table name, old column name, new column name (as in the database).
+     * Example: { posts: { old_col_name: 'new_col_name' } }
+     * The data moves with the column, and a rename does not need `allowDestructive`.
      */
     renameMap?: Record<string, Record<string, string>>;
 
@@ -171,17 +172,26 @@ function generateCreateTableSQL(table: SQLiteTable, overrideName?: string): stri
     return `CREATE TABLE IF NOT EXISTS ${quoteIdentifier(tableName)} (\n  ${allDefs.join(',\n  ')}\n)`;
 }
 
+/** Whether a piece of SQL names one of these columns. */
+function mentions(sql: string, columns: string[]): boolean {
+    const names = columns.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    return new RegExp(`(^|[^\\w$])(${names})($|[^\\w$])`, 'i').test(sql);
+}
+
 /**
  * Generate CREATE INDEX statements for a table's declared indexes (index()/uniqueIndex()).
  * Uses IF NOT EXISTS so it is idempotent and also backfills indexes onto existing tables.
  * Composite UNIQUE indexes (e.g. posts(organization_id, app_id, slug)) are emitted here —
  * the in-table generator above only covers PRIMARY KEY and UNIQUE constraints.
  */
-function generateIndexStatements(table: SQLiteTable, tableNameOverride?: string): Array<{ name: string; sql: string }> {
+function generateIndexStatements(
+    table: SQLiteTable,
+    tableNameOverride?: string,
+): Array<{ name: string; columns: string[]; sql: string }> {
     const config = getTableConfig(table);
     const tableName = tableNameOverride ?? config.name;
     const indexes = Object.values((config.indexes ?? {}) as Record<string, any>);
-    const statements: Array<{ name: string; sql: string }> = [];
+    const statements: Array<{ name: string; columns: string[]; sql: string }> = [];
 
     for (const idx of indexes) {
         const cfg = idx?.config ?? idx;
@@ -197,6 +207,10 @@ function generateIndexStatements(table: SQLiteTable, tableNameOverride?: string)
         const whereClause = renderIndexWhere(cfg?.where, name);
         statements.push({
             name,
+            // Those the index is on, and those its condition names
+            columns: config.columns
+                .map((col) => col.name)
+                .filter((col) => cols.includes(col) || (whereClause && mentions(whereClause, [col]))),
             sql: `CREATE ${unique}INDEX IF NOT EXISTS ${quoteIdentifier(name)} ON ${quoteIdentifier(tableName)} (${cols
                 .map(quoteIdentifier)
                 .join(', ')})${whereClause ? ` WHERE ${whereClause}` : ''}`,
@@ -207,58 +221,31 @@ function generateIndexStatements(table: SQLiteTable, tableNameOverride?: string)
 }
 
 /**
- * Get list of existing tables in the database
+ * Get list of existing tables in the database. A failed read throws: taken for "no tables", it would
+ * make every table look new.
  */
 async function getExistingTables(driver: DbDriver): Promise<Set<string>> {
-    try {
-        if (!driver.executeRaw) {
-            throw new Error('Driver does not support executeRaw - required for automated migrations');
-        }
-        // Query system tables to get list of user tables
-        // Exclude system tables (sqlite_*) and migration tracking tables (_ottabase_*)
-        const result = await driver.executeRaw(`
+    if (!driver.executeRaw) {
+        throw new Error('Driver does not support executeRaw - required for automated migrations');
+    }
+    // Exclude system tables (sqlite_*) and migration tracking tables (_ottabase_*)
+    const result = await driver.executeRaw(`
       SELECT name FROM sqlite_master
       WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_ottabase_%'
     `);
-
-        const tables = new Set<string>();
-        if (result.results && Array.isArray(result.results)) {
-            for (const row of result.results) {
-                if (row.name) {
-                    tables.add(row.name as string);
-                }
-            }
-        }
-
-        return tables;
-    } catch (error) {
-        console.error('Error fetching existing tables:', error);
-        return new Set();
-    }
+    return namesIn(result);
 }
 
 /**
- * Get column information for an existing table
+ * Get column information for an existing table. A failed read throws: taken for "no columns", it would
+ * make a column that has to be renamed look like one that is not there.
  */
 async function getTableColumns(driver: DbDriver, tableName: string): Promise<Set<string>> {
-    try {
-        const quotedTableName = quoteIdentifier(tableName);
-        const result = await driver.executeRaw(`PRAGMA table_info(${quotedTableName})`);
+    return namesIn(await driver.executeRaw(`PRAGMA table_info(${quoteIdentifier(tableName)})`));
+}
 
-        const columns = new Set<string>();
-        if (result.results && Array.isArray(result.results)) {
-            for (const row of result.results) {
-                if (row.name) {
-                    columns.add(row.name as string);
-                }
-            }
-        }
-
-        return columns;
-    } catch (error) {
-        console.error(`Error fetching columns for table ${tableName}:`, error);
-        return new Set();
-    }
+function namesIn(result: { results?: Array<{ name?: string }> }): Set<string> {
+    return new Set((result.results ?? []).flatMap((row) => (row.name ? [row.name] : [])));
 }
 
 /**
@@ -304,12 +291,243 @@ function generateAddColumnSQL(tableName: string, table: SQLiteTable, existingCol
     return alterStatements;
 }
 
+async function ensureMigrationTable(driver: DbDriver): Promise<void> {
+    await driver.executeRaw(`
+        CREATE TABLE IF NOT EXISTS ${quoteIdentifier(MIGRATION_TABLE_NAME)} (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          name TEXT NOT NULL UNIQUE,
+          executed_at INTEGER NOT NULL,
+          driver_type TEXT DEFAULT 'd1-drizzle'
+        )
+      `);
+}
+
+async function isMigrationRecorded(driver: DbDriver, ...names: string[]): Promise<boolean> {
+    const found = await driver.executeRaw(
+        `SELECT name FROM ${quoteIdentifier(MIGRATION_TABLE_NAME)} WHERE ${names.map(() => 'name = ?').join(' OR ')}`,
+        names,
+    );
+    return Boolean(found.results && found.results.length > 0);
+}
+
+/** Runs the statements as one transaction where the driver has one (D1 does). */
+async function executeTogether(driver: DbDriver, statements: string[]): Promise<void> {
+    if (driver.executeBatch) {
+        await driver.executeBatch(statements);
+        return;
+    }
+    console.warn('⚠️  Driver does not support executeBatch; running statements sequentially (not atomic)');
+    for (const sql of statements) await driver.executeRaw(sql);
+}
+
+interface ColumnRename {
+    from: string;
+    to: string;
+    /** Every name the column had after `from`, ending with `to`. */
+    path: string[];
+}
+
+const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 /**
- * Apply schema changes automatically (like drizzle-kit push)
+ * What is recorded about a rename, next to the migrations. `rename`: it is done, so its old name may be
+ * missing. `rename-copy`: the old values were copied, and must not be copied again.
+ */
+type RenameRecord = 'rename' | 'rename-copy';
+
+const renameRecords = (kind: RenameRecord, tableName: string, { from, path }: ColumnRename) =>
+    path.map((to) => `${kind}:${tableName}.${from}:${to}`);
+
+function recordRenameSQL(kind: RenameRecord, tableName: string, rename: ColumnRename): string {
+    const name = escapeSQLString(renameRecords(kind, tableName, rename)[rename.path.length - 1]);
+    // A second copy at the same time has to fail, and roll back. Recording "done" twice is fine.
+    const insert = kind === 'rename' ? 'INSERT OR IGNORE' : 'INSERT';
+    return `${insert} INTO ${quoteIdentifier(MIGRATION_TABLE_NAME)} (name, executed_at) VALUES ('${name}', ${Date.now()})`;
+}
+
+/** Statements that drop the declared indexes naming a column the table does not have (D1 creates those). */
+function dropEarlyIndexesSQL(table: SQLiteTable, existingColumns: Set<string>): string[] {
+    const present = new Set([...existingColumns].map((column) => column.toLowerCase()));
+    return generateIndexStatements(table)
+        .filter(({ columns }) => columns.some((column) => !present.has(column.toLowerCase())))
+        .map(({ name }) => `DROP INDEX IF EXISTS ${quoteIdentifier(name)}`);
+}
+
+/**
+ * The renames of one table, each old name with the column it is called today. A column renamed twice
+ * (a to b, later b to c) ends at c from either name. The name closest to today's comes first.
+ * Throws when a rename cannot be right: guessing here could lose the column's data.
+ */
+function resolveRenames(table: SQLiteTable, renames: Record<string, string>): ColumnRename[] {
+    const { name: tableName, columns } = getTableConfig(table);
+    const inModel = new Set(columns.map((col) => col.name));
+    const next = new Map(Object.entries(renames));
+
+    return [...next.keys()]
+        .map((from) => {
+            if (inModel.has(from)) {
+                throw new Error(`${tableName}.${from} is still a column of the model, so it was not renamed`);
+            }
+            const path: string[] = [];
+            let to = from;
+            while (next.has(to) && path.length <= next.size) {
+                to = next.get(to)!;
+                path.push(to);
+            }
+            if (!inModel.has(to)) {
+                throw new Error(`${tableName}.${from} is renamed to "${to}", which is not a column of the model`);
+            }
+            return { from, to, path };
+        })
+        .sort((a, b) => a.path.length - b.path.length);
+}
+
+/**
+ * Move the data of renamed columns to their new names. Runs before new columns are added, so the
+ * column itself is renamed in place: its data, constraints and indexes stay with it.
+ */
+async function applyRenames(
+    driver: DbDriver,
+    table: SQLiteTable,
+    renames: ColumnRename[],
+    existingColumns: Set<string>,
+): Promise<{ renamed: string[]; copied: string[]; problems: string[] }> {
+    const { name: tableName, columns } = getTableConfig(table);
+    const quotedTable = quoteIdentifier(tableName);
+    const renamed: string[] = [];
+    const copied: string[] = [];
+    const problems: string[] = [];
+    const inDatabase = (name: string) => [...existingColumns].find((column) => sameName(column, name));
+
+    await ensureMigrationTable(driver);
+
+    // An old name the table does not have is normal once the rename is done. While the table also has a
+    // column nobody knows, it is more likely a typo, and that column the one that was meant.
+    const known = new Set([...columns.map((col) => col.name), ...renames.map(({ from }) => inDatabase(from))]);
+    const unknown = [...existingColumns].filter((column) => !known.has(column));
+    for (const { from, to } of unknown.length > 0 ? renames : []) {
+        // One of the names a column had is enough
+        const sameColumn = renames.filter((other) => other.to === to);
+        if (sameColumn.some((other) => inDatabase(other.from))) continue;
+        const records = sameColumn.flatMap((other) => [
+            ...renameRecords('rename', tableName, other),
+            ...renameRecords('rename-copy', tableName, other),
+        ]);
+        if (await isMigrationRecorded(driver, ...records)) continue;
+        problems.push(
+            `the table has no column "${from}", but it has ${unknown.join(', ')}, which is not in the model. Correct the old name in renameMap, or remove the entry if that rename is done`,
+        );
+    }
+
+    for (const rename of renames) {
+        const { to } = rename;
+        const from = inDatabase(rename.from);
+        if (!from || from === to) continue;
+        const present = inDatabase(to);
+
+        if (!present || present === from) {
+            await executeTogether(driver, [
+                // With such an index on the table, D1 refuses the rename
+                ...dropEarlyIndexesSQL(table, existingColumns),
+                `ALTER TABLE ${quotedTable} RENAME COLUMN ${quoteIdentifier(from)} TO ${quoteIdentifier(to)}`,
+                recordRenameSQL('rename', tableName, rename),
+            ]);
+            existingColumns.delete(from);
+            existingColumns.add(to);
+            renamed.push(`${tableName}.${from} -> ${to}`);
+            continue;
+        }
+
+        // Both columns exist: an init ran before the rename was declared and added the new one, empty, or
+        // an older version of the app ran after it and added the old one back. Fill the rows nothing was
+        // written to since, and keep the old column. Recorded, so that a value someone clears later does
+        // not come back on the next run.
+        if (await isMigrationRecorded(driver, ...renameRecords('rename-copy', tableName, rename))) continue;
+        // The table's name in front: D1 reads a quoted name it does not know as text, and would copy that
+        const source = `${quotedTable}.${quoteIdentifier(from)}`;
+        const target = `${quotedTable}.${quoteIdentifier(present)}`;
+        const { results: info = [] } = await driver.executeRaw(`PRAGMA table_info(${quotedTable})`);
+        const defaultValue = info.find((column: { name: string }) => column.name === present)?.dflt_value;
+        const untouched = [`${target} IS NULL`];
+        if (defaultValue != null) untouched.push(`${target} = (${defaultValue})`);
+        await executeTogether(driver, [
+            `UPDATE ${quotedTable} SET ${quoteIdentifier(present)} = ${source} WHERE ${source} IS NOT NULL AND (${untouched.join(' OR ')})`,
+            recordRenameSQL('rename-copy', tableName, rename),
+        ]);
+        renamed.push(`${tableName}.${from} -> ${to} (copied, old column kept)`);
+        copied.push(from);
+    }
+
+    return { renamed, copied, problems };
+}
+
+/**
+ * Rebuild a table with its model's columns only, copying every column the two have in common. Indexes
+ * and triggers the model does not declare (a migration made them) are put back in the same transaction.
+ * Returns those that were not, because they name a column that is gone. An index on that column itself
+ * is not worth a word.
+ */
+async function rebuildTable(
+    driver: DbDriver,
+    table: SQLiteTable,
+    existingColumns: Set<string>,
+    removedColumns: string[],
+): Promise<string[]> {
+    const { name: tableName, columns } = getTableConfig(table);
+    const newTableName = `${tableName}__new`;
+    const quotedTable = quoteIdentifier(tableName);
+    // A new column without a source is left out, so that SQLite applies its default.
+    const shared = columns.map((col) => col.name).filter((name) => existingColumns.has(name));
+
+    const declared = new Set(generateIndexStatements(table).map(({ name }) => name));
+    const { results: attached = [] } = await driver.executeRaw(
+        `SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? AND type IN ('index', 'trigger') AND sql IS NOT NULL`,
+        [tableName],
+    );
+    const own = (attached as Array<{ type: string; name: string; sql: string }>).filter(
+        ({ name }) => !declared.has(name),
+    );
+    const restored = own.filter(({ sql }) => !mentions(sql, removedColumns));
+
+    const lost: string[] = [];
+    for (const { type, name } of own.filter((item) => !restored.includes(item))) {
+        if (type === 'index') {
+            const indexed = namesIn(await driver.executeRaw(`PRAGMA index_info(${quoteIdentifier(name)})`));
+            if (removedColumns.some((column) => indexed.has(column))) continue;
+        }
+        lost.push(`${type} ${name}`);
+    }
+
+    await executeTogether(driver, [
+        // Left over from a run that failed
+        `DROP TABLE IF EXISTS ${quoteIdentifier(newTableName)}`,
+        generateCreateTableSQL(table, newTableName),
+        ...(shared.length > 0
+            ? [
+                  `INSERT INTO ${quoteIdentifier(newTableName)} (${shared.map(quoteIdentifier).join(', ')}) SELECT ${shared
+                      .map((name) => `${quotedTable}.${quoteIdentifier(name)}`)
+                      .join(', ')} FROM ${quotedTable}`,
+              ]
+            : []),
+        `DROP TABLE ${quotedTable}`,
+        `ALTER TABLE ${quoteIdentifier(newTableName)} RENAME TO ${quotedTable}`,
+        ...restored.map(({ sql }) => sql),
+    ]);
+    return lost;
+}
+
+/**
+ * Apply schema changes automatically (like drizzle-kit push).
+ *
+ * The order protects the data: columns are renamed, then added, then the waiting migrations run, and
+ * only then may a column that left its model be deleted. If one of those steps failed, nothing is
+ * deleted, because the data it was meant to move is still in the old column.
  */
 export async function autoMigrate(config: RuntimeMigrationConfig): Promise<{
     tablesCreated: string[];
     columnsAdded: string[];
+    columnsRenamed: string[];
+    columnsDropped: string[];
     indexesEnsured: string[];
     customMigrationsRun: string[];
     customMigrationsSkipped: string[];
@@ -326,15 +544,20 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<{
         suppressIndexes = [],
     } = config;
     const suppressedIndexNames = new Set(suppressIndexes);
-    // Tables destructively rebuilt (DROP + RENAME) this run — the rebuild takes any
-    // migration-owned indexes on that table with it, and generateIndexStatements only
-    // knows schema-declared ones, so a migration marked affectedTables for one of these
-    // must re-run below even though _ottabase_migrations already has it recorded.
-    const rebuiltTables = new Set<string>();
+    // Tables with columns their model no longer has. Looked at again once the migrations have run.
+    const tablesWithLeftovers: SQLiteTable[] = [];
+    // A change to a column or a migration failed, so the data it moves may still be in a column we would delete.
+    let keepEverything = false;
+    // Columns this run copied to a new name. Kept until the next run, so that someone can look first.
+    const copiedColumns = new Map<string, string[]>();
+    // The columns of the tables that already existed, as this run leaves them
+    const columnsNow = new Map<string, Set<string>>();
 
     const result = {
         tablesCreated: [] as string[],
         columnsAdded: [] as string[],
+        columnsRenamed: [] as string[],
+        columnsDropped: [] as string[],
         indexesEnsured: [] as string[],
         customMigrationsRun: [] as string[],
         customMigrationsSkipped: [] as string[],
@@ -350,10 +573,43 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<{
             console.log('📊 Existing tables:', Array.from(existingTables));
         }
 
+        const modelTables = new Set(Object.values(tables).map((table) => getTableConfig(table).name));
+        for (const tableName of Object.keys(renameMap)) {
+            if (modelTables.has(tableName)) continue;
+            keepEverything = true;
+            const errorMsg = `renameMap names the table "${tableName}", which no model has`;
+            result.errors.push(errorMsg);
+            console.error(`❌ ${errorMsg}`);
+        }
+        const failRenames = (tableName: string, reason: string) => {
+            keepEverything = true;
+            const errorMsg = `Failed to rename columns on ${tableName}: ${reason}`;
+            result.errors.push(errorMsg);
+            console.error(`❌ ${errorMsg}`);
+        };
+
+        // With no unknown column left in a table, its renames are done. Recorded, so that a column which
+        // leaves the model later is not taken for a mistyped old name.
+        const settleRenames = async (tableName: string, renames: ColumnRename[]) => {
+            if (renames.length === 0) return;
+            await ensureMigrationTable(driver);
+            for (const rename of renames) {
+                await driver.executeRaw(recordRenameSQL('rename', tableName, rename));
+            }
+        };
+
         // Process each table from Models
         for (const table of Object.values(tables)) {
             const config = getTableConfig(table);
             const tableName = config.name;
+            let renames: ColumnRename[] = [];
+            let renamesAreValid = true;
+            try {
+                renames = resolveRenames(table, renameMap[tableName] ?? {});
+            } catch (error: any) {
+                renamesAreValid = false;
+                failRenames(tableName, error.message);
+            }
 
             if (!existingTables.has(tableName)) {
                 // Create new table
@@ -367,6 +623,7 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<{
                 try {
                     await driver.executeRaw(createSQL);
                     result.tablesCreated.push(tableName);
+                    await settleRenames(tableName, renames);
                 } catch (error: any) {
                     const errorMsg = `Failed to create table ${tableName}: ${error.message}`;
                     result.errors.push(errorMsg);
@@ -376,9 +633,29 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<{
                 // Track as skipped (already exists)
                 result.tablesSkipped.push(tableName);
 
-                // Check for new columns
                 const existingColumns = await getTableColumns(driver, tableName);
+                columnsNow.set(tableName, existingColumns);
+
+                // Leave a table alone if a rename on it fails: adding the new column now would split its data
+                // over two. A wrong old name is reported, but does not hold up the rest.
+                if (!renamesAreValid) continue;
+                if (renames.length > 0) {
+                    try {
+                        const outcome = await applyRenames(driver, table, renames, existingColumns);
+                        if (outcome.copied.length > 0) copiedColumns.set(tableName, outcome.copied);
+                        result.columnsRenamed.push(...outcome.renamed);
+                        outcome.problems.forEach((problem) => failRenames(tableName, problem));
+                        if (verbose) outcome.renamed.forEach((entry) => console.log(`\n✏️  Renamed ${entry}`));
+                    } catch (error: any) {
+                        failRenames(tableName, error.message);
+                        continue;
+                    }
+                }
+
+                // Check for new columns
                 const alterStatements = generateAddColumnSQL(tableName, table, existingColumns);
+
+                let dropIndexes = dropEarlyIndexesSQL(table, existingColumns);
 
                 for (const alterSQL of alterStatements) {
                     if (verbose) {
@@ -387,7 +664,10 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<{
                     }
 
                     try {
-                        await driver.executeRaw(alterSQL);
+                        // An index made before its column was there holds text, not the column's values
+                        if (dropIndexes.length > 0) await executeTogether(driver, [...dropIndexes, alterSQL]);
+                        else await driver.executeRaw(alterSQL);
+                        dropIndexes = [];
                         // Extract column name from ALTER TABLE ... ADD COLUMN statement
                         const columnMatch = alterSQL.match(
                             /ADD\s+COLUMN\s+("(?:""|[^"])*"|`(?:``|[^`])*`|\[(?:\]\]|[^\]])*\]|\S+)/i,
@@ -411,128 +691,49 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<{
                             }
                         }
                         result.columnsAdded.push(`${tableName}.${cleanedColumnName}`);
+                        existingColumns.add(cleanedColumnName);
                     } catch (error: any) {
+                        keepEverything = true;
                         const errorMsg = `Failed to alter table ${tableName}: ${error.message}`;
                         result.errors.push(errorMsg);
                         console.error(`❌ ${errorMsg}`);
                     }
                 }
-                // Check for removed columns (columns present in DB but not in model)
-                const desiredColumns = new Set(getTableConfig(table).columns.map((c) => c.name));
-                const removedColumns = Array.from(existingColumns).filter((c) => !desiredColumns.has(c));
-
-                if (removedColumns.length > 0) {
-                    if (!allowDestructive) {
-                        const msg = `⚠️  Detected removed columns on ${tableName}: ${removedColumns.join(', ')} (skipped - destructive ops disabled)`;
-                        console.warn(msg);
-                        result.errors.push(msg);
-                    } else {
-                        if (verbose) {
-                            console.log(
-                                `\n🗑️  Destructive changes detected for ${tableName}: ${removedColumns.join(', ')}`,
-                            );
-                        }
-
-                        // Recreate table strategy: create a new table, copy intersecting columns (respecting renameMap), drop old, rename new
-                        const tableRenameMap = renameMap[tableName] || {};
-
-                        const recreateSQLs: string[] = [];
-
-                        // 0) DROP any pre-existing __new table from a previous failed run
-                        const newTableName = `${tableName}__new`;
-                        recreateSQLs.push(`DROP TABLE IF EXISTS ${quoteIdentifier(newTableName)}`);
-
-                        // 1) CREATE new table with desired schema
-                        const createSQL = generateCreateTableSQL(table, newTableName);
-                        recreateSQLs.push(createSQL);
-
-                        // 2) INSERT INTO new (...) SELECT ... FROM old
-                        // Only insert columns that can be mapped from the existing table (including renames).
-                        // New columns without a source are omitted so that SQLite applies column defaults.
-                        const config = getTableConfig(table);
-
-                        const insertCols: string[] = [];
-                        const selectExprs: string[] = [];
-
-                        for (const col of config.columns) {
-                            const colName = col.name;
-
-                            // If old column was renamed to new name
-                            const mappedOld = Object.keys(tableRenameMap).find(
-                                (old) => tableRenameMap[old] === colName,
-                            );
-                            if (mappedOld && existingColumns.has(mappedOld)) {
-                                insertCols.push(colName);
-                                selectExprs.push(`${quoteIdentifier(mappedOld)} AS ${quoteIdentifier(colName)}`);
-                                continue;
-                            }
-
-                            // If column exists with the same name in the old table, copy it directly
-                            if (existingColumns.has(colName)) {
-                                insertCols.push(colName);
-                                selectExprs.push(`${quoteIdentifier(colName)}`);
-                                continue;
-                            }
-
-                            // Column does not exist in the old table; omit it from INSERT so SQLite defaults apply.
-                        }
-
-                        if (insertCols.length > 0) {
-                            recreateSQLs.push(
-                                `INSERT INTO ${quoteIdentifier(newTableName)} (${insertCols
-                                    .map(quoteIdentifier)
-                                    .join(', ')}) SELECT ${selectExprs.join(', ')} FROM ${quoteIdentifier(tableName)}`,
-                            );
-                        }
-
-                        // 3) DROP old table
-                        recreateSQLs.push(`DROP TABLE ${quoteIdentifier(tableName)}`);
-
-                        // 4) RENAME new -> original
-                        recreateSQLs.push(
-                            `ALTER TABLE ${quoteIdentifier(newTableName)} RENAME TO ${quoteIdentifier(tableName)}`,
-                        );
-
-                        // Execute recreate statements as a batch/transaction
-                        if (verbose) {
-                            console.log('Executing destructive migration as batch:');
-                            recreateSQLs.forEach((sql) => console.log(`  ${sql}`));
-                        }
-
-                        try {
-                            if (driver.executeBatch) {
-                                // Use batch for atomicity
-                                await driver.executeBatch(recreateSQLs);
-                            } else {
-                                // Fallback: execute one by one (less safe)
-                                console.warn(
-                                    '⚠️  Driver does not support executeBatch; running statements sequentially (not atomic)',
-                                );
-                                for (const sql of recreateSQLs) {
-                                    await driver.executeRaw(sql);
-                                }
-                            }
-                            rebuiltTables.add(tableName);
-                            if (verbose) console.log(`✅ Successfully recreated table ${tableName}`);
-                        } catch (error: any) {
-                            const errorMsg = `Failed destructive migration on ${tableName}: ${error.message}`;
-                            result.errors.push(errorMsg);
-                            console.error(`❌ ${errorMsg}`);
-                        }
-                    }
+                // Columns in the database that the model no longer has
+                const desiredColumns = new Set(config.columns.map((c) => c.name));
+                if ([...existingColumns].some((c) => !desiredColumns.has(c))) {
+                    tablesWithLeftovers.push(table);
+                } else {
+                    await settleRenames(tableName, renames);
                 }
             }
         }
 
-        // Ensure declared indexes exist for all desired tables. Idempotent (IF NOT EXISTS),
-        // so it also backfills indexes onto pre-existing tables and recreates them after a
-        // destructive table rebuild (which drops the old table's indexes along with it).
-        for (const table of Object.values(tables)) {
+        // Tables without a column that one of their indexes needs. Tried again at the end, since a
+        // migration or a rebuild may add it.
+        const waitingForColumns = new Set<SQLiteTable>();
+        // Declared indexes. Idempotent (IF NOT EXISTS), so this also backfills indexes onto tables that
+        // already existed, and restores them after a rebuild (which takes a table's indexes with it).
+        const ensureIndexes = async (table: SQLiteTable, reportMissing: boolean) => {
             const tableName = getTableConfig(table).name;
-            for (const { name, sql } of generateIndexStatements(table)) {
+            const present = columnsNow.get(tableName);
+            for (const { name, columns, sql } of generateIndexStatements(table)) {
                 if (suppressedIndexNames.has(name)) {
                     if (verbose) {
                         console.log(`\n⏭️  Skipping suppressed index ${name} on ${tableName} (migration-owned)`);
+                    }
+                    continue;
+                }
+                // D1 would accept the index and store the column's name as text in it
+                const missing = present
+                    ? columns.filter((column) => ![...present].some((c) => sameName(c, column)))
+                    : [];
+                if (missing.length > 0) {
+                    waitingForColumns.add(table);
+                    if (reportMissing) {
+                        const errorMsg = `Failed to ensure index ${name} on ${tableName}: the table has no column ${missing.join(', ')}`;
+                        result.errors.push(errorMsg);
+                        console.error(`❌ ${errorMsg}`);
                     }
                     continue;
                 }
@@ -542,74 +743,111 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<{
                 }
                 try {
                     await driver.executeRaw(sql);
-                    result.indexesEnsured.push(`${tableName}.${name}`);
+                    const entry = `${tableName}.${name}`;
+                    if (!result.indexesEnsured.includes(entry)) result.indexesEnsured.push(entry);
                 } catch (error: any) {
                     const errorMsg = `Failed to ensure index ${name} on ${tableName}: ${error.message}`;
                     result.errors.push(errorMsg);
                     console.error(`❌ ${errorMsg}`);
                 }
             }
-        }
+        };
+        for (const table of Object.values(tables)) await ensureIndexes(table, false);
 
         // Run custom migrations
         if (customMigrations.length > 0) {
-            // Ensure migration tracking table exists
-            const quotedMigrationTable = quoteIdentifier(MIGRATION_TABLE_NAME);
-            await driver.executeRaw(`
-        CREATE TABLE IF NOT EXISTS ${quotedMigrationTable} (
-          id INTEGER PRIMARY KEY AUTOINCREMENT,
-          name TEXT NOT NULL UNIQUE,
-          executed_at INTEGER NOT NULL,
-          driver_type TEXT DEFAULT 'd1-drizzle'
-        )
-      `);
+            await ensureMigrationTable(driver);
 
             for (const migration of customMigrations) {
-                // Check if already executed
-                const existingResult = await driver.executeRaw(
-                    `SELECT name FROM ${quotedMigrationTable} WHERE name = ?`,
-                    [migration.name],
-                );
-
-                const alreadyRecorded = Boolean(existingResult.results && existingResult.results.length > 0);
-                // A destructive rebuild of one of this migration's affected tables just wiped
-                // any indexes/constraints that migration created — re-apply its (pure, idempotent
-                // DDL) `up()` even though it is already recorded, instead of leaving them lost.
-                const needsRerunAfterRebuild =
-                    alreadyRecorded && (migration.affectedTables ?? []).some((t) => rebuiltTables.has(t));
-
-                if (!alreadyRecorded || needsRerunAfterRebuild) {
-                    if (verbose) {
-                        console.log(
-                            needsRerunAfterRebuild
-                                ? `\n🔧 Re-running migration after destructive rebuild: ${migration.name}`
-                                : `\n🔧 Running custom migration: ${migration.name}`,
-                        );
-                    }
-
-                    try {
-                        await migration.up(driver);
-
-                        if (!alreadyRecorded) {
-                            // Record execution
-                            await driver.executeRaw(
-                                `INSERT INTO ${quotedMigrationTable} (name, executed_at) VALUES (?, ?)`,
-                                [migration.name, Date.now()],
-                            );
-                        }
-
-                        result.customMigrationsRun.push(migration.name);
-                    } catch (error: any) {
-                        const errorMsg = `Failed to run migration ${migration.name}: ${error.message}`;
-                        result.errors.push(errorMsg);
-                        console.error(`❌ ${errorMsg}`);
-                    }
-                } else {
+                if (await isMigrationRecorded(driver, migration.name)) {
                     if (verbose) {
                         console.log(`⏭️  Skipping already executed migration: ${migration.name}`);
                     }
                     result.customMigrationsSkipped.push(migration.name);
+                    continue;
                 }
+
+                if (verbose) console.log(`\n🔧 Running custom migration: ${migration.name}`);
+                try {
+                    await migration.up(driver);
+                    await driver.executeRaw(
+                        `INSERT INTO ${quoteIdentifier(MIGRATION_TABLE_NAME)} (name, executed_at) VALUES (?, ?)`,
+                        [migration.name, Date.now()],
+                    );
+                    result.customMigrationsRun.push(migration.name);
+                } catch (error: any) {
+                    keepEverything = true;
+                    const errorMsg = `Failed to run migration ${migration.name}: ${error.message}`;
+                    result.errors.push(errorMsg);
+                    console.error(`❌ ${errorMsg}`);
+                }
+            }
+        }
+
+        // Delete the columns that left their models, last (see above)
+        const rebuiltTables = new Set<string>();
+        for (const table of tablesWithLeftovers) {
+            const { name: tableName, columns } = getTableConfig(table);
+            // Read again: this run added columns to copy, and a migration may have dropped the old ones itself.
+            const existingColumns = await getTableColumns(driver, tableName);
+            const desiredColumns = new Set(columns.map((c) => c.name));
+            const removedColumns = [...existingColumns].filter((c) => !desiredColumns.has(c));
+            if (removedColumns.length === 0) continue;
+
+            const copied = copiedColumns.get(tableName);
+            if (!allowDestructive || keepEverything || copied) {
+                const columnList = removedColumns.join(', ');
+                const msg = copied
+                    ? `⚠️  Copied ${copied.join(', ')} on ${tableName} to its new name and kept the old column. Rows that already had a new value kept it. Check them: the next destructive run deletes ${columnList}`
+                    : allowDestructive
+                      ? `⚠️  Kept the removed columns on ${tableName}: ${columnList}. Nothing is deleted while a change to a column or a migration has failed`
+                      : `⚠️  Detected removed columns on ${tableName}: ${columnList} (skipped - destructive ops disabled). A destructive run deletes them with their data: if one was renamed and is not in renameMap yet, add it first`;
+                console.warn(msg);
+                result.errors.push(msg);
+                continue;
+            }
+
+            if (verbose) console.log(`\n🗑️  Deleting from ${tableName}: ${removedColumns.join(', ')}`);
+            try {
+                const lost = await rebuildTable(driver, table, existingColumns, removedColumns);
+                rebuiltTables.add(tableName);
+                columnsNow.delete(tableName);
+                waitingForColumns.delete(table);
+                for (const item of lost) {
+                    const errorMsg = `The ${item} on ${tableName} is gone, because it names a deleted column`;
+                    result.errors.push(errorMsg);
+                    console.error(`❌ ${errorMsg}`);
+                }
+                result.columnsDropped.push(...removedColumns.map((column) => `${tableName}.${column}`));
+            } catch (error: any) {
+                const errorMsg = `Failed destructive migration on ${tableName}: ${error.message}`;
+                result.errors.push(errorMsg);
+                console.error(`❌ ${errorMsg}`);
+                continue;
+            }
+            await ensureIndexes(table, true);
+        }
+        for (const table of waitingForColumns) {
+            const { name: tableName } = getTableConfig(table);
+            columnsNow.set(tableName, await getTableColumns(driver, tableName));
+            await ensureIndexes(table, true);
+        }
+
+        // A migration that swaps a table's declared indexes for its own has to do so again after a
+        // rebuild, also when it ran for the first time just now.
+        for (const migration of customMigrations) {
+            if (!(migration.affectedTables ?? []).some((name) => rebuiltTables.has(name))) continue;
+            if (verbose) console.log(`\n🔧 Re-running migration after destructive rebuild: ${migration.name}`);
+            try {
+                await migration.up(driver);
+                result.customMigrationsSkipped = result.customMigrationsSkipped.filter((n) => n !== migration.name);
+                if (!result.customMigrationsRun.includes(migration.name)) {
+                    result.customMigrationsRun.push(migration.name);
+                }
+            } catch (error: any) {
+                const errorMsg = `Failed to run migration ${migration.name}: ${error.message}`;
+                result.errors.push(errorMsg);
+                console.error(`❌ ${errorMsg}`);
             }
         }
     } catch (error: any) {
@@ -643,6 +881,8 @@ export async function runAutoMigrations(
     details: {
         tablesCreated: string[];
         columnsAdded: string[];
+        columnsRenamed: string[];
+        columnsDropped: string[];
         indexesEnsured: string[];
         customMigrationsRun: string[];
         customMigrationsSkipped: string[];
@@ -660,17 +900,23 @@ export async function runAutoMigrations(
         suppressIndexes: options?.suppressIndexes,
     });
 
-    const { tablesCreated, columnsAdded, customMigrationsRun, errors } = result;
+    const { tablesCreated, columnsAdded, columnsRenamed, columnsDropped, customMigrationsRun, errors } = result;
 
-    const totalChanges = tablesCreated.length + columnsAdded.length + customMigrationsRun.length;
+    const totalChanges =
+        tablesCreated.length +
+        columnsAdded.length +
+        columnsRenamed.length +
+        columnsDropped.length +
+        customMigrationsRun.length;
+    const deleted = columnsDropped.length > 0 ? `. Deleted columns: ${columnsDropped.join(', ')}` : '';
 
     return {
         success: errors.length === 0,
         message:
             errors.length > 0
-                ? `Migrations completed with ${errors.length} error(s)`
+                ? `Migrations completed with ${errors.length} error(s)${deleted}`
                 : totalChanges > 0
-                  ? `Successfully applied ${totalChanges} change(s)`
+                  ? `Successfully applied ${totalChanges} change(s)${deleted}`
                   : 'No changes detected - database is up to date',
         details: result,
     };

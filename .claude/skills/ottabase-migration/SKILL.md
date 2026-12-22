@@ -21,8 +21,29 @@ curl -X POST http://localhost:3004/api/ottaorm/init
 - **Can**: create missing tables, add new columns, ensure declared indexes, run tracked custom migrations. History lives
   in `_ottabase_migrations`; results report `tablesCreated` / `columnsAdded` / `indexesEnsured` / `customMigrationsRun`.
 - **A new NOT NULL column needs a DEFAULT** (otherwise it can't backfill existing rows).
-- **Cannot** rename or drop by default — that needs `allowDestructive: true` (`MIGRATION_ALLOW_DESTRUCTIVE` or request
-  body) and/or a `renameMap`. **No automatic rollback** — reversing a schema change is manual.
+- **Can** rename a column with its data, once you declare it (next section).
+- **Cannot** drop a column by default. `allowDestructive: true` (`MIGRATION_ALLOW_DESTRUCTIVE` or request body) deletes
+  **every** column the models no longer have, with its data. **No automatic rollback**: reversing a schema change is
+  manual.
+
+## Rename a column
+
+Init cannot tell a rename from a removed column and a new one, so say it. In the same change:
+
+1. Rename the column in the Model.
+2. Add it to the `renameMap` of the package that owns the table (`ottabase/packages/app.ts` for otta-web's own tables,
+   `ottabase/packages/core.ts` in otta-worker). The names are the database's, not the Model's property names:
+
+```ts
+renameMap: { notes: { body: 'content' } },
+```
+
+Init then renames the column in place and reports it in `columnsRenamed`; no destructive run is needed. Keep the entry
+until every database has run init. If init already ran without it, add it now: the next init copies the old values into
+the rows whose new column is empty or at its default, and keeps the old column. Check the rows after it.
+
+**When init reports `Detected removed columns`, do not turn on destructive changes to clear it.** That deletes the data.
+First find out whether each named column was renamed. Delete only when the owner says the data can go.
 
 ## Custom migrations (for what Models can't express)
 
@@ -39,8 +60,20 @@ live in the app registry `apps/*/ottabase/migrations/` (combined by `buildAppMig
 }
 ```
 
-Names are ordered; each runs once and is recorded. In this greenfield/pre-launch repo you can also just **edit the
-Model/schema directly and re-run init** rather than writing a migration — there is no production data to preserve yet.
+Names are ordered; each runs once and is recorded, after columns are renamed and added and before any column is deleted.
+So a migration that names a renamed column must check that it is still there, and one that inserts into a table must
+first drop a removed column that is `NOT NULL` without a default. Editing the Model and running init is enough for new
+tables and columns. To change values while moving them to another column, copy them in a migration. It first checks that
+the old column exists (a new database never had it), and matches the new column's default as well as `NULL` (here `''`),
+or it copies nothing and the old column is still deleted later:
+
+```ts
+up: async (db) => {
+    const { results } = await db.executeRaw('PRAGMA table_info("notes")');
+    if (!results.some((column: { name: string }) => column.name === 'body')) return;
+    await db.executeRaw("UPDATE notes SET content = trim(body) WHERE content IS NULL OR content = ''");
+},
+```
 
 ## Gotchas
 
