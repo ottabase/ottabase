@@ -291,7 +291,7 @@ export interface FilesOptions<Env> {
 /** What quarantining did: the file, and whether its public URLs left the CDN cache. */
 export interface QuarantineResult {
     file: FileView;
-    /** `purged`: gone from the cache. `manual`: purge `urls` by hand. `none`: nothing was public. */
+    /** `purged`: gone from the cache. `manual`: purge `urls` by hand (also logged). `none`: not a public file. */
     purge: 'purged' | 'manual' | 'none';
     /** The absolute public URLs the file was served at (original and variants). */
     urls: string[];
@@ -351,9 +351,15 @@ export interface Files<Env> {
      * bucket under the same keys, so neither the Worker route nor a custom domain has them, and
      * its URLs are purged from the cache when `purge` is configured. Every read path refuses it.
      * `origin` resolves a relative public URL base into the absolute URLs a purge needs.
+     * Calling it again is safe: it clears whatever a failed restore left public, and purges again.
      */
     quarantine(env: Env, id: string, options?: { origin?: string }): Promise<QuarantineResult | null>;
-    /** Serve a quarantined file again: its objects move back, its status is `ready`. */
+    /**
+     * Serve a quarantined file again: its objects are copied back, its status is `ready`. The private
+     * copies stay until the file is deleted. If it fails, it hides the file again and throws the error;
+     * when hiding fails too (logged as `files_restore_undo_failed`), call either one again.
+     * A ready file gets back the public copies it misses, and stays ready if that fails.
+     */
     restore(env: Env, id: string): Promise<FileView | null>;
 }
 
@@ -574,24 +580,23 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
     const storedIn = (env: Env, record: FileRecord) =>
         bucketFor(env, record.status === 'quarantined' ? 'members' : record.audience);
 
-    /** Copy every key with its HTTP metadata, then delete the originals: nothing is lost midway. */
-    async function move(from: FilesBucket, to: FilesBucket, keys: string[]): Promise<void> {
+    /** Copy every key with its HTTP metadata. */
+    async function copy(from: FilesBucket, to: FilesBucket, keys: string[]): Promise<void> {
         for (const key of keys) {
             const object = await from.get(key);
-            // Already moved (a retried request): nothing to copy.
+            // Not there (already moved, or a variant that was never made): nothing to copy.
             if (!object?.body) continue;
             // R2 needs a known length for a put, so the bytes are read (files are capped in MB).
             const bytes = new Uint8Array(await new Response(object.body as BodyInit).arrayBuffer());
             await to.put(key, bytes, object.httpMetadata ? { httpMetadata: object.httpMetadata } : undefined);
         }
-        await from.delete(keys);
     }
 
     async function deleteObjects(env: Env, record: FileRecord): Promise<void> {
         const keys = everyKeyOf(record);
         const home = storedIn(env, record);
-        // A quarantine or restore that stopped halfway leaves copies in the other bucket. They go
-        // first: if that fails, the file itself is still whole.
+        // The other bucket can hold copies too: a restored file keeps its private ones, and a move
+        // that stopped halfway leaves some. They go first: if that fails, the file is still whole.
         if (record.audience === 'public') {
             const { public: pub, private: priv } = options.buckets(env);
             await (record.status === 'quarantined' ? pub : priv)?.delete(keys);
@@ -599,18 +604,69 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
         await home.delete(keys);
     }
 
-    /** Move a public file to the other bucket and note its new status; null when it was deleted meanwhile. */
-    async function moveTo(env: Env, record: FileRecord, status: FileRecord['status']): Promise<FileRecord | null> {
-        if (record.audience === 'public') {
-            const pub = bucketFor(env, 'public');
-            const priv = bucketFor(env, 'members');
-            const keys = everyKeyOf(record);
-            await (status === 'quarantined' ? move(pub, priv, keys) : move(priv, pub, keys));
-        }
+    /** Note the file's new status; null when it was deleted meanwhile. */
+    async function setStatus(env: Env, record: FileRecord, status: FileRecord['status']): Promise<FileRecord | null> {
         const updated = await options.store.update(record.id, { status });
         // Deleted while it was moving: the copies just made belong to no file.
         if (!updated) await deleteObjects(env, { ...record, status });
         return updated;
+    }
+
+    /** Purge the file's public URLs (the original's and every variant's), and log them when that is left to do. */
+    async function purgeUrls(
+        env: Env,
+        record: FileRecord,
+        origin?: string,
+    ): Promise<Pick<QuarantineResult, 'purge' | 'urls'>> {
+        const base = publicBase(env);
+        const urls = keysOf(record).map((key) => {
+            const url = `${base}/${key}`;
+            return origin ? new URL(url, origin).toString() : url;
+        });
+        const absolute = urls.every((url) => /^https?:\/\//.test(url));
+        if (absolute && options.purge && (await options.purge(env, urls).catch(() => false))) {
+            return { purge: 'purged', urls };
+        }
+        console.warn(JSON.stringify({ event: 'files_purge_needed', id: record.id, urls }));
+        return { purge: 'manual', urls };
+    }
+
+    /**
+     * Take a file out of circulation: move its public objects to the private bucket, note the
+     * status, purge the URLs. Works from any halfway state, and never deletes a public object
+     * before its private copy is there. Null when the file was deleted meanwhile.
+     */
+    async function hide(env: Env, record: FileRecord, origin?: string): Promise<QuarantineResult | null> {
+        if (record.audience !== 'public') {
+            const updated = await setStatus(env, record, 'quarantined');
+            return updated && { file: view(env, updated), purge: 'none', urls: [] };
+        }
+        const clearPublic = async () => {
+            const pub = bucketFor(env, 'public');
+            const keys = everyKeyOf(record);
+            await copy(pub, bucketFor(env, 'members'), keys);
+            await pub.delete(keys);
+        };
+        await clearPublic();
+        let updated: FileRecord | null = null;
+        let purged: Pick<QuarantineResult, 'purge' | 'urls'>;
+        try {
+            updated = await setStatus(env, record, 'quarantined');
+            if (updated) {
+                // Once more: a restore at the same moment may have copied the file out before it saw this.
+                await clearPublic();
+                // Deleted while it was cleared: the private copies belong to no file.
+                if (!(await options.store.get(record.id))) {
+                    updated = null;
+                    await deleteObjects(env, { ...record, status: 'quarantined' });
+                }
+            }
+        } finally {
+            // Always, also when the row could not be written: an overlapping restore can make the file
+            // public for a moment unseen, and the cache keeps it for a year.
+            purged = await purgeUrls(env, record, origin);
+        }
+        return updated && { file: view(env, updated), ...purged };
     }
 
     async function remove(env: Env, id: string): Promise<boolean> {
@@ -822,31 +878,56 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
         async quarantine(env, id, { origin } = {}) {
             const record = await options.store.get(id);
             if (!record || record.appId !== options.appId(env)) return null;
-            if (record.status === 'quarantined') return { file: view(env, record), purge: 'none', urls: [] };
-
-            let urls: string[] = [];
-            if (record.audience === 'public') {
-                // The public URLs, before the move: the original's and every variant's.
-                const base = publicBase(env);
-                urls = keysOf(record).map((key) => {
-                    const url = `${base}/${key}`;
-                    return origin ? new URL(url, origin).toString() : url;
-                });
-            }
-            const updated = await moveTo(env, record, 'quarantined');
-            if (!updated) return null;
-            if (!urls.length) return { file: view(env, updated), purge: 'none', urls };
-            const absolute = urls.filter((url) => /^https?:\/\//.test(url));
-            const purged = absolute.length === urls.length && options.purge ? await options.purge(env, urls) : false;
-            return { file: view(env, updated), purge: purged ? 'purged' : 'manual', urls };
+            return hide(env, record, origin);
         },
 
         async restore(env, id) {
             const record = await options.store.get(id);
             if (!record || record.appId !== options.appId(env)) return null;
-            if (record.status !== 'quarantined') return view(env, record);
-            const updated = await moveTo(env, record, 'ready');
-            return updated ? view(env, updated) : null;
+            const wasReady = record.status !== 'quarantined';
+            // Nothing to repair: it never had copies in another bucket.
+            if (wasReady && (record.audience !== 'public' || !options.buckets(env).private)) return view(env, record);
+            try {
+                // The status first: a restore that stops anywhere leaves no public file marked quarantined.
+                let current: FileRecord | null = wasReady ? record : await setStatus(env, record, 'ready');
+                if (!current || record.audience !== 'public') return current && view(env, current);
+                // Also for a file that is ready: one whose restore stopped halfway misses public copies.
+                // A file that was never quarantined has no private ones, so nothing is copied.
+                // The private copies stay until the file is deleted: a failed restore, or a quarantine
+                // at the same moment, can then never delete the last copy.
+                await copy(bucketFor(env, 'members'), bucketFor(env, 'public'), everyKeyOf(record));
+                current = await options.store.get(id);
+                if (!current) {
+                    // Deleted while it was copied: the copies belong to no file.
+                    await deleteObjects(env, { ...record, status: 'ready' });
+                    return null;
+                }
+                if (current.status === 'quarantined') {
+                    throw new FilesError(
+                        409,
+                        'QUARANTINED',
+                        'The file was quarantined again while it was being restored',
+                    );
+                }
+                return view(env, current);
+            } catch (error) {
+                // Some of it may be public by now: hide it again. A file that was ready before stays as it
+                // was, unless someone quarantined or deleted it meanwhile.
+                if (wasReady) {
+                    const current = await options.store.get(id).catch(() => record);
+                    if (current && current.status !== 'quarantined') throw error;
+                }
+                await hide(env, record).catch((undoError: unknown) =>
+                    console.warn(
+                        JSON.stringify({
+                            event: 'files_restore_undo_failed',
+                            id: record.id,
+                            message: undoError instanceof Error ? undoError.message.slice(0, 200) : 'unknown',
+                        }),
+                    ),
+                );
+                throw error;
+            }
         },
     };
 }

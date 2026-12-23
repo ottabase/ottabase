@@ -1108,6 +1108,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A restore that fails leaves nothing public.** When restoring a quarantined file stopped halfway, some of its copies
+  were already public again while the file still counted as quarantined, and quarantining it again did nothing. A failed
+  restore now hides the file again and purges its URLs, or logs them when they have to be purged by hand. A file counts
+  as ready before its first copy goes out, so a restore that is cut off does not leave a public file marked quarantined.
+  A second quarantine clears whatever is still public, and a second restore brings back copies that are missing. The
+  private copies of a restored file stay until the file is deleted, so a failed restore cannot lose it.
 - **`AGENTS.MD` names files that exist.** It pointed to `dev.js`, a `.vscode` folder and `README.MD`, and gave the wrong
   folder for hooks. The `Todo` sample now imports `User` the way the file's own rule says, and agents are told to write
   for the shell they run in instead of one maintainer's Windows machine (#272).

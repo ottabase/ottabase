@@ -241,12 +241,13 @@ function memoryStore(): FileStore & { rows: Map<string, FileRecord> } {
     return {
         rows,
         insert: async (record) => void rows.set(record.id, { ...record }),
-        get: async (id) => rows.get(id) ?? null,
+        // Copies, as a database returns them.
+        get: async (id) => (rows.has(id) ? { ...rows.get(id)! } : null),
         update: async (id, fields) => {
             const row = rows.get(id);
             if (!row) return null;
             Object.assign(row, fields);
-            return row;
+            return { ...row };
         },
         delete: async (id) => void rows.delete(id),
         usedBytes: async (owner) =>
@@ -557,8 +558,15 @@ describe('a bucket that stores the object and then fails', () => {
             const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
             if (step === 'restore') await files.quarantine({}, view.id);
             const works = loseAnswer(step === 'quarantine' ? priv : pub, (key) => key.endsWith('/thumb.webp'));
+            // A failed restore takes its public copies back; here that fails too, so both copies stay.
+            const clear = pub.delete;
+            pub.delete = async () => {
+                throw new Error('the bucket is down');
+            };
             await expect(files[step]({}, view.id)).rejects.toThrow('lost');
             works();
+            pub.delete = clear;
+            expect(pub.objects.has(view.storageKey) && priv.objects.has(view.storageKey)).toBe(true);
             expect(await files.removeOwned({}, { appId: 'app', userId: 'alice' })).toBe(1);
             expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
             expect(store.rows.size).toBe(0);
@@ -649,6 +657,7 @@ describe('a bucket that stores the object and then fails', () => {
             buckets: () => ({ public: pub }),
         });
         const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
+        expect((await files.restore({}, view.id))!.status).toBe('ready'); // nothing to restore
         expect(await files.remove({}, view.id)).toBe(true);
         expect(pub.objects.size).toBe(0);
     });
@@ -811,14 +820,21 @@ describe('createFiles().quarantine', () => {
         // No read path serves it: not by key, not by id.
         await expect(files.servePublic({}, get('/x'), view.storageKey)).rejects.toMatchObject({ status: 404 });
         await expect(files.read({}, get('/x'), { id: view.id, viewer: null })).rejects.toMatchObject({ status: 404 });
-        // A second quarantine changes nothing.
-        expect((await files.quarantine({}, view.id))!.purge).toBe('none');
+        // A second quarantine moves nothing, and purges again.
+        expect((await files.quarantine({}, view.id, { origin: 'https://app.test' }))!).toMatchObject({
+            purge: 'purged',
+            file: { status: 'quarantined' },
+        });
+        expect([...priv.objects.keys()].sort()).toEqual([...keys].sort());
 
         const restored = (await files.restore({}, view.id))!;
         expect(restored.status).toBe('ready');
         for (const key of keys) expect(pub.objects.has(key)).toBe(true);
-        expect(priv.objects.size).toBe(0);
         expect((await files.read({}, get('/x'), { id: view.id, viewer: null })).status).toBe(302);
+        // The private copies stay as long as the file does, and go with it.
+        expect([...priv.objects.keys()].sort()).toEqual([...keys].sort());
+        await files.remove({}, view.id);
+        expect(pub.objects.size + priv.objects.size).toBe(0);
     });
 
     it('says the URLs need purging by hand when no purge is configured (or the base is relative)', async () => {
@@ -850,6 +866,290 @@ describe('createFiles().quarantine', () => {
         expect(canModerateFile(record, viewer('carol', 'org-1', { admin: true }))).toBe(true);
         expect(canModerateFile(record, viewer('dave', 'org-2', { admin: true }))).toBe(false);
         expect(canModerateFile(record, viewer('root', null, { platformAdmin: true }))).toBe(true);
+    });
+});
+
+describe('a restore that fails', () => {
+    const down = async (): Promise<never> => {
+        throw new Error('the bucket is down');
+    };
+
+    /** A quarantined image with its variants, in a service whose purge is recorded. */
+    async function quarantined() {
+        const purge = vi.fn(() => true);
+        const world = setup({ images: true, purge, origin: 'https://app.test' });
+        const { files, store } = world;
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        const keys = [view.storageKey, view.variants!.thumb!.key, view.variants!.card!.key].sort();
+        await files.quarantine({}, view.id);
+        purge.mockClear();
+        return { ...world, purge, view, keys, row: () => store.rows.get(view.id)! };
+    }
+    type World = Awaited<ReturnType<typeof quarantined>>;
+
+    /** Hidden and whole: nothing public, every object in the private bucket, and the row says so. */
+    function expectHidden({ pub, priv, keys, row }: World) {
+        expect([...pub.objects.keys()]).toEqual([]);
+        expect([...priv.objects.keys()].sort()).toEqual(keys);
+        expect(row().status).toBe('quarantined');
+    }
+
+    it.each<[string, (world: World) => void]>([
+        [
+            'a copy fails after an earlier one went through',
+            ({ pub }) => {
+                const put = pub.put;
+                pub.put = async (key, ...rest) => (key.endsWith('/thumb.webp') ? down() : put(key, ...rest));
+            },
+        ],
+        [
+            'a copy is stored but its answer is lost',
+            ({ pub }) => {
+                const put = pub.put;
+                pub.put = async (...args) => {
+                    await put(...args);
+                    return down();
+                };
+            },
+        ],
+        [
+            'the row cannot be written',
+            ({ store }) => {
+                const update = store.update;
+                store.update = async () => {
+                    store.update = update;
+                    throw new Error('the bucket is down');
+                };
+            },
+        ],
+        [
+            'the row is written but its answer is lost',
+            ({ store }) => {
+                const update = store.update;
+                store.update = async (...args) => {
+                    store.update = update;
+                    await update(...args);
+                    throw new Error('the bucket is down');
+                };
+            },
+        ],
+    ])('leaves nothing public when %s, and can be tried again', async (_case, breakIt) => {
+        const world = await quarantined();
+        const { files, pub, store, view, keys, row, purge } = world;
+        const works = { put: pub.put, update: store.update };
+        breakIt(world);
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        expectHidden(world);
+        // What was public for a moment may be in the cache for a year.
+        expect(purge).toHaveBeenCalledTimes(1);
+
+        pub.put = works.put;
+        store.update = works.update;
+        expect((await files.restore({}, view.id))!.status).toBe('ready');
+        expect([...pub.objects.keys()].sort()).toEqual(keys);
+        expect(row().status).toBe('ready');
+    });
+
+    it('keeps the bytes when the public copy is the only one', async () => {
+        const world = await quarantined();
+        const { files, store, pub, priv, view } = world;
+        // What a restore of an earlier version could leave: moved out, but the row never changed.
+        for (const [key, stored] of priv.objects) pub.objects.set(key, stored);
+        priv.objects.clear();
+        const update = store.update;
+        store.update = async () => {
+            store.update = update;
+            throw new Error('the row is locked');
+        };
+        await expect(files.restore({}, view.id)).rejects.toThrow('locked');
+        expectHidden(world);
+        expect(world.purge).toHaveBeenCalledTimes(1);
+    });
+
+    it('is never public while the row says quarantined, wherever it stops', async () => {
+        const world = await quarantined();
+        const { files, pub, view, keys, row } = world;
+        const put = pub.put;
+        const seen: string[] = [];
+        pub.put = async (...args) => {
+            seen.push(row().status);
+            return put(...args);
+        };
+        await files.restore({}, view.id);
+        expect(seen).toEqual(keys.map(() => 'ready'));
+    });
+
+    it('purges, or logs the URLs to purge, when the row cannot be written during the undo either', async () => {
+        const world = await quarantined();
+        const { files, store, pub, priv, purge, view, keys } = world;
+        const update = store.update;
+        const put = pub.put;
+        // The first copy goes out, then both the bucket and the database go away.
+        pub.put = async (...args) => {
+            await put(...args);
+            store.update = down;
+            return down();
+        };
+        purge.mockReturnValue(false);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        expect([...pub.objects.keys()]).toEqual([]);
+        expect([...priv.objects.keys()].sort()).toEqual(keys);
+        const logged = warn.mock.calls.map(([line]) => JSON.parse(String(line)));
+        warn.mockRestore();
+        expect(logged.map((line) => line.event)).toEqual(['files_purge_needed', 'files_restore_undo_failed']);
+        expect(logged[0].urls).toContain(view.url);
+        store.update = update;
+        expect((await files.quarantine({}, view.id))!.file.status).toBe('quarantined');
+    });
+
+    it('is cleaned up by another quarantine when the undo failed as well', async () => {
+        const world = await quarantined();
+        const { files, pub, purge, view } = world;
+        const works = { put: pub.put, delete: pub.delete };
+        pub.put = async (key, ...rest) => (key.endsWith('/thumb.webp') ? down() : works.put(key, ...rest));
+        pub.delete = async () => {
+            throw new Error('the undo failed');
+        };
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        // The first error is the one reported.
+        await expect(files.restore({}, view.id)).rejects.toThrow('the bucket is down');
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('files_restore_undo_failed'));
+        warn.mockRestore();
+        expect(pub.objects.has(view.storageKey)).toBe(true);
+
+        Object.assign(pub, works);
+        const again = (await files.quarantine({}, view.id))!;
+        expect(again.purge).toBe('purged');
+        expect(again.urls).toContain(view.url);
+        expect(purge).toHaveBeenCalledTimes(1);
+        expectHidden(world);
+    });
+
+    it('serves the file again when it is retried after the public bucket was down', async () => {
+        const world = await quarantined();
+        const { files, pub, view, keys, row } = world;
+        const works = { put: pub.put, get: pub.get, delete: pub.delete };
+        Object.assign(pub, { put: down, get: down, delete: down });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        warn.mockRestore();
+        Object.assign(pub, works);
+        expect((await files.restore({}, view.id))!.status).toBe('ready');
+        expect([...pub.objects.keys()].sort()).toEqual(keys);
+        expect(row().status).toBe('ready');
+    });
+
+    it('leaves a ready file as it is when repairing it fails', async () => {
+        const world = await quarantined();
+        const { files, pub, view, keys, row } = world;
+        await files.restore({}, view.id);
+        const put = pub.put;
+        pub.put = down;
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        pub.put = put;
+        expect([...pub.objects.keys()].sort()).toEqual(keys);
+        expect(row().status).toBe('ready');
+    });
+
+    it('leaves no copy when the ready file it was repairing is deleted meanwhile', async () => {
+        const world = await quarantined();
+        const { files, pub, priv, view } = world;
+        await files.restore({}, view.id);
+        const put = pub.put;
+        pub.put = async (...args) => {
+            await files.remove({}, view.id);
+            await put(...args);
+            return down();
+        };
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+    });
+
+    it('hides a ready file it was repairing when that was quarantined meanwhile', async () => {
+        const world = await quarantined();
+        const { files, pub, view } = world;
+        await files.restore({}, view.id);
+        const put = pub.put;
+        let first = true;
+        pub.put = async (...args) => {
+            if (first) {
+                first = false;
+                await files.quarantine({}, view.id);
+            }
+            await put(...args);
+            return down();
+        };
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        expectHidden(world);
+    });
+
+    it('leaves no private copy when the file is deleted while a quarantine clears it', async () => {
+        const world = await quarantined();
+        const { files, store, pub, priv, view } = world;
+        const update = store.update;
+        store.update = async (...args) => {
+            store.update = update;
+            await files.restore({}, view.id);
+            const row = await update(...args);
+            // The delete finishes between the two halves of the second clear.
+            const put = priv.put;
+            priv.put = async (...rest) => {
+                priv.put = put;
+                await files.remove({}, view.id);
+                return put(...rest);
+            };
+            return row;
+        };
+        expect(await files.quarantine({}, view.id)).toBeNull();
+        expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+    });
+
+    it('purges what an overlapping restore made public for a moment', async () => {
+        const world = await quarantined();
+        const { files, pub, purge, view } = world;
+        const clear = pub.delete;
+        // The restore finishes after the quarantine looked and before it deletes.
+        pub.delete = async (keys) => {
+            pub.delete = clear;
+            await files.restore({}, view.id);
+            return clear(keys);
+        };
+        expect((await files.quarantine({}, view.id))!.purge).toBe('purged');
+        expect(purge).toHaveBeenCalledTimes(1);
+        expectHidden(world);
+    });
+
+    it('gives way to a quarantine that runs in the middle, and says so', async () => {
+        const world = await quarantined();
+        const { files, pub, view, keys } = world;
+        const put = pub.put;
+        pub.put = async (key, ...rest) => {
+            const stored = await put(key, ...rest);
+            if (key.endsWith('/thumb.webp')) await files.quarantine({}, view.id);
+            return stored;
+        };
+        await expect(files.restore({}, view.id)).rejects.toMatchObject({ status: 409, code: 'QUARANTINED' });
+        expectHidden(world);
+
+        pub.put = put;
+        await files.restore({}, view.id);
+        expect([...pub.objects.keys()].sort()).toEqual(keys);
+    });
+
+    it('leaves nothing public when a whole restore runs inside a quarantine', async () => {
+        const world = await quarantined();
+        const { files, store, purge, view } = world;
+        const update = store.update;
+        store.update = async (...args) => {
+            store.update = update;
+            await files.restore({}, view.id);
+            return update(...args);
+        };
+        // It was public for a moment, so this quarantine has something to purge.
+        expect((await files.quarantine({}, view.id))!.purge).toBe('purged');
+        expect(purge).toHaveBeenCalledTimes(1);
+        expectHidden(world);
     });
 });
 
