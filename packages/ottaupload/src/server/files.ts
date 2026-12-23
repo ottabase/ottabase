@@ -516,6 +516,7 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
             const target = FILE_VARIANT_WIDTHS[variant];
             // A variant as wide as the original or wider would be the original again, re-encoded.
             if (target >= input.width) continue;
+            const key = variantKey(input.key, variant);
             try {
                 const stream = new Response(input.bytes as BodyInit).body as ReadableStream<Uint8Array>;
                 // The Images binding applies the EXIF orientation.
@@ -524,7 +525,8 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                     .transform({ width: target, fit: 'scale-down' })
                     .output({ format: 'image/webp', quality: VARIANT_QUALITY });
                 const bytes = new Uint8Array(await result.response().arrayBuffer());
-                const key = variantKey(input.key, variant);
+                // Noted before the put: one that fails may still have stored the object.
+                written.push(key);
                 await bucket.put(key, bytes, {
                     httpMetadata: {
                         contentType: 'image/webp',
@@ -533,11 +535,12 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                             input.purpose.audience === 'public' ? PUBLIC_CACHE_CONTROL : PRIVATE_CACHE_CONTROL,
                     },
                 });
-                written.push(key);
                 const height = input.height ? Math.round((input.height * target) / input.width) : 0;
                 out[variant] = { key, width: target, height, size: bytes.byteLength };
             } catch (error) {
-                // A variant is an optimisation: without it the URL falls back to the original.
+                // A variant is an optimisation: without it the URL falls back to the original. The row
+                // will not name it, so whatever its put stored has to go now.
+                if (written.includes(key)) await bucket.delete(key).catch(() => undefined);
                 console.warn(
                     JSON.stringify({
                         event: 'files_variant_failed',
@@ -554,6 +557,17 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
     const keysOf = (record: FileRecord) => [
         record.storageKey,
         ...Object.values(record.variants ?? {}).map((info) => info!.key),
+    ];
+
+    /**
+     * Every key the file can have an object under. A variant whose put failed is not in the row, but
+     * its object may be in the bucket; deleting or copying a key that is not there does nothing.
+     */
+    const everyKeyOf = (record: FileRecord) => [
+        ...new Set([
+            ...keysOf(record),
+            ...(Object.keys(FILE_VARIANT_WIDTHS) as FileVariant[]).map((name) => variantKey(record.storageKey, name)),
+        ]),
     ];
 
     /** Where a file's objects are: a quarantined public file's sit in the private bucket. */
@@ -573,11 +587,39 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
         await from.delete(keys);
     }
 
+    async function deleteObjects(env: Env, record: FileRecord): Promise<void> {
+        const keys = everyKeyOf(record);
+        const home = storedIn(env, record);
+        // A quarantine or restore that stopped halfway leaves copies in the other bucket. They go
+        // first: if that fails, the file itself is still whole.
+        if (record.audience === 'public') {
+            const { public: pub, private: priv } = options.buckets(env);
+            await (record.status === 'quarantined' ? pub : priv)?.delete(keys);
+        }
+        await home.delete(keys);
+    }
+
+    /** Move a public file to the other bucket and note its new status; null when it was deleted meanwhile. */
+    async function moveTo(env: Env, record: FileRecord, status: FileRecord['status']): Promise<FileRecord | null> {
+        if (record.audience === 'public') {
+            const pub = bucketFor(env, 'public');
+            const priv = bucketFor(env, 'members');
+            const keys = everyKeyOf(record);
+            await (status === 'quarantined' ? move(pub, priv, keys) : move(priv, pub, keys));
+        }
+        const updated = await options.store.update(record.id, { status });
+        // Deleted while it was moving: the copies just made belong to no file.
+        if (!updated) await deleteObjects(env, { ...record, status });
+        return updated;
+    }
+
     async function remove(env: Env, id: string): Promise<boolean> {
         const record = await options.store.get(id);
         if (!record || record.appId !== options.appId(env)) return false;
-        await storedIn(env, record).delete(keysOf(record));
+        await deleteObjects(env, record);
         await options.store.delete(id);
+        // Once more now that the row is gone: a restore that finished in between left its copies.
+        await deleteObjects(env, record).catch(() => undefined);
         return true;
     }
 
@@ -631,7 +673,8 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
 
             const id = newFileId();
             const key = fileKey(owner.appId, purpose.purpose, id, ext);
-            const written: string[] = [];
+            // Noted before the put: one that fails may still have stored the object.
+            const written: string[] = [key];
             try {
                 await bucket.put(key, bytes, {
                     httpMetadata: {
@@ -640,7 +683,6 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                         cacheControl: purpose.audience === 'public' ? PUBLIC_CACHE_CONTROL : PRIVATE_CACHE_CONTROL,
                     },
                 });
-                written.push(key);
                 const variants = RASTER_IMAGE_TYPES.has(mime)
                     ? await renderVariants(env, bucket, { key, purpose, bytes, width, height }, written)
                     : null;
@@ -672,8 +714,10 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                 await options.store.insert(record);
                 return view(env, record);
             } catch (error) {
-                // No row, no objects: a failed put leaves nothing behind to count against the quota.
-                if (written.length) await bucket.delete(written).catch(() => undefined);
+                // No row, no objects: a failed put leaves nothing behind to count against the quota. The
+                // row's own answer can be lost too, so it is deleted as well.
+                await options.store.delete(id).catch(() => undefined);
+                await bucket.delete(written).catch(() => undefined);
                 throw error;
             }
         },
@@ -788,12 +832,9 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                     const url = `${base}/${key}`;
                     return origin ? new URL(url, origin).toString() : url;
                 });
-                await move(bucketFor(env, 'public'), bucketFor(env, 'members'), keysOf(record));
             }
-            const updated = (await options.store.update(id, { status: 'quarantined' })) ?? {
-                ...record,
-                status: 'quarantined' as const,
-            };
+            const updated = await moveTo(env, record, 'quarantined');
+            if (!updated) return null;
             if (!urls.length) return { file: view(env, updated), purge: 'none', urls };
             const absolute = urls.filter((url) => /^https?:\/\//.test(url));
             const purged = absolute.length === urls.length && options.purge ? await options.purge(env, urls) : false;
@@ -804,14 +845,8 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
             const record = await options.store.get(id);
             if (!record || record.appId !== options.appId(env)) return null;
             if (record.status !== 'quarantined') return view(env, record);
-            if (record.audience === 'public') {
-                await move(bucketFor(env, 'members'), bucketFor(env, 'public'), keysOf(record));
-            }
-            const updated = (await options.store.update(id, { status: 'ready' })) ?? {
-                ...record,
-                status: 'ready' as const,
-            };
-            return view(env, updated);
+            const updated = await moveTo(env, record, 'ready');
+            return updated ? view(env, updated) : null;
         },
     };
 }
