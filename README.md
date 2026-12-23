@@ -248,7 +248,7 @@ Central to the codebase. Each model contains schema, validation, relationships, 
 
 ```typescript
 // ottabase/models/Todo.ts
-import { BaseModel } from '@ottabase/ottaorm';
+import { BaseModel, User } from '@ottabase/ottaorm';
 import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
 
 export const todosTable = sqliteTable('todos', {
@@ -273,7 +273,6 @@ export class Todo extends BaseModel {
 
     // Relationship
     async user() {
-        const { User } = await import('@ottabase/ottaorm');
         return this.belongsTo(User, 'userId');
     }
 
@@ -331,9 +330,9 @@ Add columns by updating schema and re-running init.
 ## Client Hooks (TanStack Query)
 
 ```typescript
-// ottabase/hooks/useTodo.ts
+// src/ottabase/hooks/useTodo.ts
 import { createModelHooks } from '@ottabase/ottaorm/client';
-import type { TodoType } from '@/ottabase/models/Todo';
+import type { TodoType } from '../../../ottabase/models/Todo.schema';
 
 export const {
     useList: useTodos,
@@ -556,7 +555,7 @@ export { shortlinksTable } from '@ottabase/shortlinks';
 ### 4. Create hooks
 
 ```typescript
-// ottabase/hooks/useShortlink.ts
+// src/ottabase/hooks/useShortlink.ts
 import { createModelHooks } from "@ottabase/ottaorm/client";
 export const { useList, useCreate, ... } = createModelHooks({ entityName: "shortlinks" });
 ```

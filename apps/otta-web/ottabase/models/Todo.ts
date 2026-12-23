@@ -2,7 +2,7 @@
 // Todo Model (App-specific)
 // ============================================================
 
-import { BaseModel, ModelFields, type PackageType } from '@ottabase/ottaorm';
+import { BaseModel, ModelFields, User, type PackageType } from '@ottabase/ottaorm';
 import { todosTable, type NewTodoType, type TodoType } from './Todo.schema';
 
 export { todosTable, type NewTodoType, type TodoType } from './Todo.schema';
@@ -147,12 +147,8 @@ export class Todo extends BaseModel {
 
     /**
      * Get the user who owns this todo (BelongsTo User)
-     * Note: Dynamic import is used to avoid circular dependency issues
-     * since User is defined in @ottabase/ottaorm
      */
     async user(select?: string[]) {
-        const { User } = await import('@ottabase/ottaorm');
-
         return this.belongsTo(User, 'userId', {
             select: select || ['id', 'name', 'email'],
         });

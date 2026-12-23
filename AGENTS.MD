@@ -151,7 +151,7 @@ Use this as the default decision tree when shipping new work.
     - Reads: `useApiQuery` / `createModelHooks` / `useEntityQuery`. Writes: `useApiMutation` or a model mutation hook.
     - Do not add retry, backoff, or request deduplication yourself — the cache owns all three. See "Client Data Layer".
 7. **Docs + tests are required**
-    - Every new feature must create/update its respective `README.MD` and include/update tests.
+    - Every new feature must create/update its respective `README.md` and include/update tests.
 
 ### If adding a new package
 
@@ -196,7 +196,7 @@ Use this as the default decision tree when shipping new work.
     - Use `"lint": "eslint src"`. Do NOT add a package-local `eslint.config.*` — it shadows the root config and drops
       every framework invariant. Do NOT pass `--ext` (removed in ESLint 9 flat config).
 6. **Docs + tests are required**
-    - Every new package must create/update its own `README.MD` and include/update tests.
+    - Every new package must create/update its own `README.md` and include/update tests.
 
 ### If adding a Premium Package
 
@@ -277,8 +277,8 @@ ottabase/
 
 ## Local Development
 
-- **OS**: Windows 11
-- **Terminal**: Command Prompt (cmd) - avoid PowerShell due to path issues
+- **OS**: Linux, macOS or Windows
+- **Terminal**: the shell you are running in. On Windows, prefer Command Prompt (cmd) to PowerShell, because of path issues
 - **Deployment (CI/CD)**: Linux / Ubuntu
 - **Runtime**: Node.js 24+
 - **Package Manager**: pnpm with workspaces
@@ -304,7 +304,7 @@ pnpm dev          # Vite + Wrangler dev
 - Custom methods
 
 ```typescript
-import { BaseModel } from '@ottabase/ottaorm';
+import { BaseModel, User } from '@ottabase/ottaorm';
 import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
 
 export const todosTable = sqliteTable('todos', {
@@ -324,8 +324,7 @@ export class Todo extends BaseModel {
     };
 
     async user() {
-        // Use dynamic imports to avoid circular dependencies for model relationships
-        const { User } = await import('@ottabase/ottaorm');
+        // `User` is imported at the top. Use `await import()` here only for a model that imports this one back.
         return this.belongsTo(User, 'userId');
     }
 
@@ -397,9 +396,9 @@ leak, not a bug report.
   role grant is not a successful signup: roll back and surface the failure rather than issuing a session for a
   half-provisioned account.
 
-### Schema Collection (3 Sources)
+### Schema Collection
 
-Tables are collected from 3 sources for auto-migrations. `getAllSchemas()` in `ottabase/db/schemas-helper.ts` combines:
+Tables are collected from 2 sources for auto-migrations. `getAllSchemas()` in `ottabase/db/schemas-helper.ts` combines:
 
 1. **CORE** — from @ottabase/ottaorm (users, auth tables, etc.)
 2. **PACKAGES** — `packages.tables()`, every manifest in `ottabase/packages.ts`. The app's own tables are a package too
@@ -439,7 +438,7 @@ This can also be called from the bootstrap process for new tenants and from Admi
 TanStack Query hooks generated from models:
 
 ```typescript
-// ottabase/hooks/useTodo.ts
+// src/ottabase/hooks/useTodo.ts
 import { createModelHooks } from '@ottabase/ottaorm/client';
 
 export const {
@@ -782,7 +781,7 @@ descriptor.
 // ottabase/db/schema.ts
 export { myTable } from '@ottabase/mypackage/schema';
 
-// ottabase/hooks/useMyModel.ts
+// src/ottabase/hooks/useMyModel.ts
 export const { useList, useCreate, useUpdate, useDelete } = createModelHooks({ entityName: 'mytable' });
 ```
 
@@ -977,7 +976,7 @@ pnpm storybook
 
 ## VS Code
 
-Install recommended extensions in `.vscode/extensions.json` for Prettier format-on-save.
+Install the Prettier extension and turn on format-on-save.
 
 ### IMPORTANT NOTES FOR CODING AGENTS
 
@@ -991,8 +990,8 @@ Install recommended extensions in `.vscode/extensions.json` for Prettier format-
   review. If you find something that is wrong, add a comment in the code and also update the documentation to reflect
   the correct information.
 - Add comments in code snippets to explain what they do, especially for complex logic.
-- **Create/Edit README.MD and Tests** - whenever you make changes to the codebase, update the appropriate README.MD and
-  tests accordingly. Keep `README.MD` concise and focused on the task at hand, with examples. Do not add Possible Issues
+- **Create/Edit README.md and Tests** - whenever you make changes to the codebase, update the appropriate README.md and
+  tests accordingly. Keep `README.md` concise and focused on the task at hand, with examples. Do not add Possible Issues
   or Troubleshooting sections unless they are directly relevant to the task.
 - Use consistent formatting and indentation in code snippets (check `.prettierrc` — 4 spaces, single quotes, LF).
 - When adding new packages, ensure they follow the same structure and conventions as existing ones for consistency.
@@ -1054,7 +1053,7 @@ Install recommended extensions in `.vscode/extensions.json` for Prettier format-
 
 ### Starting the dev servers
 
-The `pnpm dev` command (or `node dev.js --noopen`) starts both Vite (port 3003) and Wrangler (port 3004) in parallel.
+The `pnpm dev` command (or `pnpm dev --no-open`) starts both Vite (port 3003) and Wrangler (port 3004) in parallel.
 Key caveats for Cloud agents:
 
 1. **Wrangler needs a `dist/` directory** in `apps/otta-web/`. If it doesn't exist (first run, or after `pnpm clean`),

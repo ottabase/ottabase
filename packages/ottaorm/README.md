@@ -377,7 +377,7 @@ export type NewTodoType = typeof todosTable.$inferInsert;
 **Todo.ts** – model class (import table from schema, re-export for migrations/schema collection):
 
 ```typescript
-import { BaseModel } from '@ottabase/ottaorm';
+import { BaseModel, User } from '@ottabase/ottaorm';
 import { todosTable, type NewTodoType, type TodoType } from './Todo.schema';
 
 export { todosTable, type NewTodoType, type TodoType } from './Todo.schema';
@@ -422,7 +422,6 @@ export class Todo extends BaseModel {
 
     // Relationships
     async user(select?: string[]) {
-        const { User } = await import('@ottabase/ottaorm');
         return this.belongsTo(User, 'userId', { select });
     }
 

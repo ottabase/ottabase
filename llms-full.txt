@@ -257,7 +257,7 @@ Central to the codebase. Each model contains schema, validation, relationships, 
 
 ```typescript
 // ottabase/models/Todo.ts
-import { BaseModel } from '@ottabase/ottaorm';
+import { BaseModel, User } from '@ottabase/ottaorm';
 import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
 
 export const todosTable = sqliteTable('todos', {
@@ -282,7 +282,6 @@ export class Todo extends BaseModel {
 
     // Relationship
     async user() {
-        const { User } = await import('@ottabase/ottaorm');
         return this.belongsTo(User, 'userId');
     }
 
@@ -306,6 +305,9 @@ export { usersTable, postsTable } from '@ottabase/ottaorm'; // Core
 export { todosTable } from '../models/Todo'; // App
 ```
 
+This file is for drizzle-kit. For auto-migrations and CRUD, list the table and the model in the app's manifest too
+(`tables` and `models` in `ottabase/packages/app.ts`).
+
 ### Use Model
 
 ```typescript
@@ -326,7 +328,7 @@ await todo.delete();
 
 ### Auto-Migrations
 
-Tables created automatically from schema:
+Tables are created from the core schema and the package manifests:
 
 ```bash
 curl -X POST http://localhost:3004/api/ottaorm/init
@@ -337,9 +339,9 @@ Add columns by updating schema and re-running init.
 ## Client Hooks (TanStack Query)
 
 ```typescript
-// ottabase/hooks/useTodo.ts
+// src/ottabase/hooks/useTodo.ts
 import { createModelHooks } from '@ottabase/ottaorm/client';
-import type { TodoType } from '@/ottabase/models/Todo';
+import type { TodoType } from '../../../ottabase/models/Todo.schema';
 
 export const {
     useList: useTodos,
@@ -543,12 +545,14 @@ export class Shortlink extends BaseModel {
 }
 ```
 
-### 2. App registers model
+### 2. App lists the package
 
 ```typescript
-import { Shortlink } from '@ottabase/shortlinks';
-registerModels([Shortlink]);
+// ottabase/packages.ts
+definePackageList(() => [corePackage, appPackage, createShortlinksPackage<CloudflareEnv>({ routes })]);
 ```
+
+The package's manifest registers its tables and models.
 
 ### 3. Export table in schema
 
@@ -560,7 +564,7 @@ export { shortlinksTable } from '@ottabase/shortlinks';
 ### 4. Create hooks
 
 ```typescript
-// ottabase/hooks/useShortlink.ts
+// src/ottabase/hooks/useShortlink.ts
 import { createModelHooks } from "@ottabase/ottaorm/client";
 export const { useList, useCreate, ... } = createModelHooks({ entityName: "shortlinks" });
 ```
@@ -1560,7 +1564,7 @@ classDiagram
 ```
 
 **Relationship methods** (protected, used inside model classes): `belongsTo()`, `hasMany()`, `hasOne()`,
-`belongsToMany()`. These use dynamic imports to avoid circular dependencies.
+`belongsToMany()`. Import the related model at the top, or inside the method when it imports this one back.
 
 **Additional static methods**: `withTrashed()`, `onlyTrashed()`, `forceDelete()`, `restore()`, `isUnique()`,
 `searchPaginate()`, `batch()`, `loadAll()`, `validate()`, `getFields()`.
@@ -1875,7 +1879,7 @@ Use this as the default decision tree when shipping new work.
     - Reads: `useApiQuery` / `createModelHooks` / `useEntityQuery`. Writes: `useApiMutation` or a model mutation hook.
     - Do not add retry, backoff, or request deduplication yourself — the cache owns all three. See "Client Data Layer".
 7. **Docs + tests are required**
-    - Every new feature must create/update its respective `README.MD` and include/update tests.
+    - Every new feature must create/update its respective `README.md` and include/update tests.
 
 ### If adding a new package
 
@@ -1920,7 +1924,7 @@ Use this as the default decision tree when shipping new work.
     - Use `"lint": "eslint src"`. Do NOT add a package-local `eslint.config.*` — it shadows the root config and drops
       every framework invariant. Do NOT pass `--ext` (removed in ESLint 9 flat config).
 6. **Docs + tests are required**
-    - Every new package must create/update its own `README.MD` and include/update tests.
+    - Every new package must create/update its own `README.md` and include/update tests.
 
 ### If adding a Premium Package
 
@@ -2001,8 +2005,8 @@ ottabase/
 
 ## Local Development
 
-- **OS**: Windows 11
-- **Terminal**: Command Prompt (cmd) - avoid PowerShell due to path issues
+- **OS**: Linux, macOS or Windows
+- **Terminal**: the shell you are running in. On Windows, prefer Command Prompt (cmd) to PowerShell, because of path issues
 - **Deployment (CI/CD)**: Linux / Ubuntu
 - **Runtime**: Node.js 24+
 - **Package Manager**: pnpm with workspaces
@@ -2028,7 +2032,7 @@ pnpm dev          # Vite + Wrangler dev
 - Custom methods
 
 ```typescript
-import { BaseModel } from '@ottabase/ottaorm';
+import { BaseModel, User } from '@ottabase/ottaorm';
 import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
 
 export const todosTable = sqliteTable('todos', {
@@ -2048,8 +2052,7 @@ export class Todo extends BaseModel {
     };
 
     async user() {
-        // Use dynamic imports to avoid circular dependencies for model relationships
-        const { User } = await import('@ottabase/ottaorm');
+        // `User` is imported at the top. Use `await import()` here only for a model that imports this one back.
         return this.belongsTo(User, 'userId');
     }
 
@@ -2121,9 +2124,9 @@ leak, not a bug report.
   role grant is not a successful signup: roll back and surface the failure rather than issuing a session for a
   half-provisioned account.
 
-### Schema Collection (3 Sources)
+### Schema Collection
 
-Tables are collected from 3 sources for auto-migrations. `getAllSchemas()` in `ottabase/db/schemas-helper.ts` combines:
+Tables are collected from 2 sources for auto-migrations. `getAllSchemas()` in `ottabase/db/schemas-helper.ts` combines:
 
 1. **CORE** — from @ottabase/ottaorm (users, auth tables, etc.)
 2. **PACKAGES** — `packages.tables()`, every manifest in `ottabase/packages.ts`. The app's own tables are a package too
@@ -2163,7 +2166,7 @@ This can also be called from the bootstrap process for new tenants and from Admi
 TanStack Query hooks generated from models:
 
 ```typescript
-// ottabase/hooks/useTodo.ts
+// src/ottabase/hooks/useTodo.ts
 import { createModelHooks } from '@ottabase/ottaorm/client';
 
 export const {
@@ -2506,7 +2509,7 @@ descriptor.
 // ottabase/db/schema.ts
 export { myTable } from '@ottabase/mypackage/schema';
 
-// ottabase/hooks/useMyModel.ts
+// src/ottabase/hooks/useMyModel.ts
 export const { useList, useCreate, useUpdate, useDelete } = createModelHooks({ entityName: 'mytable' });
 ```
 
@@ -2701,7 +2704,7 @@ pnpm storybook
 
 ## VS Code
 
-Install recommended extensions in `.vscode/extensions.json` for Prettier format-on-save.
+Install the Prettier extension and turn on format-on-save.
 
 ### IMPORTANT NOTES FOR CODING AGENTS
 
@@ -2715,8 +2718,8 @@ Install recommended extensions in `.vscode/extensions.json` for Prettier format-
   review. If you find something that is wrong, add a comment in the code and also update the documentation to reflect
   the correct information.
 - Add comments in code snippets to explain what they do, especially for complex logic.
-- **Create/Edit README.MD and Tests** - whenever you make changes to the codebase, update the appropriate README.MD and
-  tests accordingly. Keep `README.MD` concise and focused on the task at hand, with examples. Do not add Possible Issues
+- **Create/Edit README.md and Tests** - whenever you make changes to the codebase, update the appropriate README.md and
+  tests accordingly. Keep `README.md` concise and focused on the task at hand, with examples. Do not add Possible Issues
   or Troubleshooting sections unless they are directly relevant to the task.
 - Use consistent formatting and indentation in code snippets (check `.prettierrc` — 4 spaces, single quotes, LF).
 - When adding new packages, ensure they follow the same structure and conventions as existing ones for consistency.
@@ -2778,7 +2781,7 @@ Install recommended extensions in `.vscode/extensions.json` for Prettier format-
 
 ### Starting the dev servers
 
-The `pnpm dev` command (or `node dev.js --noopen`) starts both Vite (port 3003) and Wrangler (port 3004) in parallel.
+The `pnpm dev` command (or `pnpm dev --no-open`) starts both Vite (port 3003) and Wrangler (port 3004) in parallel.
 Key caveats for Cloud agents:
 
 1. **Wrangler needs a `dist/` directory** in `apps/otta-web/`. If it doesn't exist (first run, or after `pnpm clean`),
@@ -3116,6 +3119,10 @@ The wizard's **Roles** step (`POST /__bootstrap__/api/seed`) seeds and heals the
 | `member`         | organization | `*:read`                                                                |
 
 Re-running it is safe: `/__bootstrap__/seed` reconciles the built-in roles without touching your custom ones.
+
+With the blog in platform mode (the default), `posts:publish` held in an organization does not publish to the shared
+public blog: only a platform administrator does, so an `editor` there can write drafts but not put them live. In org
+mode each organization's `editor` publishes on that organization's own blog.
 
 ### Step 3: RBAC Cache (Optional)
 
@@ -4237,15 +4244,13 @@ Brand Engine.
 
 ### Static asset routing matters for `/`
 
-The current Wrangler asset binding does not declare `assets.run_worker_first` in
-[`apps/otta-web/wrangler.jsonc`](apps/otta-web/wrangler.jsonc).
+Cloudflare serves a matching static asset before invoking Worker code, and the root `/` matches the built `index.html`.
+Every assets block in [`apps/otta-web/wrangler.jsonc`](apps/otta-web/wrangler.jsonc) therefore declares
+`"run_worker_first": ["/"]`: the home page goes through the Worker, which adds the brand CSS, the runtime configuration
+and the Turnstile site key to it, as it does for every other page. Scripts, styles and images are still served straight
+from the assets.
 
-Cloudflare normally serves a matching static asset before invoking Worker code. The root `/` commonly matches the SPA
-index asset. If runtime configuration or root-level edge SEO must be injected into `/`, selective Worker-first handling
-for `/` will likely be required.
-
-Direct article URLs such as `/my-post` generally miss the static asset and fall through to the Worker, but the homepage
-needs explicit consideration.
+Direct article URLs such as `/my-post` miss the static asset and reach the Worker without that rule.
 
 Cloudflare reference:
 
@@ -6239,9 +6244,16 @@ Cloudflare Turnstile. It is free, invisible for most people, and off until you t
 Checks run only when both keys are set, so a secret alone never locks the forms. Admin → System readiness shows both.
 When Cloudflare cannot be reached, forms that mail an address or create something refuse with a 503, and password
 sign-in goes through (logged) behind its rate limit. Preview and staging can use Cloudflare's test keys (site
-`1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA`), which pass on any hostname. Try it at
-`/demo/cloudflare/turnstile`; `packages/cf/README.md` ("Turnstile") has the API for adding it to a new form. If a
-Content-Security-Policy is added later, allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`.
+`1x00000000000000000000AA`, secret `1x0000000000000000000000000000000AA`), which pass on any hostname. They work in
+local development too: put both in `apps/otta-web/.env.local` and the Vite dev server adds the site key to its pages.
+Try it at `/demo/cloudflare/turnstile`; `packages/cf/README.md` ("Turnstile") has the API for adding it to a new form.
+If a Content-Security-Policy is added later, allow `https://challenges.cloudflare.com` in `script-src` and `frame-src`.
+
+The Worker adds the site key to each page it serves, and every assets block in `wrangler.jsonc` sends the home page
+through it with `"run_worker_first": ["/"]`. Keep that line: without it Cloudflare serves `/` as a static file with no
+key, and a visitor who goes from the home page to a form gets no widget and is refused. It makes each visit to `/` one
+Worker request (it was none), and the bootstrap gate and the lockdown now cover the home page as they cover every other
+page. Scripts, styles and images are still served without the Worker.
 
 ---
 
@@ -6510,6 +6522,8 @@ the root `AGENTS.MD` it does not follow, so agents working in it do not pull it 
 | Dev ports                  | 3003 (Vite), 3004 (Worker)              | the first free ones above them (`otta new` prints them) |
 | `appId`, `appName`         | `otta-web`, `Ottabase Template App`     | `my-app`, `My App` (`ottabase/ottabase.config.ts`)      |
 | `APP_ID` in `.env.example` | `otta-web`                              | `my-app`                                                |
+| Page title (`index.html`)  | `Ottabase Template App`                 | `My App`                                                |
+| Legal `siteUrl`            | `https://ottabase.com`                  | `https://example.com`, until you set yours              |
 | Auth cookies in dev        | `ottabase.otta-web.session-token`       | `ottabase.my-app.session-token` (from `APP_ID`)         |
 
 Why each matters: two apps on one D1 or bucket share data; two apps on one CI value deploy against one database (CI's
@@ -7406,14 +7420,20 @@ Policies live in `packages/ottaorm/src/rls/registry.ts`; the hard blocks live in
 
 - organizations, organization_members (membership-scoped)
 - user_groups, user_group_members (group-membership-scoped)
-- audit_logs (org-scoped, platform-admin gated)
+- audit_logs (org-scoped, platform-admin gated). In the viewer an admin sees the rows of the organizations they are an
+  active member of. A platform admin (a system-scoped grant, whatever organization they are acting in) also sees the
+  platform's own rows, those with organization `system` or none, and still no other tenant's rows.
 
 **User-scoped:** users (self only), accounts, sessions
 
 **Blocked from generic `/api/ottaorm` CRUD** (dedicated routes instead):
 
 - `users` → `/api/users/me`
-- `organization_members` → `/api/admin/organizations/:id/members` (last-owner guardrails, cache invalidation)
+- `organization_members` → `/api/admin/organizations/:id/members` (last-owner guardrails, cache invalidation). Open to a
+  caller who passes the admin guard and is an owner or admin on that organization's roster: a platform admin who is not
+  on it is refused. Only an owner may invite an owner, grant owner, or change or remove an owner. The roster role is not
+  itself a permission grant: the guard checks `org:admin` in the organization the caller is acting in, which for most
+  people is their own workspace.
 - `roles`, `permissions`, `user_roles` → `/api/admin/roles` and the member / promote-owner endpoints. Roles have no
   `organizationId` column; the RLS policies on these three are platform-admin gated as defence in depth.
 - `verification_tokens` (consumed only by the auth flows; RLS also denies reads)
@@ -11861,7 +11881,9 @@ counted as a guess) and the person uses a recovery code or a passkey, then sets 
 **Recovery codes.** Ten, `xxxx-xxxx-xxxx-xxxx` (80 bits each), handed out when two-factor first turns on: the TOTP
 confirm or the first passkey answers with `recoveryCodes`. Shown once, stored as SHA-256 hashes in
 `verification_tokens`, single-use, regenerable, deleted when the last factor goes. A recovery code spent on a sign-in
-that then fails (the app's `onSignIn` threw) is put back.
+that then fails (the app's `onSignIn` threw) is put back, but only into the set it came from: each set has an id (a
+`recovery-set:<userId>` row, written in one batch with the codes), and a code whose set was regenerated or removed in
+the meantime stays spent. The check and the give-back are one statement (`VerificationToken.insertIfMarked`).
 
 **Attempt limits.** Every code and recovery code is counted BEFORE it is checked, as a row in `verification_tokens`
 inserted then counted (`VerificationToken.recordAttempts`), so parallel guesses cannot all slip under the limit: more
@@ -11886,7 +11908,9 @@ it.
 (`RECENT_SIGN_IN_MS`), else `403 REAUTH_REQUIRED`: a stolen cookie cannot add its own passkey or remove the app, and a
 password change does not reopen the window. `requireRecentSignIn(request, env, options)` gives a host route the same
 check (null, or the 401/403 to send). Removing the last factor while the active organization's policy applies is 409
-`TWO_FACTOR_REQUIRED`.
+`TWO_FACTOR_REQUIRED`. The factor that turns two-factor on (the app's confirm, or a first passkey) is written in one
+batch with the first recovery codes: when that write fails, two-factor stays off and the next code (or passkey) finishes
+the setup.
 
 | Route                                | Method        | Body / answer                                                                                                                                                   |
 | ------------------------------------ | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -11913,7 +11937,7 @@ Every failure is an `errorResponse` with a stable `code`:
 | `PASSKEY_REFUSED`             | 401/400 | a passkey that does not check out (sign-in, challenge) / cannot be added               |
 | `PASSKEY_EXISTS`              | 409     | that passkey is already added                                                          |
 | `ALREADY_ENABLED`             | 409     | an authenticator app is already set up                                                 |
-| `NO_PENDING_SETUP`            | 409     | confirm without a started setup                                                        |
+| `NO_PENDING_SETUP`            | 409     | confirm without a started setup, or one restarted, removed or finished meanwhile       |
 | `NOT_ENABLED`                 | 409     | recovery codes asked for while two-factor is off                                       |
 | `NOT_FOUND`                   | 404     | no such passkey (of the caller's), no app to remove, no passkey on the pending account |
 | `VALIDATION_ERROR`            | 400     | a missing name or proof                                                                |
@@ -11954,9 +11978,19 @@ When the answer changes for one person, bump their profile version (`bumpProfile
 organization, call `bumpOrganizationVersion(organizationId, env)` once, and every live session in it re-reads its
 snapshot on its next request. Once the time passes, `getSession` returns null for that session everywhere except
 `/api/auth/*` and `/api/users/me`, and the session read carries `twoFactorSetupRequired: true` so the app shows its
-setup page. A throw fails the sign-in closed; a failed refresh keeps the previous snapshot. Apps built on Ottabase wire
-it from the package registry (`auth.secondFactorRequiredFrom` on a manifest), so an organization policy package needs no
-auth code.
+setup page. A throw fails the sign-in closed. A refresh that fails (the policy hook throws, or any database read behind
+the person's organization, roles or factors) refuses that request with the refusal `unavailable`, since the old snapshot
+may still carry a revoked role or miss a new requirement; the session is kept, and the next request tries again. This
+fails closed: a policy hook that throws every time, or a database that stays down, keeps each session whose versions
+moved at 503 until it answers. Apps built on Ottabase wire it from the package registry (`auth.secondFactorRequiredFrom`
+on a manifest), so an organization policy package needs no auth code.
+
+That check covers the organization a session is active in. A route that acts on another organization, one named in the
+URL, a query or a row, asks the policy about that one itself: the web template does so before an owner or admin renames
+or deletes an organization through the model API, reads its audit rows, lists and changes its members, or runs its blog
+Studio (`secondFactorHeldBack` and `organizationsHoldingBack` in its `worker/lib/auth-utils.ts`). They ask with the
+sign-in method of the session on the request (`readSessionIdentity`), as the session check does, so a policy's
+exemptions hold there too. An app that adds such a route does the same.
 
 ## Session Model
 
@@ -11993,7 +12027,9 @@ Revocation is a **deny-list**, which is the correct primitive under KV's eventua
 - **All-sessions revocation** (password change/reset) writes a bulk `auth:usr:<userId>:revoked` key with a "revoked
   since &lt;ms&gt;" value; any session created strictly _before_ that millisecond is rejected. Millisecond granularity +
   the strict comparison mean a session reissued in the same second as a revoke-all (e.g. staying signed in after a
-  password change) is **not** wrongly killed.
+  password change) is **not** wrongly killed. A sign-in that has passed its password step and is waiting for the second
+  factor is held to the same marker: one started before the revoke-all can no longer be completed, with a code, a
+  recovery code or a passkey.
 
 **KV eventual-consistency grace window:** the per-session registry snapshot is written at one colo at sign-in; a request
 landing on another colo before it propagates would otherwise be rejected. Within a short issued-at grace window (~120s)
@@ -12062,8 +12098,10 @@ what an erasure needs, since a "revoked since" marker alone leaves the records u
 `wasSessionRevoked(request, env)` answers why a request with a validly signed cookie failed: true when its jti was
 tombstoned (revoked from another session) or it predates a "revoked since" marker (password change). Call it only on a
 request that already failed authentication; it costs two KV reads. Cheaper first: `sessionRefusal(request)` returns what
-`getSession` already concluded about that same `Request` object (`'revoked'`, `'two-factor-setup'`, null for no reason
-worth telling, `undefined` when `getSession` never saw it), so a 401 handler probes only on `undefined`.
+`getSession` already concluded about that same `Request` object (`'revoked'`, `'two-factor-setup'`, `'unavailable'`,
+null for no reason worth telling, `undefined` when `getSession` never saw it), so a 401 handler probes only on
+`undefined`. Answer `'unavailable'` with a 503, not a 401: the session is fine, its refresh failed for now, and a 401
+would sign the person out. The web template does this in `worker/routes/router.ts`.
 
 ### Locale and timezone defaults for new accounts
 
@@ -13246,6 +13284,43 @@ const raw = await ai.run('@cf/openai/whisper', { audio: bytes }); // anything el
 ```
 
 For provider routing, customer keys and spend tracking use `@ottabase/ottaai`; this is the raw binding.
+
+`decide()` asks a decision model (Cloudflare's Clef 2 by default) up to 64 questions about one piece of content and
+returns a probability per answer. It moderates, routes, tags and scores; it never writes text.
+
+```typescript
+import { createAiClient } from '@ottabase/cf/ai';
+
+const ai = createAiClient({ ai: env.OBCF_AI });
+const decided = await ai.decide(
+    { ticket: 'Checkout has been failing for every customer for the last hour.' }, // state: text or any JSON
+    {
+        urgent: { type: 'noul', instructions: 'Does this need a person within the hour?' },
+        team: {
+            type: 'choice',
+            instructions: 'Which team should take it?',
+            criteria: { billing: 'Charges and invoices', technical: 'Bugs and outages', sales: 'Plans and quotes' },
+        },
+        severity: {
+            type: 'score',
+            instructions: 'How bad is it?',
+            criteria: ['No impact', 'Minor', 'Major', 'Critical'],
+        },
+    },
+);
+if (decided.success) {
+    const { urgent, team } = decided.data.answers;
+    const needsAPerson = urgent.type === 'noul' && urgent.noul > 0.8; // probability of yes
+    const routeTo = team.type === 'choice' ? team.choice : 'technical'; // the likeliest option
+    console.log({ needsAPerson, routeTo });
+}
+```
+
+- The content goes in `state`, never in a question's `instructions`: instructions are yours, state is the stranger's.
+- Answers are probabilities. Where to cut "yes" is your decision; test it on your own data before it gates anything.
+- Images (`{ images }`, up to 32, PNG/JPEG/WebP as `data:` URLs) are read too. No audio or video.
+- It is billed to the Cloudflare account of the binding, so bound how often a stranger can trigger it.
+- Not a chat model: do not set it as an `@ottabase/ottaai` task model.
 
 ### Browser Rendering
 
@@ -14472,8 +14547,9 @@ pnpm otta strip demo my-app --dry-run    # the plan, nothing written
 declares as the key's:
 
 - **`ottabase/footprints.json`**: per key, the `paths` (files and folders) that exist only for it, the npm
-  `dependencies` only it uses, and the keys it `needs` (a key that needs a stripped one is stripped along: `comments`
-  needs `ottablog`, `ottaai` needs `meter`). A `description` says what the key is.
+  `dependencies` only it uses, the `package.json` `scripts` that run them (JSON holds no markers), and the keys it
+  `needs` (a key that needs a stripped one is stripped along: `comments` needs `ottablog`, `ottaai` needs `meter`). A
+  `description` says what the key is.
 - **Markers** in the files the app keeps, on the lines a key owns there (a route, a nav entry, an import, a
   `packages.has()` branch):
 
@@ -14494,7 +14570,9 @@ declares as the key's:
 
 A package's pages copied from its `app/` folder are deleted only while they are still the shipped copy; an edited one is
 left and named in the plan. `otta add <key> <app>` later copies the key's footprint paths back from `apps/otta-web`
-(what is marked there is not copied: the plan says so).
+(what is marked there is not copied: the plan says so). It adds the package itself as a dependency, but not a
+footprint's other `dependencies` or its `scripts`: a script may run a file that belongs to another key the app does not
+have. Copy those from `apps/otta-web/package.json` by hand when the app has what they run.
 
 `pnpm otta presets check [preset…]` scaffolds each preset into `apps/preset-check-<preset>`, borrows otta-web's
 `node_modules`, and runs every tsconfig, the linter and the tests on the result, plus a check that no import of a
@@ -14580,7 +14658,7 @@ pnpm cf:login                                   # once: a browser login for wran
 pnpm otta deploy my-app                         # env.production
 pnpm otta deploy my-app --owner-email me@example.com --owner-password 'correct horse'   # and bootstrap
 pnpm otta deploy my-app --env demo --set DEMO_URL=https://demo.example.com
-pnpm otta deploy my-app --url https://my-app.example.com   # after a custom domain points at the Worker
+pnpm otta deploy my-app --url https://my-app.example.com   # a first deploy behind a custom domain
 pnpm otta deploy my-app --dry-run
 ```
 
@@ -14598,7 +14676,10 @@ The whole first deploy, from one terminal and without a GitHub repository:
    `wrangler deploy --env <env>`, tagged with the short commit. The env defaults to the app's `wranglerEnv`.
 4. **Secrets.** The generated secrets the app declares in `.env.example` (`AUTH_SECRET`, `MIGRATION_SECRET`,
    `BOOTSTRAP_OWNER_SECRET`, `CRON_SECRET`, …) and `AUTH_URL` are set where they are not set yet, and never changed
-   afterwards. Your own secrets (OAuth clients, mail) stay `wrangler secret put`.
+   afterwards. Your own secrets (OAuth clients, mail) stay `wrangler secret put`. `AUTH_URL` is the address the first
+   deploy ends up with: `--url`, else the workers.dev address, else the custom domain in the app's Wrangler config. To
+   move a deployed app to another address, run `wrangler secret put AUTH_URL --env <env>` in the app's folder: a later
+   `--url` does not change it, and the command says so.
 5. **Bootstrap.** With `--owner-email` and `--owner-password` (or `OTTA_OWNER_PASSWORD`), the fresh database gets its
    tables, roles and owner and is marked READY through `/__bootstrap__/api`. Without them the command prints the wizard
    URL with the bootstrap secret, once.
@@ -15048,6 +15129,83 @@ await comment.softDelete(); // status → 'deleted', body → '[deleted]'
 await comment.restore(); // status → 'active' (also publishes a pending comment)
 ```
 
+otta-web's post page reads active comments only. A reply whose parent is not in that list (deleted, hidden, whatever the
+reason) is drawn at the top level under a "This comment is not shown" line, with its own replies below it, so no reply
+drops out of the thread with the comment it answered. The count above the thread is of active comments.
+
+### Moderation before a comment is stored
+
+A member's comment goes live at once; only a guest's waits. To catch spam and abuse from signed-in accounts, register a
+moderator: `Comment.create()` shows it every comment that would start `active` by default, and a hold starts that
+comment `pending` in the queue, exactly like a guest's. A guest comment is never sent (it already waits for a person),
+and neither is one whose caller passes a `status` itself (a seed or an import has decided).
+
+```typescript
+import { configureComments, type CommentModerator } from '@ottabase/comments/moderation';
+
+const noLinksFromNewcomers: CommentModerator = (comment) =>
+    /https?:\/\//.test(comment.body) ? { hold: true, reason: 'link' } : null; // null: no opinion
+
+configureComments({ moderator: noLinksFromNewcomers }); // per request or once, like registerConnection
+```
+
+- A moderator can only make a comment wait. It cannot publish, reject or change one.
+- A moderator that throws, takes longer than `moderationTimeoutMs` (default 4000) or returns null changes nothing: the
+  comment is stored as it would have been. A failure is logged by error name only.
+- It is told the body, the target, the parent and the organization. Never the author's id or email.
+- A hold logs one `comments.held` event with the reason and the target, not the text.
+- `@ottabase/comments/moderation` imports no model, so the host can configure it before the ORM is ready.
+
+`createDecisionModerator` builds a moderator over a decision model: one that answers yes/no questions with a
+probability, such as Cloudflare's Clef 2 (`AiClient.decide` in `@ottabase/cf/ai`). The package makes no model call; the
+host supplies `decide`. It asks two questions by default (`spam`, `abuse`) and holds at 0.8 or above.
+
+```typescript
+import {
+    configureComments,
+    createDecisionModerator,
+    DEFAULT_COMMENT_MODERATION_QUESTIONS,
+    type CommentDecide,
+} from '@ottabase/comments/moderation';
+import { createAiClient } from '@ottabase/cf/ai';
+
+export function configureCommentModeration(env: { OBCF_AI: Ai }): void {
+    // In an app whose env types are generated by wrangler, pass `env.OBCF_AI as never`: same binding, other typing.
+    const ai = createAiClient({ ai: env.OBCF_AI });
+    // Probability of yes per question id, or null when the model was not asked or failed.
+    const decide: CommentDecide = async (state, questions) => {
+        const decided = await ai.decide(state, questions);
+        if (!decided.success) return null;
+        return Object.fromEntries(
+            Object.entries(decided.data.answers).flatMap(([id, a]) => (a.type === 'noul' ? [[id, a.noul]] : [])),
+        );
+    };
+    configureComments({
+        moderator: createDecisionModerator({
+            decide,
+            questions: {
+                ...DEFAULT_COMMENT_MODERATION_QUESTIONS,
+                // A house rule, with its own threshold.
+                spoiler: { instructions: 'Does this comment reveal the ending or a major plot turn?', holdAt: 0.7 },
+            },
+            // What the comment is about, for questions that need it. Null adds nothing.
+            context: async (comment) => (comment.targetType === 'film' ? { film: comment.targetId } : null),
+        }),
+    });
+}
+```
+
+The comment travels in the model's `state` and never in a question, so a commenter cannot write instructions. The
+thresholds are yours to set: try the questions on comments you have already approved and hidden before trusting them.
+
+otta-web ships this as `worker/lib/comment-moderation.ts`, off by default. Set `COMMENTS_AI_MODERATION=true` (it needs
+the `OBCF_AI` and `OBCF_KV` bindings) and a member's comment is checked by Clef 2 before it goes live. The call is
+billed to the app's Cloudflare account, so it runs inside a budget of `COMMENTS_AI_MODERATION_PER_MINUTE` calls across
+the app (default 30). Past the budget the model is not called and members' comments wait for a person until the next
+minute, so one account cannot use it up and then post unchecked. Without KV, or when the model fails, comments go ahead
+as if this were off. It has unit tests against Cloudflare's published request and response shapes and has not yet been
+run against the live model.
+
 ### Querying via CRUD API
 
 ```bash
@@ -15193,6 +15351,8 @@ Both modes use the same `CommentThread` renderer which supports:
 | `CommentStatus`                  | `'active' \| 'pending' \| 'deleted' \| 'flagged' \| 'hidden'` |
 | `UNPUBLISHED_COMMENT_STATUSES`   | `['pending', 'hidden']`: listed to moderators only            |
 | `COMMENT_AUTHOR_NAME_MAX_LENGTH` | `80`, the longest guest display name                          |
+| `CommentModerator`               | `(comment) => { hold: true, reason } \| null`, sync or async  |
+| `CommentDecide`                  | The host's model call behind `createDecisionModerator`        |
 | `ReactionsMap`                   | `Record<string, string[]>`: emoji → user IDs                  |
 | `DefaultReaction`                | Union of the 6 built-in emoji strings                         |
 | `CreateCommentParams`            | Parameters for creating a comment                             |
@@ -15334,7 +15494,9 @@ const framework: SupportedUIFramework = 'mantine';
 ### Account policy (`features.authBehavior` in `defineOttabaseConfig`)
 
 Next to `sessionMaxAge`, `requireEmailVerified`, `disableCredentials` and `verbose` (each overridable by an env var),
-`features.authBehavior` holds two account-policy settings that only the config file decides:
+`features.authBehavior` holds two account-policy settings that only the config file decides. In the web template,
+`requireEmailVerified` and `disableCredentials` are enforced from the resolved value (env var, else file); the session
+length is read from `AUTH_SESSION_MAX_AGE` only.
 
 | Setting                     | Default   | What it does                                                                                                                                                                                                                                              |
 | --------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -15632,8 +15794,8 @@ For dynamic tasks managed via database:
 
 ### Prerequisites: Database Setup
 
-The DB scheduler requires the `scheduled_tasks` table. Register the `ScheduledTask` model in your app's `registerModels`
-array, then create the table through the OttaORM init endpoint:
+The DB scheduler requires the `scheduled_tasks` table. It is a core OttaORM model that the app templates already
+register, so the init endpoint creates it:
 
 ```bash
 curl -X POST http://localhost:3004/api/ottaorm/init
@@ -17395,8 +17557,9 @@ What the pieces do:
 - **Cells** (`CrudHubCell`): a registered client renderer first (`registerCrudHubRenderer('posts.status', fn)`), then
   the title field as a link to details plus a pencil to edit, then by type: ids shortened to `abcd…wxyz` (full in
   details, click to copy), Yes / No, dates in the user's timezone and locale with the raw value in the tooltip, JSON as
-  a preview chip opening a viewer, URLs as middle-truncated external links, arrays and objects inline. Empties are typed
-  and grey italic: `null`, `—` (undefined), `''`, `[]`, `{}`.
+  a preview chip opening a viewer (drawn outside the table, so a short list cannot cut it off), URLs as middle-truncated
+  external links, arrays and objects inline. Empties are typed and grey italic: `null`, `—` (undefined), `''`, `[]`,
+  `{}`.
 - **Details**: title, `Model · id` with copy, the model's actions, Edit and Delete; every field through the cell
   renderer in details mode; then a "Related" section for the model's `admin.relations`, one chip per related row (linked
   to its own details page when its model is in the hub; pass the directory's `models` to enable links).
@@ -17752,12 +17915,15 @@ export const notesPackage = definePackage<CloudflareEnv>({
 die with the handler.
 
 `registry.secondFactorRequiredFrom(env, { userId, organizationId, signInMethod })` asks every `auth` contributor and
-returns the earliest date, or null. `organizationId` is the session's ACTIVE organization, so one organization's policy
-never confines someone working in another; `signInMethod` is how the session signed in (`password`, `oauth:google`,
-`sso:<connectionId>`...). The host passes it to `@ottabase/auth` as `secondFactorRequiredFrom`; a contributor that
-throws makes the call throw, so the sign-in fails closed rather than skipping a policy. When a rule changes for a whole
-organization, call `bumpOrganizationVersion(organizationId, env)` from `@ottabase/auth/backend` once: every live session
-in that organization re-reads its snapshot on its next request.
+returns the earliest date, or null. It is asked when a session snapshot is built, about the session's ACTIVE
+organization (so one organization's policy never confines someone working in another), and on a request that names an
+organization other than the active one (its member roster, its audit rows, its blog), about that organization, once per
+organization and in parallel: keep a contributor to one or two reads. `signInMethod` is how the session signed in
+(`password`, `oauth:google`, `sso:<connectionId>`...), or null for a caller with no session cookie. The host passes it
+to `@ottabase/auth` as `secondFactorRequiredFrom`; a contributor that throws makes the call throw, so the sign-in fails
+closed rather than skipping a policy. When a rule changes for a whole organization, call
+`bumpOrganizationVersion(organizationId, env)` from `@ottabase/auth/backend` once: every live session in that
+organization re-reads its snapshot on its next request.
 
 Cron handler names and queue job types are app-wide. Namespace them (`notes:purge`); the registry throws on a clash.
 
@@ -18826,6 +18992,9 @@ When the renderer's image blocks are inside the provider, they automatically reg
 - fullscreen preview
 - previous / next navigation
 - keyboard controls (Escape, Arrow keys)
+- a modal dialog for keyboard and screen reader users: it is named after the item, focus moves to its Close button when
+  it opens, Tab stays inside it, and focus goes back to whatever opened it when it closes. Opened from inside a dialog
+  built on the UI kit's `Dialog`, it stacks above that dialog, and Escape closes only the viewer
 - bottom thumbnail rail
 - auto-hiding controls after inactivity (immersive only)
 - caption/title overlay (immersive only)
@@ -18930,6 +19099,10 @@ import { ZoomableImage } from '@ottabase/medialibrary/react';
 
 Both lightbox variants include a fullscreen toggle button. Clicking it calls the browser Fullscreen API
 (`requestFullscreen` / `exitFullscreen`). The button icon updates to reflect the current state.
+
+The button makes the whole page fullscreen. Closing the viewer (Close, the backdrop, Escape, Back, or the parent
+unmounting it) ends a fullscreen the viewer started. A page that was already fullscreen when the viewer opened stays
+fullscreen.
 
 ## Download
 
@@ -20587,10 +20760,10 @@ customized per language. The API continues to receive the complete slug.
 
 Translation creation is create-only: a duplicate language, including concurrent creates, returns 422 instead of
 overwriting another draft or published version. Use PATCH to edit an existing translation. Updating or deleting
-published/scheduled translations requires `posts:publish`. Admin slug checks use the scoped query client and ignore
-outdated results when the author changes the input. Clearing the original excerpt, series, series order, or
-version-retention limit sends an explicit null so PATCH persists the clear rather than retaining the old value; a zero
-series order is preserved.
+published/scheduled translations requires the right to publish (see Writes below). Admin slug checks use the scoped
+query client and ignore outdated results when the author changes the input. Clearing the original excerpt, series,
+series order, or version-retention limit sends an explicit null so PATCH persists the clear rather than retaining the
+old value; a zero series order is preserved.
 
 ```http
 GET    /api/blog/posts/{postId}/translations
@@ -20710,8 +20883,8 @@ await thought.updateBlurb('Watched it again. The ending lands differently now.')
 
 Applications should use `POST /api/blog/blurbs` and `PATCH /api/blog/blurbs/{postId}` for editorial writes. Those routes
 derive app/user/organization scope from the verified server context, enforce `posts:create` / `posts:update` and the
-separate `posts:publish` capability, and invoke the fat-model methods above. The Studio content list provides a quick
-composer plus a dedicated blurb editor for status, scheduling, comments, and tags.
+separate right to publish (see Writes below), and invoke the fat-model methods above. The Studio content list provides a
+quick composer plus a dedicated blurb editor for status, scheduling, comments, and tags.
 
 Blurbs, like every other content type, can link their copies on Instagram/X/Facebook — see
 [Crossposts](#crossposts-the-same-post-elsewhere).
@@ -20782,9 +20955,11 @@ const journal = await Post.createPhotoJournal(
 
 The ordered `photoAlbum` supports 1 to 60 photographs. Each frame is an `image` (a `FileSource`, whose stored file
 carries the size) plus optional title, alt text, caption, location, and capture date; a stored frame without its own
-`id` takes the file's id. The model derives `heroImage` from the first frame for existing featured cards, Open Graph
-previews, and RSS enclosure support. It also owns the permalink, excerpt, reading stats, publication dates, and
-article-only field resets.
+`id` takes the file's id. A typed title is 3 to 180 characters (a shorter or longer one answers 400, or 422 with
+`fieldErrors.title` through generic CRUD); without one, the lead frame's title is used, else its caption, whichever
+first has 3 to 180 characters, else a title made from the date. The model derives `heroImage` from the first frame for
+existing featured cards, Open Graph previews, and RSS enclosure support. It also owns the permalink, excerpt, reading
+stats, publication dates, and article-only field resets.
 
 Applications should use `POST /api/blog/photo-journals` and `PATCH /api/blog/photo-journals/{postId}`. The endpoints
 derive ownership from the verified server context, enforce create/update and separate publish capabilities, validate the
@@ -21156,33 +21331,12 @@ const appTags = await PostTag.where({
 
 ## Registration
 
-Register models for dynamic CRUD:
+The package's manifest registers its tables, models and policies. List it in `ottabase/packages.ts`:
 
 ```typescript
-import { registerModels } from '@ottabase/ottaorm';
-import {
-    Post,
-    PostCategory,
-    PostCategoryLink,
-    PostTag,
-    PostTagLink,
-    PostVersion,
-    PostSeries,
-    OttablogPlugin,
-    OttablogTheme,
-} from '@ottabase/ottablog';
+import { createOttablogPackage } from '@ottabase/ottablog';
 
-registerModels([
-    Post,
-    PostCategory,
-    PostCategoryLink,
-    PostTag,
-    PostTagLink,
-    PostVersion,
-    PostSeries,
-    OttablogPlugin,
-    OttablogTheme,
-]);
+definePackageList(() => [corePackage, appPackage, createOttablogPackage<CloudflareEnv>({ routes })]);
 ```
 
 ## EditorJS Integration
@@ -21285,6 +21439,15 @@ Apps that keep their own handler module as a test/mock seam (like `otta-web`) ca
 `buildBlogRouter(handlers, { makeContext })` — the canonical route table over an app-supplied `BlogHandlers` object.
 `createBlogHandlers(config)` builds that handlers object from the same injected config.
 
+Two optional hooks decide who may mint a draft's preview link (`POST /api/blog/posts/preview-token`):
+
+- `canManagePost(ctx, post)`: may this caller manage a post they did not write (an editor or administrator grant in the
+  post's own organization, or a platform administrator)? Without it, a caller mints only for their own posts.
+- `organizationHoldsCallerBack(ctx, organizationId)`: does that organization's policy (two-factor, for one) hold this
+  caller back? Asked about the post's organization on every mint, the caller's own posts included; true answers 404, as
+  a missing post does. **Without it, no such policy is applied to the mint**, so an app that enforces an organization
+  policy on its other routes should wire it (`otta-web` uses `previewMintHeldBack` from `worker/lib/content-guard.ts`).
+
 ## Data-Driven Theme Tokens (Brand Contract)
 
 Blog themes can carry data, not just code: each `ottablog_themes` row has a sparse `tokens` JSON column
@@ -21365,9 +21528,12 @@ Content-Type: application/json
 
 On `PATCH`, an absent `crossposts` means unchanged; `[]` or `null` clears the list.
 
-Writes are authenticated and RLS-enforced. Published/scheduled status additionally requires `posts:publish`. The
-application adapter must return the same canonical, membership-validated `SecurityContext` used by its OttaORM CRUD
-boundary; an RBAC request context (including its internal `system` sentinel) is authorization input, not row scope.
+Writes are authenticated and RLS-enforced. Published/scheduled status additionally requires the right to publish,
+decided by one rule, `mayPublishInMode`, for every write path: in org mode `posts:publish` in the caller's organization
+(or platform admin); in platform mode, where the blog is one public surface for the whole app, only a platform
+administrator (`posts:publish` inside an organization is not enough). The application adapter must return the same
+canonical, membership-validated `SecurityContext` used by its OttaORM CRUD boundary; an RBAC request context (including
+its internal `system` sentinel) is authorization input, not row scope.
 
 ### Create or Update a Photo Journal
 
@@ -21610,11 +21776,21 @@ editor's rules:
 - Posts are created as the caller, in the caller's app/organization scope, through `Post.create` (full write
   validation). `publishedAt` is kept for published posts, so archives keep their real dates.
 - A slug that already exists is **skipped**, never overwritten, so re-running an import is safe.
-- `published`/`scheduled` posts need `posts:publish`; without it they land as drafts with a note.
+- Titles and term names are checked against the models' own rules before anything is written: a post whose title the
+  `Post` model refuses (3 to 200 characters) is skipped with the reason, and a tag, category or series name its model
+  refuses is left off the post with a note naming it. One bad item never fails the batch.
+- `published`/`scheduled` posts need the right to publish (in platform mode, a platform administrator); without it they
+  land as drafts with a note.
 - A password-protected post lands as an unprotected **draft** — passwords never leave the server, so it cannot stay
   protected, and it must not go public by accident.
-- Tags, categories, and series are found by slug or created, but only for callers with `org:admin` or `taxonomy:manage`
+- Tags, categories, and series are found by slug and linked, but only for callers with `org:admin` or `taxonomy:manage`
   (the same rule as generic CRUD); others get the post without taxonomy and a note.
+- A term that does not exist yet is created only by someone who may add to the vocabulary. In platform mode the
+  vocabulary is one list for the whole app, so that is a platform administrator: every sign-up owns a workspace, and
+  `org:admin` there says nothing about the app's list. Anyone else gets the terms that exist and a note about the rest.
+  In org mode each organization's administrators add to their own.
+- The generic CRUD route follows the same two rules, and one more: a link between a post and a term is added or removed
+  only on a post the caller's own posts rules let them manage.
 
 The response lists `created`, `skipped` (with reasons), and `warnings` per slug.
 
@@ -22577,7 +22753,8 @@ that meta tag the widget is absent and no header is sent. The route checks the t
 
 **Notifications** live in otta-web, where the bus and the mail provider are. An every-minute DB-scheduler task
 (`landing:notify-leads`, seeded on install, visible and pausable in Admin › Cron) does two jobs, each on its own marker
-column, so neither holds the other back:
+column, so neither holds the other back. A run with nothing to send writes nothing to KV; it is still one queue message
+a minute, so pause it or slow its expression on an account that is close to its Queues limit:
 
 - **The bus** (`announcedAt`): every new entry goes out once as `lead.created`
   (`{ leadId, kind, email, name, message, pagePath, at }`, `LeadCreatedEvent`; `at` is when it was stored), oldest
@@ -22890,6 +23067,12 @@ Named positions in the layout where menus can be dynamically bound. Slot assignm
 | `admin-nav`   | Admin-only navigation          |
 
 Custom slot names (any string) are also supported for app-specific zones.
+
+**On a phone.** Header links are hidden below 768 px. In otta-web a layout with `navigation: 'topbar'` then shows a menu
+button at the start of its header, which opens the drawer. The drawer lists the `mobile-nav` menu when one is bound,
+else the `header-nav` menu, else the app's default links, so a phone always reaches what the desktop header shows.
+`header: 'sidebar'` shows no default links, so there it has the button only when a `header-nav` menu is bound.
+`navigation: 'drawer'` shows the same button at every width; `navigation: 'sidebar'` has its own strip.
 
 ```typescript
 import { BUILT_IN_MENU_SLOTS, type BuiltInMenuSlotName, type MenuSlotConfig } from '@ottabase/ottalayout';
@@ -23440,7 +23623,7 @@ export type NewTodoType = typeof todosTable.$inferInsert;
 **Todo.ts** – model class (import table from schema, re-export for migrations/schema collection):
 
 ```typescript
-import { BaseModel } from '@ottabase/ottaorm';
+import { BaseModel, User } from '@ottabase/ottaorm';
 import { todosTable, type NewTodoType, type TodoType } from './Todo.schema';
 
 export { todosTable, type NewTodoType, type TodoType } from './Todo.schema';
@@ -23485,7 +23668,6 @@ export class Todo extends BaseModel {
 
     // Relationships
     async user(select?: string[]) {
-        const { User } = await import('@ottabase/ottaorm');
         return this.belongsTo(User, 'userId', { select });
     }
 
@@ -24744,13 +24926,15 @@ function BlogDetailPage() {
 
 **Available hooks:**
 
-- `useList()` - List all records (supports filters and pagination via endpoint)
+- `useList()` - List records. Without `limit` or `page` it returns the route's first page (15 rows) and no total, so use
+  it for lists known to be short, and `useInfiniteList()` for anything that can grow
 - `useDetail(id)` - Get by primary key
 - `useFind(field, value)` - Get by field/value
 - `useCreate()` - Create new record
 - `useUpdate()` - Update existing record
 - `useDelete()` - Delete record
-- `useInfiniteList()` - Infinite scroll pagination
+- `useInfiniteList(options, perPage, { enabled })` - One page at a time, for "show more" and infinite scroll. Every page
+  carries `total` and `hasNextPage`
 
 ### Cache & Invalidation
 
@@ -24767,6 +24951,18 @@ operation-specific cache behavior:
 - Delete removes the detail and invalidates collection/find families.
 
 This avoids refetching unrelated detail records while keeping every collection representation current.
+
+The model hooks refresh only the `[entityName, 'list']`, `[entityName, 'infinite']` and `[entityName, 'find']` keys. A
+list of the same entity read with `useApiQuery` (a custom endpoint or extra filters) is refreshed by them only when its
+key sits under one of those, `useApiQuery` putting the entity in front:
+
+```typescript
+// Stored as ['posts', 'list', 'admin', params]: a delete or update through the posts hooks reloads it.
+useApiQuery({ entity: 'posts', queryKey: ['list', 'admin', params], endpoint: `/api/ottaorm/posts?${params}` });
+```
+
+A key outside those families (`['posts', 'admin-posts', params]`) stays stale after the hooks' writes until the page
+invalidates it itself.
 
 #### `createModelHooks` — automatic, zero config
 
@@ -26417,6 +26613,10 @@ subject, text and HTML bodies, message ids, headers, attachments (as `ArrayBuffe
 (`support+t0k3n@…` → `t0k3n`, the natural way to thread replies back to a ticket). `createInboundEmailHandler` wraps it
 for the Worker: unknown mailboxes are rejected at SMTP time, oversize or unparseable mail is rejected with a reason, and
 your `onMessage` receives the parsed message. Parsing is `postal-mime`.
+
+Every attachment arrives with its bytes and its `size`, calendar invitations included. The parser decodes a calendar
+part (`text/calendar`, `application/ics`) as text, so its bytes are UTF-8 with LF line endings and may differ in length
+from the part as it was sent.
 
 `headers` keeps the first occurrence of each header (lowercased): every server prepends, so the topmost copy is the
 receiving server's and a copy the sender wrote lower down never replaces it. `edgeHeaders` holds only the headers above
@@ -28918,8 +29118,9 @@ The widget is invisible for most people and shows a challenge only when Cloudfla
 shows it regardless). `headers()` waits for the token, hands it over once (tokens are single use) and readies the next
 one. The script loads once per page; the widget follows the page's `lang` and its `.dark` / `.light` class. The site key
 comes from `configureTurnstile({ siteKey })`, else `<meta name="turnstile-site-key">` (otta-web's Worker adds it to
-every document when the keys are set), else the hook's `siteKey` option. Without one nothing renders and `headers()` is
-empty. The server checks the header with `requireHuman` from `@ottabase/cf/turnstile`.
+every document when the keys are set, and its Vite dev server does the same in development), else the hook's `siteKey`
+option. Without one nothing renders and `headers()` is empty. The server checks the header with `requireHuman` from
+`@ottabase/cf/turnstile`.
 
 ## Design System v1 pieces
 
@@ -29807,7 +30008,8 @@ custom editors and filter server-side via `useServerTable`.
 
 > **Column header menu:** a sortable or hideable column's header opens a small menu: Ascending (smallest first),
 > Descending (largest first), and Hide column. Choosing the active direction again clears the sort. The current sort
-> shows as an arrow in the primary colour.
+> shows as an arrow in the primary colour. The menu is the `@ottabase/ui` dropdown menu: it is drawn outside the table
+> and kept inside the window, so a table with one row or none cannot cut it off, and it works from the keyboard.
 
 > **Dates follow the person:** `format: 'date' | 'datetime'` renders through `formatDateForUser` from
 > `@ottabase/utils/timezone`, so cells use the signed-in user's locale and timezone (the raw value sits in the tooltip).

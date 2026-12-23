@@ -1108,6 +1108,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **`AGENTS.MD` names files that exist.** It pointed to `dev.js`, a `.vscode` folder and `README.MD`, and gave the wrong
+  folder for hooks. The `Todo` sample now imports `User` the way the file's own rule says, and agents are told to write
+  for the shell they run in instead of one maintainer's Windows machine (#272).
 - **The model and CRUD skills name the package manifest.** `ottabase-create-model` and `ottabase-crud` told agents to
   edit arrays in `schemas-helper.ts` and `db-utils.ts` that are gone. Tables, models and policies go in the package's
   manifest. Eight other docs had the same old advice, and following the one on migrations a new table was never created
