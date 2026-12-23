@@ -24,8 +24,8 @@ works across your entire monorepo. It handles:
 │              schemas-helper.ts                               │
 │         Collects all table schemas:                          │
 │  • Core (from @ottabase/ottaorm/schema)                     │
-│  • App (from ottabase/packages/app.ts)                      │
-│  • Packages (from ottabase/packages.ts, via the registry)   │
+│  • Packages (from ottabase/packages.ts, via the registry);  │
+│    the app itself is one of them (packages/app.ts)          │
 └─────────────────────────────────────────────────────────────┘
                               │
                               ▼
@@ -55,7 +55,7 @@ works across your entire monorepo. It handles:
 
 2. **`ottabase/db/schemas-helper.ts`**
     - Collects all schemas from different sources
-    - Combines core, app, and package schemas
+    - Combines the core schema and the package manifests, the app's own included
     - Used by the migration endpoint
 
 3. **`ottabase/db/schema.ts`**
