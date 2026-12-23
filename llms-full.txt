@@ -8384,7 +8384,7 @@ flowchart TD
 | Dashboard UI                        | `apps/otta-web/src/components/ReferralDashboard.tsx`                                              |
 | App config                          | `apps/otta-web/ottabase/ottabase.config.ts` (`features.referrals`, `packages.referrals`)          |
 | Resolved client config              | `apps/otta-web/ottabase/config.loader.ts` (`REFERRALS_CONFIG`)                                    |
-| Model registration                  | `apps/otta-web/worker/lib/db-utils.ts` (includes `ReferralTracking` when package enabled)         |
+| Model registration                  | `packages/referrals/src/manifest.ts` (`models`), listed in `apps/otta-web/ottabase/packages.ts`   |
 
 ---
 

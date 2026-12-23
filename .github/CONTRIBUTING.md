@@ -143,7 +143,9 @@ If you modify a model or schema:
 
 1. Update the schema in the appropriate file
 2. Export the table in `ottabase/db/schema.ts`
-3. Register the model in `worker/lib/db-utils.ts` if it needs CRUD API
+3. List the table and the model in the package's manifest (`packages/<pkg>/src/manifest.ts`, or the app's own in
+   `ottabase/packages/`). For the CRUD API it also needs an RLS policy there and an entry in `GENERIC_CRUD_ALLOWLIST`
+   (`worker/routes/ottaorm-crud.ts`)
 4. Test with `curl -X POST http://localhost:3004/api/ottaorm/init`
 
 ## Code of Conduct

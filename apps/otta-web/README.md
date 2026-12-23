@@ -304,7 +304,7 @@ and the job id, never the address.
 
 ### Automated Migrations
 
-**Zero-config!** Just define Models and call `/api/ottaorm/init`:
+Define a model, list it in the app's manifest and call `/api/ottaorm/init`:
 
 #### 1. Define Model
 
@@ -329,15 +329,25 @@ export { todosTable } from '../models/Todo';
 export { shortlinksTable } from '@ottabase/shortlinks';
 ```
 
-#### 3. Initialize
+#### 3. List it in the app's manifest
+
+```typescript
+// ottabase/packages/app.ts
+tables: { todosTable },
+models: [Todo],
+```
+
+Init creates the tables the manifests list. `schema.ts` is for drizzle-kit only.
+
+#### 4. Initialize
 
 ```bash
 curl -X POST http://localhost:3004/api/ottaorm/init
 # ✅ Table created automatically!
 ```
 
-Package models live in their packages (e.g. `@ottabase/shortlinks`, `@ottabase/ottablog`) and are registered directly
-via `registerModels()`.
+Package models live in their packages (e.g. `@ottabase/shortlinks`, `@ottabase/ottablog`) and are registered by the
+package's own manifest, listed in `ottabase/packages.ts`.
 
 See [ottabase/migrations/README.md](./ottabase/migrations/README.md) for details.
 

@@ -24,7 +24,7 @@ works across your entire monorepo. It handles:
 │              schemas-helper.ts                               │
 │         Collects all table schemas:                          │
 │  • Core (from @ottabase/ottaorm/schema)                     │
-│  • App (from ottabase/db/schema.ts)                         │
+│  • App (from ottabase/packages/app.ts)                      │
 │  • Packages (from ottabase/packages.ts, via the registry)   │
 └─────────────────────────────────────────────────────────────┘
                               │
@@ -129,7 +129,16 @@ export class YourModel extends BaseModel {
 export { yourTable } from '../models/YourModel';
 ```
 
-3. **Run migrations**:
+This file is for drizzle-kit only.
+
+3. **List both in the app's manifest** (`ottabase/packages/app.ts`), which is what init reads:
+
+```typescript
+tables: { todosTable, yourTable },
+models: [Todo, YourModel],
+```
+
+4. **Run migrations**:
 
 ```bash
 curl -X POST http://127.0.0.1:3004/api/ottaorm/init
@@ -307,8 +316,8 @@ For data migrations, implement a `down` function in your custom migration.
 
 ### Tables not appearing
 
-- Check that the table is exported from `ottabase/db/schema.ts`
-- Verify the table name ends with `Table` (convention)
+- Check that the table is listed under `tables` in its package's manifest (the app's own is `ottabase/packages/app.ts`)
+- Verify that its key there ends with `Table`
 - Check `/migration-status` for errors
 
 ### Package tables not created

@@ -128,13 +128,13 @@ In any app in the monorepo:
 export { shortlinksTable } from '@ottabase/shortlinks';
 ```
 
-### 3. Register ORM Model
+### 3. List the Package
 
 ```typescript
-import { Shortlink } from '@ottabase/shortlinks';
-import { registerModels } from '@ottabase/ottaorm';
+// ottabase/packages.ts: the manifest registers the table and the model
+import { createShortlinksPackage } from '@ottabase/shortlinks';
 
-registerModels([Shortlink]);
+definePackageList(() => [corePackage, appPackage, createShortlinksPackage<CloudflareEnv>({ routes })]);
 ```
 
 ### 4. Add Backend Endpoints

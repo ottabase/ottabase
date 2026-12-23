@@ -297,6 +297,9 @@ export { usersTable, postsTable } from '@ottabase/ottaorm'; // Core
 export { todosTable } from '../models/Todo'; // App
 ```
 
+This file is for drizzle-kit. For auto-migrations and CRUD, list the table and the model in the app's manifest too
+(`tables` and `models` in `ottabase/packages/app.ts`).
+
 ### Use Model
 
 ```typescript
@@ -317,7 +320,7 @@ await todo.delete();
 
 ### Auto-Migrations
 
-Tables created automatically from schema:
+Tables are created from the core schema and the package manifests:
 
 ```bash
 curl -X POST http://localhost:3004/api/ottaorm/init
@@ -534,12 +537,14 @@ export class Shortlink extends BaseModel {
 }
 ```
 
-### 2. App registers model
+### 2. App lists the package
 
 ```typescript
-import { Shortlink } from '@ottabase/shortlinks';
-registerModels([Shortlink]);
+// ottabase/packages.ts
+definePackageList(() => [corePackage, appPackage, createShortlinksPackage<CloudflareEnv>({ routes })]);
 ```
+
+The package's manifest registers its tables and models.
 
 ### 3. Export table in schema
 

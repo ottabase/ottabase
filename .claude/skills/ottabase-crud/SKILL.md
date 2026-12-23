@@ -13,8 +13,8 @@ Do not introduce custom CRUD endpoints unless there is a real non-CRUD need.
 
 ## Backend
 
-1. Register the model (see `ottabase-create-model`) in `worker/lib/db-utils.ts` **and** give it an RLS policy
-   (`registerPolicy` after `initRLS()`) — no policy = no access.
+1. Register the model (see `ottabase-create-model`) under `models` in its package manifest **and** give it an RLS policy
+   under `policies` there: no policy = no access.
 2. Add the entity to `GENERIC_CRUD_ALLOWLIST` in `worker/routes/ottaorm-crud.ts`. The route is default-deny (403
    `CRUD_NOT_ALLOWED`); once listed, `GET/POST/PATCH/PUT/DELETE /api/ottaorm/{entity}` runs through
    `executeSecureCrudRequest`, filtered by RLS. Grant/auth tables (`user_roles`, `roles`, `permissions`, sessions…) are

@@ -1108,6 +1108,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The model and CRUD skills name the package manifest.** `ottabase-create-model` and `ottabase-crud` told agents to
+  edit arrays in `schemas-helper.ts` and `db-utils.ts` that are gone. Tables, models and policies go in the package's
+  manifest. Eight other docs had the same old advice, and following the one on migrations a new table was never created
+  (#270).
 - **`CommandItem` works with the mouse.** Every item was dimmed and ignored the pointer, because the disabled styles
   matched `data-disabled="false"` too. Now only a disabled item is dimmed and skipped (#269).
 - **A failed upload leaves nothing in the bucket.** When R2 stored an object but its answer was lost, the files service
