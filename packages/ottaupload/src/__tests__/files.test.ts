@@ -1152,6 +1152,29 @@ describe('a restore that fails', () => {
         expectHidden(world);
     });
 
+    it('hides a file it was repairing when it cannot tell whether that was quarantined meanwhile', async () => {
+        const world = await quarantined();
+        const { files, store, pub, purge, view } = world;
+        await files.restore({}, view.id);
+        const works = { put: pub.put, get: store.get };
+        let puts = 0;
+        pub.put = async (...args) => {
+            puts += 1;
+            if (puts === 2) {
+                await files.quarantine({}, view.id);
+                purge.mockClear();
+                store.get = down; // and the database cannot be read from here on
+            }
+            return works.put(...args);
+        };
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        warn.mockRestore();
+        store.get = works.get;
+        expect(purge).toHaveBeenCalledTimes(1);
+        expectHidden(world);
+    });
+
     it('leaves no private copy when the file is deleted while a quarantine clears it', async () => {
         const world = await quarantined();
         const { files, store, pub, priv, view } = world;
