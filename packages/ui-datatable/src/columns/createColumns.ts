@@ -156,6 +156,8 @@ export function actionsColumn<TData>(
         enableSorting: false,
         enableHiding: false,
         size: 60,
+        // The buttons sit at the right of the cell, so the header does too.
+        meta: { align: 'right' },
         cell: ({ row }) => {
             const data = row.original;
             const visibleActions = actions.filter((a) => !a.hidden?.(data));
