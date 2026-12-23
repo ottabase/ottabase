@@ -914,9 +914,10 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                 return view(env, current);
             } catch (error) {
                 // Some of it may be public by now: hide it again. A file that was ready before stays as it
-                // was, unless someone quarantined or deleted it meanwhile.
+                // was, unless someone quarantined or deleted it meanwhile, or that cannot be read: better a
+                // hidden file than a quarantined one that is public.
                 if (wasReady) {
-                    const current = await options.store.get(id).catch(() => record);
+                    const current = await options.store.get(id).catch(() => null);
                     if (current && current.status !== 'quarantined') throw error;
                 }
                 await hide(env, record).catch((undoError: unknown) =>

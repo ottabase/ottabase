@@ -133,10 +133,10 @@ have to leave the CDN: the `purge(env, urls)` option does that (otta-web calls C
 size the file could have, so some of the URLs may never have existed. `restore` copies the objects back and keeps the
 private copies until the file is deleted. If it fails partway it hides the file again and throws; should that fail too
 (logged as `files_restore_undo_failed`), call `quarantine` or `restore` again. On a file that is already `ready`,
-`restore` brings back public copies that are missing, and leaves the file ready if that fails.
-`canModerateFile(record, viewer)`: admins of the file's organization and platform admins. `FilesError` carries `status`
-and `code` for `errorResponse`. Authorization helpers `canReadFile(record, viewer)` and `canChangeFile(record, viewer)`
-(the uploader and admins) are exported for routes.
+`restore` brings back public copies that are missing, and leaves the file ready if that fails, or hides it when its
+status cannot be read. `canModerateFile(record, viewer)`: admins of the file's organization and platform admins.
+`FilesError` carries `status` and `code` for `errorResponse`. Authorization helpers `canReadFile(record, viewer)` and
+`canChangeFile(record, viewer)` (the uploader and admins) are exported for routes.
 
 **Signed tokens** are `<exp>.<HMAC-SHA256>` over `['files.read', id, exp]` with `FILES_SIGNING_SECRET`: purpose-bound (a
 signature minted for anything else never opens a file), bound to one file, expiring, verified in constant time, and
