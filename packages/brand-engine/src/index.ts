@@ -70,6 +70,7 @@ export {
     DEFAULT_SHADOWS,
     DEFAULT_SHADOWS_DARK,
     DEFAULT_SPACING,
+    UNNAMED_BRAND,
 } from './defaults';
 
 // ── Core functions ─────────────────────────────────────────────────────────
@@ -147,5 +148,5 @@ export { PRESET_MAP, PRESET_THEMES, type PresetTheme } from './presets';
 export { buildPreviewTheme, type PreviewKitData } from './previewTheme';
 
 // ── Email & favicon ───────────────────────────────────────────────────────
-export { applyBrandToEmail } from './email/brand-email';
+export { brandForEmail, type BrandForEmail } from './email/brand-email';
 export { getFaviconUrl } from './favicon';

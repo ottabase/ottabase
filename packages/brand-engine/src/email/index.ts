@@ -1,1 +1,1 @@
-export { applyBrandToEmail } from './brand-email';
+export { brandForEmail, type BrandForEmail } from './brand-email';

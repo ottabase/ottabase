@@ -11,7 +11,9 @@
             "fontFamily": "Georgia, 'Gelasio', 'Times New Roman', serif",
             "lineHeight": "1.65"
         },
-        "handwriting": { "fontFamily": "cursive" },
+        "handwriting": {
+            "fontFamily": "cursive"
+        },
         "mono": {
             "fontFamily": "'Courier Prime', 'Courier New', monospace",
             "url": "https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400&display=swap"
@@ -26,16 +28,46 @@
         }
     },
     "typeScale": {
-        "xs": { "size": "12px", "lineHeight": "1.5" },
-        "sm": { "size": "14px", "lineHeight": "1.55" },
-        "base": { "size": "16px", "lineHeight": "1.65" },
-        "lg": { "size": "19px", "lineHeight": "1.5" },
-        "xl": { "size": "24px", "lineHeight": "1.3" },
-        "2xl": { "size": "32px", "lineHeight": "1.2" },
-        "3xl": { "size": "44px", "lineHeight": "1.15" },
-        "4xl": { "size": "44px", "lineHeight": "1.15" },
-        "5xl": { "size": "clamp(56px, 9vw, 96px)", "lineHeight": "1.05" },
-        "6xl": { "size": "clamp(56px, 9vw, 96px)", "lineHeight": "1.05" }
+        "xs": {
+            "size": "12px",
+            "lineHeight": "1.5"
+        },
+        "sm": {
+            "size": "14px",
+            "lineHeight": "1.55"
+        },
+        "base": {
+            "size": "16px",
+            "lineHeight": "1.65"
+        },
+        "lg": {
+            "size": "19px",
+            "lineHeight": "1.5"
+        },
+        "xl": {
+            "size": "24px",
+            "lineHeight": "1.3"
+        },
+        "2xl": {
+            "size": "32px",
+            "lineHeight": "1.2"
+        },
+        "3xl": {
+            "size": "44px",
+            "lineHeight": "1.15"
+        },
+        "4xl": {
+            "size": "44px",
+            "lineHeight": "1.15"
+        },
+        "5xl": {
+            "size": "clamp(56px, 9vw, 96px)",
+            "lineHeight": "1.05"
+        },
+        "6xl": {
+            "size": "clamp(56px, 9vw, 96px)",
+            "lineHeight": "1.05"
+        }
     },
     "radius": {
         "base": "2px",
@@ -53,7 +85,10 @@
         "lg": "none",
         "xl": "none"
     },
-    "border": { "width": "1px", "style": "solid" },
+    "border": {
+        "width": "1px",
+        "style": "solid"
+    },
     "motion": {
         "durationFast": "180ms",
         "durationNormal": "180ms",
@@ -62,7 +97,11 @@
         "easingEnter": "cubic-bezier(0.2, 0, 0, 1)",
         "easingExit": "cubic-bezier(0.2, 0, 0, 1)",
         "easingSpring": "cubic-bezier(0.2, 0, 0, 1)",
-        "durations": { "snap": "0ms", "settle": "180ms", "linger": "3000ms" }
+        "durations": {
+            "snap": "0ms",
+            "settle": "180ms",
+            "linger": "3000ms"
+        }
     },
     "colors": {
         "light": {
@@ -88,8 +127,8 @@
             "sidebar-background": "43 21% 96%",
             "sidebar-foreground": "60 4% 11%",
             "sidebar-border": "43 21% 87%",
-            "sidebar-accent": "240 81% 52%",
-            "sidebar-accent-foreground": "240 81% 52%",
+            "sidebar-accent": "240 78% 96%",
+            "sidebar-accent-foreground": "240 81% 42%",
             "sidebar-ring": "240 81% 52%",
             "success": "240 81% 52%",
             "success-foreground": "0 0% 100%",
@@ -102,7 +141,8 @@
             "chart-2": "271 69% 32%",
             "chart-3": "5 93% 39%",
             "chart-4": "42 7% 38%",
-            "chart-5": "233 82% 40%"
+            "chart-5": "233 82% 40%",
+            "faint-foreground": "152 6% 44.5%"
         },
         "dark": {
             "background": "252 11% 9%",
@@ -127,8 +167,8 @@
             "sidebar-background": "252 11% 7%",
             "sidebar-foreground": "262 6% 64%",
             "sidebar-border": "260 9% 20%",
-            "sidebar-accent": "240 85% 72%",
-            "sidebar-accent-foreground": "240 85% 72%",
+            "sidebar-accent": "240 60% 18%",
+            "sidebar-accent-foreground": "240 85% 78%",
             "sidebar-ring": "240 85% 72%",
             "success": "240 85% 72%",
             "success-foreground": "240 11% 7%",
@@ -141,7 +181,8 @@
             "chart-2": "276 48% 77%",
             "chart-3": "5 100% 68%",
             "chart-4": "262 6% 64%",
-            "chart-5": "233 82% 62%"
+            "chart-5": "233 82% 62%",
+            "faint-foreground": "152 6% 50.5%"
         }
     },
     "palette": {
@@ -231,8 +272,12 @@
             "palette": {
                 "groove-hi": "rgb(255 255 255 / 0.05)"
             },
-            "links": { "hoverColor": "color-mix(in oklab, var(--link) 55%, #fff)" },
-            "focus": { "color": "var(--link-lift)" }
+            "links": {
+                "hoverColor": "color-mix(in oklab, var(--link) 55%, #fff)"
+            },
+            "focus": {
+                "color": "var(--link-lift)"
+            }
         }
     },
     "textStyles": {

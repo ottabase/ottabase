@@ -112,7 +112,7 @@ describe('palette (raw/derived colors)', () => {
 describe('typography roles', () => {
     it('always emits the four default roles', () => {
         const vars = buildCSSVarMap(makeTheme({}));
-        expect(vars['--font-heading']).toContain('Inter');
+        expect(vars['--font-heading']).toContain('Sora');
         expect(vars['--font-body']).toContain('Inter');
         expect(vars['--font-mono']).toContain('JetBrains Mono');
         expect(vars['--font-handwriting']).toContain('cursive');
@@ -242,7 +242,7 @@ describe('sparse chrome categories', () => {
 describe('overlay color token', () => {
     it('defaults overlay to the page ink on light and black on dark (Design System v1 scrim)', () => {
         const vars = buildCSSVarMap(makeTheme({}));
-        expect(vars['--overlay']).toBe('150 16.7% 7.1%');
+        expect(vars['--overlay']).toBe('158 30% 7%');
         expect(DEFAULT_COLORS_DARK.overlay).toBe('0 0% 0%');
     });
 });

@@ -15,6 +15,8 @@ export interface BrandApiEnv {
     OBCF_KV: KVNamespace;
     /** Base URL logo keys are served from (the public files bucket). The host passes it resolved. */
     R2_PUBLIC_URL?: string;
+    /** The app's own name: what a kit goes by until somebody gives it one. */
+    APP_NAME?: string;
 }
 
 /** Compact response when single kit – avoids repeating brandKitId on every route */

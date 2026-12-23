@@ -15,6 +15,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   neutrals, Sora headings, 12px cards and a real elevation scale, in `verdant.json`, the engine defaults, `ui.css`, the
   bootstrap pages and the operator page alike. All-caps micro-labels are gone across the app and the package screens.
   See `docs/DESIGN_SYSTEM.md`.
+- **Seven theme presets are new** (`default`, `neo`, `crisp`, `funky`, `artisan`, `midnight`, `rose`), with every colour
+  the kit asks for and type, corners, shadows and motion of their own. Several could not be read under the new design:
+  Rose drew white links on white. A test now measures every preset in light and dark. `visited` and `marquee` no longer
+  hide the text of the selected sidebar item.
 - **Every titled button keeps its pointer.** `globals.css` gave the help cursor to anything with a `title` or an
   `aria-describedby`, buttons and fields included.
 - **Comments can be checked before they go live.** A signed-in member's comment used to publish at once, with no check;

@@ -5,6 +5,7 @@
 // All scoped by appId, not organizationId.
 // ---------------------------------------------------------------------------
 
+import { UNNAMED_BRAND } from '../defaults';
 import { errorResponse } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { LOGO_KEY_FIELDS, type BrandAssetClient, type LogoType } from '../persistence/assets';
@@ -83,6 +84,16 @@ function expandPresetToTokens(presetId: string | null, existingTokensJson: strin
     }
 
     return JSON.stringify(expanded, null, 2);
+}
+
+/** Tokens reduced to the kit's own cursors, which belong to no preset. */
+function cursorsOf(tokensJson: string | null): string {
+    try {
+        const { cursors } = JSON.parse(tokensJson || '{}') as { cursors?: unknown };
+        return JSON.stringify({ cursors });
+    } catch {
+        return '{}';
+    }
 }
 
 function serializeKit(kit: BrandKit): BrandKitItem {
@@ -195,7 +206,7 @@ export async function handleCreateBrandKit(
         updatedBy: auditUser?.userId ?? auditUser?.userEmail ?? null,
         name,
         slug: (body.slug as string) ?? null,
-        brandName: (body.brandName as string) ?? 'My App',
+        brandName: (body.brandName as string) ?? UNNAMED_BRAND,
         tagline: (body.tagline as string) ?? null,
         themePresetId: presetId,
         tokensJson: expandedTokens,
@@ -231,6 +242,7 @@ export async function handleUpdateBrandKit(
     if (kApp !== null && appId !== kApp) return errorResponse('Brand Kit not found', 404);
 
     const body = (await request.json()) as Record<string, unknown>;
+    const oldPresetId = kit.get('themePresetId') as string | null;
     // Handle parentBrandKitId – allow setting to null (detach) or to a valid ID
     if (body.parentBrandKitId !== undefined) {
         const parentId = (body.parentBrandKitId as string) || null;
@@ -266,13 +278,19 @@ export async function handleUpdateBrandKit(
 
     // Handle tokensJson with preset expansion
     if (body.tokensJson !== undefined || body.themePresetId !== undefined) {
+        const presetId = kit.get('themePresetId') as string | null;
+        const stored = kit.get('tokensJson') as string | null;
+        // The stored tokens are the old preset, filled in. Under a new one they would win everywhere and change
+        // nothing, so a preset chosen on its own replaces them, as in the studio: only the kit's cursors stay.
+        const newPreset = presetId !== oldPresetId && presetId !== null && presetId in PRESET_MAP;
         const tokensJsonInput =
             typeof body.tokensJson === 'string'
                 ? body.tokensJson
                 : body.tokensJson
                   ? JSON.stringify(body.tokensJson)
-                  : (kit.get('tokensJson') as string | null);
-        const presetId = (body.themePresetId as string | null) ?? (kit.get('themePresetId') as string | null);
+                  : newPreset
+                    ? cursorsOf(stored)
+                    : stored;
 
         // Expand preset and merge with custom overrides
         const expandedTokens = expandPresetToTokens(presetId, tokensJsonInput);

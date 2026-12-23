@@ -3,6 +3,7 @@
 // Self-contained: identity, logos, colors, fonts, theme. Scoped by appId.
 // ---------------------------------------------------------------------------
 
+import { UNNAMED_BRAND } from '../defaults';
 import type { LayoutConfig } from '@ottabase/ottalayout';
 import { BaseModel, type ModelFields, type PackageType } from '@ottabase/ottaorm';
 import type { BrandTheme } from '../theme';
@@ -174,7 +175,7 @@ export class BrandKit extends BaseModel {
             appId: null,
             isDefault: true,
             name: 'Default',
-            brandName: 'Ottabase',
+            brandName: UNNAMED_BRAND,
             themePresetId: 'verdant',
             defaultColorScheme: 'system',
             allowDarkModeToggle: true,

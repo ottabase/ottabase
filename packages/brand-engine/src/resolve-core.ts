@@ -23,6 +23,7 @@ import {
     DEFAULT_MOTION,
     DEFAULT_SHADOWS,
     DEFAULT_SHADOWS_DARK,
+    DEFAULT_RADIUS,
     DEFAULT_SPACING,
     DEFAULT_TYPOGRAPHY,
     SYSTEM_TYPOGRAPHY,
@@ -172,7 +173,7 @@ export function resolveRadius(
     mode: ColorScheme,
 ): { radius: string; radiusScale?: Record<string, string> } {
     const raw = pickMode<TokenRadius>(tokens?.radius, mode);
-    if (raw === undefined) return { radius: '0.5rem' };
+    if (raw === undefined) return { radius: DEFAULT_RADIUS };
     if (typeof raw === 'string') return { radius: raw };
 
     const scale: Record<string, string> = {};
@@ -180,7 +181,7 @@ export function resolveRadius(
         if (typeof val === 'string') scale[size] = val;
     }
     // The scalar keeps calc-chain fallbacks meaningful: base > lg > default
-    const radius = scale['base'] ?? scale['lg'] ?? '0.5rem';
+    const radius = scale['base'] ?? scale['lg'] ?? DEFAULT_RADIUS;
     delete scale['base']; // `base` is only a scalar source, not an emitted size
     return { radius, radiusScale: Object.keys(scale).length > 0 ? scale : undefined };
 }

@@ -39,8 +39,8 @@ describe('Design System v1 defaults', () => {
         }
     });
 
-    it('reads in Inter and copies in JetBrains Mono', () => {
-        expect(DEFAULT_TYPOGRAPHY.heading.fontFamily).toBe('Inter');
+    it('titles in Sora, reads in Inter and copies in JetBrains Mono', () => {
+        expect(DEFAULT_TYPOGRAPHY.heading.fontFamily).toBe('Sora');
         expect(DEFAULT_TYPOGRAPHY.body.fontFamily).toBe('Inter');
         expect(DEFAULT_TYPOGRAPHY.mono.fontFamily).toBe('JetBrains Mono');
         expect(DEFAULT_TYPOGRAPHY.mono.url).toContain('JetBrains+Mono');

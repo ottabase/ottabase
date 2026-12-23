@@ -1,317 +1,272 @@
 # @ottabase/brand-engine
 
-Unified theme engine for Ottabase — design tokens, preset template expansion, CSS variable injection, email branding,
-and brand persistence via D1.
+Decides how the app looks: colours, fonts, corners, shadows, motion, logos and custom CSS, kept in the database and put
+into the page as CSS variables. Reach for it when you want to change the look, give a part of the site its own, or move
+a finished design system into Ottabase.
 
-## Features
+[The design system](../../docs/DESIGN_SYSTEM.md) says how screens are made with it. The React side is
+[`@ottabase/brand-engine-react`](../brand-engine-react/README.md), and the frame around a page is
+[`@ottabase/ottalayout`](../ottalayout/README.md).
 
-- **Design Tokens** — Typed schema for colors, typography, spacing, shadows, motion, cursors — plus the v2 categories
-  below for full design-system fidelity
-- **Preset Templates** — Theme presets expanded and saved to database (no runtime resolution needed)
-- **CSS Runtime** — Inject design tokens as CSS custom properties; auto-load Google Fonts
-- **Critical CSS** — Server-rendered dual-mode (light + dark) style tags for zero-FOUC
-- **Effects Stylesheet** — Generated `@font-face`/`@keyframes`/text styles/link contract/theme CSS (`#brand-effects`)
-- **Email Branding** — Replace `{{brandName}}`, `{{logoUrl}}`, etc. in email HTML
-- **Favicon** — Resolve best favicon URL from brand config
-- **Built-in Presets** — Verdant (Ottabase Design System v1, the framework default and the engine's merge-under
-  defaults; see `docs/DESIGN_SYSTEM.md`), Default, Neo, Crisp, Funky, Artisan, Midnight, Rose, plus two full 1:1
-  design-system ports used as fidelity references: Visited (the90s.page) and Marquee (uppcoming)
-- **Fonts & Cursors** — Google Fonts catalog, custom cursor SVG registry
+## Install
 
-## v2 Token Categories (design-system fidelity)
+Every app made from the `web` template has it. To use it in a package of your own, add
+`"@ottabase/brand-engine": "workspace:*"` to its dependencies.
 
-Two families of categories:
+## Quick example
 
-- **Defaulted** (`color`, `typography`, `spacing`, `radius`, `shadow`, `motion`) — engine defaults are merged under
-  theme values; their vars are always emitted.
-- **Sparse** (everything below) — emitted **only when the theme defines them**. Fallbacks live in the consumers
-  (`tailwind.base.css` utilities + static rules in `ui/styles/ui.css`), so a theme that defines none of them renders
-  pixel-identical to a pre-v2 app. That is the **fallback-chain law**: every consumer reads
-  `var(--specific, var(--global, <today's literal>))`.
+Open Admin > Appearance > Brand kits, pick a preset and change what you like. A **brand kit** is a name, its logos and a
+full set of values, called tokens. The page shows the result as you go.
 
-| Category      | Shape (in `tokensJson`)                                                     | Emission                                                                      |
-| ------------- | --------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| `palette`     | `{ "link": "#2323E8", "glow": "color-mix(in srgb, var(--link) 36%, …)" }`   | `--{name}` **verbatim** — one-knob `color-mix()` ramps live here              |
-| `typography`  | open roles: `heading/body/handwriting/mono` + any (`label`, `ticker`, …)    | `--font-{role}`, `--typography-{role}-{weight,line-height,spacing,transform}` |
-| `typeScale`   | `{ "sm": { "size": "14px", "lineHeight": "1.55" }, … }`                     | `--text-{step}(-lh/-ls/-weight)` → every Tailwind `text-{step}`               |
-| `radius`      | scalar **or** `{ base, sm, md, lg, xl, 2xl, full }`                         | `--radius`, `--radius-{size}` (set `full: 2px` to ban pills)                  |
-| `shadow`      | open record: `xs..xl` + named extras (`glow`, …); `"none"` allowed          | `--shadow-{name}`                                                             |
-| `border`      | `{ width, widthStrong, style }`                                             | `--border-width(-strong)`, `--border-style`                                   |
-| `motion`      | + `easingSpring`, `durations`/`easings` records, `keyframes` (registry: ok) | `--ease-spring`, `--duration-{name}`, `@keyframes` in effects                 |
-| `focus`       | `{ width, style, color, offset }`                                           | `--focus-ring-*` → ONE global `:focus-visible` rule                           |
-| `interaction` | `{ hoverTransform, hoverFilter, activeTransform, activeShadow, … }`         | `--hover-*` / `--press-*` — press physics on `[data-slot]`                    |
-| `links`       | `{ color, hoverColor, visitedColor, activeColor, underline, thickness, … }` | `--link-*` + generated anchor contract (incl. real `:visited`)                |
-| `selection`   | `{ background, foreground }`                                                | `::selection` via `--selection-bg/fg`                                         |
-| `scrollbar`   | `{ width, thumb, track }` (define thumb+track together)                     | `scrollbar-width/color` on `:root`                                            |
-| `native`      | `{ colorScheme: 'auto', accentColor, caretColor, tapHighlight }`            | native controls/scrollbars/autofill follow the theme                          |
-| `zIndex`      | `{ header: 40, modal: 50, toast: 100, … }`                                  | `--z-{name}` + Tailwind `z-{name}` utilities                                  |
-| `textStyles`  | `{ "kicker": { fontRole, size, tracking, transform, … } }`                  | generated `.ts-{name}` voice classes                                          |
-| `fontFaces`   | `[{ family, src, weight: '100 900', stretch, display }]`                    | generated `@font-face` (self-hosted/variable fonts)                           |
-| `effects`     | `{ utilities: { fx: 'registry:scanlines' }, css: '…raw theme css…' }`       | generated utility classes + verbatim theme CSS (sanitized)                    |
-| `scopes`      | `{ "afterdark": { color: {…}, palette: {…}, focus: {…} } }`                 | `[data-brand-scope="afterdark"] { --vars }` token **rooms**                   |
-| `surface`     | `{ backdrop: 'radial-gradient(…)' }`                                        | `--bg-backdrop` body background layer                                         |
-| `aliases`     | `{ "brand": "primary" }`                                                    | alias color entries (active in every pipeline)                                |
-
-Notes:
-
-- Every mode-aware category accepts the `{ light, dark }` `ModeValue` split; a flat value applies to both modes.
-- `tokensJson` keys are singular (`color`, `shadow`). The plural `colors`/`shadows` is only the preset-JSON format that
-  `fromLegacyThemeConfig` converts; a stored `colors` key is ignored.
-- `TOKEN_CATEGORY_KEYS` (tokens.ts) is the single source of truth — preset expansion, the legacy adapter and preview all
-  iterate it, so **adding a category = type + default + resolver in `resolve-core.ts` + emitter**.
-- Resolution is shared: `resolve-core.ts` backs `resolveTheme`, `brandKitToTheme` and `buildPreviewTheme` (previously
-  three drifting copies).
-- **Three stylesheets**, all edge-injected and client-replaced by id: `#brand-critical` (vars + scope rooms),
-  `#brand-effects` (generated rules), `#brand-custom-css` (kit escape hatch). The client applies themes by replacing
-  stylesheet text (`applyBrandTheme(light, dark)` from `@ottabase/brand-engine/dom`) — never inline styles — so
-  `.dark`/scope re-binding is pure CSS cascade. The root entry has no DOM globals, so Workers use it to build the same
-  stylesheets server-side; only `/dom` (`applyBrandTheme`, `injectFont`, `upsertStyleElement`) touches `document`.
-
-### Component hooks (@ottabase/ui)
-
-Injected theme CSS comes after the bundled CSS, so equal-specificity selectors win: every `@ottabase/ui` primitive
-stamps `data-slot` (CVA components also stamp `data-variant`/`data-size`), which makes
-`[data-slot='button'][data-variant='outline']:hover { … }` the component restyling API. Button/Card also ship an empty
-`[data-decor]` span (hidden by default) for shine/ornament layers. For components whose **DOM** must differ, register a
-React override: `<BrandComponentsProvider overrides={{ button: UppButton }}>` (Tier-2 escape hatch — prefer CSS).
-
-### Porting a design system (checklist)
-
-See `themes/visited.json` — a complete 1:1 port of "Visited" (the90s.page). Recipe: semantic HSL palettes per room →
-`colors` (+ `scopes` for in-page rooms like `afterdark`); brand-knob derivations → `palette` with `color-mix()`; type
-ramp → `typeScale`; chrome laws → `radius`/`shadow`/`border`/`focus`/`links`/`selection`/`native`; press feel →
-`interaction` (+ `motion.durations`); named voices → `textStyles`; bespoke recipes → `effects.utilities` +
-`effects.css`. Anything still missing belongs in kit `customCss` (now edge-injected, zero FOUC) or a Tier-2 component
-override.
-
-> **Architecture Note**: Presets are **templates**, not runtime themes. When a preset is selected, it's expanded to a
-> complete theme and saved to the database. This eliminates runtime resolution complexity and Cloudflare Workers isolate
-> state issues. The database becomes the single source of truth.
-
-> **Layout types & presets** live in [`@ottabase/ottalayout`](../ottalayout/README.md). **React bindings**
-> (`BrandProvider`, `LayoutResolver`) live in [`@ottabase/brand-engine-react`](../brand-engine-react/README.md).
-
-## Quick Start
-
-### Design Tokens & Access
+The same through the API:
 
 ```typescript
-import { getToken, DEFAULT_COLORS_LIGHT } from '@ottabase/brand-engine';
+import { useApiClient } from '@ottabase/ottaorm/client';
 
-const primary = getToken(DEFAULT_COLORS_LIGHT, 'colors.primary.500');
-```
+const api = useApiClient();
 
-### Preset Expansion (Server-Side)
-
-Preset expansion is internal to the brand-kit handlers (`handleCreateBrandKit` / `handleUpdateBrandKit` in
-`@ottabase/brand-engine/handlers`): when a request sets `themePresetId`, the preset is expanded to full tokens and
-merged with any custom `tokensJson` overrides (cursors, which presets don't define, are preserved) before the kit is
-saved. Send the preset id through the brand-kit API rather than expanding it yourself:
-
-```typescript
-// PUT /api/brand/kits/:id — the handler expands the preset and merges overrides
-// (api = useApiClient() from @ottabase/ottaorm/client; customOverrides = partial tokens object or null)
 await api(`/api/brand/kits/${kitId}`, {
     method: 'PUT',
-    body: { themePresetId: 'verdant', tokensJson: customOverrides },
+    body: {
+        themePresetId: 'verdant',
+        tokensJson: { color: { light: { primary: '212 72% 42%' }, dark: { primary: '212 80% 64%' } } },
+    },
 });
 ```
 
-### Load and Apply Theme (Client & Server)
+The Worker fills in the preset, lays your values over it, and stores the whole. Send another `themePresetId` without
+`tokensJson` to take that preset as it is: of the old values, only the cursors stay.
 
-```typescript
-import { applyBrandTheme } from '@ottabase/brand-engine/dom'; // browser-only
-import { brandKitToTheme } from '@ottabase/brand-engine/persistence';
+## What a kit fills in
 
-// Load brand kit from DB
-const kit = await BrandKit.findByAppId(appId);
+| In the kit              | Where people see it                                                      |
+| ----------------------- | ------------------------------------------------------------------------ |
+| Brand name              | The header, the sign-in pages, the tab, link previews and mails          |
+| Tagline                 | The footer, the sign-in pages and link previews                          |
+| Logo, and logo for dark | Instead of the icon and the name in the header. One of the two is enough |
+| Icon                    | The tab, and beside the name when there is no logo                       |
+| Link preview            | The picture a chat or a social site shows for a link to the app          |
+| Email logo              | The top of every mail. Use a PNG, because mail apps do not draw SVG      |
+| Visitors can switch     | Whether there is a switch between light and dark                         |
+| Hide the Ottabase line  | The line in the footer that says what the app is built with              |
 
-// Convert to resolved theme
-const theme = await brandKitToTheme(kit, 'light'); // or 'dark'
+A kit that is still called `My App` counts as having no name, and the app's name from
+[its settings](../config/README.md) is shown. A page with a preview of its own, such as a blog post, keeps that one.
 
-// Apply to document (client-side)
-applyBrandTheme(theme);
+## Use the look in your own code
+
+Never write a colour or a size into a component. Use the variable, or the Tailwind class that reads it:
+
+```css
+.badge {
+    background: hsl(var(--primary));
+    border-radius: var(--radius);
+    transition: background var(--duration-fast);
+}
 ```
 
-### Generate Palette from Brand Color
+Colours in `color` are three numbers, `157 82% 26%`, so that Tailwind can add transparency: `bg-primary/20`. Every other
+colour is a complete CSS colour.
 
-```typescript
-import { buildTokensFromBaseColor } from '@ottabase/brand-engine';
-
-const tokens = buildTokensFromBaseColor('#4f46e5');
-// → full DesignTokens with auto-generated semantic palette
-```
-
-### Critical CSS (SSR)
-
-```typescript
-import { buildCriticalStyleTagDual } from '@ottabase/brand-engine';
-
-// Generates <style> tag with both light & dark tokens for zero-FOUC
-const styleTag = buildCriticalStyleTagDual(lightTokens, darkTokens);
-// Inject into <head> in your worker response
-```
-
-### Email Branding
-
-```typescript
-import { applyBrandToEmail } from '@ottabase/brand-engine';
-
-const html = '<img src="{{logoUrl}}" /><h1>{{brandName}}</h1>';
-const branded = applyBrandToEmail(html, resolvedConfig);
-```
-
-### Favicon
+In the Worker, read the brand of the app:
 
 ```typescript
 import { getFaviconUrl } from '@ottabase/brand-engine';
+import { resolveConfigFromFull, resolveFullBrandConfig } from '@ottabase/brand-engine/persistence';
+import { brandEnv, getAppId } from '../lib/brand-utils';
 
-const url = getFaviconUrl(config);
-// → <link rel="icon" href={url} />
+const full = await resolveFullBrandConfig(brandEnv(env), { appId: getAppId(env) });
+const brand = full && resolveConfigFromFull(full, '/', 'light');
+console.log(brand?.brandName, brand && getFaviconUrl(brand));
 ```
 
-### Google Fonts
+For mails, `brandForEmail(brand)` gives the name, the email logo and the main colour as a hex, ready for `setEmailBrand`
+in [`@ottabase/email`](../email/README.md). otta-web already does this for every mail it sends, with the kit of its
+front page.
 
-```typescript
-import { buildGoogleFontUrl, GOOGLE_FONTS } from '@ottabase/brand-engine';
+## Write a theme
 
-const url = buildGoogleFontUrl('Inter', [400, 600]);
-// → 'https://fonts.googleapis.com/css2?family=Inter:wght@400;600&display=swap'
-```
-
-## API Endpoints
-
-Wire in your Cloudflare Worker via handlers from `@ottabase/brand-engine/handlers`.
-
-| Method | Path                        | Description                                   |
-| ------ | --------------------------- | --------------------------------------------- |
-| GET    | `/api/brand`                | Resolved brand config (per-app)               |
-| GET    | `/api/brand/presets`        | List available theme presets (JSON)           |
-| GET    | `/api/brand/kits`           | List brand kits for app                       |
-| POST   | `/api/brand/kits`           | Create brand kit (expands preset if selected) |
-| PUT    | `/api/brand/kits/:id`       | Update brand kit (re-expands preset)          |
-| DELETE | `/api/brand/kits/:id`       | Delete brand kit                              |
-| POST   | `/api/brand/kits/:id/clone` | Clone brand kit                               |
-| POST   | `/api/brand/kits/:id/logo`  | Upload logo (logo, logo-dark, icon, og-image) |
-
-Logos are stored through the host's files service (purpose `brand-asset`: public, raster or SVG, served under the
-sandbox CSP): the host passes a `BrandAssetClient` (`{ upload, remove, url }`) to `handleUploadBrandKitLogo` and
-`handleDeleteBrandKit`. A kit keeps only the public storage key; a replaced or deleted kit's logo file is removed once
-no other kit (a clone) still points at it. `R2_PUBLIC_URL` in the handler env is the base those keys are served from. |
-GET | `/api/brand/layouts` | List layout templates | | PUT | `/api/brand/layouts` | Create/update layout template (own
-app only) | | GET | `/api/brand/mappings` | List route mappings | | PUT | `/api/brand/mappings` | Replace route mappings
-(all-or-nothing) | | GET | `/api/brand/menu-slots` | Resolved menu slot assignments (with menus) | | GET |
-`/api/brand/menu-slots/raw` | Raw slot assignments (admin editing) | | PUT | `/api/brand/menu-slots` | Replace all slot
-assignments |
-
-Updating a layout template that belongs to another app returns 404. `PUT /api/brand/mappings` validates every entry
-(`mappings` array; `pathPattern`, `layoutTemplateId`, `brandKitId` strings; `tokenOverridesJson` valid JSON) before it
-deletes anything, so a bad request leaves the existing mappings intact.
-
-### Menu Slot Endpoints
-
-Menu slots map named layout positions (e.g. `header-nav`, `sidebar-nav`) to specific menus with a render type. The
-resolved data is also included in the `GET /api/brand` response so clients get everything in one fetch.
-
-**GET /api/brand/menu-slots** — Returns resolved slot assignments grouped by slot name, including full menu + items:
+Tokens are JSON. This one sets colours, a font, sharp corners and a feel for buttons:
 
 ```json
 {
-    "header-nav": [
-        {
-            "slotName": "header-nav",
-            "menuId": "menu-abc",
-            "renderType": "mega",
-            "sortOrder": 0,
-            "menu": { "id": "menu-abc", "name": "Main Nav", "slug": "main-nav", "type": "mega", "items": [...] }
-        }
-    ],
-    "footer-nav": [...]
+    "color": {
+        "light": { "primary": "240 77% 52%" },
+        "dark": { "primary": "240 90% 72%" }
+    },
+    "palette": {
+        "link": "#2323E8",
+        "link-wash": "color-mix(in oklab, var(--link) 8%, hsl(var(--background)))"
+    },
+    "typography": {
+        "heading": { "fontFamily": "Archivo", "fontWeight": "800", "textTransform": "uppercase" }
+    },
+    "radius": { "base": "2px", "full": "2px" },
+    "interaction": { "activeTransform": "scale(0.97)" }
 }
 ```
 
-**PUT /api/brand/menu-slots** — Replace all assignments for the app:
+Colours, fonts, spacing, corners, shadows and motion always have a value, from the default theme if not from yours. The
+rest does nothing until you set it. Most take one value, or `{ "light": …, "dark": … }`.
+
+### What you can set
+
+| Key           | Holds                                                                                                                                          | Becomes                                  |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `color`       | `primary`, `background` and the other named colours, in `light` and `dark`                                                                     | `--primary`                              |
+| `palette`     | Colours with names of your own, also made with `color-mix()`                                                                                   | `--{name}`                               |
+| `aliases`     | A second name for a colour: `{ "brand": "primary" }`                                                                                           | `--brand`                                |
+| `typography`  | `heading`, `body`, `mono`, `handwriting` and more, each with `fontFamily`, `url`, `fontWeight`, `lineHeight`, `letterSpacing`, `textTransform` | `--font-{role}`, `--typography-{role}-*` |
+| `typeScale`   | `{ "sm": { "size": "14px", "lineHeight": "1.55" } }`                                                                                           | `text-sm` and the others                 |
+| `fontFaces`   | Fonts you host: `family`, `src`, `weight`, `stretch`, `display`                                                                                | `@font-face`                             |
+| `spacing`     | Lengths by purpose                                                                                                                             | `--spacing-{name}`                       |
+| `radius`      | One length, or `base`, `sm`, `md`, `lg`, `xl`, `2xl`, `full`                                                                                   | `--radius`, `--radius-{size}`            |
+| `shadow`      | `xs` to `xl` and names of your own                                                                                                             | `--shadow-{name}`                        |
+| `border`      | `width`, `widthStrong`, `style`                                                                                                                | `--border-width`, `--border-style`       |
+| `motion`      | Durations, easings, `keyframes`, `disableAnimations`                                                                                           | `--duration-{name}`, `--ease-{name}`     |
+| `interaction` | How things answer: `hoverTransform`, `hoverFilter`, `activeTransform`, `activeShadow`                                                          | `--hover-*`, `--press-*`                 |
+| `focus`       | The focus ring: `width`, `style`, `color`, `offset`                                                                                            | `--focus-ring-*`                         |
+| `links`       | `color`, `hoverColor`, `visitedColor`, `activeColor`, `underline`, `thickness`                                                                 | `--link-*`, for links in text            |
+| `selection`   | `background`, `foreground` of marked text                                                                                                      | `--selection-bg`, `--selection-fg`       |
+| `scrollbar`   | `width`, `thumb`, `track`. Set the last two together                                                                                           | `--scrollbar-*`                          |
+| `native`      | `colorScheme`, `accentColor`, `caretColor`, `tapHighlight`                                                                                     | The browser's own controls               |
+| `zIndex`      | `{ "header": 40, "modal": 50 }`                                                                                                                | `--z-{name}`, `z-{name}`                 |
+| `textStyles`  | Voices such as `kicker`: `fontRole`, `size`, `fontWeight`, `letterSpacing`, `textTransform`, `color`                                           | The class `ts-{name}`                    |
+| `surface`     | `backdrop`, an image or gradient behind everything                                                                                             | `--bg-backdrop`                          |
+| `effects`     | `utilities`, classes from a list or your own, and `css`, any CSS                                                                               | Classes and rules                        |
+| `scopes`      | A look for one part of a page. See below                                                                                                       | `[data-brand-scope]`                     |
+| `cursors`     | A keyword, `registry:text-beam`, `svg:…` or a URL for `default`, `pointer`, `text`                                                             | `--cursor-{name}`                        |
+| `disabled`    | `fonts`, `motion`, `cursors`: keeps the values, but does not use them                                                                          |                                          |
+
+The keys are singular. A `colors` or `shadows` in a kit is ignored.
+
+## Give one part of a page its own look
+
+Define a scope, and wrap that part in it. This is how a dark box sits in a light page without `dark:` classes:
 
 ```json
-{
-    "slots": [
-        { "slotName": "header-nav", "menuId": "menu-abc", "renderType": "mega", "sortOrder": 0 },
-        { "slotName": "sidebar-nav", "menuId": "menu-def", "renderType": "sidebar", "sortOrder": 0 },
-        { "slotName": "footer-nav", "menuId": "menu-ghi", "renderType": "footer", "sortOrder": 0 }
-    ]
+{ "scopes": { "afterdark": { "color": { "background": "240 20% 6%", "foreground": "0 0% 96%" } } } }
+```
+
+```tsx
+import { BrandScope } from '@ottabase/ui/brand-components';
+
+export const Player = () => <BrandScope name="afterdark">…</BrandScope>;
+```
+
+A scope can hold `color`, `palette`, `shadow`, `radius`, `border`, `links`, `selection` and `focus`.
+
+## Give some addresses their own look
+
+Under Admin > Appearance > Layouts, a rule ties a path such as `/blog/**` to a kit and a layout. The rule with the
+highest priority wins. `*` stands for one part of the path, `**` for any number.
+
+A rule can also change a few values of its kit. Those are written with the names of the finished theme, so here it is
+`colors` and `shadows`:
+
+```json
+{ "colors": { "primary": "212 72% 42%" } }
+```
+
+They count in light and dark alike.
+
+## Restyle a component
+
+Every component of `@ottabase/ui` carries a `data-slot`, and many a `data-variant` and `data-size`. CSS in the kit,
+under `effects.css` or as custom CSS, can reach all of them:
+
+```css
+[data-slot='button'][data-variant='outline']:hover {
+    border-style: dashed;
 }
 ```
 
-Valid `renderType` values: `sidebar`, `flyout`, `mega`, `navbar`, `dropdown`, `footer`.
+It is loaded after the app's own CSS, so it wins. Buttons and cards also have an empty `[data-decor]` for a shine or an
+ornament. When the HTML itself must differ, replace the component with
+[`BrandComponentsProvider`](../brand-engine-react/README.md#replace-a-component).
 
-## Architecture
+## Move a design system in
 
-### Package Structure
+Work from the outside in, and compare as you go. `packages/brand-engine/src/themes/visited.json` and `marquee.json`
+beside it are two complete ones.
 
-```
-@ottabase/brand-engine        ← tokens, themes, CSS, persistence (menus + brand kits), handlers (no React)
-@ottabase/brand-engine-react  ← BrandProvider, LayoutResolver, useBrand()
-@ottabase/ottalayout          ← LayoutConfig types, presets, resolver, validators, React slots (pure)
-@ottabase/ottamenu            ← Menu types (MenuItemDto), renderers, MenuSlotRenderer (pure)
-```
+1. The colours go to `color`, what is mixed from them to `palette`, and the rooms inside a page to `scopes`.
+2. The type ramp goes to `typeScale`, and the named voices to `textStyles`.
+3. The rules for edges go to `radius`, `shadow`, `border`, `focus`, `links`, `selection` and `native`.
+4. The feel goes to `interaction` and `motion`.
+5. What is left goes to `effects.css`. Only then think of replacing a component.
 
-- **brand-engine** owns theme tokens, brand persistence (D1), Menu/MenuItem models, menu slot assignments, and all API
-  handlers
-- **ottalayout** owns layout types and route resolution (pure — no persistence)
-- **ottamenu** owns menu type definitions and React renderers (pure — no persistence)
-- **brand-engine-react** wires them together at runtime with `<BrandProvider>` and `<LayoutResolver>`
+## Add a kind of token
 
-**Dependency flow**: brand-engine → ottalayout (types), ottamenu (types). No circular dependencies.
+For work on this package: add the type and the key to `TOKEN_CATEGORY_KEYS` in `packages/brand-engine/src/tokens.ts`,
+resolve it in `resolve-core.ts`, and write its variables in `emit-vars.ts`, both in the same folder. A key that is not
+on that list is dropped when a kit is saved.
 
-### Preset-as-Template Architecture (v3)
+## Reference
 
-**Flow**: Preset Selection → Expansion → Database → Runtime → Render
+### Entry points
 
-```typescript
-// 1. USER ACTION: Select preset "verdant"
-// Frontend sends: { themePresetId: "verdant" }
+| Import                               | Holds                                                                                 |
+| ------------------------------------ | ------------------------------------------------------------------------------------- |
+| `@ottabase/brand-engine`             | The token types, resolving, stylesheets, mail, `getToken`, `buildTokensFromBaseColor` |
+| `@ottabase/brand-engine/dom`         | `applyBrandTheme`, `injectFont`. Browser only                                         |
+| `@ottabase/brand-engine/persistence` | The models, `resolveFullBrandConfig`, `brandKitToTheme`                               |
+| `@ottabase/brand-engine/handlers`    | What answers the routes below                                                         |
+| `@ottabase/brand-engine/themes`      | The built-in themes and their names                                                   |
+| `@ottabase/brand-engine/fonts`       | `GOOGLE_FONTS`, `buildGoogleFontUrl(family, weights)`                                 |
+| `@ottabase/brand-engine/layouts`     | `DEFAULT_ROUTE_MAPPINGS`                                                              |
 
-// 2. BACKEND: Expand preset to full tokens
-const preset = PRESET_MAP["verdant"];
-const expanded = {
-  color: {
-    light: preset.colors.light,  // Full color palette for light mode
-    dark: preset.colors.dark      // Full color palette for dark mode
-  },
-  typography: preset.typography,
-  spacing: preset.spacing,
-  radius: preset.radius,
-  shadow: preset.shadows,
-  motion: preset.motion
-};
-// User-configured cursors (not in presets) are preserved during expansion
+`buildTokensFromBaseColor(h, s, l)` makes both palettes from one colour. `getToken(tokens, 'color.light.primary')` reads
+a value by its path.
 
-// 3. MERGE: Custom overrides on top of preset
-if (existingCustomColors) {
-  expanded.color.light = { ...expanded.color.light, ...customColors.light };
-  expanded.color.dark = { ...expanded.color.dark, ...customColors.dark };
-}
+### Presets
 
-// 4. SAVE: Store complete theme to DB
-brandKit.tokensJson = JSON.stringify(expanded);
-await brandKit.save();
+`verdant` (the default, and the design system of Ottabase), `default`, `neo`, `crisp`, `funky`, `artisan`, `midnight`,
+`rose`, `visited` and `marquee`. A preset is copied into the kit when you save. Changing the preset's file later changes
+no kit.
 
-// 5. CACHE: Invalidate KV cache, re-warm with fresh DB data
-await warmBrandCache(env, { kitId });
+### Stylesheets
 
-// 6. RUNTIME: Read directly from DB (no resolution needed)
-const tokens = JSON.parse(brandKit.tokensJson);
-const colors = tokens.color[mode]; // 'light' or 'dark'
+The Worker writes these into the page's `<head>`, and the browser replaces them when the look changes:
 
-// 7. RENDER: Apply to document (browser — from '@ottabase/brand-engine/dom')
-applyBrandTheme({ colors, typography, ... });
-```
+| Id                 | Holds                                         |
+| ------------------ | --------------------------------------------- |
+| `brand-critical`   | The variables, light and dark, and the scopes |
+| `brand-effects`    | Fonts, keyframes, text styles, `effects`      |
+| `brand-custom-css` | The kit's custom CSS                          |
 
-**Key Benefits**:
+### Tables
 
-- **Single Source of Truth**: Database contains complete theme
-- **No Runtime Resolution**: No registry lookups, no theme merging
-- **Cursors Preserved**: User-configured cursors persist when switching presets (not in preset templates)
-- **Atomic Updates**: What you save = what renders
-- **Works in Cloudflare Workers**: No module-level state dependencies
-- **Self-Contained Kits**: Each kit independent, no preset dependencies
+`brand_kits`, `layout_templates`, `layout_route_mappings`, `menus`, `menu_items` and `menu_slot_assignments`. They
+belong to an app, not to an organization. A kit with a `parentBrandKitId` takes from its parent what it does not set
+itself.
+
+### Routes
+
+Under `/api/brand`. Reading is open to all, changing takes the right to edit the brand:
+
+| Route                                                             | Does                                                              |
+| ----------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `GET /`                                                           | Kits, rules, layouts and menus, in one answer                     |
+| `GET /presets`                                                    | The presets                                                       |
+| `GET`, `POST /kits`, `GET`, `PUT`, `DELETE /kits/:id`             | The kits                                                          |
+| `POST /kits/:id/clone`                                            | Copies one                                                        |
+| `POST /kits/:id/logo/:type`                                       | Uploads a `logo`, `logo-dark`, `icon`, `og-image` or `email-logo` |
+| `GET`, `PUT /layouts`, `DELETE /layouts/:id`                      | The layouts. One that is in use cannot be deleted                 |
+| `GET`, `PUT /mappings`                                            | The rules. `PUT` replaces all, or none if one is wrong            |
+| `GET`, `POST /menus`, `GET`, `PUT`, `DELETE /menus/:id`           | The menus, also by `/menus/slug/:slug`                            |
+| `POST /menus/:id/items`, `PUT`, `DELETE /menus/:id/items/:itemId` | Their items                                                       |
+| `GET`, `PUT /menu-slots`, `GET /menu-slots/raw`                   | Which menu goes where. `PUT` replaces all                         |
+
+A menu slot is `{ slotName, menuId, renderType, sortOrder }`. `renderType` is `sidebar`, `flyout`, `mega`, `navbar`,
+`dropdown` or `footer`. The names of the slots are in
+[`@ottabase/ottalayout`](../ottalayout/README.md#put-menus-in-the-frame).
+
+## Limits
+
+- The look belongs to the app. An organization cannot have its own.
+- The answer is cached in KV for an hour. A change through these routes renews it at once. One made in the database by
+  hand does not.
+- Custom CSS and `effects.css` are used as they are, apart from what could close the `<style>` tag or run a script. Let
+  only people you trust edit a kit.
+- `applyBrandTheme` needs a browser. In the Worker use the functions that build a stylesheet.

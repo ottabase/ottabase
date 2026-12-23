@@ -471,6 +471,7 @@ export function BrandProvider({
                     return;
                 }
 
+                console.warn('[BrandProvider] The brand config did not load:', errObj.message);
                 setError(errObj);
                 setIsLoading(false);
             }
@@ -502,7 +503,7 @@ export function BrandProvider({
         // Apply fallback theme when API fails and fallbackTheme is provide
         if (!fullConfig) {
             if (fallbackTheme && error) return buildFallbackConfig(fallbackTheme);
-            console.warn('[BrandProvider] No fullConfig available');
+            // Still on its way, which is not worth a warning; a load that failed says so where it fails
             return null;
         }
         if (!routeMatcher) return null;

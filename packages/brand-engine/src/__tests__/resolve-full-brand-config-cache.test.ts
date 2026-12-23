@@ -93,4 +93,18 @@ describe('resolveFullBrandConfig — cache read/write semantics', () => {
             expect.objectContaining({ brandKitsMap: expect.objectContaining({ default: expect.any(Object) }) }),
         );
     });
+
+    it("gives a kit nobody named the app's name, also from the cache, and leaves a named one", async () => {
+        mockGetResolutionData.mockResolvedValue({
+            routeMappings: [],
+            layoutTemplatesMap: {},
+            brandKitsMap: { a: { brandName: 'My App' }, b: { brandName: 'Acme' } },
+        });
+        const names = async (env: object) =>
+            Object.values((await resolveFullBrandConfig(env as never, { appId: 'otta-web' }))!.brandKitsMap).map(
+                (kit) => kit.brandName,
+            );
+        expect(await names({ ...ENV, APP_NAME: 'Fernhill Print' })).toEqual(['Fernhill Print', 'Acme']);
+        expect(await names(ENV)).toEqual(['My App', 'Acme']);
+    });
 });

@@ -3,6 +3,7 @@
 // Resolution: route mappings → match path → Brand Kit + layout
 // ---------------------------------------------------------------------------
 
+import { UNNAMED_BRAND } from '../defaults';
 import type { D1Database, KVNamespace } from '@cloudflare/workers-types';
 import { resolveRouteForPath } from '@ottabase/ottalayout';
 import type { ResolvedBrandTheme } from '../resolver';
@@ -19,6 +20,8 @@ export interface ResolveBrandConfigEnv {
     OBCF_KV: KVNamespace;
     /** Base URL logo keys are served from (the public files bucket). */
     R2_PUBLIC_URL?: string;
+    /** The app's own name: what a kit goes by until somebody gives it one. */
+    APP_NAME?: string;
 }
 
 export interface ResolveBrandConfigOptions {
@@ -57,7 +60,7 @@ async function loadBrandKitsMap(brandKitIds: string[], r2Url: string): Promise<B
             const logos = brandKitLogos(kit, r2Url);
 
             brandKitsMap[kitId] = {
-                brandName: (kit.get('brandName') as string) || 'My App',
+                brandName: (kit.get('brandName') as string) || UNNAMED_BRAND,
                 tagline: (kit.get('tagline') as string) || undefined,
                 logos: {
                     primary: logos.logo,
@@ -86,7 +89,7 @@ async function loadBrandKitsMap(brandKitIds: string[], r2Url: string): Promise<B
         ]);
         const logos = brandKitLogos(defaultKit, '');
         brandKitsMap[defaultKitId] = {
-            brandName: (defaultKit.get('brandName') as string) || 'My App',
+            brandName: (defaultKit.get('brandName') as string) || UNNAMED_BRAND,
             tagline: (defaultKit.get('tagline') as string) || undefined,
             logos: {
                 primary: logos.logo,
@@ -105,6 +108,23 @@ async function loadBrandKitsMap(brandKitIds: string[], r2Url: string): Promise<B
     }
 
     return brandKitsMap;
+}
+
+/**
+ * The kits as people see them: one nobody named goes by the app's name. Done after the cache, so a new name in the app's
+ * config shows at once.
+ */
+function withAppName(
+    kits: BrandResolutionCache['brandKitsMap'],
+    appName?: string,
+): BrandResolutionCache['brandKitsMap'] {
+    if (!appName) return kits;
+    return Object.fromEntries(
+        Object.entries(kits).map(([id, kit]) => [
+            id,
+            kit.brandName === UNNAMED_BRAND ? { ...kit, brandName: appName } : kit,
+        ]),
+    );
 }
 
 /**
@@ -128,6 +148,7 @@ export async function resolveFullBrandConfig(
         if (cached)
             return {
                 ...cached,
+                brandKitsMap: withAppName(cached.brandKitsMap, env.APP_NAME),
                 menuSlots: cached.menuSlots ?? {},
                 r2PublicUrl: r2Url,
             };
@@ -145,6 +166,7 @@ export async function resolveFullBrandConfig(
     };
     const fullConfig: FullBrandConfig = {
         ...cacheData,
+        brandKitsMap: withAppName(brandKitsMap, env.APP_NAME),
         r2PublicUrl: r2Url,
     };
 

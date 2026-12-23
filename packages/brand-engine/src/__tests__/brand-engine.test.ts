@@ -161,7 +161,7 @@ describe('resolveTheme', () => {
         expect(resolved.name).toBe('test');
         expect(resolved.colors.primary).toBe(DEFAULT_COLORS_LIGHT.primary);
         expect(resolved.typography.heading.fontFamily).toBe('Inter');
-        expect(resolved.radius).toBe('0.5rem');
+        expect(resolved.radius).toBe('0.75rem');
         expect(resolved.shadows).toEqual(DEFAULT_SHADOWS);
         expect(resolved.motion).toEqual(DEFAULT_MOTION);
         expect(resolved.layout).toEqual(DEFAULT_LAYOUT);
@@ -509,7 +509,7 @@ describe('buildCSSVarMap', () => {
 
     it('includes radius', () => {
         const vars = buildCSSVarMap(resolved);
-        expect(vars['--radius']).toBe('0.5rem');
+        expect(vars['--radius']).toBe('0.75rem');
     });
 
     it('includes shadow elevation tokens', () => {
