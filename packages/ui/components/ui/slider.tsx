@@ -23,7 +23,7 @@ const Slider = React.forwardRef<React.ElementRef<typeof SliderPrimitive.Root>, S
             >
                 <SliderPrimitive.Track
                     data-slot="slider-track"
-                    className="relative h-2 w-full grow overflow-hidden rounded-full bg-secondary"
+                    className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-secondary"
                 >
                     <SliderPrimitive.Range data-slot="slider-range" className="absolute h-full bg-primary" />
                 </SliderPrimitive.Track>
@@ -32,7 +32,8 @@ const Slider = React.forwardRef<React.ElementRef<typeof SliderPrimitive.Root>, S
                         key={index}
                         data-slot="slider-thumb"
                         aria-label={thumbLabels?.[index] ?? (count === 1 ? props['aria-label'] : undefined)}
-                        className="block h-5 w-5 rounded-full border-2 border-primary bg-background transition disabled:pointer-events-none disabled:opacity-50"
+                        // The halo and the value above a thumb being moved are in styles/ui.css
+                        className="relative block size-[18px] cursor-grab rounded-full border-2 border-primary bg-card shadow-sm transition duration-fast ease-theme active:cursor-grabbing disabled:pointer-events-none disabled:opacity-50"
                     />
                 ))}
             </SliderPrimitive.Root>

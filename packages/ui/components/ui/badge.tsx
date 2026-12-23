@@ -18,14 +18,14 @@ import { useBrandComponent } from '@ottabase/ui/brand-components';
  * `transition` (not transition-colors) so interaction tokens can animate.
  */
 const badgeVariants = cva(
-    'inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-xs font-semibold leading-none transition [&_svg]:size-[13px] [&_svg]:shrink-0',
+    'inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-xs font-medium leading-none transition [&_svg]:size-[13px] [&_svg]:shrink-0',
     {
         variants: {
             variant: {
                 default: 'border-accent-line bg-accent text-accent-foreground',
-                secondary: 'rounded-sm border-border bg-muted font-medium text-subtle-foreground',
+                secondary: 'border-border bg-muted text-subtle-foreground',
                 destructive: 'border-destructive-line bg-destructive-soft text-destructive-text',
-                outline: 'border-input bg-card font-medium text-subtle-foreground',
+                outline: 'border-input bg-card text-subtle-foreground',
             },
         },
         defaultVariants: {

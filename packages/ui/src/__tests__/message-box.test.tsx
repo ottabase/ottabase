@@ -34,7 +34,6 @@ describe('MessageBox message', () => {
         expect(box()).toHaveTextContent('Nothing here yet');
         expect(box()).toHaveAttribute('data-type', 'info');
         expect(icon()).toHaveClass('text-info');
-        expect(box().className).toContain('cursor-default');
     });
 
     it.each([
@@ -58,7 +57,6 @@ describe('MessageBox message', () => {
         expect(box()).toHaveTextContent('Boom');
         expect(box()).toHaveAttribute('data-type', 'error');
         expect(icon()).toHaveClass('text-destructive');
-        expect(box().className).toContain('cursor-not-allowed');
     });
 
     it('falls back to the error name when its message is empty', () => {
@@ -104,6 +102,6 @@ describe('MessageBox loading', () => {
         render(<MessageBox isLoading loadingType="skeleton" />);
         const skeleton = screen.getByRole('status');
         expect(skeleton).toHaveAttribute('aria-live', 'polite');
-        expect(skeleton.querySelectorAll('.animate-pulse').length).toBeGreaterThan(5);
+        expect(skeleton.querySelectorAll('[data-slot="skeleton"]').length).toBe(3);
     });
 });

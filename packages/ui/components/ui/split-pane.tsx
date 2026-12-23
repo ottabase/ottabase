@@ -2,6 +2,8 @@
 
 import * as React from 'react';
 
+import { useElementSize, useMergedRef } from './hooks';
+
 export type SplitType = 'vertical' | 'horizontal';
 
 export interface SplitPaneProps {
@@ -21,6 +23,8 @@ export interface SplitPaneProps {
     snapPoints?: number[];
     /** Distance to a snap point, in pixels, before snapping */
     snapThreshold?: number;
+    /** What the handle resizes, for a screen reader: "Resize the preview". */
+    label?: string;
     /** Called with the new size whenever it changes */
     onChange?: (size: number) => void;
     /** Additional class for the container */
@@ -67,6 +71,8 @@ function useSplitPane({
     onChange,
 }: UseSplitPaneOptions) {
     const containerRef = React.useRef<HTMLDivElement | null>(null);
+    const measured = useElementSize<HTMLDivElement>();
+    const mergedRef = useMergedRef<HTMLDivElement>(containerRef, measured.ref);
     const isDraggingRef = React.useRef(false);
     const [isDragging, setIsDragging] = React.useState(false);
     const [pane1Size, setPane1Size] = React.useState<number>(() => parseDefaultSize(defaultSize).size);
@@ -112,13 +118,13 @@ function useSplitPane({
         [isPercentage, findNearestSnapPoint, minSize, maxSize],
     );
 
-    const handleMouseDown = React.useCallback(() => {
+    const handlePointerDown = React.useCallback(() => {
         isDraggingRef.current = true;
         setIsDragging(true);
     }, []);
 
-    const handleMouseMove = React.useCallback(
-        (event: MouseEvent) => {
+    const handlePointerMove = React.useCallback(
+        (event: PointerEvent) => {
             if (!isDraggingRef.current || !containerRef.current) return;
 
             const rect = containerRef.current.getBoundingClientRect();
@@ -151,10 +157,10 @@ function useSplitPane({
                     delta = step;
                     break;
                 case 'Home':
-                    delta = minSize - pane1Size;
+                    delta = -Infinity;
                     break;
                 case 'End':
-                    delta = (maxSize ?? (isPercentage ? 100 : containerSize)) - pane1Size;
+                    delta = Infinity;
                     break;
                 default:
                     return;
@@ -165,25 +171,36 @@ function useSplitPane({
             setPane1Size(newSize);
             onChange?.(newSize);
         },
-        [split, minSize, maxSize, isPercentage, constrain, onChange, pane1Size],
+        [split, isPercentage, constrain, onChange, pane1Size],
     );
 
-    const handleMouseUp = React.useCallback(() => {
+    const handlePointerUp = React.useCallback(() => {
         isDraggingRef.current = false;
         setIsDragging(false);
     }, []);
 
     React.useEffect(() => {
         if (!isDragging) return;
-        document.addEventListener('mousemove', handleMouseMove);
-        document.addEventListener('mouseup', handleMouseUp);
+        document.addEventListener('pointermove', handlePointerMove);
+        document.addEventListener('pointerup', handlePointerUp);
+        document.addEventListener('pointercancel', handlePointerUp);
         return () => {
-            document.removeEventListener('mousemove', handleMouseMove);
-            document.removeEventListener('mouseup', handleMouseUp);
+            document.removeEventListener('pointermove', handlePointerMove);
+            document.removeEventListener('pointerup', handlePointerUp);
+            document.removeEventListener('pointercancel', handlePointerUp);
         };
-    }, [isDragging, handleMouseMove, handleMouseUp]);
+    }, [isDragging, handlePointerMove, handlePointerUp]);
 
-    return { containerRef, pane1Size, isPercentage, isDragging, handleMouseDown, handleKeyDown };
+    // All three in the unit the size is kept in
+    const across = split === 'vertical' ? measured.width : measured.height;
+    const share = (pixels: number) => (across ? Math.min(100, (pixels / across) * 100) : 0);
+    const range = {
+        now: Math.round(pane1Size),
+        min: Math.round(isPercentage ? share(minSize) : minSize),
+        max: Math.round(isPercentage ? (maxSize && share(maxSize)) || 100 : Math.max(maxSize ?? across, pane1Size)),
+    };
+
+    return { containerRef: mergedRef, range, pane1Size, isPercentage, isDragging, handlePointerDown, handleKeyDown };
 }
 
 const baseStyles: Record<string, React.CSSProperties> = {
@@ -204,6 +221,8 @@ const baseStyles: Record<string, React.CSSProperties> = {
         boxSizing: 'border-box',
         backgroundClip: 'padding-box',
         cursor: 'col-resize',
+        // A finger on the handle drags it instead of the page
+        touchAction: 'none',
         flexShrink: 0,
         transition: 'background-color var(--duration-normal, 200ms) var(--ease, ease)',
     },
@@ -239,6 +258,7 @@ function SplitPane({
     maxHeight,
     snapPoints = [],
     snapThreshold = 20,
+    label = 'Resize',
     onChange,
     className,
     resizerClassName,
@@ -254,18 +274,17 @@ function SplitPane({
     const effectiveMinSize = split === 'vertical' ? (minWidth ?? 50) : (minHeight ?? 50);
     const effectiveMaxSize = split === 'vertical' ? maxWidth : maxHeight;
 
-    const { containerRef, pane1Size, isPercentage, isDragging, handleMouseDown, handleKeyDown } = useSplitPane({
-        split,
-        defaultSize,
-        minSize: effectiveMinSize,
-        maxSize: effectiveMaxSize,
-        snapPoints,
-        snapThreshold,
-        onChange,
-    });
-
-    // Without a max constraint the separator reports 100 (percent, or a nominal pixel ceiling)
-    const ariaValueMax = effectiveMaxSize || 100;
+    const { containerRef, range, pane1Size, isPercentage, isDragging, handlePointerDown, handleKeyDown } = useSplitPane(
+        {
+            split,
+            defaultSize,
+            minSize: effectiveMinSize,
+            maxSize: effectiveMaxSize,
+            snapPoints,
+            snapThreshold,
+            onChange,
+        },
+    );
 
     const childrenArray = React.Children.toArray(children);
     if (childrenArray.length !== 2) {
@@ -310,16 +329,17 @@ function SplitPane({
                 data-slot="split-pane-resizer"
                 className={resizerClassName}
                 style={resizerBaseStyle}
-                onMouseDown={handleMouseDown}
+                onPointerDown={handlePointerDown}
                 onMouseEnter={() => setIsHovering(true)}
                 onMouseLeave={() => setIsHovering(false)}
                 onKeyDown={handleKeyDown}
                 role="separator"
                 aria-orientation={split === 'vertical' ? 'vertical' : 'horizontal'}
-                aria-valuenow={Math.round(pane1Size)}
-                aria-valuemin={effectiveMinSize}
-                aria-valuemax={ariaValueMax}
-                aria-valuetext={isPercentage ? `${Math.round(pane1Size)}%` : `${Math.round(pane1Size)}px`}
+                aria-label={label}
+                aria-valuenow={range.now}
+                aria-valuemin={range.min}
+                aria-valuemax={range.max}
+                aria-valuetext={isPercentage ? `${range.now}%` : `${range.now}px`}
                 tabIndex={0}
             />
             <div data-slot="split-pane-pane" style={pane2SizeStyle}>

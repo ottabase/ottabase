@@ -59,8 +59,9 @@ const DropdownMenuSubContent = React.forwardRef<
     <DropdownMenuPrimitive.SubContent
         ref={ref}
         data-slot="dropdown-menu-sub-content"
+        collisionPadding={8}
         className={cn(
-            'z-50 min-w-[14rem] overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-md duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 origin-(--radix-dropdown-menu-content-transform-origin) data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+            'z-50 sm:min-w-[14rem] max-sm:max-w-(--radix-dropdown-menu-content-available-width) overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 origin-(--radix-dropdown-menu-content-transform-origin) data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
             className,
         )}
         {...props}
@@ -78,7 +79,7 @@ const DropdownMenuContent = React.forwardRef<
             data-slot="dropdown-menu-content"
             sideOffset={sideOffset}
             className={cn(
-                'z-50 min-w-[14rem] overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-md duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 origin-(--radix-dropdown-menu-content-transform-origin) data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+                'z-50 min-w-[14rem] overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 origin-(--radix-dropdown-menu-content-transform-origin) data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
                 className,
             )}
             {...props}
@@ -128,7 +129,7 @@ const DropdownMenuCheckboxItem = React.forwardRef<
             className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center"
         >
             <DropdownMenuPrimitive.ItemIndicator>
-                <Check className="h-4 w-4" />
+                <Check className="draw-in size-4 text-primary" />
             </DropdownMenuPrimitive.ItemIndicator>
         </span>
         {children}
@@ -154,7 +155,7 @@ const DropdownMenuRadioItem = React.forwardRef<
             className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center"
         >
             <DropdownMenuPrimitive.ItemIndicator>
-                <Circle className="h-2 w-2 fill-current" />
+                <Circle className="draw-in size-2 fill-current text-primary" />
             </DropdownMenuPrimitive.ItemIndicator>
         </span>
         {children}
@@ -171,11 +172,7 @@ const DropdownMenuLabel = React.forwardRef<
     <DropdownMenuPrimitive.Label
         ref={ref}
         data-slot="dropdown-menu-label"
-        className={cn(
-            'px-2.5 pb-1 pt-2 text-xs font-semibold uppercase tracking-[0.06em] text-muted-foreground',
-            inset && 'pl-8',
-            className,
-        )}
+        className={cn('px-2.5 pb-1 pt-2 text-xs font-medium text-muted-foreground', inset && 'pl-8', className)}
         {...props}
     />
 ));

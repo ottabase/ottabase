@@ -36,7 +36,7 @@ export const StatusChip = React.forwardRef<HTMLSpanElement, StatusChipProps>(
             data-tone={tone}
             data-size={size}
             className={cn(
-                'inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-xs font-semibold leading-none',
+                'inline-flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-full border px-2 text-xs font-medium leading-none',
                 TONE_SURFACE,
                 size === 'lg' && 'h-[26px] px-2.5 text-sm',
                 className,
@@ -139,10 +139,7 @@ export const PremiumMark = React.forwardRef<HTMLSpanElement, PremiumMarkProps>(
             ref={ref}
             data-slot="premium"
             title="Premium Package"
-            className={cn(
-                'inline-flex items-center gap-1 text-xs font-semibold uppercase tracking-[0.06em] text-muted-foreground',
-                className,
-            )}
+            className={cn('inline-flex items-center gap-1 text-xs font-medium text-muted-foreground', className)}
             {...props}
         >
             <Crown aria-hidden="true" className="size-3 shrink-0 [stroke-width:2.25]" />
@@ -163,7 +160,7 @@ export const LiveDot = React.forwardRef<HTMLSpanElement, LiveDotProps>(
             data-slot="live"
             data-tone={tone}
             className={cn(
-                'inline-block size-2 shrink-0 rounded-full bg-[color:var(--t-solid)] shadow-[0_0_0_3px_color-mix(in_srgb,var(--t-solid)_22%,transparent)]',
+                'inline-block size-2 shrink-0 rounded-full bg-[color:var(--t-solid)] motion-safe:animate-live',
                 className,
             )}
             {...props}

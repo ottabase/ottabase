@@ -1,9 +1,12 @@
+'use client';
+
 import * as React from 'react';
 import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-react';
 import { Slot } from '@radix-ui/react-slot';
 
 import { cn } from '@ottabase/ui/lib/utils';
 import { ButtonProps, buttonVariants } from './button';
+import { GlideMarker, useGlide } from './glide';
 
 const Pagination = ({ className, ...props }: React.ComponentProps<'nav'>) => (
     <nav
@@ -17,14 +20,20 @@ const Pagination = ({ className, ...props }: React.ComponentProps<'nav'>) => (
 Pagination.displayName = 'Pagination';
 
 const PaginationContent = React.forwardRef<HTMLUListElement, React.ComponentProps<'ul'>>(
-    ({ className, ...props }, ref) => (
-        <ul
-            ref={ref}
-            data-slot="pagination-content"
-            className={cn('flex flex-row items-center gap-1', className)}
-            {...props}
-        />
-    ),
+    ({ className, ...props }, ref) => {
+        const glide = useGlide<HTMLDivElement>();
+        return (
+            <div ref={glide} className="relative isolate">
+                <GlideMarker />
+                <ul
+                    ref={ref}
+                    data-slot="pagination-content"
+                    className={cn('flex flex-row items-center gap-1', className)}
+                    {...props}
+                />
+            </div>
+        );
+    },
 );
 PaginationContent.displayName = 'PaginationContent';
 
@@ -47,13 +56,15 @@ const PaginationLink = React.forwardRef<HTMLAnchorElement, PaginationLinkProps>(
                 ref={ref}
                 aria-current={isActive ? 'page' : undefined}
                 data-slot="pagination-link"
-                data-variant={isActive ? 'outline' : 'ghost'}
+                data-variant="ghost"
+                data-glide-item=""
                 data-size={size ?? 'default'}
                 className={cn(
                     buttonVariants({
-                        variant: isActive ? 'outline' : 'ghost',
+                        variant: 'ghost',
                         size,
                     }),
+                    'tabular-nums hover:bg-transparent aria-[current=page]:font-semibold aria-[current=page]:text-accent-foreground',
                     className,
                 )}
                 {...props}
@@ -73,7 +84,7 @@ const PaginationPrevious = React.forwardRef<HTMLAnchorElement, React.ComponentPr
             {...props}
         >
             <ChevronLeft className="h-4 w-4" />
-            <span>Previous</span>
+            <span className="max-sm:sr-only">Previous</span>
         </PaginationLink>
     ),
 );
@@ -88,7 +99,7 @@ const PaginationNext = React.forwardRef<HTMLAnchorElement, React.ComponentProps<
             className={cn('gap-1 pr-2.5', className)}
             {...props}
         >
-            <span>Next</span>
+            <span className="max-sm:sr-only">Next</span>
             <ChevronRight className="h-4 w-4" />
         </PaginationLink>
     ),
@@ -97,12 +108,11 @@ PaginationNext.displayName = 'PaginationNext';
 
 const PaginationEllipsis = ({ className, ...props }: React.ComponentProps<'span'>) => (
     <span
-        aria-hidden
         data-slot="pagination-ellipsis"
         className={cn('flex h-9 w-9 items-center justify-center', className)}
         {...props}
     >
-        <MoreHorizontal className="h-4 w-4" />
+        <MoreHorizontal className="h-4 w-4" aria-hidden />
         <span className="sr-only">More pages</span>
     </span>
 );

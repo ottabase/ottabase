@@ -74,6 +74,13 @@ export const STATUS_LANGUAGE = {
         retrying: entry('amber', 'Retrying', RotateCcw),
         failed: entry('red', 'Failed', CircleX),
     },
+    /** Something written: a post, a page, a changelog entry. Live is healthy; a draft asks nothing of anyone. */
+    post: {
+        draft: entry('neutral', 'Draft', CircleDashed),
+        scheduled: entry('blue', 'Scheduled', Clock),
+        published: entry('green', 'Published', CircleCheck),
+        archived: entry('smoke', 'Archived', CircleDashed),
+    },
     /** A subscription or plan. */
     billing: {
         trial: entry('blue', 'Trial', Clock),

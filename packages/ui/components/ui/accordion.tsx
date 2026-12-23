@@ -2,7 +2,6 @@
 
 import * as React from 'react';
 import * as AccordionPrimitive from '@radix-ui/react-accordion';
-import { ChevronDown } from 'lucide-react';
 
 import { cn } from '@ottabase/ui/lib/utils';
 
@@ -25,13 +24,18 @@ const AccordionTrigger = React.forwardRef<
             ref={ref}
             data-slot="accordion-trigger"
             className={cn(
-                'flex flex-1 items-center justify-between py-4 font-medium transition-all hover:underline [&[data-state=open]>svg]:rotate-180',
+                'group/accordion flex flex-1 items-center justify-between gap-4 py-4 text-left font-medium transition duration-fast ease-theme hover:text-accent-foreground',
                 className,
             )}
             {...props}
         >
             {children}
-            <ChevronDown className="h-4 w-4 shrink-0 transition-transform duration-normal ease-theme" />
+            {/* A plus whose upright lies down when it opens: closed is two strokes, open is one line */}
+            <span
+                aria-hidden="true"
+                data-slot="accordion-icon"
+                className="relative size-3.5 shrink-0 text-muted-foreground transition duration-normal ease-theme before:absolute before:inset-x-0 before:top-1/2 before:h-[1.5px] before:-translate-y-1/2 before:rounded-full before:bg-current after:absolute after:inset-x-0 after:top-1/2 after:h-[1.5px] after:-translate-y-1/2 after:rotate-90 after:rounded-full after:bg-current after:transition-transform after:duration-slow after:ease-theme group-hover/accordion:text-accent-foreground group-data-[state=open]/accordion:after:rotate-0"
+            />
         </AccordionPrimitive.Trigger>
     </AccordionPrimitive.Header>
 ));

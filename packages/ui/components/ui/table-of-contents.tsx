@@ -34,8 +34,8 @@ export interface TableOfContentsProps extends Omit<React.HTMLAttributes<HTMLElem
     selector?: string;
     /** Re-scan the headings when this changes (the page or the document shown). */
     rescanKey?: unknown;
-    /** IntersectionObserver root margin for the scroll spy. */
-    rootMargin?: string;
+    /** Pixels from the top at which a heading counts as reached: the height of a sticky header. Default 80. */
+    offset?: number;
     /** Called after a click scrolled to the heading. */
     onItemClick?: (id: string) => void;
     /** A small heading above the list, e.g. "On this page". */
@@ -51,7 +51,7 @@ const TableOfContents = React.forwardRef<HTMLElement, TableOfContentsProps>(
             activeId,
             selector,
             rescanKey,
-            rootMargin,
+            offset,
             onItemClick,
             title,
             unstyled = false,
@@ -62,7 +62,7 @@ const TableOfContents = React.forwardRef<HTMLElement, TableOfContentsProps>(
         ref,
     ) => {
         // `:not(*)` matches nothing, so the spy stays idle without a selector
-        const [spyId, setSpyId] = useScrollSpy(selector || ':not(*)', { rootMargin, rescanKey });
+        const [spyId, setSpyId] = useScrollSpy(selector || ':not(*)', { offset, rescanKey });
         const reducedMotion = useReducedMotion();
         const current = activeId === undefined ? spyId : activeId;
         const minDepth = items.reduce((min, item) => Math.min(min, item.depth ?? 1), Infinity);
@@ -94,9 +94,7 @@ const TableOfContents = React.forwardRef<HTMLElement, TableOfContentsProps>(
                 {title ? (
                     <p
                         data-slot="toc-title"
-                        className={cn(
-                            !unstyled && 'mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground',
-                        )}
+                        className={cn(!unstyled && 'mb-2 text-xs font-medium text-muted-foreground')}
                     >
                         {title}
                     </p>

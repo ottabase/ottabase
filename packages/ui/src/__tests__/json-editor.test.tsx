@@ -36,7 +36,7 @@ describe('JsonEditor', () => {
     it('switches to raw mode and shows a validation error for bad JSON', () => {
         const onChange = vi.fn();
         render(<JsonEditor value={{ a: 1 }} onChange={onChange} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+        fireEvent.click(screen.getByRole('radio', { name: 'Raw' }));
         const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
         fireEvent.change(textarea, { target: { value: '{"a": 1,' } });
         expect(screen.getByText('Invalid JSON')).toBeTruthy();
@@ -45,7 +45,7 @@ describe('JsonEditor', () => {
     it('emits parsed value when raw JSON is valid', () => {
         const onChange = vi.fn();
         render(<JsonEditor value={{}} onChange={onChange} />);
-        fireEvent.click(screen.getByRole('button', { name: 'Raw' }));
+        fireEvent.click(screen.getByRole('radio', { name: 'Raw' }));
         const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
         fireEvent.change(textarea, { target: { value: '{"x": 2}' } });
         expect(onChange).toHaveBeenCalledWith({ x: 2 });

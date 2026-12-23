@@ -5,6 +5,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 
 import { cn } from '@ottabase/ui/lib/utils';
+import { useFocusReturn } from './hooks';
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
     return <DialogPrimitive.Root data-slot="dialog" {...props} />;
@@ -30,7 +31,7 @@ const DialogOverlay = React.forwardRef<
         ref={ref}
         data-slot="dialog-overlay"
         className={cn(
-            'fixed inset-0 z-50 bg-overlay/80 duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
+            'fixed inset-0 z-50 bg-overlay/55 duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
             className,
         )}
         {...props}
@@ -44,32 +45,37 @@ export type DialogContentProps = React.ComponentPropsWithoutRef<typeof DialogPri
 };
 
 const DialogContent = React.forwardRef<React.ElementRef<typeof DialogPrimitive.Content>, DialogContentProps>(
-    ({ className, children, overlayClassName, ...props }, ref) => (
-        <DialogPortal>
-            <DialogOverlay className={overlayClassName} />
-            <DialogPrimitive.Content
-                ref={ref}
-                data-slot="dialog-content"
-                className={cn(
-                    // Entry: fades up 8px from 98%, in place (the Design System's "fades up once").
-                    // Centring is the `translate` property and the animation runs on `transform`, so the two
-                    // compose: no slide-in-from-left-1/2 offsets here, they would swoop it in from the top left.
-                    'fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-card p-6 text-card-foreground shadow-lg duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-98 data-[state=open]:zoom-in-98 data-[state=closed]:slide-out-to-bottom-2 data-[state=open]:slide-in-from-bottom-2 sm:rounded-xl',
-                    className,
-                )}
-                {...props}
-            >
-                {children}
-                <DialogPrimitive.Close
-                    data-slot="dialog-close"
-                    className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity duration-fast ease-theme hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground"
+    ({ className, children, overlayClassName, onCloseAutoFocus, ...props }, ref) => {
+        const back = useFocusReturn(onCloseAutoFocus);
+        return (
+            <DialogPortal>
+                <DialogOverlay className={overlayClassName} />
+                <DialogPrimitive.Content
+                    ref={ref}
+                    data-slot="dialog-content"
+                    className={cn(
+                        // Entry: fades up 8px from 98%, in place (the Design System's "fades up once").
+                        // Centring is the `translate` property and the animation runs on `transform`, so the two
+                        // compose: no slide-in-from-left-1/2 offsets here, they would swoop it in from the top left.
+                        'fixed left-[50%] top-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-lg overflow-y-auto translate-x-[-50%] translate-y-[-50%] gap-5 rounded-xl border bg-card p-6 text-card-foreground shadow-xl duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-98 data-[state=open]:zoom-in-98 data-[state=closed]:slide-out-to-bottom-2 data-[state=open]:slide-in-from-bottom-2',
+                        className,
+                    )}
+                    {...props}
+                    onCloseAutoFocus={back.onCloseAutoFocus}
                 >
-                    <X className="h-4 w-4" />
-                    <span className="sr-only">Close</span>
-                </DialogPrimitive.Close>
-            </DialogPrimitive.Content>
-        </DialogPortal>
-    ),
+                    {back.opener}
+                    {children}
+                    <DialogPrimitive.Close
+                        data-slot="dialog-close"
+                        className="absolute right-3 top-3 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition duration-fast ease-theme hover:bg-muted hover:text-foreground disabled:pointer-events-none"
+                    >
+                        <X className="h-4 w-4" />
+                        <span className="sr-only">Close</span>
+                    </DialogPrimitive.Close>
+                </DialogPrimitive.Content>
+            </DialogPortal>
+        );
+    },
 );
 DialogContent.displayName = DialogPrimitive.Content.displayName;
 
@@ -98,7 +104,7 @@ const DialogTitle = React.forwardRef<
     <DialogPrimitive.Title
         ref={ref}
         data-slot="dialog-title"
-        className={cn('text-base font-semibold leading-snug tracking-[-0.01em]', className)}
+        className={cn('pr-8 text-lg font-semibold leading-snug tracking-[-0.02em]', className)}
         {...props}
     />
 ));

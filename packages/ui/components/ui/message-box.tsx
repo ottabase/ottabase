@@ -12,6 +12,7 @@ import {
 import * as React from 'react';
 
 import { cn } from '@ottabase/ui/lib/utils';
+import { Skeleton } from './skeleton';
 import { Spinner } from './spinner';
 
 export type SkeletonType = 'spinner' | 'skeleton';
@@ -47,7 +48,7 @@ const MESSAGE_ICONS: Record<MessageTypes, { icon: LucideIcon; className: string 
 
 function Loading({ skeletonType = 'spinner', width }: { skeletonType?: SkeletonType; width?: string | number }) {
     if (skeletonType !== 'skeleton') {
-        return <Spinner className="size-12 text-primary" />;
+        return <Spinner className="size-8 text-primary" />;
     }
 
     // Tailwind only generates classes it finds in source, so a runtime `w-[300px]` never
@@ -64,20 +65,10 @@ function Loading({ skeletonType = 'spinner', width }: { skeletonType?: SkeletonT
             role="status"
             aria-live="polite"
         >
-            {/* Icon placeholder */}
-            <div className="h-12 w-12 shrink-0 animate-pulse rounded-lg bg-muted" />
-
-            {/* Content area: a title line, four body lines and an action */}
-            <div className={cn('flex w-full flex-col gap-3', !width && 'max-w-md')}>
-                <div className="h-5 w-4/5 animate-pulse rounded bg-muted" />
-                <div className="flex w-full flex-col gap-2">
-                    <div className="h-4 w-full animate-pulse rounded bg-muted" />
-                    <div className="h-4 w-11/12 animate-pulse rounded bg-muted" />
-                    <div className="h-4 w-4/5 animate-pulse rounded bg-muted" />
-                    <div className="h-4 w-3/4 animate-pulse rounded bg-muted" />
-                </div>
-                <div className="mt-2 h-8 w-32 animate-pulse rounded bg-muted" />
-            </div>
+            {/* What arrives is one mark over one sentence */}
+            <Skeleton className="size-7 shrink-0 rounded-full" />
+            <Skeleton className="mx-auto h-4 w-3/5" />
+            <Skeleton className="mx-auto h-4 w-2/5" />
         </div>
     );
 }
@@ -131,13 +122,13 @@ function MessageBox({ isLoading, loadingType, message, messageType = 'info', wid
             role="status"
             data-slot="message-box"
             data-type={type}
-            className={cn(
-                'flex h-full min-h-32 w-full flex-col items-center justify-center rounded-md p-8 text-center',
-                type === 'error' ? 'cursor-not-allowed' : 'cursor-default',
-            )}
+            className="flex h-full min-h-32 w-full flex-col items-center justify-center gap-4 p-8 text-center"
         >
-            <Icon size={54} strokeWidth={1.25} className={cn('mb-2.5', iconClassName)} aria-hidden="true" />
-            <div className="text-base text-foreground">{content}</div>
+            {/* The icon stands on a line, as in an empty state, and draws itself once */}
+            <span className="flex w-24 justify-center border-b pb-4">
+                <Icon size={28} strokeWidth={1.5} className={cn('draw-in', iconClassName)} aria-hidden="true" />
+            </span>
+            <div className="max-w-[44ch] text-pretty text-[0.9375rem] leading-relaxed text-foreground">{content}</div>
         </div>
     );
 }

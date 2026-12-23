@@ -46,22 +46,14 @@ describe('ConfirmDialog', () => {
         expect(onConfirm).not.toHaveBeenCalled();
     });
 
-    it('uses unsaved-changes defaults and renders the leave action first', () => {
-        render(
-            <ConfirmDialog
-                open
-                onOpenChange={vi.fn()}
-                title="Unsaved changes"
-                description="You have unsaved changes that will be lost if you leave this page."
-                tone="unsaved-changes"
-            />,
-        );
+    it('asks about unsaved changes in its own words, the way back first', () => {
+        render(<ConfirmDialog open onOpenChange={vi.fn()} tone="unsaved-changes" />);
 
         const buttons = screen.getAllByRole('button');
 
-        expect(buttons[0].textContent).toBe('Leave without saving');
-        expect(buttons[1].textContent).toBe('Stay and keep editing');
-        expect(buttons[0].className).toContain('bg-destructive');
+        expect(screen.getByRole('alertdialog', { name: 'Leave without saving?' })).toHaveTextContent('will be lost');
+        expect(buttons.map((button) => button.textContent)).toEqual(['Keep editing', 'Leave']);
+        expect(buttons[1].className).toContain('bg-destructive');
     });
 
     it('lets primary and secondary action text override the default labels', () => {

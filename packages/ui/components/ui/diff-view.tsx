@@ -168,7 +168,7 @@ const Removed = ({ children, className }: { children: React.ReactNode; className
 const DiffView = React.forwardRef<HTMLDivElement, DiffViewProps>(
     ({ before, after, parts, emptyMessage = 'No changes', showUnchanged = false, className, ...props }, ref) => {
         const empty = (
-            <p data-slot="diff-view-empty" className="text-xs italic text-muted-foreground">
+            <p data-slot="diff-view-empty" className="text-xs text-muted-foreground">
                 {emptyMessage}
             </p>
         );
@@ -212,7 +212,7 @@ const DiffView = React.forwardRef<HTMLDivElement, DiffViewProps>(
                     ref={ref}
                     data-slot="diff-view"
                     data-mode="lines"
-                    className={cn('overflow-x-auto rounded-md border border-border font-mono text-xs', className)}
+                    className={cn('overflow-x-auto rounded-md border border-border py-1 font-mono text-xs', className)}
                     {...props}
                 >
                     {changed ? (

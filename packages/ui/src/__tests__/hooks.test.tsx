@@ -297,30 +297,50 @@ describe('useElementSize', () => {
 });
 
 describe('useScrollSpy', () => {
-    afterEach(() => vi.unstubAllGlobals());
-
-    it('observes the matched headings and reports the one that enters view', () => {
-        let notify: ((entries: { isIntersecting: boolean; target: Element }[]) => void) | undefined;
-        const observed: Element[] = [];
-        vi.stubGlobal(
-            'IntersectionObserver',
-            class {
-                constructor(cb: typeof notify) {
-                    notify = cb;
-                }
-                observe(el: Element) {
-                    observed.push(el);
-                }
-                disconnect() {}
-            },
-        );
-        document.body.innerHTML = '<article class="prose"><h2 id="setup">Setup</h2><h2 id="usage">Usage</h2></article>';
-        const { result } = renderHook(() => useScrollSpy('.prose h2'));
-        expect(observed.map((el) => el.id)).toEqual(['setup', 'usage']);
-
-        act(() => notify?.([{ isIntersecting: true, target: observed[1] }]));
-        expect(result.current[0]).toBe('usage');
+    afterEach(() => {
+        vi.restoreAllMocks();
         document.body.innerHTML = '';
+    });
+
+    /** Three sections 500px apart; `scrolled` is how far the page has moved. */
+    const page = () => {
+        document.body.innerHTML =
+            '<article class="prose"><h2 id="setup"></h2><h2 id="usage"></h2><h2 id="limits"></h2><h2>No id</h2></article>';
+        const at = { scrolled: 0 };
+        document.querySelectorAll('h2').forEach((heading, index) => {
+            heading.getBoundingClientRect = () => ({ top: 200 + index * 500 - at.scrolled }) as DOMRect;
+        });
+        vi.spyOn(window, 'requestAnimationFrame').mockImplementation((run) => {
+            run(0);
+            return 0;
+        });
+        const scrollTo = (y: number) =>
+            act(() => {
+                at.scrolled = y;
+                window.dispatchEvent(new Event('scroll'));
+            });
+        return scrollTo;
+    };
+
+    it('marks the last heading above the line, also after a jump that skipped some', () => {
+        const scrollTo = page();
+        const { result } = renderHook(() => useScrollSpy('.prose h2'));
+        expect(result.current[0]).toBeNull();
+        scrollTo(150);
+        expect(result.current[0]).toBe('setup');
+        scrollTo(5000);
+        expect(result.current[0]).toBe('limits');
+        scrollTo(700);
+        expect(result.current[0]).toBe('usage');
+        scrollTo(0);
+        expect(result.current[0]).toBeNull();
+    });
+
+    it('counts a heading as reached at the offset', () => {
+        const scrollTo = page();
+        const { result } = renderHook(() => useScrollSpy('.prose h2', { offset: 180 }));
+        scrollTo(20);
+        expect(result.current[0]).toBe('setup');
     });
 });
 

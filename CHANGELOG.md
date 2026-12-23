@@ -24,11 +24,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Rose drew white links on white. A test now measures every preset in light and dark. `visited` and `marquee` no longer
   hide the text of the selected sidebar item.
 - **`ChoiceTiles`** takes `manual`: the arrow keys move, a click or Space chooses. For a theme that goes live at once.
+- **`NumberInput`** takes `fixedDecimals`, so a price reads 2.40 and not 2.4.
 - **`@ottabase/ui`: new pieces**: `Verdict` (the answer a status page is opened for), `SetupSteps` (a feature that is
   not set up yet), `LoadFailed` (one way to say that something did not load), `ChoiceTiles` (choose a look by its
   picture) and `IconTips` (names every icon button, by pointer and keyboard; `UIProviders` mounts it). A sheet scrolls
   by itself and keeps its buttons at the foot. `ConfirmDialog` puts the way back first in every tone and asks about
   unsaved changes in its own words.
+- **`@ottabase/ui`**: menus of every kind look and behave the same and stay on a phone's screen, tooltips and hover
+  cards are no longer cut off by the box they are in, `CommandDialog` has a `title`, and only a `destructive` `Alert`
+  interrupts a screen reader (`role="status"` otherwise).
 - **Every titled button keeps its pointer.** `globals.css` gave the help cursor to anything with a `title` or an
   `aria-describedby`, buttons and fields included.
 - **Comments can be checked before they go live.** A signed-in member's comment used to publish at once, with no check;
@@ -1121,6 +1125,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Keyboard, touch and small screens, in `@ottabase/ui`.**
+    - A dialog, sheet, drawer or confirm that is opened by state gives the focus back to what opened it, also when that
+      was an item of a menu. Before, the keyboard started again at the top of the page. `useFocusReturn` does it for a
+      Radix dialog of your own.
+    - A sheet opens with the focus on its panel, not on the first control in it, which was often "Delete". A field that
+      should have it says `autoFocus`.
+    - A dialog taller than the window scrolls. It was cut at both ends.
+    - Clearing a search, a selection or a crop, and saving with `SaveBar`, no longer drops the focus. Toasts stand above
+      a `SaveBar` and the foot of a sheet instead of on their buttons.
+    - `EmptyTitle` and `LoadFailed` take a `level`: 1 when the message is all the page says, so that page has a heading.
+    - `PageSection split` puts its columns side by side by the room it has, not by the window. Beside a rail, a tablet
+      broke words into single letters.
+    - `SplitPane` can be dragged by finger. Home and End go to its real ends, its values are in one unit, and it takes a
+      `label`.
+    - Checkboxes, radios and switches have an edge with 3:1 contrast, and placeholders and hints have 4.5:1, in all ten
+      presets. The preset test now checks it.
+    - Small controls get a larger place to land on touch screens. The rule moved to the base layer, so it no longer
+      moves a button that was placed by hand. A `Button` keeps its recipe when a trigger renames its `data-slot`: style
+      it through `[data-button]`.
+    - A key event without a key, as autofill sends it, no longer throws.
 - **A right password or code goes through when the count of wrong tries cannot be cleared.** The password change in
   otta-web cleared that count with nothing to catch a failure, so one failed database write answered 500 and kept the
   old password although everything typed was right. The same clear at the second sign-in step lost a recovery code for

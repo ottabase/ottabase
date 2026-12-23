@@ -23,7 +23,9 @@ describe('Toggle variants', () => {
             </ToggleGroup>,
         );
         expect(screen.getByRole('radio', { name: 'A' })).toHaveAttribute('data-variant', 'segment');
-        expect(screen.getByRole('radio', { name: 'A' }).className).toContain('data-[state=on]:bg-card');
+        // One choice, one marker: the lifted tile slides between the segments, so the segment itself stays clear
+        expect(document.querySelector('[data-slot="glide-marker"][data-variant="tile"]')).not.toBeNull();
+        expect(screen.getByRole('radio', { name: 'A' }).className).toContain('data-[state=on]:bg-transparent');
         expect(screen.getByRole('radio', { name: 'A' }).className).toContain('h-7');
 
         rerender(

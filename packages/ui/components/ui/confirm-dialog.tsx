@@ -45,7 +45,7 @@ export interface ConfirmDialogProps extends Omit<React.ComponentPropsWithoutRef<
 /**
  * The one confirmation dialog: an AlertDialog with a title, optional description and a
  * cancel/confirm pair. `destructive` paints the confirm action solid red; `unsaved-changes`
- * also defaults the copy to leave/stay and puts the leave action first.
+ * is the question asked when somebody leaves with changes, and brings its own words. The way back comes first in every tone.
  */
 function ConfirmDialog({
     title,
@@ -68,11 +68,13 @@ function ConfirmDialog({
 }: ConfirmDialogProps) {
     const isDestructiveTone = tone === 'destructive' || tone === 'unsaved-changes';
     const isUnsavedChangesTone = tone === 'unsaved-changes';
-    const resolvedConfirmLabel =
-        primaryActionText ?? confirmLabel ?? (isUnsavedChangesTone ? 'Leave without saving' : 'Confirm');
+    const resolvedConfirmLabel = primaryActionText ?? confirmLabel ?? (isUnsavedChangesTone ? 'Leave' : 'Confirm');
     const resolvedCancelLabel =
-        secondaryActionText ?? cancelLabel ?? (isUnsavedChangesTone ? 'Stay and keep editing' : 'Cancel');
-    const resolvedTitle = title ?? a11yTitle ?? 'Confirm action';
+        secondaryActionText ?? cancelLabel ?? (isUnsavedChangesTone ? 'Keep editing' : 'Cancel');
+    const heading = title ?? (isUnsavedChangesTone && !a11yTitle ? 'Leave without saving?' : undefined);
+    const resolvedTitle = heading ?? a11yTitle ?? 'Confirm action';
+    const resolvedDescription =
+        description ?? (isUnsavedChangesTone ? 'Your changes on this page will be lost.' : null);
     const { className: contentClassName, ...restContentProps } = contentProps ?? {};
     const { className: confirmClassName, ...restConfirmProps } = confirmProps ?? {};
     const { className: cancelClassName, ...restCancelProps } = cancelProps ?? {};
@@ -96,24 +98,17 @@ function ConfirmDialog({
             {trigger ? <AlertDialogTrigger asChild>{trigger}</AlertDialogTrigger> : null}
             <AlertDialogContent className={contentClassName} {...restContentProps}>
                 <AlertDialogHeader>
-                    <AlertDialogTitle className={hideTitle || !title ? 'sr-only' : undefined}>
+                    <AlertDialogTitle className={hideTitle || !heading ? 'sr-only' : undefined}>
                         {resolvedTitle}
                     </AlertDialogTitle>
-                    {description ? <AlertDialogDescription>{description}</AlertDialogDescription> : null}
+                    {resolvedDescription ? (
+                        <AlertDialogDescription>{resolvedDescription}</AlertDialogDescription>
+                    ) : null}
                 </AlertDialogHeader>
                 {children}
                 <AlertDialogFooter>
-                    {isUnsavedChangesTone ? (
-                        <>
-                            {confirmAction}
-                            {cancelAction}
-                        </>
-                    ) : (
-                        <>
-                            {cancelAction}
-                            {confirmAction}
-                        </>
-                    )}
+                    {cancelAction}
+                    {confirmAction}
                 </AlertDialogFooter>
             </AlertDialogContent>
         </AlertDialog>

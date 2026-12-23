@@ -4,6 +4,7 @@ import * as React from 'react';
 import { ThemeProvider as NextThemesProvider, type ThemeProviderProps as NextThemeProviderProps } from 'next-themes';
 
 import { TooltipProvider } from '../components/ui/tooltip';
+import { IconTips } from '../components/ui/icon-tips';
 import { Toaster } from '../components/ui/toaster';
 
 export interface ThemeProviderProps extends Omit<NextThemeProviderProps, 'children'> {
@@ -12,8 +13,8 @@ export interface ThemeProviderProps extends Omit<NextThemeProviderProps, 'childr
 
 export interface UIProvidersProps extends ThemeProviderProps {
     /**
-     * Enables the Radix tooltip provider so that the package tooltips work out of the box.
-     * Enabled by default.
+     * Enables the Radix tooltip provider so that the package tooltips work out of the box, and the one bubble that names
+     * icon buttons (`IconTips`). Enabled by default.
      */
     enableTooltipProvider?: boolean;
     /**
@@ -50,7 +51,14 @@ export function UIProviders({
     enableThemeProvider = true,
     ...themeProps
 }: UIProvidersProps) {
-    const content = enableTooltipProvider ? <TooltipProvider>{children}</TooltipProvider> : <>{children}</>;
+    const content = enableTooltipProvider ? (
+        <TooltipProvider>
+            {children}
+            <IconTips />
+        </TooltipProvider>
+    ) : (
+        <>{children}</>
+    );
 
     if (!enableThemeProvider) {
         return (

@@ -50,7 +50,7 @@ const DataListItem = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLD
             data-slot="data-list-item"
             className={cn(
                 'min-w-0',
-                'group-data-[orientation=horizontal]/data-list:col-span-2 group-data-[orientation=horizontal]/data-list:grid group-data-[orientation=horizontal]/data-list:grid-cols-subgrid',
+                'group-data-[orientation=horizontal]/data-list:col-span-2 group-data-[orientation=horizontal]/data-list:grid group-data-[orientation=horizontal]/data-list:grid-cols-subgrid group-data-[orientation=horizontal]/data-list:items-baseline',
                 'group-data-[orientation=vertical]/data-list:flex group-data-[orientation=vertical]/data-list:flex-col group-data-[orientation=vertical]/data-list:gap-0.5',
                 className,
             )}

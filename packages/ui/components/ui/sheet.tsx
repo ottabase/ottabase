@@ -6,6 +6,7 @@ import { cva, type VariantProps } from 'class-variance-authority';
 import { X } from 'lucide-react';
 
 import { cn } from '@ottabase/ui/lib/utils';
+import { useFocusReturn, useFootRise } from './hooks';
 
 const Sheet = SheetPrimitive.Root;
 
@@ -36,7 +37,7 @@ const SheetOverlay = React.forwardRef<
     <SheetPrimitive.Overlay
         data-slot="sheet-overlay"
         className={cn(
-            'fixed inset-0 z-50 bg-overlay/80 duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
+            'fixed inset-0 z-50 bg-overlay/55 duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
             className,
         )}
         {...props}
@@ -46,14 +47,14 @@ const SheetOverlay = React.forwardRef<
 SheetOverlay.displayName = SheetPrimitive.Overlay.displayName;
 
 const sheetVariants = cva(
-    'fixed z-50 flex flex-col gap-4 bg-card p-6 text-card-foreground shadow-lg transition ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-slow data-[state=open]:duration-slow',
+    'fixed z-50 flex flex-col gap-6 overflow-y-auto outline-hidden bg-card p-6 text-card-foreground shadow-xl transition ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:duration-slow data-[state=open]:duration-slow',
     {
         variants: {
             side: {
                 top: 'inset-x-0 top-0 border-b data-[state=closed]:slide-out-to-top data-[state=open]:slide-in-from-top',
                 bottom: 'inset-x-0 bottom-0 border-t data-[state=closed]:slide-out-to-bottom data-[state=open]:slide-in-from-bottom',
-                left: 'inset-y-0 left-0 h-full w-3/4 border-r data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left sm:max-w-[560px]',
-                right: 'inset-y-0 right-0 h-full w-3/4 border-l data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:max-w-[560px]',
+                left: 'inset-y-2 left-2 w-[calc(100%-3.5rem)] rounded-xl border data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left sm:max-w-[560px]',
+                right: 'inset-y-2 right-2 w-[calc(100%-3.5rem)] rounded-xl border data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right sm:max-w-[560px]',
             },
         },
         defaultVariants: {
@@ -66,46 +67,64 @@ interface SheetContentProps
     extends React.ComponentPropsWithoutRef<typeof SheetPrimitive.Content>, VariantProps<typeof sheetVariants> {}
 
 const SheetContent = React.forwardRef<React.ElementRef<typeof SheetPrimitive.Content>, SheetContentProps>(
-    ({ side = 'right', className, children, ...props }, ref) => (
-        <SheetPortal>
-            <SheetOverlay />
-            <SheetPrimitive.Content
-                ref={ref}
-                data-slot="sheet-content"
-                data-side={side ?? 'right'}
-                className={cn(sheetVariants({ side }), className)}
-                {...props}
-            >
-                {children}
-                <SheetPrimitive.Close
-                    data-slot="sheet-close"
-                    className="absolute right-4 top-4 rounded-sm opacity-70 transition-opacity duration-fast ease-theme hover:opacity-100 disabled:pointer-events-none data-[state=open]:bg-secondary"
+    ({ side = 'right', className, children, onOpenAutoFocus, onCloseAutoFocus, ...props }, ref) => {
+        const back = useFocusReturn(onCloseAutoFocus);
+        return (
+            <SheetPortal>
+                <SheetOverlay />
+                <SheetPrimitive.Content
+                    ref={ref}
+                    data-slot="sheet-content"
+                    data-side={side ?? 'right'}
+                    className={cn(sheetVariants({ side }), className)}
+                    {...props}
+                    // The panel itself, not the first control in it: that may be "Delete", or a field that raises a phone's
+                    // keyboard over the sheet. A field that should have it says `autoFocus`.
+                    onOpenAutoFocus={(event) => {
+                        onOpenAutoFocus?.(event);
+                        if (event.defaultPrevented) return;
+                        event.preventDefault();
+                        (event.currentTarget as HTMLElement | null)?.focus({ preventScroll: true });
+                    }}
+                    onCloseAutoFocus={back.onCloseAutoFocus}
                 >
-                    <X className="h-4 w-4" />
-                    <span className="sr-only">Close</span>
-                </SheetPrimitive.Close>
-            </SheetPrimitive.Content>
-        </SheetPortal>
-    ),
+                    {back.opener}
+                    {children}
+                    <SheetPrimitive.Close
+                        data-slot="sheet-close"
+                        className="absolute right-3 top-3 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition duration-fast ease-theme hover:bg-muted hover:text-foreground disabled:pointer-events-none"
+                    >
+                        <X className="h-4 w-4" />
+                        <span className="sr-only">Close</span>
+                    </SheetPrimitive.Close>
+                </SheetPrimitive.Content>
+            </SheetPortal>
+        );
+    },
 );
 SheetContent.displayName = SheetPrimitive.Content.displayName;
 
 const SheetHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-    <div
-        data-slot="sheet-header"
-        className={cn('flex flex-col space-y-2 text-center sm:text-left', className)}
-        {...props}
-    />
+    <div data-slot="sheet-header" className={cn('flex flex-col space-y-2 pr-8 text-left', className)} {...props} />
 );
 SheetHeader.displayName = 'SheetHeader';
 
-const SheetFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (
-    <div
-        data-slot="sheet-footer"
-        className={cn('flex flex-col-reverse gap-2 sm:flex-row sm:justify-end', className)}
-        {...props}
-    />
-);
+/** The sheet's last word: it stays at the foot while what is above it scrolls. Cancel first (`ghost`), then the one that does it. */
+const SheetFooter = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => {
+    const foot = useFootRise<HTMLDivElement>();
+    return (
+        <div
+            ref={foot}
+            data-slot="sheet-footer"
+            className={cn(
+                // The sheet's padding counts as part of what sticks: minus it, the foot lies on the edge
+                'sticky -bottom-6 z-10 -mx-6 -mb-6 mt-auto flex flex-wrap items-center justify-end gap-2 border-t bg-card px-6 py-4',
+                className,
+            )}
+            {...props}
+        />
+    );
+};
 SheetFooter.displayName = 'SheetFooter';
 
 const SheetTitle = React.forwardRef<
@@ -115,7 +134,7 @@ const SheetTitle = React.forwardRef<
     <SheetPrimitive.Title
         ref={ref}
         data-slot="sheet-title"
-        className={cn('text-base font-semibold leading-snug tracking-[-0.01em] text-foreground', className)}
+        className={cn('text-lg font-semibold leading-snug tracking-[-0.02em] text-foreground', className)}
         {...props}
     />
 ));

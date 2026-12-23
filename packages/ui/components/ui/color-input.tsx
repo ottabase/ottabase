@@ -27,7 +27,7 @@ export interface ColorInputProps extends Omit<
     swatches?: string[];
     /** Show a clear button that sets the value to `null`. */
     clearable?: boolean;
-    /** Accessible name for the native picker behind the swatch. Default "Pick a color". */
+    /** Accessible name for the native picker behind the swatch. Default "Pick a colour". */
     pickerLabel?: string;
     /** Class for the inner text `<input>`; `className` styles the outer wrapper. */
     inputClassName?: string;
@@ -49,7 +49,7 @@ const ColorInput = React.forwardRef<HTMLInputElement, ColorInputProps>(
             onChange,
             swatches,
             clearable = false,
-            pickerLabel = 'Pick a color',
+            pickerLabel = 'Pick a colour',
             className,
             inputClassName,
             disabled,
@@ -127,7 +127,7 @@ const ColorInput = React.forwardRef<HTMLInputElement, ColorInputProps>(
                             <InputGroupButton
                                 size="icon-xs"
                                 data-slot="color-input-clear"
-                                aria-label="Clear color"
+                                aria-label="Clear colour"
                                 onClick={() => {
                                     setDraft(null);
                                     commit(null);

@@ -3,10 +3,10 @@
 import * as React from 'react';
 import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { Loader2 } from 'lucide-react';
 
 import { cn } from '@ottabase/ui/lib/utils';
 import { useBrandComponent } from '@ottabase/ui/brand-components';
+import { Spinner } from './spinner';
 
 /*
  * Design System v1 buttons. One primary per view (`default`); `outline` is the
@@ -20,22 +20,25 @@ import { useBrandComponent } from '@ottabase/ui/brand-components';
  *  - `transition` (not transition-colors) so --hover-transform/--press-*
  *    interaction tokens animate. `relative` positions the [data-decor] span
  *    themes can enable for shine/ornament effects.
+ *  - The edge light and shadow of the two filled variants are in styles/ui.css (components layer), so a
+ *    shadow-* utility at the call site still wins.
  *  - Focus-visible styling comes from the GLOBAL --focus-ring-* rule in
  *    styles/ui.css (no per-component ring recipe).
  */
 const buttonVariants = cva(
     // An icon without a size of its own is 16px, as in Badge, Tabs and Dropdown; one that sets
     // `size-*` or `h-*` keeps it. (The `_` is a space, ` h-`: `lucide-refresh-cw` is not a size.)
-    "group/button relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-semibold leading-none transition duration-fast ease-theme disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-']):not([class^='h-']):not([class*='_h-'])]:size-4",
+    "group/button relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium leading-none transition duration-fast ease-theme disabled:pointer-events-none disabled:opacity-50 aria-busy:disabled:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-']):not([class^='h-']):not([class*='_h-'])]:size-4",
     {
         variants: {
             variant: {
                 default:
-                    'border border-primary bg-primary text-primary-foreground shadow-xs hover:border-primary-hover hover:bg-primary-hover active:bg-primary-active',
+                    'border border-primary bg-primary font-semibold text-primary-foreground hover:border-primary-hover hover:bg-primary-hover active:border-primary-active active:bg-primary-active',
                 destructive:
-                    'border border-destructive bg-destructive text-destructive-foreground shadow-xs hover:brightness-[0.92]',
-                outline: 'border border-input bg-card text-foreground shadow-xs hover:bg-muted active:bg-secondary',
-                secondary: 'border border-transparent bg-secondary text-secondary-foreground hover:bg-muted',
+                    'border border-destructive bg-destructive font-semibold text-destructive-foreground hover:brightness-[0.92]',
+                outline:
+                    'border border-border bg-card text-foreground shadow-xs hover:border-input hover:shadow-sm active:bg-muted',
+                secondary: 'border border-transparent bg-secondary text-secondary-foreground hover:border-input',
                 ghost: 'text-subtle-foreground hover:bg-muted hover:text-foreground',
                 danger: 'border border-destructive-line bg-card text-destructive-text shadow-xs hover:bg-destructive-soft',
                 link: 'font-medium text-accent-foreground underline-offset-[3px] hover:underline',
@@ -86,6 +89,8 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
 
         const stamps = {
             'data-slot': 'button',
+            // A trigger that wraps the button renames its slot; the button's own recipe hangs on this
+            'data-button': '',
             'data-variant': variant ?? 'default',
             'data-size': size ?? 'default',
         } as const;
@@ -111,10 +116,11 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
             >
                 {children}
                 {loading ? (
-                    <Loader2
+                    <Spinner
+                        role={undefined}
+                        aria-label={undefined}
                         aria-hidden="true"
-                        data-slot="spinner"
-                        className="absolute size-4 animate-spin text-muted-foreground group-data-[variant=default]/button:text-primary-foreground group-data-[variant=destructive]/button:text-destructive-foreground"
+                        className="absolute text-muted-foreground group-data-[variant=default]/button:text-primary-foreground group-data-[variant=destructive]/button:text-destructive-foreground"
                     />
                 ) : null}
                 {/* Effect carrier for themes (hidden by default via styles/ui.css) */}

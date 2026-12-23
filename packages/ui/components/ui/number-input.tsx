@@ -21,6 +21,8 @@ export interface NumberInputProps extends Omit<
     step?: number;
     /** Most digits after the decimal point. `0` means whole numbers only. Default: any. */
     decimalScale?: number;
+    /** Always show `decimalScale` digits while nobody is typing: `2.40`, not `2.4`. For money. */
+    fixedDecimals?: boolean;
     /** Allow a minus sign. Default: true unless `min >= 0`. */
     allowNegative?: boolean;
     /** Shown before the number, outside the typed text: `$`, `€`. */
@@ -53,9 +55,19 @@ export function parseNumberInput(text: string, separator = ''): number | null {
 }
 
 /** A number as the field shows it at rest: rounded to `decimalScale`, thousands grouped by `separator`. */
-export function formatNumberInput(value: number | null | undefined, decimalScale?: number, separator = ''): string {
+export function formatNumberInput(
+    value: number | null | undefined,
+    decimalScale?: number,
+    separator = '',
+    fixedDecimals = false,
+): string {
     if (value === null || value === undefined || Number.isNaN(value)) return '';
-    const text = String(decimalScale === undefined ? value : round(value, decimalScale));
+    const text =
+        decimalScale === undefined
+            ? String(value)
+            : fixedDecimals
+              ? value.toFixed(Math.min(decimalScale, 100))
+              : String(round(value, decimalScale));
     if (!separator) return text;
     const [int, frac] = text.split('.');
     const grouped = int.replace(/\B(?=(\d{3})+(?!\d))/g, separator);
@@ -82,6 +94,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
             max,
             step = 1,
             decimalScale,
+            fixedDecimals,
             allowNegative,
             prefix,
             suffix,
@@ -167,7 +180,7 @@ const NumberInput = React.forwardRef<HTMLInputElement, NumberInputProps>(
                     className={cn('tabular-nums', inputClassName)}
                     disabled={disabled}
                     readOnly={readOnly}
-                    value={draft ?? formatNumberInput(current, decimalScale, separator)}
+                    value={draft ?? formatNumberInput(current, decimalScale, separator, fixedDecimals)}
                     onChange={(event) => {
                         const text = event.target.value;
                         if (!allowed.test(text)) return;

@@ -44,6 +44,8 @@ const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
     ) => {
         const { copy, copied } = useClipboard({ timeout });
         const Icon = copied ? Check : Copy;
+        // On a filled button the check keeps the button's own ink: green on green cannot be seen
+        const filled = variant === 'default' || variant === 'destructive';
 
         return (
             <Button
@@ -66,7 +68,11 @@ const CopyButton = React.forwardRef<HTMLButtonElement, CopyButtonProps>(
                 }}
                 {...props}
             >
-                <Icon className={cn('size-3.5', copied && 'text-success')} aria-hidden="true" />
+                <Icon
+                    key={copied ? 'copied' : 'copy'}
+                    className={cn('size-3.5', copied ? cn('draw-in', !filled && 'text-success') : 'draw-line')}
+                    aria-hidden="true"
+                />
                 {children}
                 {/* Announce the result to screen readers without moving focus */}
                 <span className="sr-only" aria-live="polite">

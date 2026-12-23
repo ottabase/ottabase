@@ -3,14 +3,19 @@
 import { MoonStar, Sun } from 'lucide-react';
 import { useTheme } from 'next-themes';
 import * as React from 'react';
+import { flushSync } from 'react-dom';
 
 import { cn } from '@ottabase/ui/lib/utils';
 import { Button } from './button';
 
 export interface DarkModeToggleProps {
     type: 'toggle-switch' | 'button';
+    /** Its name. By default the button says where it leads ("Switch to dark") and the switch what it turns on ("Dark mode"). */
     title?: string;
 }
+
+/** Typed here because the DOM lib of older TypeScript targets lacks it. */
+type StartViewTransition = (update: () => void) => { finished: Promise<void> };
 
 /** How long every colour eases when the theme flips (Design System v1: --duration-theme, 320ms + slack). */
 const THEME_EASE_MS = 420;
@@ -20,10 +25,11 @@ const THEME_EASE_MS = 420;
  * (`UIProviders` or `ThemeProvider` from this package, or the app's own).
  *
  * The icon shows the destination, not the state: a moon in light mode, a sun
- * in dark. Flipping adds `.theming` to <html> for the length of the switch so
- * `styles/ui.css` eases every colour once instead of snapping.
+ * in dark. Where the browser has view transitions, the new theme opens as a
+ * circle from the switch. Elsewhere flipping adds `.theming` to <html> for the
+ * length of the switch, so `styles/ui.css` eases every colour once.
  */
-function DarkModeToggle({ type, title = 'Toggle color scheme' }: DarkModeToggleProps) {
+function DarkModeToggle({ type, title: named }: DarkModeToggleProps) {
     const { resolvedTheme, setTheme } = useTheme();
     const [mounted, setMounted] = React.useState(false);
 
@@ -37,12 +43,32 @@ function DarkModeToggle({ type, title = 'Toggle color scheme' }: DarkModeToggleP
     }
 
     const isDarkMode = resolvedTheme === 'dark';
-
-    const toggleTheme = () => {
+    const title = named ?? (type === 'toggle-switch' ? 'Dark mode' : isDarkMode ? 'Switch to light' : 'Switch to dark');
+    const toggleTheme = (event: React.MouseEvent<HTMLButtonElement>) => {
         const root = document.documentElement;
-        root.classList.add('theming');
-        setTheme(isDarkMode ? 'light' : 'dark');
-        window.setTimeout(() => root.classList.remove('theming'), THEME_EASE_MS);
+        const next = isDarkMode ? 'light' : 'dark';
+        const start = (document as Document & { startViewTransition?: StartViewTransition }).startViewTransition;
+
+        if (!start || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+            root.classList.add('theming');
+            setTheme(next);
+            window.setTimeout(() => root.classList.remove('theming'), THEME_EASE_MS);
+            return;
+        }
+
+        const box = event.currentTarget.getBoundingClientRect();
+        const x = box.left + box.width / 2;
+        const y = box.top + box.height / 2;
+        root.style.setProperty('--reveal-x', `${x}px`);
+        root.style.setProperty('--reveal-y', `${y}px`);
+        root.style.setProperty(
+            '--reveal-r',
+            `${Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))}px`,
+        );
+        root.classList.add('theme-reveal');
+        const done = () => root.classList.remove('theme-reveal');
+        // The browser photographs the page when this callback returns, so the class must already be on <html>.
+        start.call(document, () => flushSync(() => setTheme(next))).finished.then(done, done);
     };
 
     if (type === 'toggle-switch') {
@@ -56,7 +82,7 @@ function DarkModeToggle({ type, title = 'Toggle color scheme' }: DarkModeToggleP
                 onClick={toggleTheme}
                 className={cn(
                     'relative inline-flex h-5 w-[34px] items-center rounded-full p-0.5 transition duration-normal ease-theme',
-                    isDarkMode ? 'bg-primary' : 'bg-input',
+                    isDarkMode ? 'bg-primary' : 'bg-[color:var(--control-edge)]',
                 )}
                 title={title}
             >

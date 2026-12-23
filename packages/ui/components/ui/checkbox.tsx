@@ -20,7 +20,7 @@ const Checkbox = React.forwardRef<
         ref={ref}
         data-slot="checkbox"
         className={cn(
-            'peer size-4 shrink-0 rounded-[3px] border border-input bg-card shadow-xs transition duration-fast ease-theme hover:border-faint-foreground disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=indeterminate]:border-primary data-[state=indeterminate]:bg-primary data-[state=indeterminate]:text-primary-foreground',
+            'peer size-4 shrink-0 rounded-[4px] active:scale-90 border border-[color:var(--control-edge)] bg-card shadow-xs transition duration-fast ease-theme hover:border-faint-foreground disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=indeterminate]:border-primary data-[state=indeterminate]:bg-primary data-[state=indeterminate]:text-primary-foreground',
             className,
         )}
         {...props}
@@ -31,11 +31,11 @@ const Checkbox = React.forwardRef<
         >
             <Check
                 data-slot="checkbox-check"
-                className="size-3.5 [stroke-width:2.5] group-data-[state=indeterminate]/checkbox-indicator:hidden"
+                className="draw-in size-3.5 [stroke-width:3] group-data-[state=indeterminate]/checkbox-indicator:hidden"
             />
             <Minus
                 data-slot="checkbox-dash"
-                className="hidden size-3.5 [stroke-width:2.5] group-data-[state=indeterminate]/checkbox-indicator:block"
+                className="draw-in hidden size-3.5 [stroke-width:3] group-data-[state=indeterminate]/checkbox-indicator:block"
             />
         </CheckboxPrimitive.Indicator>
     </CheckboxPrimitive.Root>

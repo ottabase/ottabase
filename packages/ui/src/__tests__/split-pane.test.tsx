@@ -126,10 +126,10 @@ describe('SplitPane', () => {
         mockContainerRect(wrapper);
 
         // Start dragging
-        fireEvent.mouseDown(resizer);
+        fireEvent.pointerDown(resizer);
 
         // Move mouse
-        fireEvent.mouseMove(document, {
+        fireEvent.pointerMove(document, {
             clientX: 300,
             clientY: 0,
         });
@@ -141,7 +141,7 @@ describe('SplitPane', () => {
         expect(pane1.style.width).toBe('300px');
 
         // Stop dragging
-        fireEvent.mouseUp(document);
+        fireEvent.pointerUp(document);
     });
 
     it('calls onChange callback when resizing', () => {
@@ -158,15 +158,15 @@ describe('SplitPane', () => {
 
         mockContainerRect(wrapper);
 
-        fireEvent.mouseDown(resizer);
-        fireEvent.mouseMove(document, {
+        fireEvent.pointerDown(resizer);
+        fireEvent.pointerMove(document, {
             clientX: 300,
             clientY: 0,
         });
 
         expect(onChange).toHaveBeenCalledWith(300);
 
-        fireEvent.mouseUp(document);
+        fireEvent.pointerUp(document);
     });
 
     it('respects minWidth constraint', () => {
@@ -182,9 +182,9 @@ describe('SplitPane', () => {
 
         mockContainerRect(wrapper);
 
-        fireEvent.mouseDown(resizer);
+        fireEvent.pointerDown(resizer);
         // Try to resize below minWidth
-        fireEvent.mouseMove(document, {
+        fireEvent.pointerMove(document, {
             clientX: 50,
             clientY: 0,
         });
@@ -193,7 +193,7 @@ describe('SplitPane', () => {
         // Should be clamped to minWidth
         expect(pane1.style.width).toBe('100px');
 
-        fireEvent.mouseUp(document);
+        fireEvent.pointerUp(document);
     });
 
     it('respects maxWidth constraint', () => {
@@ -209,9 +209,9 @@ describe('SplitPane', () => {
 
         mockContainerRect(wrapper);
 
-        fireEvent.mouseDown(resizer);
+        fireEvent.pointerDown(resizer);
         // Try to resize above maxWidth
-        fireEvent.mouseMove(document, {
+        fireEvent.pointerMove(document, {
             clientX: 600,
             clientY: 0,
         });
@@ -220,7 +220,7 @@ describe('SplitPane', () => {
         // Should be clamped to maxWidth
         expect(pane1.style.width).toBe('400px');
 
-        fireEvent.mouseUp(document);
+        fireEvent.pointerUp(document);
     });
 
     it('snaps to snap points when within threshold', () => {
@@ -236,9 +236,9 @@ describe('SplitPane', () => {
 
         mockContainerRect(wrapper);
 
-        fireEvent.mouseDown(resizer);
+        fireEvent.pointerDown(resizer);
         // Move to 310, which is within threshold of snap point 300
-        fireEvent.mouseMove(document, {
+        fireEvent.pointerMove(document, {
             clientX: 310,
             clientY: 0,
         });
@@ -247,7 +247,7 @@ describe('SplitPane', () => {
         // Should snap to 300
         expect(pane1.style.width).toBe('300px');
 
-        fireEvent.mouseUp(document);
+        fireEvent.pointerUp(document);
     });
 
     it('handles keyboard navigation - arrow keys', () => {

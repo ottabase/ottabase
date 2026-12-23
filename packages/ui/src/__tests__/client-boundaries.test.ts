@@ -9,8 +9,15 @@ const overrideAwarePrimitives = ['badge.tsx', 'button.tsx', 'card.tsx', 'input.t
 // Composed components that hold their own state or effects.
 const statefulComposedComponents = [
     'dark-mode-toggle.tsx',
+    'glide.tsx',
     'json-editor.tsx',
+    'kbd.tsx',
     'overflow-list.tsx',
+    'pager.tsx',
+    'pagination.tsx',
+    'rolling-number.tsx',
+    'save-bar.tsx',
+    'search-field.tsx',
     'show-more.tsx',
     'table-of-contents.tsx',
     'rating.tsx',

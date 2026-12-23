@@ -36,14 +36,14 @@ const RadioGroupItem = React.forwardRef<
             // flex row from squeezing it into an oval; the dot is a CSS circle centred by the grid, crisp
             // at any zoom where an icon would sit off-centre and blur.
             className={cn(
-                'grid size-4 shrink-0 place-items-center rounded-full border border-input bg-card shadow-xs transition duration-fast ease-theme hover:border-faint-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive data-[state=checked]:border-primary data-[state=checked]:bg-primary',
+                'grid size-4 shrink-0 place-items-center rounded-full active:scale-90 border border-[color:var(--control-edge)] bg-card shadow-xs transition duration-fast ease-theme hover:border-faint-foreground disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive data-[state=checked]:border-primary data-[state=checked]:bg-primary',
                 className,
             )}
             {...props}
         >
             <RadioGroupPrimitive.Indicator
                 data-slot="radio-group-indicator"
-                className="block size-1.5 rounded-full bg-primary-foreground"
+                className="block size-1.5 rounded-full bg-primary-foreground duration-normal ease-[var(--ease-spring)] animate-in zoom-in-0"
             />
         </RadioGroupPrimitive.Item>
     );

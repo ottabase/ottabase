@@ -394,35 +394,55 @@ export function useMergedRef<T>(...refs: PossibleRef<T>[]): React.RefCallback<T>
 /* --------------------------------------------------------------- scroll spy */
 
 export interface UseScrollSpyOptions {
-    /** Passed to IntersectionObserver. Default `'-80px 0px -70% 0px'`: a heading counts once it nears the top. */
-    rootMargin?: string;
+    /** Pixels from the top of the window at which a heading counts as reached (a sticky header's height). Default 80. */
+    offset?: number;
     /** Re-scan for headings when this changes (the page or document being shown). */
     rescanKey?: unknown;
 }
 
 /**
- * The id of the heading currently in view, for a table of contents. `selector` picks the observed elements, e.g.
- * `'.prose h2, .prose h3'`; each needs an `id`.
+ * The id of the last heading the reader has reached, for a table of contents: null above the first, the last one at the
+ * end of the page. `selector` picks the headings, e.g. `'.prose h2, .prose h3'`; each needs an `id`.
  */
 export function useScrollSpy(
     selector: string,
-    { rootMargin = '-80px 0px -70% 0px', rescanKey }: UseScrollSpyOptions = {},
+    { offset = 80, rescanKey }: UseScrollSpyOptions = {},
 ): [activeId: string | null, setActiveId: (id: string | null) => void] {
     const [activeId, setActiveId] = React.useState<string | null>(null);
 
     React.useEffect(() => {
-        if (typeof IntersectionObserver === 'undefined') return;
-        const observer = new IntersectionObserver(
-            (entries) => {
-                for (const entry of entries) {
-                    if (entry.isIntersecting && entry.target.id) setActiveId(entry.target.id);
-                }
-            },
-            { rootMargin, threshold: 0 },
-        );
-        document.querySelectorAll(selector).forEach((el) => observer.observe(el));
-        return () => observer.disconnect();
-    }, [selector, rootMargin, rescanKey]);
+        // Read from positions, not from an observer's events: a jump (End, a dragged scrollbar, a link) passes headings
+        // without ever showing them, and the one left behind stayed marked
+        const headings = [...document.querySelectorAll<HTMLElement>(selector)].filter((element) => element.id);
+        if (headings.length === 0) return;
+        const line = offset + 8;
+        let frame = 0;
+        const read = () => {
+            frame = 0;
+            let id: string | null = null;
+            for (const heading of headings) {
+                if (heading.getBoundingClientRect().top > line) break;
+                id = heading.id;
+            }
+            // At the very end the last section may be too short to reach the line
+            const root = document.documentElement;
+            if (root.scrollHeight > root.clientHeight && root.scrollTop + root.clientHeight >= root.scrollHeight - 2) {
+                id = headings[headings.length - 1].id;
+            }
+            setActiveId(id);
+        };
+        const schedule = () => {
+            frame ||= requestAnimationFrame(read);
+        };
+        read();
+        window.addEventListener('scroll', schedule, { passive: true });
+        window.addEventListener('resize', schedule);
+        return () => {
+            cancelAnimationFrame(frame);
+            window.removeEventListener('scroll', schedule);
+            window.removeEventListener('resize', schedule);
+        };
+    }, [selector, offset, rescanKey]);
 
     return [activeId, setActiveId];
 }
@@ -434,5 +454,60 @@ export function useLatest<T>(value: T): React.MutableRefObject<T> {
     const ref = React.useRef(value);
     // Updated during render on purpose: listeners read it after the commit
     ref.current = value;
+    return ref;
+}
+
+/* ------------------------------------------------------------- focus return */
+
+function RememberOpener({ into }: { into: React.MutableRefObject<HTMLElement | null> }) {
+    // Read while rendering: by the time an effect runs, an `autoFocus` field inside has taken the focus
+    const [opener] = React.useState(() => {
+        let from = document.activeElement as HTMLElement | null;
+        // A menu item is gone when the dialog closes; the button its menu hangs from is not
+        for (let menu = from?.closest('[role="menu"]'); menu; menu = from?.closest('[role="menu"]')) {
+            from = document.getElementById(menu.getAttribute('aria-labelledby') ?? '');
+        }
+        return from;
+    });
+    React.useLayoutEffect(() => {
+        into.current = opener;
+    }, [into, opener]);
+    return null;
+}
+
+/**
+ * For a Radix dialog that is opened by state instead of by its own Trigger: Radix then has nobody to give the focus back
+ * to, and the keyboard starts again at the top of the page. Render `opener` inside the content and pass
+ * `onCloseAutoFocus` to it. `Dialog`, `AlertDialog`, `Sheet` and `Drawer` do this already.
+ */
+export function useFocusReturn(onCloseAutoFocus?: (event: Event) => void) {
+    const ref = React.useRef<HTMLElement | null>(null);
+    return {
+        opener: React.createElement(RememberOpener, { into: ref }),
+        onCloseAutoFocus: (event: Event) => {
+            onCloseAutoFocus?.(event);
+            const back = ref.current;
+            if (event.defaultPrevented || !back?.isConnected || back === document.body) return;
+            event.preventDefault();
+            back.focus({ preventScroll: true });
+        },
+    };
+}
+
+/* --------------------------------------------------------------- foot rise */
+
+/** While `shown`, toasts stand above this element at the foot of the window instead of on its buttons. */
+export function useFootRise<T extends HTMLElement>(shown = true) {
+    const ref = React.useRef<T>(null);
+    React.useEffect(() => {
+        if (!shown || !ref.current) return;
+        const root = document.documentElement.style;
+        const before = root.getPropertyValue('--foot-rise');
+        root.setProperty('--foot-rise', `${ref.current.offsetHeight + 8}px`);
+        return () => {
+            if (before) root.setProperty('--foot-rise', before);
+            else root.removeProperty('--foot-rise');
+        };
+    }, [shown]);
     return ref;
 }

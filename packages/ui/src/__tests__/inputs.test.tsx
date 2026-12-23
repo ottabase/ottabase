@@ -15,6 +15,9 @@ describe('<NumberInput>', () => {
     it('formats and parses with a thousand separator and decimal scale', () => {
         expect(formatNumberInput(1234567.891, 2, ',')).toBe('1,234,567.89');
         expect(formatNumberInput(null)).toBe('');
+        // Money keeps its last zero
+        expect(formatNumberInput(1240.5, 2, ',', true)).toBe('1,240.50');
+        expect(formatNumberInput(2.4, undefined, '', true)).toBe('2.4');
         expect(parseNumberInput('1,234.5', ',')).toBe(1234.5);
         expect(parseNumberInput('-')).toBeNull();
         expect(parseNumberInput('abc')).toBeNaN();
@@ -265,12 +268,12 @@ describe('<ColorInput>', () => {
                 onChange={onChange}
             />,
         );
-        fireEvent.change(screen.getByLabelText('Pick a color'), { target: { value: '#123456' } });
+        fireEvent.change(screen.getByLabelText('Pick a colour'), { target: { value: '#123456' } });
         expect(onChange).toHaveBeenLastCalledWith('#123456');
         fireEvent.click(screen.getByRole('button', { name: '#0000ff' }));
         expect(onChange).toHaveBeenLastCalledWith('#0000ff');
         expect(screen.getByRole('button', { name: '#0000ff' })).toHaveAttribute('aria-pressed', 'true');
-        fireEvent.click(screen.getByRole('button', { name: 'Clear color' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Clear colour' }));
         expect(onChange).toHaveBeenLastCalledWith(null);
     });
 });

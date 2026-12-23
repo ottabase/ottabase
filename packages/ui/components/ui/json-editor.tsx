@@ -15,10 +15,12 @@
  * - Keyboard-first: Enter = commit, Esc = cancel, Tab = next field
  * - Tailwind-only styling, dark-mode friendly, no external JSON editor deps
  */
-import { Braces, Brackets, ChevronDown, ChevronRight, Plus, Trash2 } from 'lucide-react';
+import { ChevronRight, Plus, Trash2 } from 'lucide-react';
 import * as React from 'react';
 
 import { cn } from '@ottabase/ui/lib/utils';
+import { Button } from './button';
+import { ToggleGroup, ToggleGroupItem } from './toggle-group';
 
 // ---------------------------------------------------------------------------
 // Types
@@ -189,40 +191,27 @@ export function JsonEditor({
     );
 
     return (
-        <div className={cn('rounded-md border border-border bg-background text-sm', className)}>
-            {/* Toolbar */}
-            <div className="flex items-center justify-between gap-2 border-b border-border px-2 py-1.5">
-                <div className="inline-flex rounded-md border border-border overflow-hidden">
-                    <button
-                        type="button"
-                        onClick={() => setMode('tree')}
-                        className={cn(
-                            'px-2.5 py-1 text-xs font-medium transition-colors',
-                            mode === 'tree'
-                                ? 'bg-primary text-primary-foreground'
-                                : 'bg-transparent text-muted-foreground hover:bg-muted',
-                        )}
-                    >
-                        Tree
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setMode('raw')}
-                        className={cn(
-                            'px-2.5 py-1 text-xs font-medium transition-colors border-l border-border',
-                            mode === 'raw'
-                                ? 'bg-primary text-primary-foreground'
-                                : 'bg-transparent text-muted-foreground hover:bg-muted',
-                        )}
-                    >
-                        Raw
-                    </button>
-                </div>
+        <div
+            data-slot="json-editor"
+            data-brand-scope="terminal"
+            className={cn('overflow-hidden rounded-xl border bg-background text-sm text-foreground', className)}
+        >
+            <div className="flex h-11 items-center justify-between gap-2 border-b px-2">
+                <ToggleGroup
+                    type="single"
+                    size="sm"
+                    value={mode}
+                    onValueChange={(next) => next && setMode(next as typeof mode)}
+                    aria-label="View"
+                >
+                    <ToggleGroupItem value="tree">Tree</ToggleGroupItem>
+                    <ToggleGroupItem value="raw">Raw</ToggleGroupItem>
+                </ToggleGroup>
                 <JsonSummary value={value} />
             </div>
 
             {mode === 'tree' ? (
-                <div className="p-2 font-mono text-[13px] leading-7 overflow-auto">
+                <div className="overflow-auto p-2 font-mono text-[0.8125rem] leading-7">
                     <TreeNode
                         nodeKey={rootLabel}
                         value={value}
@@ -260,10 +249,12 @@ export function JsonEditor({
 function JsonSummary({ value }: { value: JsonValue }) {
     const t = getType(value);
     let label: string;
-    if (t === 'object') label = `${Object.keys(value as JsonObject).length} keys`;
-    else if (t === 'array') label = `${(value as JsonArray).length} items`;
+    const count =
+        t === 'object' ? Object.keys(value as JsonObject).length : t === 'array' ? (value as JsonArray).length : 0;
+    if (t === 'object') label = `${count} ${count === 1 ? 'key' : 'keys'}`;
+    else if (t === 'array') label = `${count} ${count === 1 ? 'item' : 'items'}`;
     else label = t;
-    return <span className="text-[11px] text-muted-foreground px-1">{label}</span>;
+    return <span className="px-2 text-xs tabular-nums text-muted-foreground">{label}</span>;
 }
 
 // ---------------------------------------------------------------------------
@@ -310,7 +301,7 @@ function TreeNode({
     return (
         <div className="group/node">
             <div
-                className={cn('flex items-start gap-1 px-1 rounded hover:bg-muted', 'transition-colors')}
+                className="flex min-h-7 items-center gap-1 rounded-sm px-1 transition duration-fast ease-theme hover:bg-muted"
                 style={{ paddingLeft: `${depth * 14}px` }}
             >
                 {/* Chevron (containers) or spacer */}
@@ -319,13 +310,13 @@ function TreeNode({
                         type="button"
                         aria-label={collapsed ? 'Expand' : 'Collapse'}
                         onClick={() => setCollapsed((c) => !c)}
-                        className="mt-0.5 shrink-0 text-muted-foreground hover:text-foreground"
+                        className="shrink-0 rounded-sm text-muted-foreground transition duration-fast ease-theme hover:text-foreground"
                     >
-                        {collapsed ? (
-                            <ChevronRight size={14} aria-hidden="true" />
-                        ) : (
-                            <ChevronDown size={14} aria-hidden="true" />
-                        )}
+                        <ChevronRight
+                            size={14}
+                            aria-hidden="true"
+                            className={cn('transition duration-normal ease-theme', !collapsed && 'rotate-90')}
+                        />
                     </button>
                 ) : (
                     <span className="w-3.5 shrink-0" />
@@ -445,28 +436,20 @@ function TreeNode({
 }
 
 function ContainerSummary({ type, value, collapsed }: { type: JsonType; value: JsonValue; collapsed: boolean }) {
-    const icon =
-        type === 'object' ? (
-            <Braces size={12} className="text-muted-foreground" aria-hidden="true" />
-        ) : (
-            <Brackets size={12} className="text-muted-foreground" aria-hidden="true" />
-        );
     const count = type === 'object' ? Object.keys(value as JsonObject).length : (value as JsonArray).length;
     const open = type === 'object' ? '{' : '[';
     const close = type === 'object' ? '}' : ']';
     if (!collapsed) {
         return (
             <span className="inline-flex items-center gap-1 text-muted-foreground select-none">
-                {icon}
                 <span>{open}</span>
             </span>
         );
     }
     return (
         <span className="inline-flex items-center gap-1 text-muted-foreground select-none">
-            {icon}
             <span>{open}</span>
-            <span className="text-[11px]">{count}</span>
+            <span className="text-xs">{count}</span>
             <span>{close}</span>
         </span>
     );
@@ -497,7 +480,7 @@ function KeyInput({
                 type="button"
                 onClick={() => !readOnly && setEditing(true)}
                 className={cn(
-                    'text-left text-primary hover:bg-primary/10 rounded px-1 -mx-0.5',
+                    '-mx-0.5 rounded-sm px-1 text-left text-foreground transition duration-fast ease-theme hover:bg-muted',
                     readOnly && 'cursor-default hover:bg-transparent',
                 )}
             >
@@ -536,7 +519,7 @@ function KeyInput({
                         cancel();
                     }
                 }}
-                className="bg-transparent border-b border-primary focus:outline-hidden text-primary min-w-[2ch] px-0.5 h-6 leading-6 py-0 box-border"
+                className="bg-transparent border-b border-primary text-foreground focus:outline-hidden min-w-[2ch] px-0.5 h-6 leading-6 py-0 box-border"
                 style={{ width: `${Math.max(draft.length, 2) + 1}ch` }}
                 spellCheck={false}
             />
@@ -586,8 +569,9 @@ function ValueInput({
                 type="button"
                 onClick={() => !readOnly && onCommit(!v)}
                 className={cn(
-                    'px-1.5 py-0.5 rounded text-xs font-medium',
-                    v ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning',
+                    'rounded-sm px-1 transition duration-fast ease-theme',
+                    v ? 'text-success-text' : 'text-warning-text',
+                    !readOnly && 'hover:bg-muted',
                 )}
                 disabled={readOnly}
             >
@@ -603,8 +587,8 @@ function ValueInput({
                 onClick={() => !readOnly && setEditing(true)}
                 className={cn(
                     'text-left rounded px-1 -mx-0.5 truncate max-w-full',
-                    type === 'string' && 'text-success',
-                    type === 'number' && 'text-info',
+                    type === 'string' && 'text-success-text',
+                    type === 'number' && 'text-info-text',
                     !readOnly && 'hover:bg-muted',
                     readOnly && 'cursor-default',
                 )}
@@ -648,8 +632,8 @@ function ValueInput({
             }}
             className={cn(
                 'bg-transparent border-b focus:outline-hidden px-0.5 min-w-[4ch] h-6 leading-6 py-0 box-border',
-                type === 'string' && 'text-success border-success',
-                type === 'number' && 'text-info border-info',
+                type === 'string' && 'text-success-text border-success',
+                type === 'number' && 'text-info-text border-info',
             )}
             style={{ width: `${Math.max(draft.length, 4) + 1}ch` }}
             spellCheck={false}
@@ -684,7 +668,7 @@ function TypeSelector({ type, onChange }: { type: JsonType; onChange: (t: JsonTy
             value={type}
             onChange={(e) => onChange(e.target.value as JsonType)}
             className={cn(
-                'text-[10px] uppercase tracking-wide rounded px-1 py-0 border bg-muted',
+                'text-xs rounded px-1 py-0 border bg-muted',
                 'border-border text-muted-foreground',
                 'focus:outline-hidden focus:ring-1 focus:ring-ring',
                 // Hidden until row hover for a cleaner default view
@@ -763,25 +747,15 @@ function RawEditor({
 
     return (
         <div className="flex flex-col">
-            <div className="flex items-center gap-2 border-b border-border px-2 py-1">
-                <button
-                    type="button"
-                    onClick={format}
-                    disabled={readOnly}
-                    className="text-xs px-2 py-0.5 rounded border border-border text-foreground hover:bg-muted disabled:opacity-50"
-                >
+            <div className="flex h-10 items-center gap-1 border-b px-2">
+                <Button type="button" size="sm" variant="ghost" onClick={format} disabled={readOnly}>
                     Format
-                </button>
-                <button
-                    type="button"
-                    onClick={minify}
-                    disabled={readOnly}
-                    className="text-xs px-2 py-0.5 rounded border border-border text-foreground hover:bg-muted disabled:opacity-50"
-                >
+                </Button>
+                <Button type="button" size="sm" variant="ghost" onClick={minify} disabled={readOnly}>
                     Minify
-                </button>
-                <div className="ml-auto text-[11px] text-muted-foreground">
-                    {error ? <span className="text-destructive">Invalid JSON</span> : 'Valid JSON'}
+                </Button>
+                <div aria-live="polite" className="ml-auto px-2 text-xs text-muted-foreground">
+                    {error ? <span className="text-destructive-text">Invalid JSON</span> : 'Valid JSON'}
                 </div>
             </div>
             <textarea
@@ -810,14 +784,10 @@ function RawEditor({
                         format();
                     }
                 }}
-                className={cn(
-                    'font-mono text-[13px] leading-5 p-3 w-full resize-y min-h-[180px]',
-                    'bg-transparent text-foreground focus:outline-hidden',
-                    error && 'text-foreground',
-                )}
+                className="block min-h-[12rem] w-full resize-y bg-transparent p-4 font-mono text-[0.8125rem] leading-6 text-foreground focus-visible:outline-hidden"
             />
             {error && (
-                <div className="px-3 py-1.5 border-t border-destructive/30 bg-destructive/10 text-xs text-destructive font-mono">
+                <div className="border-t border-destructive-line bg-destructive-soft px-4 py-2 font-mono text-xs text-destructive-text">
                     {error}
                 </div>
             )}

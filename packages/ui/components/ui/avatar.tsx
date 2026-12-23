@@ -81,7 +81,11 @@ const AvatarGroup = React.forwardRef<HTMLDivElement, AvatarGroupProps>(
                 role="group"
                 data-slot="avatar-group"
                 data-size={size}
-                className={cn('flex items-center [&>*]:ring-2 [&>*]:ring-card', AVATAR_GROUP_SIZES[size], className)}
+                className={cn(
+                    'flex items-center [&>*]:ring-2 [&>*]:ring-card [&>*:not(:last-child)_[data-slot=avatar-fallback]]:pr-1',
+                    AVATAR_GROUP_SIZES[size],
+                    className,
+                )}
                 {...props}
             >
                 {shown}

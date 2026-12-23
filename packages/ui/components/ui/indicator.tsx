@@ -93,10 +93,11 @@ const Indicator = React.forwardRef<HTMLSpanElement, IndicatorProps>(
                         data-processing={processing || undefined}
                         style={place}
                         className={cn(
-                            'pointer-events-none absolute z-10 inline-flex items-center justify-center rounded-full bg-[color:var(--t-solid)] ring-2 ring-background',
+                            'pointer-events-none absolute z-10 inline-flex items-center justify-center rounded-full ring-2 ring-card',
                             isDot
-                                ? 'size-2.5'
-                                : 'h-5 min-w-5 px-1.5 text-[11px] font-bold tabular-nums leading-none text-background',
+                                ? 'size-2.5 bg-[color:var(--t-solid)]'
+                                : // The tone's text colour as the ground: the solid one is too light to write on
+                                  'h-5 min-w-5 px-1.5 text-[11px] bg-[color:var(--t-fg)] font-bold tabular-nums leading-none text-background',
                             POSITION_CLASS[position],
                         )}
                     >

@@ -35,9 +35,9 @@ const toggleVariants = cva(
         },
         // A toggle on its own stands as tall as a whole segmented control (and a field) of its size
         compoundVariants: [
-            { variant: ['default', 'outline'], size: 'default', className: 'h-9' },
-            { variant: ['default', 'outline'], size: 'sm', className: 'h-8' },
-            { variant: ['default', 'outline'], size: 'lg', className: 'h-10' },
+            { variant: ['default', 'outline'], size: 'default', className: 'h-9 min-w-9' },
+            { variant: ['default', 'outline'], size: 'sm', className: 'h-8 min-w-8' },
+            { variant: ['default', 'outline'], size: 'lg', className: 'h-10 min-w-10' },
         ],
         defaultVariants: {
             variant: 'default',

@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo } from 'react';
+import { AlertCircle } from 'lucide-react';
 import { cva, type VariantProps } from 'class-variance-authority';
 
 import { cn } from '@ottabase/ui/lib/utils';
@@ -31,7 +32,7 @@ function FieldLegend({
             data-slot="field-legend"
             data-variant={variant}
             className={cn(
-                'mb-3 font-medium',
+                'mb-4 font-semibold',
                 'data-[variant=legend]:text-base',
                 'data-[variant=label]:text-sm',
                 className,
@@ -54,10 +55,13 @@ function FieldGroup({ className, ...props }: React.ComponentProps<'div'>) {
     );
 }
 
-const fieldVariants = cva('group/field flex w-full gap-3 data-[invalid=true]:text-destructive', {
+const fieldVariants = cva('group/field flex w-full gap-3 data-[invalid=true]:text-destructive-text', {
     variants: {
         orientation: {
-            vertical: ['flex-col [&>*]:w-full [&>.sr-only]:w-auto'],
+            // Everything takes the width but a control that has a width of its own
+            vertical: [
+                'flex-col [&>*]:w-full [&>.sr-only]:w-auto [&>:is([data-slot=toggle-group],[data-slot=switch],[data-slot=checkbox])]:w-fit',
+            ],
             horizontal: [
                 'flex-row items-center',
                 '[&>[data-slot=field-label]]:flex-auto',
@@ -108,7 +112,7 @@ function FieldLabel({ className, ...props }: React.ComponentProps<typeof Label>)
             className={cn(
                 'group/field-label peer/field-label flex w-fit gap-2 leading-snug group-data-[disabled=true]/field:opacity-50',
                 'has-[>[data-slot=field]]:w-full has-[>[data-slot=field]]:flex-col has-[>[data-slot=field]]:rounded-md has-[>[data-slot=field]]:border [&>[data-slot=field]]:p-4',
-                'has-[[data-state=checked]]:bg-primary/5 has-[[data-state=checked]]:border-primary dark:has-[[data-state=checked]]:bg-primary/10',
+                'has-[[data-state=checked]]:border-primary has-[[data-state=checked]]:bg-accent',
                 className,
             )}
             {...props}
@@ -121,7 +125,7 @@ function FieldTitle({ className, ...props }: React.ComponentProps<'div'>) {
         <div
             data-slot="field-label"
             className={cn(
-                'flex w-fit items-center gap-2 text-sm leading-snug font-medium group-data-[disabled=true]/field:opacity-50',
+                'flex w-fit items-center gap-2 text-sm leading-snug font-semibold group-data-[disabled=true]/field:opacity-50',
                 className,
             )}
             {...props}
@@ -155,17 +159,21 @@ function FieldSeparator({
         <div
             data-slot="field-separator"
             data-content={!!children}
-            className={cn('relative -my-2 h-5 text-sm group-data-[variant=outline]/field-group:-mb-2', className)}
+            className={cn(
+                '-my-2 flex h-5 items-center gap-3 text-sm group-data-[variant=outline]/field-group:-mb-2',
+                className,
+            )}
             {...props}
         >
-            <Separator className="absolute inset-0 top-1/2" />
+            {/* A line on each side of the words, so they need no ground of their own */}
+            <Separator className="w-auto flex-1" />
             {children && (
-                <span
-                    className="bg-background text-muted-foreground relative mx-auto block w-fit px-2"
-                    data-slot="field-separator-content"
-                >
-                    {children}
-                </span>
+                <>
+                    <span className="text-muted-foreground" data-slot="field-separator-content">
+                        {children}
+                    </span>
+                    <Separator className="w-auto flex-1" />
+                </>
             )}
         </div>
     );
@@ -195,7 +203,7 @@ function FieldError({
         }
 
         return (
-            <ul className="ml-4 flex list-disc flex-col gap-1">
+            <ul className="flex flex-col gap-1">
                 {uniqueErrors.map((error, index) => error?.message && <li key={index}>{error.message}</li>)}
             </ul>
         );
@@ -209,10 +217,11 @@ function FieldError({
         <div
             role="alert"
             data-slot="field-error"
-            className={cn('text-xs font-normal text-destructive-text', className)}
+            className={cn('flex items-start gap-1.5 text-xs font-normal text-destructive-text', className)}
             {...props}
         >
-            {content}
+            <AlertCircle className="mt-px size-3.5 shrink-0" aria-hidden />
+            <div className="min-w-0">{content}</div>
         </div>
     );
 }

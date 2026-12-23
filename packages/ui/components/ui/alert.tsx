@@ -20,7 +20,7 @@ const TONE_BY_VARIANT: Record<string, Tone> = {
 };
 
 const alertVariants = cva(
-    'relative grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-md border border-[color:var(--t-line)] border-l-[3px] border-l-[color:var(--t-solid)] bg-[color:var(--t-bg)] px-4 py-3 text-sm text-foreground has-[>svg]:grid-cols-[1.125rem_1fr] has-[>svg]:gap-x-3 [&>svg]:size-[18px] [&>svg]:translate-y-0.5 [&>svg]:text-[color:var(--t-fg)]',
+    'relative grid w-full grid-cols-[0_1fr] items-start gap-y-0.5 rounded-lg border border-[color:var(--t-line)] bg-[color:var(--t-bg)] px-4 py-3 text-sm text-foreground has-[>svg]:grid-cols-[1.125rem_1fr] has-[>svg]:gap-x-3 [&>svg]:size-[18px] [&>svg]:translate-y-0.5 [&>svg]:text-[color:var(--t-fg)]',
     {
         variants: {
             variant: {
@@ -45,7 +45,8 @@ function Alert({ className, variant, ...props }: React.ComponentProps<'div'> & V
             data-slot="alert"
             data-variant={resolved}
             data-tone={TONE_BY_VARIANT[resolved]}
-            role="alert"
+            // An error interrupts; the rest is read when its turn comes
+            role={resolved === 'destructive' ? 'alert' : 'status'}
             className={cn(alertVariants({ variant }), className)}
             {...props}
         />

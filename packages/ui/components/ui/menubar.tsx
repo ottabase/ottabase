@@ -23,7 +23,7 @@ const Menubar = React.forwardRef<
     <MenubarPrimitive.Root
         ref={ref}
         data-slot="menubar"
-        className={cn('flex h-10 items-center space-x-1 rounded-md border bg-background p-1', className)}
+        className={cn('flex h-10 items-center gap-0.5 rounded-md border bg-card p-1 shadow-xs', className)}
         {...props}
     />
 ));
@@ -37,7 +37,7 @@ const MenubarTrigger = React.forwardRef<
         ref={ref}
         data-slot="menubar-trigger"
         className={cn(
-            'flex cursor-default select-none items-center rounded-sm px-3 py-1.5 text-sm font-medium focus-visible:outline-hidden focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground',
+            'flex cursor-default select-none items-center rounded-sm px-3 py-1.5 text-sm font-medium focus-visible:outline-hidden focus:bg-muted data-[state=open]:bg-accent data-[state=open]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
             className,
         )}
         {...props}
@@ -55,7 +55,7 @@ const MenubarSubTrigger = React.forwardRef<
         ref={ref}
         data-slot="menubar-sub-trigger"
         className={cn(
-            'flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm focus-visible:outline-hidden focus:bg-accent focus:text-accent-foreground data-[state=open]:bg-accent data-[state=open]:text-accent-foreground',
+            'flex cursor-default select-none items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm focus-visible:outline-hidden focus:bg-muted data-[state=open]:bg-muted [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
             inset && 'pl-8',
             className,
         )}
@@ -74,8 +74,9 @@ const MenubarSubContent = React.forwardRef<
     <MenubarPrimitive.SubContent
         ref={ref}
         data-slot="menubar-sub-content"
+        collisionPadding={8}
         className={cn(
-            'z-50 min-w-[8rem] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 origin-(--radix-menubar-content-transform-origin) data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+            'z-50 sm:min-w-[14rem] max-sm:max-w-(--radix-menubar-content-available-width) overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 origin-(--radix-menubar-content-transform-origin) data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
             className,
         )}
         {...props}
@@ -95,7 +96,7 @@ const MenubarContent = React.forwardRef<
             alignOffset={alignOffset}
             sideOffset={sideOffset}
             className={cn(
-                'z-50 min-w-[12rem] overflow-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 origin-(--radix-menubar-content-transform-origin) data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
+                'z-50 min-w-[14rem] overflow-hidden rounded-lg border bg-popover p-1 text-popover-foreground shadow-lg duration-normal ease-theme data-[state=open]:animate-in data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 origin-(--radix-menubar-content-transform-origin) data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2',
                 className,
             )}
             {...props}
@@ -114,7 +115,7 @@ const MenubarItem = React.forwardRef<
         ref={ref}
         data-slot="menubar-item"
         className={cn(
-            'relative flex cursor-default select-none items-center rounded-sm px-2 py-1.5 text-sm focus-visible:outline-hidden focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+            'relative flex cursor-default select-none items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm text-foreground transition duration-fast ease-theme focus:bg-muted focus-visible:outline-hidden data-[disabled]:pointer-events-none data-[disabled]:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-muted-foreground',
             inset && 'pl-8',
             className,
         )}
@@ -131,7 +132,7 @@ const MenubarCheckboxItem = React.forwardRef<
         ref={ref}
         data-slot="menubar-checkbox-item"
         className={cn(
-            'relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm focus-visible:outline-hidden focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+            'relative flex cursor-default select-none items-center gap-2.5 rounded-sm py-2 pl-8 pr-2.5 text-sm transition duration-fast ease-theme focus:bg-muted focus-visible:outline-hidden data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
             className,
         )}
         checked={checked}
@@ -142,7 +143,7 @@ const MenubarCheckboxItem = React.forwardRef<
             className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center"
         >
             <MenubarPrimitive.ItemIndicator>
-                <Check className="h-4 w-4" />
+                <Check className="draw-in size-4 text-primary" />
             </MenubarPrimitive.ItemIndicator>
         </span>
         {children}
@@ -158,7 +159,7 @@ const MenubarRadioItem = React.forwardRef<
         ref={ref}
         data-slot="menubar-radio-item"
         className={cn(
-            'relative flex cursor-default select-none items-center rounded-sm py-1.5 pl-8 pr-2 text-sm focus-visible:outline-hidden focus:bg-accent focus:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
+            'relative flex cursor-default select-none items-center gap-2.5 rounded-sm py-2 pl-8 pr-2.5 text-sm transition duration-fast ease-theme focus:bg-muted focus-visible:outline-hidden data-[disabled]:pointer-events-none data-[disabled]:opacity-50',
             className,
         )}
         {...props}
@@ -168,7 +169,7 @@ const MenubarRadioItem = React.forwardRef<
             className="absolute left-2 flex h-3.5 w-3.5 items-center justify-center"
         >
             <MenubarPrimitive.ItemIndicator>
-                <Circle className="h-2 w-2 fill-current" />
+                <Circle className="draw-in size-2 fill-current text-primary" />
             </MenubarPrimitive.ItemIndicator>
         </span>
         {children}
@@ -185,7 +186,7 @@ const MenubarLabel = React.forwardRef<
     <MenubarPrimitive.Label
         ref={ref}
         data-slot="menubar-label"
-        className={cn('px-2 py-1.5 text-sm font-semibold', inset && 'pl-8', className)}
+        className={cn('px-2.5 pb-1 pt-2 text-xs font-medium text-muted-foreground', inset && 'pl-8', className)}
         {...props}
     />
 ));
@@ -198,7 +199,7 @@ const MenubarSeparator = React.forwardRef<
     <MenubarPrimitive.Separator
         ref={ref}
         data-slot="menubar-separator"
-        className={cn('-mx-1 my-1 h-px bg-muted', className)}
+        className={cn('-mx-1 my-1 h-px bg-border', className)}
         {...props}
     />
 ));
@@ -208,7 +209,7 @@ const MenubarShortcut = ({ className, ...props }: React.HTMLAttributes<HTMLSpanE
     return (
         <span
             data-slot="menubar-shortcut"
-            className={cn('ml-auto text-xs tracking-widest text-muted-foreground', className)}
+            className={cn('ml-auto text-xs text-muted-foreground', className)}
             {...props}
         />
     );

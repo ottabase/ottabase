@@ -8,7 +8,7 @@ import { useBrandComponent } from '@ottabase/ui/brand-components';
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {}
 
 /*
- * Design System v1 field: 36px, 7px corners, the strong border, the surface
+ * Design System v1 field: 36px, 10px corners, the strong border, the surface
  * behind it. Hover darkens the edge; focus swaps the ring for a 3px halo
  * (the global [data-slot=input]:focus rule in styles/ui.css). Anything a person
  * pastes into wrangler gets `font-mono` from the caller.

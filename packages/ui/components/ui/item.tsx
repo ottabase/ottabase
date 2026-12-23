@@ -29,7 +29,7 @@ function ItemSeparator({ className, ...props }: React.ComponentProps<typeof Sepa
  * (no per-component ring recipe).
  */
 const itemVariants = cva(
-    'group/item flex items-center border border-transparent text-sm rounded-md transition duration-fast ease-theme [&:is(a)]:hover:bg-accent/50 [&:is(a)]:transition [&:is(a)]:duration-fast flex-wrap outline-hidden',
+    'group/item flex items-center border border-transparent text-sm rounded-md transition duration-fast ease-theme [&:is(a,button)]:hover:bg-muted/70 flex-wrap outline-hidden',
     {
         variants: {
             variant: {
@@ -74,7 +74,7 @@ const itemMediaVariants = cva(
         variants: {
             variant: {
                 default: 'bg-transparent',
-                icon: "size-8 border rounded-sm bg-muted [&_svg:not([class*='size-'])]:size-4",
+                icon: "size-9 rounded-md border bg-card text-muted-foreground shadow-xs [&_svg:not([class*='size-'])]:size-4",
                 image: 'size-10 rounded-sm overflow-hidden [&_img]:size-full [&_img]:object-cover',
             },
         },
@@ -124,7 +124,7 @@ function ItemDescription({ className, ...props }: React.ComponentProps<'p'>) {
         <p
             data-slot="item-description"
             className={cn(
-                'text-muted-foreground line-clamp-2 text-sm leading-normal font-normal text-balance',
+                'text-muted-foreground line-clamp-2 text-sm leading-normal font-normal text-pretty',
                 '[&>a:hover]:text-primary [&>a]:underline [&>a]:underline-offset-4',
                 className,
             )}

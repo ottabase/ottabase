@@ -1,10 +1,11 @@
 'use client';
 
 import * as React from 'react';
-import { AlertCircle, Loader2, Upload, X } from 'lucide-react';
+import { AlertCircle, Upload, X } from 'lucide-react';
 
 import { cn } from '@ottabase/ui/lib/utils';
 import { useMergedRef } from './hooks';
+import { Spinner } from './spinner';
 
 export interface FileInputProps extends Omit<
     React.InputHTMLAttributes<HTMLInputElement>,
@@ -34,6 +35,18 @@ export interface FileInputProps extends Omit<
     /** Class for the outer wrapper. */
     className?: string;
 }
+
+/** An `accept` list as people say it: `image/*,application/pdf,.docx` is "Images, PDF, DOCX". */
+const kindsOf = (accept: string): string => {
+    const names = accept.split(',').map((entry) => {
+        const kind = entry.trim().toLowerCase();
+        if (kind.endsWith('/*'))
+            return { image: 'Images', video: 'Videos', audio: 'Audio', text: 'Text' }[kind.slice(0, -2)] ?? kind;
+        const last = kind.replace(/^\./, '').split('/').pop()!;
+        return ({ jpeg: 'JPG', 'svg+xml': 'SVG', plain: 'TXT', quicktime: 'MOV' }[last] ?? last).toUpperCase();
+    });
+    return [...new Set(names)].filter(Boolean).join(', ');
+};
 
 /** `1.5 MB`-style size for a byte count. */
 export function formatFileSize(bytes: number): string {
@@ -124,7 +137,9 @@ const FileInput = React.forwardRef<HTMLInputElement, FileInputProps>(
                                 if (picked.length === 0) return;
                                 const tooBig = maxSize ? picked.find((file) => file.size > maxSize) : undefined;
                                 if (tooBig && maxSize) {
-                                    setSizeError(`${tooBig.name} is larger than ${formatFileSize(maxSize)}`);
+                                    setSizeError(
+                                        `${tooBig.name} is larger than ${formatFileSize(maxSize)}. Choose a smaller file.`,
+                                    );
                                     event.target.value = '';
                                     return;
                                 }
@@ -135,8 +150,8 @@ const FileInput = React.forwardRef<HTMLInputElement, FileInputProps>(
                         />
                         {loading ? (
                             <>
-                                <Loader2 className="mb-2 size-6 animate-spin text-muted-foreground" aria-hidden />
-                                <span className="text-sm text-muted-foreground">Uploading…</span>
+                                <Spinner className="mb-2 size-6 text-primary" />
+                                <span className="text-sm text-muted-foreground">Uploading</span>
                             </>
                         ) : preview ? (
                             <img
@@ -151,7 +166,7 @@ const FileInput = React.forwardRef<HTMLInputElement, FileInputProps>(
                                 <span className="text-sm text-muted-foreground">{placeholder}</span>
                                 {(hint ?? accept) && (
                                     <span className="mt-1 text-xs text-faint-foreground">
-                                        {hint ?? `Accepted: ${accept}`}
+                                        {hint ?? kindsOf(accept!)}
                                     </span>
                                 )}
                                 {files.length > 0 && (
@@ -188,9 +203,9 @@ const FileInput = React.forwardRef<HTMLInputElement, FileInputProps>(
                     <p
                         data-slot="file-input-error"
                         role="alert"
-                        className="flex items-center gap-1 text-xs text-destructive"
+                        className="flex items-start gap-1 text-xs text-destructive-text"
                     >
-                        <AlertCircle className="size-3.5" aria-hidden />
+                        <AlertCircle className="mt-px size-3.5 shrink-0" aria-hidden />
                         <span>{shownError}</span>
                     </p>
                 )}

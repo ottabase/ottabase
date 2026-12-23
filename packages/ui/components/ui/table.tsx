@@ -4,7 +4,7 @@ import { cn } from '@ottabase/ui/lib/utils';
 
 /*
  * The one table pattern of Design System v1: a sticky head on the subtle fill
- * in small caps-weight text, 44px rows, hover on the subtle fill, a selected
+ * in small quiet text, 44px rows, hover on the subtle fill, a selected
  * row on the accent fill. Numbers right-aligned and tabular (`text-right`),
  * keys and versions mono (`font-mono text-xs`), the primary column a title
  * with a meta line under it.
@@ -41,12 +41,15 @@ function TableFooter({ className, ...props }: React.ComponentProps<'tfoot'>) {
     );
 }
 
-function TableRow({ className, ...props }: React.ComponentProps<'tr'>) {
+/** `interactive`: the row opens something. A stroke is drawn down its leading edge under the pointer. */
+function TableRow({ className, interactive, ...props }: React.ComponentProps<'tr'> & { interactive?: boolean }) {
     return (
         <tr
             data-slot="table-row"
+            data-row={interactive ? 'interactive' : undefined}
             className={cn(
-                'border-b transition duration-fast ease-theme hover:bg-muted data-[state=selected]:bg-accent',
+                interactive && 'cursor-pointer',
+                'border-b transition duration-fast ease-theme hover:bg-muted/60 data-[state=selected]:bg-accent',
                 className,
             )}
             {...props}
@@ -59,7 +62,7 @@ function TableHead({ className, ...props }: React.ComponentProps<'th'>) {
         <th
             data-slot="table-head"
             className={cn(
-                'h-9 whitespace-nowrap px-3 text-left align-middle text-xs font-semibold tracking-[0.01em] text-muted-foreground first:pl-4 last:pr-4 [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]',
+                'h-9 whitespace-nowrap px-3 text-left align-middle text-xs font-medium text-muted-foreground first:pl-4 last:pr-4 [&:has([role=checkbox])]:pr-0 [&>[role=checkbox]]:translate-y-[2px]',
                 className,
             )}
             {...props}
