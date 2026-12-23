@@ -129,10 +129,11 @@ from the public bucket to the private one under the same keys, so neither `/api/
 domain has them; every read path refuses a `quarantined` row. Public files are cached as immutable, so their URLs also
 have to leave the CDN: the `purge(env, urls)` option does that (otta-web calls Cloudflare's purge API with
 `CLOUDFLARE_FILES_ZONE_ID` and `CLOUDFLARE_PURGE_API_TOKEN`). Without it, or when it fails, the result says
-`purge: 'manual'` with the absolute `urls` to purge by hand, and logs them (`files_purge_needed`). `restore` copies the
-objects back and keeps the private copies until the file is deleted. If it fails partway it hides the file again and
-throws; should that fail too (logged as `files_restore_undo_failed`), call `quarantine` or `restore` again. On a file
-that is already `ready`, `restore` brings back public copies that are missing, and leaves the file ready if that fails.
+`purge: 'manual'` with the absolute `urls` to purge by hand, and logs them (`files_purge_needed`). The list has every
+size the file could have, so some of the URLs may never have existed. `restore` copies the objects back and keeps the
+private copies until the file is deleted. If it fails partway it hides the file again and throws; should that fail too
+(logged as `files_restore_undo_failed`), call `quarantine` or `restore` again. On a file that is already `ready`,
+`restore` brings back public copies that are missing, and leaves the file ready if that fails.
 `canModerateFile(record, viewer)`: admins of the file's organization and platform admins. `FilesError` carries `status`
 and `code` for `errorResponse`. Authorization helpers `canReadFile(record, viewer)` and `canChangeFile(record, viewer)`
 (the uploader and admins) are exported for routes.
