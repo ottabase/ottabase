@@ -503,6 +503,157 @@ describe('createFiles().put', () => {
     });
 });
 
+describe('a bucket that stores the object and then fails', () => {
+    /** The answer is lost: the bucket keeps the object, the caller gets an error. */
+    function loseAnswer(bucket: FilesBucket, lost: (key: string) => boolean) {
+        const put = bucket.put.bind(bucket);
+        bucket.put = async (key, ...rest) => {
+            const stored = await put(key, ...rest);
+            if (lost(key)) throw new Error('the answer was lost');
+            return stored;
+        };
+        return () => void (bucket.put = put);
+    }
+
+    it('leaves no original behind when the upload is refused', async () => {
+        const { files, pub, store } = setup();
+        loseAnswer(pub, () => true);
+        await expect(files.put({}, { purpose: 'media', owner: alice, file: png() })).rejects.toThrow('lost');
+        expect(store.rows.size).toBe(0);
+        expect(pub.objects.size).toBe(0);
+    });
+
+    it('keeps the upload without the variant, and leaves no copy of that variant', async () => {
+        const { files, pub } = setup({ images: true });
+        loseAnswer(pub, (key) => key.endsWith('/thumb.webp'));
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        expect(Object.keys(view.variants!)).toEqual(['card']);
+        expect([...pub.objects.keys()].sort()).toEqual([view.storageKey, view.variants!.card!.key].sort());
+        expect(await files.remove({}, view.id)).toBe(true);
+        expect(pub.objects.size).toBe(0);
+    });
+
+    it('cleans up a variant with the rest when its own cleanup failed and the row could not be written', async () => {
+        const { files, pub, store } = setup({ images: true });
+        loseAnswer(pub, (key) => key.endsWith('/thumb.webp'));
+        const remove = pub.delete.bind(pub);
+        pub.delete = async (keys) => {
+            if (!Array.isArray(keys)) throw new Error('the bucket is down');
+            return remove(keys);
+        };
+        store.insert = async () => {
+            throw new Error('no row');
+        };
+        await expect(files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) })).rejects.toThrow(
+            'no row',
+        );
+        expect(pub.objects.size).toBe(0);
+    });
+
+    it.each(['quarantine', 'restore'] as const)(
+        'removes both copies of a file whose %s stopped halfway',
+        async (step) => {
+            const { files, pub, priv, store } = setup({ images: true });
+            const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+            if (step === 'restore') await files.quarantine({}, view.id);
+            const works = loseAnswer(step === 'quarantine' ? priv : pub, (key) => key.endsWith('/thumb.webp'));
+            await expect(files[step]({}, view.id)).rejects.toThrow('lost');
+            works();
+            expect(await files.removeOwned({}, { appId: 'app', userId: 'alice' })).toBe(1);
+            expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+            expect(store.rows.size).toBe(0);
+        },
+    );
+
+    it('leaves no copy of a variant whose own cleanup failed, once the file is quarantined and deleted', async () => {
+        const { files, pub, priv } = setup({ images: true });
+        const works = loseAnswer(pub, (key) => key.endsWith('/thumb.webp'));
+        const remove = pub.delete.bind(pub);
+        pub.delete = async () => {
+            throw new Error('the bucket is down');
+        };
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        works();
+        pub.delete = remove;
+        expect(view.variants?.thumb).toBeUndefined();
+        await files.quarantine({}, view.id);
+        expect([...pub.objects.keys()]).toEqual([]); // nothing of it stays public
+        await files.remove({}, view.id);
+        expect([...priv.objects.keys()]).toEqual([]);
+    });
+
+    it('leaves neither a row nor an object when the answer to the row is lost', async () => {
+        const { files, pub, store } = setup();
+        const insert = store.insert;
+        store.insert = async (record) => {
+            await insert(record);
+            throw new Error('the answer was lost');
+        };
+        await expect(files.put({}, { purpose: 'media', owner: alice, file: png() })).rejects.toThrow('lost');
+        expect(store.rows.size).toBe(0);
+        expect(pub.objects.size).toBe(0);
+    });
+
+    it('keeps a file whole when the other bucket fails during its delete', async () => {
+        const { files, pub, priv, store } = setup();
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
+        priv.delete = async () => {
+            throw new Error('the bucket is down');
+        };
+        await expect(files.remove({}, view.id)).rejects.toThrow('down');
+        expect(store.rows.has(view.id)).toBe(true);
+        expect(pub.objects.has(view.storageKey)).toBe(true);
+    });
+
+    it.each(['quarantine', 'restore'] as const)('leaves no object of a file deleted during its %s', async (step) => {
+        const { files, pub, priv } = setup();
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
+        if (step === 'restore') await files.quarantine({}, view.id);
+        const to = step === 'quarantine' ? priv : pub;
+        const put = to.put.bind(to);
+        to.put = async (...args) => {
+            await files.remove({}, view.id);
+            return put(...args);
+        };
+        expect(await files[step]({}, view.id)).toBeNull();
+        expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+    });
+
+    it.each(['quarantine', 'restore'] as const)(
+        'leaves no object when a whole %s happens in the middle of a delete',
+        async (step) => {
+            const { files, pub, priv, store } = setup();
+            const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
+            if (step === 'restore') await files.quarantine({}, view.id);
+            // The delete clears the bucket the file is not in first; the move finishes right after.
+            const other = step === 'quarantine' ? priv : pub;
+            const remove = other.delete.bind(other);
+            other.delete = async (keys) => {
+                other.delete = remove;
+                await remove(keys);
+                await files[step]({}, view.id);
+            };
+            expect(await files.remove({}, view.id)).toBe(true);
+            expect(store.rows.size).toBe(0);
+            expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+        },
+    );
+
+    it('removes a public file where no private bucket is set up', async () => {
+        const store = memoryStore();
+        const pub = memoryBucket();
+        const files = createFiles<object>({
+            appId: () => 'app',
+            purposes: () => PURPOSES,
+            store,
+            buckets: () => ({ public: pub }),
+        });
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
+        expect(await files.remove({}, view.id)).toBe(true);
+        expect(pub.objects.size).toBe(0);
+    });
+});
+
 describe('createFiles().read', () => {
     async function stored(purpose: string) {
         const context = setup({ secret: 'test-secret-0123456789', images: true });

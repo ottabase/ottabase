@@ -1108,6 +1108,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A failed upload leaves nothing in the bucket.** When R2 stored an object but its answer was lost, the files service
+  did not know about the object and never deleted it, so a small copy of an image could outlive the file and the account
+  erase. A key is now noted before its put, and a variant that failed is deleted at once. Deleting a public file also
+  clears both buckets, because a quarantine or a restore that stopped halfway left copies in the other one, and a file
+  deleted while it is being quarantined or restored leaves none behind (#266).
 - **`DataTable` headers line up with their cells.** The header of a left-aligned column that can sort or hide stood in
   the middle of the column, because browsers center a `<th>`. The header of a centered or right-aligned column that can
   do neither stood at the left, and so did the one above the action buttons (#265).
