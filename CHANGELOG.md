@@ -1108,6 +1108,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **`DataTable` headers line up with their cells.** The header of a left-aligned column that can sort or hide stood in
+  the middle of the column, because browsers center a `<th>`. The header of a centered or right-aligned column that can
+  do neither stood at the left, and so did the one above the action buttons (#265).
 - **A right password or code goes through when the count of wrong tries cannot be cleared.** The password change in
   otta-web cleared that count with nothing to catch a failure, so one failed database write answered 500 and kept the
   old password although everything typed was right. The same clear at the second sign-in step lost a recovery code for

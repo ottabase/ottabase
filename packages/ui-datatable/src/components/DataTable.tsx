@@ -144,6 +144,8 @@ export function DataTable<TData extends Record<string, unknown>>({
                                                 className={clsx(
                                                     headerPadding,
                                                     'text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground',
+                                                    // Browsers center a `<th>`, so left has to be said too.
+                                                    align === 'left' && 'text-left',
                                                     align === 'center' && 'text-center',
                                                     align === 'right' && 'text-right',
                                                     bordered && 'border-r border-border/60 last:border-r-0',

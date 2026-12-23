@@ -41,8 +41,10 @@ export function DataTableColumnHeader<TData, TValue>({
     const canHide = column.getCanHide();
     const [open, setOpen] = useState(false);
 
+    // Both headers are inline-flex: the cell's text alignment places an inline box, so a right-aligned
+    // header stays right.
     if (!canSort && !canHide) {
-        return <div className={clsx('flex items-center', headerClassName, className)}>{title}</div>;
+        return <div className={clsx('inline-flex items-center', headerClassName, className)}>{title}</div>;
     }
 
     const sorted = column.getIsSorted();
@@ -55,7 +57,6 @@ export function DataTableColumnHeader<TData, TValue>({
     return (
         <DropdownMenu open={open} onOpenChange={setOpen}>
             <DropdownMenuTrigger asChild>
-                {/* inline-flex: the cell's text alignment places an inline box, so a right-aligned header stays right. */}
                 <button
                     type="button"
                     className={clsx(
