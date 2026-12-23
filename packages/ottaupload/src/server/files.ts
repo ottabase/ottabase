@@ -28,6 +28,7 @@ import {
     storedFileOf,
     variantKey,
 } from '@ottabase/utils/media';
+import { redactErrorForLog } from '@ottabase/utils/http-errors';
 import { RASTER_IMAGE_TYPES, imageSize, sniff } from './sniff';
 import { stripMetadata } from './strip';
 import {
@@ -552,7 +553,7 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                         event: 'files_variant_failed',
                         variant,
                         purpose: input.purpose.purpose,
-                        message: error instanceof Error ? error.message.slice(0, 200) : 'unknown',
+                        error: redactErrorForLog(error, 200),
                     }),
                 );
             }
@@ -925,7 +926,7 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                         JSON.stringify({
                             event: 'files_restore_undo_failed',
                             id: record.id,
-                            message: undoError instanceof Error ? undoError.message.slice(0, 200) : 'unknown',
+                            error: redactErrorForLog(undoError, 200),
                         }),
                     ),
                 );
