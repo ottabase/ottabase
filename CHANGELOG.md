@@ -1108,6 +1108,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **`CommandItem` works with the mouse.** Every item was dimmed and ignored the pointer, because the disabled styles
+  matched `data-disabled="false"` too. Now only a disabled item is dimmed and skipped (#269).
 - **A failed upload leaves nothing in the bucket.** When R2 stored an object but its answer was lost, the files service
   did not know about the object and never deleted it, so a small copy of an image could outlive the file and the account
   erase. A key is now noted before its put, and a variant that failed is deleted at once. Deleting a public file also
