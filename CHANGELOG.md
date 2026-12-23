@@ -1114,7 +1114,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   covers every size an image could have, and also runs when hiding the file reports an error. A file counts as ready
   before its first copy goes out, so a restore that is cut off does not leave a public file marked quarantined. A second
   quarantine clears whatever is still public, and a second restore brings back copies that are missing. The private
-  copies of a restored file stay until the file is deleted, so a failed restore cannot lose it.
+  copies of a restored file stay until the file is deleted, so a failed restore cannot lose it. Errors the files service
+  logs have tokens and other secrets removed.
 - **`AGENTS.MD` names files that exist.** It pointed to `dev.js`, a `.vscode` folder and `README.MD`, and gave the wrong
   folder for hooks. The `Todo` sample now imports `User` the way the file's own rule says, and agents are told to write
   for the shell they run in instead of one maintainer's Windows machine (#272).

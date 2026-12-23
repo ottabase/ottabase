@@ -1244,6 +1244,30 @@ describe('a restore that fails', () => {
     });
 });
 
+describe('what goes to the logs', () => {
+    it('never has the secrets an error carries', async () => {
+        const { files, store, pub } = setup({ images: true });
+        const refuse = async (): Promise<never> => {
+            throw new Error('refused, Authorization: Bearer abc.def.ghi token=not-for-the-logs');
+        };
+        const works = { put: pub.put, update: store.update };
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        // A size that cannot be stored, then a restore whose undo fails as well.
+        pub.put = async (key, ...rest) => (key.endsWith('/thumb.webp') ? refuse() : works.put(key, ...rest));
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        pub.put = works.put;
+        await files.quarantine({}, view.id);
+        store.update = refuse;
+        await expect(files.restore({}, view.id)).rejects.toThrow('refused');
+        const lines = warn.mock.calls.map(([line]) => String(line));
+        warn.mockRestore();
+        const failures = lines.map((line) => JSON.parse(line)).filter((line) => line.error);
+        expect(failures.map((line) => line.event)).toEqual(['files_variant_failed', 'files_restore_undo_failed']);
+        for (const { error } of failures) expect(error.message).toContain('refused');
+        expect(lines.join()).not.toMatch(/abc\.def|not-for-the-logs/);
+    });
+});
+
 describe('createFiles() absolute URLs', () => {
     it('resolves the default (relative) public base against the app origin, for views, url() and signed links', async () => {
         const { files } = setup({ origin: 'https://app.test/some/path', secret: 'test-secret-0123456789' });
