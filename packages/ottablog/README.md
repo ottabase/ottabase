@@ -742,33 +742,12 @@ const appTags = await PostTag.where({
 
 ## Registration
 
-Register models for dynamic CRUD:
+The package's manifest registers its tables, models and policies. List it in `ottabase/packages.ts`:
 
 ```typescript
-import { registerModels } from '@ottabase/ottaorm';
-import {
-    Post,
-    PostCategory,
-    PostCategoryLink,
-    PostTag,
-    PostTagLink,
-    PostVersion,
-    PostSeries,
-    OttablogPlugin,
-    OttablogTheme,
-} from '@ottabase/ottablog';
+import { createOttablogPackage } from '@ottabase/ottablog';
 
-registerModels([
-    Post,
-    PostCategory,
-    PostCategoryLink,
-    PostTag,
-    PostTagLink,
-    PostVersion,
-    PostSeries,
-    OttablogPlugin,
-    OttablogTheme,
-]);
+definePackageList(() => [corePackage, appPackage, createOttablogPackage<CloudflareEnv>({ routes })]);
 ```
 
 ## EditorJS Integration

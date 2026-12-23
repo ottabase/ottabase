@@ -59,8 +59,8 @@ For dynamic tasks managed via database:
 
 ### Prerequisites: Database Setup
 
-The DB scheduler requires the `scheduled_tasks` table. Register the `ScheduledTask` model in your app's `registerModels`
-array, then create the table through the OttaORM init endpoint:
+The DB scheduler requires the `scheduled_tasks` table. It is a core OttaORM model that the app templates already
+register, so the init endpoint creates it:
 
 ```bash
 curl -X POST http://localhost:3004/api/ottaorm/init
