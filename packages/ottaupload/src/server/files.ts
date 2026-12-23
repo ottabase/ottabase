@@ -293,7 +293,7 @@ export interface QuarantineResult {
     file: FileView;
     /** `purged`: gone from the cache. `manual`: purge `urls` by hand (also logged). `none`: not a public file. */
     purge: 'purged' | 'manual' | 'none';
-    /** The absolute public URLs the file was served at (original and variants). */
+    /** Every absolute public URL the file can have been served at: the original and each variant size. */
     urls: string[];
 }
 
@@ -612,14 +612,14 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
         return updated;
     }
 
-    /** Purge the file's public URLs (the original's and every variant's), and log them when that is left to do. */
+    /** Purge every public URL the file can have, recorded or not, and log them when that is left to do. */
     async function purgeUrls(
         env: Env,
         record: FileRecord,
         origin?: string,
     ): Promise<Pick<QuarantineResult, 'purge' | 'urls'>> {
         const base = publicBase(env);
-        const urls = keysOf(record).map((key) => {
+        const urls = everyKeyOf(record).map((key) => {
             const url = `${base}/${key}`;
             return origin ? new URL(url, origin).toString() : url;
         });
@@ -641,16 +641,18 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
             const updated = await setStatus(env, record, 'quarantined');
             return updated && { file: view(env, updated), purge: 'none', urls: [] };
         }
+        // Looked up first: with a bucket missing nothing is moved, so there is nothing to purge.
+        const pub = bucketFor(env, 'public');
+        const priv = bucketFor(env, 'members');
+        const keys = everyKeyOf(record);
         const clearPublic = async () => {
-            const pub = bucketFor(env, 'public');
-            const keys = everyKeyOf(record);
-            await copy(pub, bucketFor(env, 'members'), keys);
+            await copy(pub, priv, keys);
             await pub.delete(keys);
         };
-        await clearPublic();
         let updated: FileRecord | null = null;
         let purged: Pick<QuarantineResult, 'purge' | 'urls'>;
         try {
+            await clearPublic();
             updated = await setStatus(env, record, 'quarantined');
             if (updated) {
                 // Once more: a restore at the same moment may have copied the file out before it saw this.
@@ -662,8 +664,8 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                 }
             }
         } finally {
-            // Always, also when the row could not be written: an overlapping restore can make the file
-            // public for a moment unseen, and the cache keeps it for a year.
+            // Always, also after an error: the objects may be gone although the answer was lost, an
+            // overlapping restore can make the file public for a moment, and the cache keeps it for a year.
             purged = await purgeUrls(env, record, origin);
         }
         return updated && { file: view(env, updated), ...purged };

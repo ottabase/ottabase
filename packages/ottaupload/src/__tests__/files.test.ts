@@ -334,6 +334,12 @@ function setup(
     return { files, store, pub, priv, transform, output };
 }
 
+/** The URLs of a file's original and of every size it could have. */
+const everyUrl = (url: string) => [
+    url,
+    ...['thumb', 'card', 'full'].map((variant) => `${url.replace(/\.\w+$/, '')}/${variant}.webp`),
+];
+
 const alice = { appId: 'app', userId: 'alice', organizationId: 'org-1' };
 const viewer = (userId: string, organizationId: string | null, roles: Partial<FileViewer> = {}): FileViewer => ({
     userId,
@@ -803,14 +809,15 @@ describe('createFiles() housekeeping', () => {
 describe('createFiles().quarantine', () => {
     it('moves a public file and its variants to the private bucket under the same keys, and purges its URLs', async () => {
         const purge = vi.fn(() => true);
-        const { files, pub, priv } = setup({ images: true, purge });
+        const { files, pub, priv } = setup({ images: true, purge, origin: 'https://app.test' });
         const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
         const keys = [view.storageKey, view.variants!.thumb!.key, view.variants!.card!.key];
 
         const result = (await files.quarantine({}, view.id, { origin: 'https://app.test' }))!;
         expect(result.file.status).toBe('quarantined');
         expect(result.purge).toBe('purged');
-        expect(purge).toHaveBeenCalledWith(keys.map((key) => `https://app.test/api/files/public/${key}`));
+        // Every size it could have, also the one this purpose does not make.
+        expect(purge).toHaveBeenCalledWith(everyUrl(view.url!));
         for (const key of keys) {
             expect(pub.objects.has(key)).toBe(false);
             expect(priv.objects.has(key)).toBe(true);
@@ -837,11 +844,69 @@ describe('createFiles().quarantine', () => {
         expect(pub.objects.size + priv.objects.size).toBe(0);
     });
 
+    it('purges a size that was stored but never recorded', async () => {
+        const purge = vi.fn((_urls: string[]) => true);
+        const { files, pub } = setup({ images: true, purge, origin: 'https://app.test' });
+        const { put, delete: clear } = pub;
+        // The thumb is stored, but both its put and its clean-up report an error.
+        pub.put = async (key, ...rest) => {
+            const stored = await put(key, ...rest);
+            if (key.endsWith('/thumb.webp')) throw new Error('the answer was lost');
+            return stored;
+        };
+        pub.delete = async () => {
+            throw new Error('the bucket is down');
+        };
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        Object.assign(pub, { put, delete: clear });
+        const thumb = [...pub.objects.keys()].find((key) => key.endsWith('/thumb.webp'))!;
+        expect(view.variants?.thumb).toBeUndefined();
+
+        const result = (await files.quarantine({}, view.id))!;
+        expect(pub.objects.size).toBe(0);
+        expect(purge.mock.calls[0][0]).toContain(`https://app.test/api/files/public/${thumb}`);
+        expect(result.urls).toContain(`https://app.test/api/files/public/${thumb}`);
+    });
+
+    it('purges the URLs also when clearing the public bucket reports an error', async () => {
+        const purge = vi.fn(() => true);
+        const { files, pub, store } = setup({ images: true, purge, origin: 'https://app.test' });
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        const clear = pub.delete;
+        pub.delete = async (keys) => {
+            pub.delete = clear;
+            await clear(keys);
+            throw new Error('the answer was lost');
+        };
+        await expect(files.quarantine({}, view.id)).rejects.toThrow('lost');
+        expect(pub.objects.size).toBe(0);
+        expect(purge).toHaveBeenCalledTimes(1);
+        // The row was not reached, so it can be quarantined again.
+        expect(store.rows.get(view.id)!.status).toBe('ready');
+        expect((await files.quarantine({}, view.id))!.file.status).toBe('quarantined');
+    });
+
+    it('purges nothing where no private bucket is set up, because nothing was moved', async () => {
+        const purge = vi.fn(() => true);
+        const world = setup();
+        const files = createFiles<object>({
+            appId: () => 'app',
+            purposes: () => PURPOSES,
+            store: world.store,
+            buckets: () => ({ public: world.pub, private: null }),
+            purge: async () => purge(),
+        });
+        const view = await world.files.put({}, { purpose: 'media', owner: alice, file: png() });
+        await expect(files.quarantine({}, view.id)).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+        expect(world.pub.objects.has(view.storageKey)).toBe(true);
+        expect(purge).not.toHaveBeenCalled();
+    });
+
     it('says the URLs need purging by hand when no purge is configured (or the base is relative)', async () => {
         const { files } = setup();
         const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
         const result = (await files.quarantine({}, view.id))!;
-        expect(result).toMatchObject({ purge: 'manual', urls: [`/api/files/public/${view.storageKey}`] });
+        expect(result).toMatchObject({ purge: 'manual', urls: everyUrl(`/api/files/public/${view.storageKey}`) });
     });
 
     it('quarantines a private file in place, and a delete then removes it from wherever it sits', async () => {
@@ -1018,11 +1083,14 @@ describe('a restore that fails', () => {
         warn.mockRestore();
         expect(pub.objects.has(view.storageKey)).toBe(true);
 
+        // The failed undo purged once. The file was still public, so the next one has to purge again.
+        expect(purge).toHaveBeenCalledTimes(1);
+
         Object.assign(pub, works);
         const again = (await files.quarantine({}, view.id))!;
         expect(again.purge).toBe('purged');
         expect(again.urls).toContain(view.url);
-        expect(purge).toHaveBeenCalledTimes(1);
+        expect(purge).toHaveBeenCalledTimes(2);
         expectHidden(world);
     });
 
@@ -1165,7 +1233,7 @@ describe('createFiles() absolute URLs', () => {
             new RegExp(`^https://app\\.test/api/files/${secret.id}\\?t=`),
         );
         // A quarantine's purge list is absolute without a request origin.
-        expect((await files.quarantine({}, view.id))!.urls).toEqual([view.url]);
+        expect((await files.quarantine({}, view.id))!.urls).toEqual(everyUrl(view.url!));
     });
 
     it('keeps an absolute R2_PUBLIC_URL (a custom domain) as it is, and stays relative with no origin known', async () => {
