@@ -86,6 +86,6 @@ up: async (db) => {
 
 ## Authoritative sources
 
-`AGENTS.MD` → "Auto-Migrations", "Schema Collection (3 Sources)". `packages/ottaorm/README.md` (migration engine +
-`Migration` shape), `apps/otta-web/ottabase/migrations/index.ts`, `apps/otta-web/worker/routes/ottaorm-init.ts`. Full
-docs: `/llms-full.txt`.
+`AGENTS.MD` → "Auto-Migrations", "Schema Collection". `packages/ottaorm/README.md` (migration engine + `Migration`
+shape), `apps/otta-web/ottabase/migrations/index.ts`, `apps/otta-web/worker/routes/ottaorm-init.ts`. Full docs:
+`/llms-full.txt`.
