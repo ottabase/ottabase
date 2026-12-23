@@ -19,5 +19,9 @@ describe('handleNoticeLocation', () => {
     it('marks the login codes inline so the page renders them itself', () => {
         expect(handleNoticeLocation('/login', '?notice=email-verified', '')?.notice?.inline).toBe(true);
         expect(handleNoticeLocation('/login', '?notice=auth.oauth-signin', '')?.notice?.type).toBe('error');
+        expect(handleNoticeLocation('/login', '?notice=auth.sign-in-unavailable', '')?.notice).toMatchObject({
+            type: 'error',
+            inline: true,
+        });
     });
 });

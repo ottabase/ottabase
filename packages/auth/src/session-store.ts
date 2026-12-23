@@ -34,7 +34,7 @@ import { hmacSign } from './crypto';
 import { describeRequestDevice, type SessionDevice } from './device';
 import { registerConnection } from '@ottabase/ottaorm';
 import { Authenticator, OrganizationMember, PLATFORM_ADMIN_PERMISSION, User } from '@ottabase/ottaorm/models';
-import { redactErrorForLog } from '@ottabase/utils/http-errors';
+import { redactErrorForLog, ServiceError } from '@ottabase/utils/http-errors';
 import { hasGrantedPermission } from '@ottabase/utils/permissions';
 import { SYSTEM_ORGANIZATION_ID, parseBooleanFlag } from './bootstrap';
 import { clearCookie, isHttpsRequest, parseCookies, serializeCookie } from './cookies';
@@ -489,11 +489,27 @@ async function writeRegistrySnapshot(
 }
 
 /**
+ * The sign-in was right, but KV refused to store its session (its daily writes spent, say).
+ * Answered 503 `SIGN_IN_UNAVAILABLE`, with a message made for the person signing in.
+ */
+export class SignInUnavailableError extends ServiceError {
+    constructor(internalCause?: unknown) {
+        super("Sign-in isn't available right now. Please try again later.", 503, {
+            code: 'SIGN_IN_UNAVAILABLE',
+            exposure: 'public',
+            internalCause,
+        });
+        this.name = 'SignInUnavailableError';
+    }
+}
+
+/**
  * Create a new signed session for a user, registering its snapshot in the KV registry.
  *
  * The registry write is REQUIRED and fails loudly: a session whose registry record is
  * missing cannot be validated after the grace window, so silently issuing a cookie
- * whose prerequisite failed to persist would strand the user in a login loop.
+ * whose prerequisite failed to persist would strand the user in a login loop. Throws
+ * {@link SignInUnavailableError} when that write is refused twice.
  */
 export async function createSessionForUser(
     input: CreateSessionInput,
@@ -566,7 +582,7 @@ export async function createSessionForUser(
             console.error(
                 JSON.stringify({ event: 'auth_session_registry_write_failed', error: redactErrorForLog(retryError) }),
             );
-            throw new Error('Failed to persist session; sign-in aborted');
+            throw new SignInUnavailableError(retryError);
         }
     }
 
@@ -980,7 +996,11 @@ export async function bumpOrganizationVersion(
     });
 }
 
-/** Revoke a single session (used by normal sign-out). Fails loudly so callers can surface it. */
+/**
+ * Revoke a single session (used by normal sign-out). Fails loudly so callers can surface it, but
+ * drops the registry snapshot even then: without it a copy of the cookie stops working two minutes
+ * after the sign-in, unless it is used before that (the grace window stores the snapshot again).
+ */
 export async function revokeSession(
     userId: string,
     jti: string,
@@ -991,10 +1011,15 @@ export async function revokeSession(
     const maxAgeSeconds = resolveSessionMaxAge(env, options);
     // Write a deny-list tombstone (honored even within the registry grace window) and
     // drop the allow-list snapshot. The tombstone TTL covers the max session lifetime.
-    await env.OBCF_KV.put(revokedJtiKey(userId, jti), '1', { expirationTtl: maxAgeSeconds });
-    await env.OBCF_KV.delete(sessionRegistryKey(userId, jti)).catch((error) => {
-        console.warn(JSON.stringify({ event: 'auth_session_registry_delete_failed', error: redactErrorForLog(error) }));
-    });
+    try {
+        await env.OBCF_KV.put(revokedJtiKey(userId, jti), '1', { expirationTtl: maxAgeSeconds });
+    } finally {
+        await env.OBCF_KV.delete(sessionRegistryKey(userId, jti)).catch((error) => {
+            console.warn(
+                JSON.stringify({ event: 'auth_session_registry_delete_failed', error: redactErrorForLog(error) }),
+            );
+        });
+    }
 }
 
 /**

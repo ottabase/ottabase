@@ -542,6 +542,26 @@ describe('the second-factor challenge', () => {
         expect(await recoveryCount()).toBe(9);
     });
 
+    it('answers 503 and gives the recovery code back when the session cannot be stored', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const { recoveryCodes } = await enrollTotp();
+        const { b } = await passwordSignIn();
+        const put = vi.spyOn(env.OBCF_KV!, 'put').mockRejectedValue(new Error('KV is down'));
+        let failed: Response;
+        try {
+            failed = await b.post('/api/auth/two-factor/challenge', { recoveryCode: recoveryCodes[0] });
+        } finally {
+            put.mockRestore();
+        }
+        expect(failed.status).toBe(503);
+        expect(await codeOf(failed)).toBe('SIGN_IN_UNAVAILABLE');
+        expect(b.hasSession()).toBe(false);
+        expect(await recoveryCount()).toBe(10);
+
+        expect((await b.post('/api/auth/two-factor/challenge', { recoveryCode: recoveryCodes[0] })).status).toBe(200);
+        expect(await recoveryCount()).toBe(9);
+    });
+
     it('answers 429 after five wrong codes, even to the right one', async () => {
         const { secret } = await enrollTotp();
         const { b } = await passwordSignIn();
@@ -686,6 +706,25 @@ describe('passkeys', () => {
         const replay = await browser().post('/api/auth/callback/passkey', { credential: assertion });
         expect(replay.status).toBe(401);
         expect(await codeOf(replay)).toBe('PASSKEY_REFUSED');
+    });
+
+    it('answers 503 when the session of a passkey sign-in cannot be stored', async () => {
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const { secret } = await enrollTotp();
+        const { passkey } = await addPasskey(await signInWithCode(secret));
+        const b = browser();
+        const { challenge } = (await (await b.post('/api/auth/passkey/options')).json()) as { challenge: string };
+        const assertion = await signInWithPasskey(passkey, RP, challenge);
+        const put = vi.spyOn(env.OBCF_KV!, 'put').mockRejectedValue(new Error('KV is down'));
+        let failed: Response;
+        try {
+            failed = await b.post('/api/auth/callback/passkey', { credential: assertion });
+        } finally {
+            put.mockRestore();
+        }
+        expect(failed.status).toBe(503);
+        expect(await codeOf(failed)).toBe('SIGN_IN_UNAVAILABLE');
+        expect(b.hasSession()).toBe(false);
     });
 
     it('signs in with an RS256 passkey', async () => {

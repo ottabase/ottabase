@@ -56,6 +56,7 @@ import {
     signInOrChallenge,
     type PendingSecondFactor,
 } from './sign-in';
+import { SignInUnavailableError } from './session-store';
 import type { AuthEnv, CreateAuthConfigOptions } from './types';
 import type { AuthenticationResponseJSON } from './webauthn';
 
@@ -181,6 +182,7 @@ async function handleChallenge(request: Request, env: AuthEnv, options: CreateAu
         });
     } catch (error) {
         await restore();
+        if (error instanceof SignInUnavailableError) return jsonForOutcome({ kind: 'unavailable' });
         throw error;
     }
     if (!completed) {

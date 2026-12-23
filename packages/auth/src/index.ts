@@ -53,6 +53,7 @@ export {
 export {
     bootstrapFirstUser,
     createSessionCookieForUser,
+    SignInUnavailableError,
     getSession,
     handleAuthRequest,
     hashPassword,

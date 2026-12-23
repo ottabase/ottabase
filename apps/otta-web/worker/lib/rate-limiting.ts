@@ -21,6 +21,11 @@ function buildRateLimitKey(key: string, scope?: { type: 'user' | 'global'; id?: 
     return globalKey('ratelimit', key);
 }
 
+/**
+ * The stand-in for a missing limiter binding: a count per key in KV. Each allowed request costs one
+ * KV write, a refused one none. When KV cannot store the count, requests pass: a day's writes used
+ * up must not lock every form.
+ */
 export async function simulateRateLimit(env: CloudflareEnv, key: string, limit = 10) {
     if (!env.OBCF_KV) {
         return null;
@@ -60,9 +65,12 @@ export async function simulateRateLimit(env: CloudflareEnv, key: string, limit =
     const remaining = Math.max(0, LIMIT - count);
     const resetAfter = Math.max(1, Math.ceil(PERIOD - elapsed));
 
-    await kv.put(rateLimitKey, JSON.stringify({ count, firstRequestTime }), {
-        expirationTtl: PERIOD + 10,
-    });
+    // Over the limit nothing is written: the stored count already refuses until its minute ends.
+    if (isAllowed) {
+        await kv.put(rateLimitKey, JSON.stringify({ count, firstRequestTime }), {
+            expirationTtl: PERIOD + 10,
+        });
+    }
 
     return {
         success: isAllowed,

@@ -1,5 +1,6 @@
 import { getRequestCountry } from '@ottabase/analytics/track'; // otta:only referrals
 import {
+    buildClearSessionCookie,
     clearPasswordAttempts,
     completeSignIn,
     createSessionCookieForUser,
@@ -13,6 +14,7 @@ import {
     requestLocaleDefaults,
     requireCsrf,
     revokeAllUserSessions,
+    SignInUnavailableError,
     verifyPassword,
 } from '@ottabase/auth/backend';
 import { getLoginConfig } from '@ottabase/auth/config';
@@ -61,33 +63,55 @@ function logAuthFailure(event: string, error: unknown): void {
     );
 }
 
+/** 503 for a session that could not be stored after the work before it went through; the message says so. */
+function signInUnavailable(message: string): Response {
+    return errorResponse(message, 503, { code: 'SIGN_IN_UNAVAILABLE', exposure: 'public' });
+}
+
 // One mail per address per minute for the forms that mail whoever is named in them (magic link,
 // password reset, verification resend), checked after Turnstile. During the cooldown the route
-// answers exactly as if it had sent, so a repeat reveals nothing. The key holds a hash, never the
-// address. Without KV there is no cooldown; the per-IP rate limit still holds.
-const MAIL_COOLDOWN_SECONDS = 60; // also KV's shortest expirationTtl
+// answers exactly as if it had sent, so a repeat reveals nothing. A row in `verification_tokens`,
+// not a KV key: anyone can start one, and sign-ins need the day's KV writes. The row holds a hash,
+// never the address.
+const MAIL_COOLDOWN_MS = 60_000;
+const MAIL_COOLDOWN_PREFIX = 'mail-cooldown';
 
 type MailCooldownKind = 'magic-link' | 'password-reset' | 'verify-resend';
 
-async function mailCooldownKey(kind: MailCooldownKind, email: string): Promise<string> {
-    return `auth:cooldown:${kind}:${await hashToken(normalizeEmail(email))}`;
+async function mailCooldownIdentifier(kind: MailCooldownKind, email: string): Promise<string> {
+    return `${MAIL_COOLDOWN_PREFIX}:${kind}:${await hashToken(normalizeEmail(email))}`;
 }
 
 async function isMailCoolingDown(env: CloudflareEnv, kind: MailCooldownKind, email: string): Promise<boolean> {
-    if (!env.OBCF_KV) return false;
+    if (!env.OBCF_D1) return false;
     try {
-        return (await env.OBCF_KV.get(await mailCooldownKey(kind, email))) !== null;
+        registerConnection('default', createD1Driver(env.OBCF_D1));
+        return (await VerificationToken.countLiveByIdentifier(await mailCooldownIdentifier(kind, email))) > 0;
     } catch {
-        return false; // An optimization, never the gate: a KV failure lets the mail through.
+        return false; // An optimization, never the gate: a failed read lets the mail through.
     }
 }
 
 async function startMailCooldown(env: CloudflareEnv, kind: MailCooldownKind, email: string): Promise<void> {
-    if (!env.OBCF_KV) return;
+    if (!env.OBCF_D1) return;
+    const identifier = await mailCooldownIdentifier(kind, email);
     try {
-        await env.OBCF_KV.put(await mailCooldownKey(kind, email), '1', { expirationTtl: MAIL_COOLDOWN_SECONDS });
+        registerConnection('default', createD1Driver(env.OBCF_D1));
+        // Sweeps every cooldown that is over, so rows for one-off addresses do not pile up.
+        await VerificationToken.recordAttempts(
+            [{ identifier, expires: Date.now() + MAIL_COOLDOWN_MS }],
+            MAIL_COOLDOWN_PREFIX,
+        );
     } catch (error) {
-        logAuthFailure('auth_mail_cooldown_write_failed', error);
+        // The query error repeats its parameters. The hash in them could be matched against a list of
+        // addresses, so it stays out of the log.
+        const { name, message } = redactErrorForLog(error);
+        console.error(
+            JSON.stringify({
+                event: 'auth_mail_cooldown_write_failed',
+                error: { name, message: message.split(identifier).join('[address]') },
+            }),
+        );
     }
 }
 
@@ -436,9 +460,11 @@ export async function handlePasswordResetConfirm(context: AuthRouteContext): Pro
     } catch (error) {
         logAuthFailure('auth_password_reset_session_revocation_failed', error);
         return withAuthCors(
-            errorResponse('Password was reset but existing sessions could not be revoked. Please try again.', 500, {
-                code: 'REVOCATION_FAILED',
-            }),
+            errorResponse(
+                'Your password was reset, but devices that were already signed in could not be signed out. Please ask for a new reset link later to sign them out.',
+                500,
+                { code: 'REVOCATION_FAILED', exposure: 'public' },
+            ),
         );
     }
 
@@ -557,11 +583,9 @@ export async function handlePasswordChange(context: AuthRouteContext): Promise<R
         logAuthFailure('auth_password_change_session_revocation_failed', error);
         return withAuthCors(
             errorResponse(
-                'Password was changed but existing sessions could not be revoked. Please sign in again.',
+                'Your password was changed, but devices that were already signed in could not be signed out. Please change it again later to sign them out.',
                 500,
-                {
-                    code: 'REVOCATION_FAILED',
-                },
+                { code: 'REVOCATION_FAILED', exposure: 'public' },
             ),
         );
     }
@@ -572,20 +596,28 @@ export async function handlePasswordChange(context: AuthRouteContext): Promise<R
     // sign-in, so it must not reopen the 15-minute window for changing sign-in factors.
     const previous = await readSessionIdentity(request, env as any);
     const emailVerifiedRaw = user.get('emailVerified');
-    const { cookie } = await createSessionCookieForUser(
-        {
-            id: userId,
-            email: String(user.get('email')),
-            name: (user.get('name') as string | null) ?? null,
-            image: User.imageUrl(user.toJson()),
-            emailVerified: emailVerifiedRaw ? new Date(emailVerifiedRaw as any).getTime() : null,
-            authAt: previous?.userId === userId ? previous.authAt : null,
-            signInMethod: previous?.userId === userId ? previous.signInMethod : null,
-        },
-        env as any,
-        request,
-        getAuthOptions(env),
-    );
+    let cookie: string;
+    try {
+        ({ cookie } = await createSessionCookieForUser(
+            {
+                id: userId,
+                email: String(user.get('email')),
+                name: (user.get('name') as string | null) ?? null,
+                image: User.imageUrl(user.toJson()),
+                emailVerified: emailVerifiedRaw ? new Date(emailVerifiedRaw as any).getTime() : null,
+                authAt: previous?.userId === userId ? previous.authAt : null,
+                signInMethod: previous?.userId === userId ? previous.signInMethod : null,
+            },
+            env as any,
+            request,
+            getAuthOptions(env),
+        ));
+    } catch (error) {
+        if (!(error instanceof SignInUnavailableError)) throw error;
+        return withAuthCors(
+            signInUnavailable('Your password was changed, but you were signed out. Please sign in again later.'),
+        );
+    }
 
     return withAuthCors(jsonResponse({ success: true }, 200, { headers: { 'Set-Cookie': cookie } }));
 }
@@ -961,13 +993,23 @@ export async function handleAuthRegister(context: AuthRouteContext): Promise<Res
         // credentials callback (first-user bootstrap, the sign-in hook, the session cookie).
         let signedIn: Awaited<ReturnType<typeof completeSignIn>> = null;
         if (!requireVerified) {
-            signedIn = await completeSignIn(
-                { id: newUserId, email, name: name || null, image: null, emailVerified: null },
-                env as any,
-                request,
-                getAuthOptions(env),
-                { signInMethod: 'register' },
-            );
+            try {
+                signedIn = await completeSignIn(
+                    { id: newUserId, email, name: name || null, image: null, emailVerified: null },
+                    env as any,
+                    request,
+                    getAuthOptions(env),
+                    { signInMethod: 'register' },
+                );
+            } catch (error) {
+                if (!(error instanceof SignInUnavailableError)) throw error;
+                // The account is whole and already announced, so it stays: signing in later finishes it.
+                return withAuthCors(
+                    signInUnavailable(
+                        "Your account was created, but sign-in isn't available right now. Please sign in later.",
+                    ),
+                );
+            }
             if (!signedIn) {
                 // The account and its workspace stand; only the session is missing, and signing in retries it.
                 return withAuthCors(
@@ -1005,6 +1047,16 @@ export async function handleAuthRegister(context: AuthRouteContext): Promise<Res
     }
 }
 
+/** A sign-out over the rate limit: this browser is signed out all the same, only KV is left alone. */
+async function signOutBrowserOnly(request: Request, env: CloudflareEnv): Promise<Response> {
+    const { csrfToken } = await readJson<{ csrfToken?: string }>(request);
+    const rejected = await requireCsrf(request, env as any, csrfToken);
+    if (rejected) return rejected;
+    return jsonResponse({ success: true, revoked: false }, 200, {
+        headers: { 'Set-Cookie': buildClearSessionCookie(env as any, request), 'Cache-Control': 'no-store, private' },
+    });
+}
+
 export async function handleAuthApiRequest(context: AuthRouteContext): Promise<Response> {
     const { request, env, url, withAuthCors } = context;
 
@@ -1029,6 +1081,7 @@ export async function handleAuthApiRequest(context: AuthRouteContext): Promise<R
 
         if (bucket) {
             const rateLimit = await enforceRateLimit(request, env, `auth:${bucket}:${ip}`);
+            if (rateLimit && bucket === 'signout') return withAuthCors(await signOutBrowserOnly(request, env));
             if (rateLimit) return withAuthCors(rateLimit);
         }
 

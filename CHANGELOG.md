@@ -570,6 +570,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   to one still returned its text. Now everyone else gets "Comment not found", whether they read it, react to it or edit
   it, and they cannot reply to it. Comments accept only the six reactions in `DEFAULT_REACTIONS`, and a deleted comment
   accepts none.
+- **Forms anyone can send no longer use up the KV writes that sign-ins need.** Sessions live in KV, and Workers Free
+  allows 1,000 writes a day. The one-minute pause between mails to one address (password reset, verification resend,
+  magic link) took a write each time, also for an address without an account. It is now a row in `verification_tokens`.
+  The rate limiter that stands in when `OBCF_RATE_LIMITER` is not bound no longer writes for a request it refuses. Every
+  sign-in and sign-up still takes one write, so on Workers Free the limit can still be reached: the `@ottabase/auth`
+  README says what helps.
+- **Signing out always clears the cookie.** When KV could not store the sign-out, the page showed the person signed out,
+  but the cookie stayed and a reload signed them in again. Now the cookie is cleared, the answer has `revoked: false`,
+  and `auth_sign_out_revoke_failed` is logged. The same holds for ending the current session on the sessions page, and
+  for a sign-out over the rate limit.
+- **A sign-in that KV cannot store says so.** It answered a bare 500. It is now a 503 `SIGN_IN_UNAVAILABLE` with a
+  message on the login page, and OAuth and magic links return there with the notice `auth.sign-in-unavailable`. A
+  sign-up says the account was created and to sign in later, and a password change says the password was changed. When a
+  reset or a change cannot sign out the other devices, the page now says that too. An app that calls `completeSignIn` or
+  `createSessionCookieForUser` itself can catch `SignInUnavailableError`.
 - **A session is not served from its old snapshot when the re-read after a change fails.** After a role, factor or
   two-factor policy change, each live session re-reads its snapshot on its next request. When that read failed (a
   database fault, or a policy hook that threw), or a failed read of the person's organization or roles was taken for

@@ -95,9 +95,12 @@ This template ships with a custom, dependency-free auth implementation + D1 inte
 - **Backend**: `/api/auth/*`, `/api/auth/register`, `/api/users/me`
 - **Session freshness**: Profile edits bump `auth:usr:{userId}:profile:version` in KV so the next `/api/auth/session`
   refresh pulls the updated name/image without polling D1 constantly.
-- **Rate limiting**: Auth endpoints run through the shared rate limiter (per IP bucket for signin, register, signout).
-  Wrong passwords are also capped per account, at sign-in and at password change; a password reset lifts the sign-in cap
-  (see `@ottabase/auth`).
+- **Rate limiting**: Auth endpoints run through the shared rate limiter (per IP bucket for signin, register, signout). A
+  sign-out over the limit still clears the cookie, but does not end the session in KV. Wrong passwords are also capped
+  per account, at sign-in and at password change; a password reset lifts the sign-in cap (see `@ottabase/auth`).
+- **KV writes**: every sign-in, sign-up, sign-out and profile edit takes one, and Workers Free allows 1,000 a day. When
+  KV refuses, a sign-in answers 503 `SIGN_IN_UNAVAILABLE` and the login page says so. "When KV refuses a write" in the
+  `@ottabase/auth` README has what to set up.
 - **Email flows**: `/api/auth/verify-email`, `/api/auth/verify-email/resend`, `/api/auth/password/reset/request`,
   `/api/auth/password/reset/confirm`.
 - **In-session password change**: `/api/auth/password/change` for authenticated users with current password + new

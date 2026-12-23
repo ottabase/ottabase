@@ -58,6 +58,11 @@ export const CORE_NOTICES: Record<string, NoticeDefinition> = {
         message: 'Your account workspace could not be initialized. Please try signing in again.',
         inline: true,
     },
+    'auth.sign-in-unavailable': {
+        type: 'error',
+        message: "Sign-in isn't available right now. Please try again later.",
+        inline: true,
+    },
     'auth.failed': { type: 'error', message: 'Sign-in failed. Please try again.', inline: true },
 };
 

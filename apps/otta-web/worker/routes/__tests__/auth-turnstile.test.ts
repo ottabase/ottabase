@@ -12,6 +12,7 @@ import {
 // siteverify is the mocked fetch), and the per-address mail cooldown behind three of them.
 
 const mocks = vi.hoisted(() => ({
+    SignInUnavailableError: class extends Error {},
     enforceRateLimit: vi.fn(),
     handleAuthRequest: vi.fn(),
     getSession: vi.fn(),
@@ -23,6 +24,8 @@ const mocks = vi.hoisted(() => ({
     // What the real one answers for a delivered mail (a refusal is { success: false }, never a throw).
     sendTemplatedEmail: vi.fn(async () => ({ provider: 'test', success: true })),
     resolveMailer: vi.fn(),
+    /** The rows behind the mail cooldown: identifier and when it ends. */
+    cooldowns: new Map<string, number>(),
 }));
 
 vi.mock('@ottabase/auth/backend', () => ({
@@ -35,6 +38,7 @@ vi.mock('@ottabase/auth/backend', () => ({
     requestLocaleDefaults: vi.fn(() => ({ timezone: null, locale: null })),
     requireCsrf: mocks.requireCsrf,
     revokeAllUserSessions: vi.fn(),
+    SignInUnavailableError: mocks.SignInUnavailableError,
     verifyPassword: vi.fn(),
 }));
 vi.mock('@ottabase/auth/config', () => ({ getLoginConfig: vi.fn(() => ({})) }));
@@ -44,7 +48,15 @@ vi.mock('@ottabase/ottaorm', () => ({ registerConnection: vi.fn() }));
 vi.mock('@ottabase/ottaorm/models', () => ({
     OrganizationMember: {},
     User: { first: mocks.userFirst, create: mocks.userCreate, delete: vi.fn() },
-    VerificationToken: {},
+    VerificationToken: {
+        countLiveByIdentifier: vi.fn(async (id: string) => ((mocks.cooldowns.get(id) ?? 0) > Date.now() ? 1 : 0)),
+        recordAttempts: vi.fn(async (rows: Array<{ identifier: string; expires: number }>) =>
+            rows.map((row) => {
+                mocks.cooldowns.set(row.identifier, row.expires);
+                return 1;
+            }),
+        ),
+    },
 }));
 vi.mock('../../../ottabase/config.loader', () => ({
     getOttabaseConfig: vi.fn(() => ({ features: { referrals: { enabled: false } } })),
@@ -72,16 +84,6 @@ vi.mock('../../lib/user-provisioning', () => ({
 }));
 
 const KEYS = { TURNSTILE_SITE_KEY: '0x4AAAAAAA-site_key', TURNSTILE_SECRET_KEY: 'real-secret' };
-
-/** A KV namespace in memory: enough for the mail cooldown. */
-function memoryKv() {
-    const store = new Map<string, string>();
-    return {
-        store,
-        get: vi.fn(async (key: string) => store.get(key) ?? null),
-        put: vi.fn(async (key: string, value: string) => void store.set(key, value)),
-    };
-}
 
 /** Cloudflare's siteverify, answering success for `action` on app.example.com. */
 function siteverify(action: string) {
@@ -116,6 +118,7 @@ const PASSWORD = 'Str0ng!Password';
 
 beforeEach(() => {
     vi.clearAllMocks();
+    mocks.cooldowns.clear();
     mocks.enforceRateLimit.mockResolvedValue(null);
     mocks.handleAuthRequest.mockImplementation(async () => new Response(JSON.stringify({ success: true })));
     mocks.getSession.mockResolvedValue(null);
@@ -256,26 +259,26 @@ describe('the per-address mail cooldown', () => {
         '%s mails once a minute and answers a repeat exactly as if it had sent',
         async (_n, kind, form, sent) => {
             unverified();
-            const kv = memoryKv();
+            const before = Date.now();
 
-            const first = await form.call(undefined, { OBCF_KV: kv });
-            const second = await form.call(undefined, { OBCF_KV: kv });
+            const first = await form.call();
+            const second = await form.call();
 
             expect(sent()).toHaveBeenCalledTimes(1);
             expect(second.status).toBe(first.status);
             expect(await second.json()).toEqual(await first.json());
-            // The key holds the address's hash, never the address, and expires on its own.
-            expect(kv.put).toHaveBeenCalledWith(`auth:cooldown:${kind}:sha:a@example.com`, '1', { expirationTtl: 60 });
+            // The row holds the address's hash, never the address, and is over in a minute.
+            const [[identifier, expires]] = [...mocks.cooldowns];
+            expect(identifier).toBe(`mail-cooldown:${kind}:sha:a@example.com`);
+            expect(expires - before).toBeGreaterThanOrEqual(60_000);
+            expect(expires - before).toBeLessThan(65_000);
         },
     );
 
     it('treats the address case-insensitively', async () => {
         unverified();
-        const kv = memoryKv();
         const reset = (email: string) =>
-            handlePasswordResetRequest(
-                context('/api/auth/password/reset/request', { email }, { env: { OBCF_KV: kv } }),
-            );
+            handlePasswordResetRequest(context('/api/auth/password/reset/request', { email }));
 
         await reset('a@example.com');
         await reset(' A@Example.com ');
@@ -283,16 +286,15 @@ describe('the per-address mail cooldown', () => {
     });
 
     it('starts no cooldown when the magic link was not sent', async () => {
-        const kv = memoryKv();
         mocks.handleAuthRequest.mockImplementation(
             async () => new Response(JSON.stringify({ error: 'Failed to send magic link' }), { status: 502 }),
         );
 
-        await forms[1].call(undefined, { OBCF_KV: kv });
-        await forms[1].call(undefined, { OBCF_KV: kv });
+        await forms[1].call();
+        await forms[1].call();
 
         expect(mocks.handleAuthRequest).toHaveBeenCalledTimes(2);
-        expect(kv.put).not.toHaveBeenCalled();
+        expect(mocks.cooldowns.size).toBe(0);
     });
 });
 

@@ -11697,7 +11697,7 @@ owns. Everything else stays in the host app.
 | `/api/auth/callback/:provider`         | GET     | Exchanges the OAuth code, creates a session, redirects to `callbackUrl`     |
 | `/api/auth/signin/email`               | POST    | `{ email, csrfToken, callbackUrl }` → sends a magic link                    |
 | `/api/auth/callback/email`             | GET     | Verifies the magic-link token, creates a session, redirects                 |
-| `/api/auth/signout`                    | POST    | `{ csrfToken }` → revokes the current session only, clears the cookie       |
+| `/api/auth/signout`                    | POST    | `{ csrfToken }` → revokes this session only, always clears the cookie       |
 | `/api/auth/passkey/options`            | POST    | Sign-in options for a passkey (a single-use challenge)                      |
 | `/api/auth/callback/passkey`           | POST    | `{ credential, csrfToken }` → `{ success, session }`                        |
 | `/api/auth/two-factor/challenge`       | GET     | `{ pending, methods? }`: is a sign-in waiting, and which ways can finish it |
@@ -11763,8 +11763,9 @@ answer once per address per minute:
 | Verification resend    | `POST /api/auth/verify-email/resend`    | `verify-resend`  | refused                | yes           |
 
 A signed-in verification resend (the profile page) skips Turnstile. During a cooldown the route answers exactly as if it
-had sent. The browser side is the `headers` option of the client calls and the `botCheck` slot of the components
-(below).
+had sent. The cooldown is a row in `verification_tokens` with a hash of the address, never a KV key: anyone can send
+these forms, and sign-ins need the KV writes. The browser side is the `headers` option of the client calls and the
+`botCheck` slot of the components (below).
 
 ### Password guesses per account
 
@@ -12018,6 +12019,24 @@ refused, since there is no snapshot to judge it by).
 **`OBCF_KV` is required.** Session verification consults KV on every request and fails _closed_: if `OBCF_KV` isn't
 bound, or a KV read errors, `getSession` returns `null` rather than trusting an unverifiable token. Deploying without
 `OBCF_KV` bound means no one can stay signed in.
+
+**When KV refuses a write**, a right sign-in cannot store its session. It answers 503 `SIGN_IN_UNAVAILABLE` with a
+message for the login page; OAuth and magic links go back there with `?notice=auth.sign-in-unavailable`.
+`createSessionCookieForUser` and `completeSignIn` throw `SignInUnavailableError`, for routes that call them. A sign-out
+still clears the cookie, answers `{ success: true, revoked: false }` and logs `auth_sign_out_revoke_failed`: that
+browser is signed out. A copy of the cookie, if someone has one, stops working two minutes after the sign-in. It lasts
+until the session expires if it is used before that, or if KV refused to delete the session's record too.
+
+**On Workers Free, KV allows 1,000 writes a day for the whole account**, reset at 00:00 UTC. Every sign-in, sign-up and
+sign-out takes one, so do profile edits, caches and queue job records, and a busy day can reach the limit. To keep
+writes for sign-ins:
+
+- Bind `OBCF_RATE_LIMITER` (otta-web does). Without it the fallback limiter counts in KV, one write per allowed request,
+  and lets requests through when KV refuses.
+- Turn Turnstile on, and require a verified email, so that a made-up sign-up gets no session.
+- Use Workers Paid for an app people depend on: writes are billed there, not refused.
+
+These make running out less likely. They do not rule it out.
 
 Revocation is a **deny-list**, which is the correct primitive under KV's eventual consistency:
 

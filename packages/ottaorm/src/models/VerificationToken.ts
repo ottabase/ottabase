@@ -2,7 +2,7 @@
 // @ottabase/ottaorm - VerificationToken Model
 // ============================================================
 
-import { and, eq, gt, inArray, like, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gt, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
 import { BaseModel, ModelFields, type PackageType } from '../base/BaseModel';
 import { verificationTokensTable } from './VerificationToken.schema';
 
@@ -298,12 +298,17 @@ export class VerificationToken extends BaseModel {
         const db = this.getDriver().getDb();
         const identifiers = attempts.map((attempt) => attempt.identifier);
         const t = verificationTokensTable;
+        // The prefix as a range, not a LIKE: this runs on requests anyone can make, and only a range
+        // uses the index (a LIKE reads the whole table).
         await db
             .delete(t)
             .where(
                 and(
                     sweepPrefix
-                        ? or(inArray(t.identifier, identifiers), like(t.identifier, `${sweepPrefix}%`))
+                        ? or(
+                              inArray(t.identifier, identifiers),
+                              and(gte(t.identifier, sweepPrefix), lt(t.identifier, `${sweepPrefix}\u{10ffff}`)),
+                          )
                         : inArray(t.identifier, identifiers),
                     lt(t.expires, Date.now()),
                 ),
