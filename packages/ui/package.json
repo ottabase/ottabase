@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/ui",
     "version": "1.0.0",
-    "description": "The Ottabase UI kit: Design System v1 components, tokens and providers, built on shadcn/ui and Radix",
+    "description": "The interface kit: components, tokens and hooks, on Radix.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",
@@ -293,10 +293,70 @@
             "require": "./dist/brand-components.js"
         },
         "./styles.css": "./styles/ui.css",
+        "./glide": {
+            "types": "./dist/glide.d.ts",
+            "import": "./dist/glide.mjs",
+            "require": "./dist/glide.js"
+        },
+        "./pager": {
+            "types": "./dist/pager.d.ts",
+            "import": "./dist/pager.mjs",
+            "require": "./dist/pager.js"
+        },
+        "./save-bar": {
+            "types": "./dist/save-bar.d.ts",
+            "import": "./dist/save-bar.mjs",
+            "require": "./dist/save-bar.js"
+        },
+        "./search-field": {
+            "types": "./dist/search-field.d.ts",
+            "import": "./dist/search-field.mjs",
+            "require": "./dist/search-field.js"
+        },
+        "./tick-line": {
+            "types": "./dist/tick-line.d.ts",
+            "import": "./dist/tick-line.mjs",
+            "require": "./dist/tick-line.js"
+        },
+        "./page-section": {
+            "types": "./dist/page-section.d.ts",
+            "import": "./dist/page-section.mjs",
+            "require": "./dist/page-section.js"
+        },
+        "./rolling-number": {
+            "types": "./dist/rolling-number.d.ts",
+            "import": "./dist/rolling-number.mjs",
+            "require": "./dist/rolling-number.js"
+        },
         "./page-header": {
             "types": "./dist/page-header.d.ts",
             "import": "./dist/page-header.mjs",
             "require": "./dist/page-header.js"
+        },
+        "./choice-tiles": {
+            "types": "./dist/choice-tiles.d.ts",
+            "import": "./dist/choice-tiles.mjs",
+            "require": "./dist/choice-tiles.js"
+        },
+        "./icon-tips": {
+            "types": "./dist/icon-tips.d.ts",
+            "import": "./dist/icon-tips.mjs",
+            "require": "./dist/icon-tips.js"
+        },
+        "./load-failed": {
+            "types": "./dist/load-failed.d.ts",
+            "import": "./dist/load-failed.mjs",
+            "require": "./dist/load-failed.js"
+        },
+        "./setup-steps": {
+            "types": "./dist/setup-steps.d.ts",
+            "import": "./dist/setup-steps.mjs",
+            "require": "./dist/setup-steps.js"
+        },
+        "./verdict": {
+            "types": "./dist/verdict.d.ts",
+            "import": "./dist/verdict.mjs",
+            "require": "./dist/verdict.js"
         },
         "./stat": {
             "types": "./dist/stat.d.ts",

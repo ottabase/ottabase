@@ -3,6 +3,7 @@
 import * as React from 'react';
 
 import { cn } from '@ottabase/ui/lib/utils';
+import { RollingNumber } from './rolling-number';
 import type { Tone } from './status-language';
 
 /*
@@ -30,13 +31,13 @@ export const Stat = React.forwardRef<HTMLElement, StatProps>(
             <Comp
                 ref={ref as React.Ref<HTMLButtonElement & HTMLDivElement>}
                 data-slot="stat"
+                data-interactive={onClick ? true : undefined}
                 data-tone={tone}
                 type={onClick ? 'button' : undefined}
                 aria-pressed={onClick ? !!pressed : undefined}
                 onClick={onClick}
                 className={cn(
-                    'flex min-w-0 flex-col gap-1.5 rounded-lg border bg-card p-4 text-left text-card-foreground shadow-xs',
-                    onClick && 'transition duration-fast ease-theme hover:border-input',
+                    'flex min-w-0 flex-col gap-2 rounded-lg border bg-card px-5 py-4 text-left text-card-foreground shadow-xs',
                     pressed && 'border-primary shadow-[inset_0_0_0_1px_hsl(var(--primary))]',
                     className,
                 )}
@@ -53,9 +54,9 @@ export const Stat = React.forwardRef<HTMLElement, StatProps>(
                 </span>
                 <span
                     data-slot="stat-value"
-                    className="text-3xl font-semibold leading-none tracking-[-0.015em] tabular-nums"
+                    className="font-heading text-[1.75rem] font-semibold leading-none tracking-[-0.03em] tabular-nums"
                 >
-                    {value}
+                    {typeof value === 'number' || typeof value === 'string' ? <RollingNumber value={value} /> : value}
                     {unit ? <small className="ml-0.5 text-base font-medium text-muted-foreground">{unit}</small> : null}
                 </span>
                 {foot ? (
@@ -68,3 +69,22 @@ export const Stat = React.forwardRef<HTMLElement, StatProps>(
     },
 );
 Stat.displayName = 'Stat';
+
+/**
+ * Stats that belong together, as one strip with hairlines between them instead of a row of separate cards. It lays out
+ * as many as fit; the strip owns the edge, the tiles inside it have none.
+ */
+export function StatGroup({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
+    return (
+        <div
+            data-slot="stat-group"
+            className={cn(
+                'grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-px overflow-hidden rounded-xl border bg-card shadow-xs [&>[data-slot=stat]]:rounded-none [&>[data-slot=stat]]:border-0 [&>[data-slot=stat]]:shadow-[0_0_0_1px_hsl(var(--border))]',
+                // The tile that filters the list below is underlined, like the tab it is
+                '[&>[data-slot=stat][aria-pressed=true]]:shadow-[0_0_0_1px_hsl(var(--border)),inset_0_-2px_0_hsl(var(--primary))]',
+                className,
+            )}
+            {...props}
+        />
+    );
+}

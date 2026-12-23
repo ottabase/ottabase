@@ -15,10 +15,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   neutrals, Sora headings, 12px cards and a real elevation scale, in `verdant.json`, the engine defaults, `ui.css`, the
   bootstrap pages and the operator page alike. All-caps micro-labels are gone across the app and the package screens.
   See `docs/DESIGN_SYSTEM.md`.
+    - In `@ottabase/ui`: `SearchField`, `Pager`, `SaveBar`, `TickLine`, `SkeletonRows`, `useGlide` and `GlideMarker`,
+      `PageSection`, `StatGroup`, `RollingNumber`, `Card interactive`, `TableRow interactive`, `Kbd live`, checks that
+      draw themselves, a one-line spinner, and a theme switch that opens the new theme from the button where the browser
+      can.
 - **Seven theme presets are new** (`default`, `neo`, `crisp`, `funky`, `artisan`, `midnight`, `rose`), with every colour
   the kit asks for and type, corners, shadows and motion of their own. Several could not be read under the new design:
   Rose drew white links on white. A test now measures every preset in light and dark. `visited` and `marquee` no longer
   hide the text of the selected sidebar item.
+- **`ChoiceTiles`** takes `manual`: the arrow keys move, a click or Space chooses. For a theme that goes live at once.
+- **`@ottabase/ui`: new pieces**: `Verdict` (the answer a status page is opened for), `SetupSteps` (a feature that is
+  not set up yet), `LoadFailed` (one way to say that something did not load), `ChoiceTiles` (choose a look by its
+  picture) and `IconTips` (names every icon button, by pointer and keyboard; `UIProviders` mounts it). A sheet scrolls
+  by itself and keeps its buttons at the foot. `ConfirmDialog` puts the way back first in every tone and asks about
+  unsaved changes in its own words.
 - **Every titled button keeps its pointer.** `globals.css` gave the help cursor to anything with a `title` or an
   `aria-describedby`, buttons and fields included.
 - **Comments can be checked before they go live.** A signed-in member's comment used to publish at once, with no check;

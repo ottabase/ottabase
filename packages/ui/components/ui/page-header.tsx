@@ -8,7 +8,7 @@ import { cn } from '@ottabase/ui/lib/utils';
  */
 export interface PageHeaderProps extends Omit<React.HTMLAttributes<HTMLElement>, 'title'> {
     title: React.ReactNode;
-    /** A short upper-case line above the title (a product area, a package group). */
+    /** A short line above the title (a product area, a package group). */
     eyebrow?: React.ReactNode;
     description?: React.ReactNode;
     actions?: React.ReactNode;
@@ -21,16 +21,14 @@ export function PageHeader({ title, eyebrow, description, actions, className, ch
             className={cn('flex flex-wrap items-end justify-between gap-4', className)}
             {...props}
         >
-            <div data-slot="page-header-text" className="flex min-w-0 flex-col gap-1">
-                {eyebrow ? (
-                    <span className="text-xs font-semibold uppercase tracking-[0.06em] text-accent-foreground">
-                        {eyebrow}
-                    </span>
-                ) : null}
-                <h1 className="flex items-center gap-2 text-2xl font-semibold leading-tight tracking-[-0.015em]">
+            <div data-slot="page-header-text" className="flex min-w-0 flex-col gap-1.5">
+                {eyebrow ? <span className="text-sm font-medium text-accent-foreground">{eyebrow}</span> : null}
+                <h1 className="flex items-center gap-2.5 text-[1.75rem] font-semibold leading-tight tracking-[-0.03em]">
                     {title}
                 </h1>
-                {description ? <p className="max-w-[68ch] text-sm text-subtle-foreground">{description}</p> : null}
+                {description ? (
+                    <p className="max-w-[68ch] text-[0.9375rem] leading-relaxed text-muted-foreground">{description}</p>
+                ) : null}
                 {children}
             </div>
             {actions ? (

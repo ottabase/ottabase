@@ -117,7 +117,7 @@ export {
     DropdownMenuRadioGroup,
 } from './dropdown-menu';
 
-export { Empty, EmptyIcon, EmptyTitle, EmptyDescription, EmptyContent } from './empty';
+export { Empty, EmptyIcon, EmptyTitle, EmptyDescription, EmptyContent, type EmptyTitleProps } from './empty';
 
 export { HoverCard, HoverCardTrigger, HoverCardContent } from './hover-card';
 
@@ -196,7 +196,7 @@ export {
     SheetDescription,
 } from './sheet';
 
-export { Skeleton } from './skeleton';
+export { Skeleton, SkeletonRows, type SkeletonRowsProps } from './skeleton';
 
 export { Slider, type SliderProps } from './slider';
 
@@ -298,8 +298,20 @@ export {
 export { Kbd, KbdGroup } from './kbd';
 
 // Design System v1 pieces
+export { GlideMarker, useGlide, type GlideMarkerProps, type UseGlideOptions } from './glide';
+export { ChoiceTile, ChoiceTiles, type ChoiceTileProps, type ChoiceTilesProps } from './choice-tiles';
+export { IconTips } from './icon-tips';
+export { LoadFailed, type LoadFailedProps } from './load-failed';
 export { PageHeader, type PageHeaderProps } from './page-header';
-export { Stat, type StatProps } from './stat';
+export { PageSection, type PageSectionProps } from './page-section';
+export { Pager, type PagerProps } from './pager';
+export { SaveBar, type SaveBarProps } from './save-bar';
+export { SearchField, type SearchFieldProps } from './search-field';
+export { TickLine, type TickLineProps, type TickTone } from './tick-line';
+export { RollingNumber, type RollingNumberProps } from './rolling-number';
+export { SetupStep, SetupSteps, type SetupStepProps, type SetupStepsProps } from './setup-steps';
+export { Stat, StatGroup, type StatProps } from './stat';
+export { Verdict, type VerdictProps } from './verdict';
 export {
     CountBadge,
     EnvName,

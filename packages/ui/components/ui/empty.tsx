@@ -13,12 +13,12 @@ import type { Tone } from './status-language';
  * inside a card that already has edges.
  */
 const emptyVariants = cva(
-    'flex flex-col items-center justify-center gap-2 px-5 py-8 text-center text-subtle-foreground',
+    'flex flex-col items-center justify-center gap-2 overflow-hidden px-5 py-12 text-center text-subtle-foreground',
     {
         variants: {
             variant: {
-                dashed: 'rounded-lg border border-dashed border-input bg-muted/60',
-                default: 'rounded-lg border border-dashed border-input bg-muted/60',
+                dashed: 'rounded-xl border border-dashed border-input',
+                default: 'rounded-xl border border-dashed border-input',
                 plain: '',
             },
         },
@@ -50,7 +50,8 @@ const EmptyIcon = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivE
             ref={ref}
             data-slot="empty-icon"
             className={cn(
-                'mb-1 flex size-11 items-center justify-center rounded-lg bg-muted text-muted-foreground [[data-tone]_&]:bg-[color:var(--t-bg)] [[data-tone]_&]:text-[color:var(--t-fg)] [&_svg]:size-6',
+                // The icon sits on the line: a hairline runs into it from both sides, and its stroke draws once
+                'draw-in relative mb-3 flex size-12 items-center justify-center rounded-xl border bg-card text-foreground shadow-sm before:absolute before:right-[calc(100%+1px)] before:top-1/2 before:h-px before:w-40 before:bg-linear-to-l before:from-input before:to-transparent after:absolute after:left-[calc(100%+1px)] after:top-1/2 after:h-px after:w-40 after:bg-linear-to-r after:from-input after:to-transparent [[data-tone]_&]:bg-[color:var(--t-bg)] [[data-tone]_&]:text-[color:var(--t-fg)] [&_svg]:size-6',
                 className,
             )}
             {...props}
@@ -59,16 +60,22 @@ const EmptyIcon = React.forwardRef<HTMLDivElement, React.HTMLAttributes<HTMLDivE
 );
 EmptyIcon.displayName = 'EmptyIcon';
 
-const EmptyTitle = React.forwardRef<HTMLHeadingElement, React.HTMLAttributes<HTMLHeadingElement>>(
-    ({ className, ...props }, ref) => (
-        <h3
+export interface EmptyTitleProps extends React.HTMLAttributes<HTMLHeadingElement> {
+    /** 1 when it is all the page says, so the page still has a heading. Looks the same. */
+    level?: 1 | 2 | 3;
+}
+
+const EmptyTitle = React.forwardRef<HTMLHeadingElement, EmptyTitleProps>(({ className, level = 3, ...props }, ref) => {
+    const Heading = `h${level}` as const;
+    return (
+        <Heading
             ref={ref}
             data-slot="empty-title"
-            className={cn('text-sm font-semibold text-foreground', className)}
+            className={cn('font-heading text-base font-semibold tracking-[-0.02em] text-foreground', className)}
             {...props}
         />
-    ),
-);
+    );
+});
 EmptyTitle.displayName = 'EmptyTitle';
 
 const EmptyDescription = React.forwardRef<HTMLParagraphElement, React.HTMLAttributes<HTMLParagraphElement>>(
@@ -76,7 +83,7 @@ const EmptyDescription = React.forwardRef<HTMLParagraphElement, React.HTMLAttrib
         <p
             ref={ref}
             data-slot="empty-description"
-            className={cn('max-w-[38ch] text-sm text-subtle-foreground', className)}
+            className={cn('max-w-[38ch] text-pretty text-sm text-subtle-foreground', className)}
             {...props}
         />
     ),
