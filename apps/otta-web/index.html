@@ -1,6 +1,7 @@
 <!doctype html>
 <html lang="en" suppressHydrationWarning>
     <head>
+        <meta charset="UTF-8" />
         <!-- Apply theme from localStorage before React mounts (prevents light flash when dark is saved) -->
         <script>
             (function () {
@@ -10,14 +11,37 @@
                 }
             })();
         </script>
-        <meta charset="UTF-8" />
+        <!-- The first frame: the page's own ground, and the mark drawing itself until React mounts. :where() keeps it
+             weaker than any theme, which takes over as soon as the stylesheet is in. -->
+        <style>
+            :where(html) {
+                --first-ground: hsl(150 14% 95.6%);
+                --first-mark: url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%20fill%3D%22none%22%20stroke%3D%22%230c7a50%22%20stroke-width%3D%2211%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cstyle%3Epath%7Bstroke-dasharray%3A1%3Bstroke-dashoffset%3A1%3Banimation%3Ad%201.1s%20.25s%20cubic-bezier(.4%2C0%2C.2%2C1)%20forwards%7D%40keyframes%20d%7Bto%7Bstroke-dashoffset%3A0%7D%7D%40media(prefers-reduced-motion%3Areduce)%7Bpath%7Banimation%3Anone%3Bstroke-dashoffset%3A0%7D%7D%3C%2Fstyle%3E%3Cpath%20pathLength%3D%221%22%20d%3D%22M15.5%2066A16%2016%200%201%201%2047.5%2066A16%2016%200%201%201%2015.5%2066A48%2048%200%200%201%2063.5%2018A21%2016%200%200%201%2063.5%2050A21%2016%200%200%201%2063.5%2082%22%2F%3E%3C%2Fsvg%3E');
+                background: var(--first-ground);
+            }
+            :where(html.dark) {
+                --first-ground: hsl(156 22% 5.2%);
+                --first-mark: url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%20fill%3D%22none%22%20stroke%3D%22%2337b985%22%20stroke-width%3D%2211%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cstyle%3Epath%7Bstroke-dasharray%3A1%3Bstroke-dashoffset%3A1%3Banimation%3Ad%201.1s%20.25s%20cubic-bezier(.4%2C0%2C.2%2C1)%20forwards%7D%40keyframes%20d%7Bto%7Bstroke-dashoffset%3A0%7D%7D%40media(prefers-reduced-motion%3Areduce)%7Bpath%7Banimation%3Anone%3Bstroke-dashoffset%3A0%7D%7D%3C%2Fstyle%3E%3Cpath%20pathLength%3D%221%22%20d%3D%22M15.5%2066A16%2016%200%201%201%2047.5%2066A16%2016%200%201%201%2015.5%2066A48%2048%200%200%201%2063.5%2018A21%2016%200%200%201%2063.5%2050A21%2016%200%200%201%2063.5%2082%22%2F%3E%3C%2Fsvg%3E');
+                color-scheme: dark;
+            }
+            @media (prefers-color-scheme: dark) {
+                :where(html:not(.light)) {
+                    --first-ground: hsl(156 22% 5.2%);
+                    --first-mark: url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20100%20100%22%20fill%3D%22none%22%20stroke%3D%22%2337b985%22%20stroke-width%3D%2211%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cstyle%3Epath%7Bstroke-dasharray%3A1%3Bstroke-dashoffset%3A1%3Banimation%3Ad%201.1s%20.25s%20cubic-bezier(.4%2C0%2C.2%2C1)%20forwards%7D%40keyframes%20d%7Bto%7Bstroke-dashoffset%3A0%7D%7D%40media(prefers-reduced-motion%3Areduce)%7Bpath%7Banimation%3Anone%3Bstroke-dashoffset%3A0%7D%7D%3C%2Fstyle%3E%3Cpath%20pathLength%3D%221%22%20d%3D%22M15.5%2066A16%2016%200%201%201%2047.5%2066A16%2016%200%201%201%2015.5%2066A48%2048%200%200%201%2063.5%2018A21%2016%200%200%201%2063.5%2050A21%2016%200%200%201%2063.5%2082%22%2F%3E%3C%2Fsvg%3E');
+                }
+            }
+            #root:empty {
+                min-height: 100vh;
+                background: var(--first-mark) center / 56px no-repeat;
+            }
+        </style>
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 
-        <!-- Fonts: Inter for everything read, JetBrains Mono for everything copied (Design System v1) -->
+        <!-- Fonts: Sora for headings, Inter for everything read, JetBrains Mono for everything copied (Design System v1) -->
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <link
-            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+            href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Sora:wght@500;600;700&display=swap"
             rel="stylesheet"
         />
         <title>Ottabase Template App</title>

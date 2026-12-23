@@ -1,6 +1,7 @@
 {
     "name": "@ottabase/ui-tailwind",
     "version": "0.0.0",
+    "description": "The Tailwind 4 theme, every token as a class.",
     "main": "styles/tailwind.base.css",
     "files": [
         "space-compat.cjs",

@@ -212,6 +212,7 @@
     --animate-caret-blink: caret-blink 1.25s ease-out infinite;
     --animate-page-in: page-in var(--duration-slow) var(--ease-enter) both;
     --animate-shimmer: shimmer 1.4s linear infinite;
+    --animate-live: live 2.4s var(--ease) infinite;
 }
 
 @keyframes accordion-down {
@@ -256,6 +257,17 @@
     }
     to {
         background-position: -200% 0;
+    }
+}
+
+/* something answering: a ring leaves the dot and fades */
+@keyframes live {
+    from {
+        box-shadow: 0 0 0 0 color-mix(in srgb, var(--t-solid, currentColor) 45%, transparent);
+    }
+    70%,
+    to {
+        box-shadow: 0 0 0 7px transparent;
     }
 }
 

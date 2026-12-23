@@ -1,110 +1,118 @@
 # @ottabase/ui-tailwind
 
-The shared **Tailwind CSS v4** entry for Ottabase apps. One stylesheet loads Tailwind, the typography plugin and
-`tw-animate-css`, and maps the theme engine's CSS variables (shadcn-style HSL tokens, radii, fonts, the type scale,
-shadows, charts, status tones, sidebar, motion) onto Tailwind utilities, so Vite and Next apps stay aligned.
+One stylesheet that sets up Tailwind CSS 4 and turns the design tokens of your brand into classes such as `bg-primary`,
+`rounded-lg` and `shadow-md`. Reach for it when you style an app of your own, or when a class does not do what you
+expect.
 
-There is no JavaScript preset and no `tailwind.config`: Tailwind 4 is configured in CSS.
+The values come from the [brand](../brand-engine/README.md) and the components from [`@ottabase/ui`](../ui/README.md).
 
-## Usage
+## Install
 
-**1. PostCSS.** Tailwind 4 has its own PostCSS plugin and handles imports, nesting and vendor prefixes itself:
+Apps made from the `web` and `landing` templates have it. For another app:
+
+```bash
+pnpm --filter ./apps/my-app add "@ottabase/ui-tailwind@workspace:*" tailwindcss postcss @tailwindcss/postcss
+```
 
 ```js
 // postcss.config.cjs
 module.exports = {
     plugins: {
         '@tailwindcss/postcss': {},
-        // optional: Tailwind 3's space-x/space-y placement (see "Space between" below)
         '@ottabase/ui-tailwind/space-compat.cjs': {},
     },
 };
 ```
 
-**2. Global CSS.** Import the shared stylesheet first, then the UI kit's tokens, then name the workspace packages whose
-class names Tailwind must scan (it finds the app's own files itself, but not other packages):
+There is no `tailwind.config`. Tailwind 4 is set up in CSS.
+
+## Quick example
 
 ```css
 /* src/styles/globals.css */
 @import '@ottabase/ui-tailwind/styles/tailwind.base.css';
 @import '@ottabase/ui/styles.css';
 
+@source '../../../../packages/*/src/**/*.{js,ts,jsx,tsx}';
 @source '../../../../packages/ui/components';
-@source '../../../../packages/ottablog/src';
-/* a wildcard directory needs a file glob */
-@source '../../../../packages/premium*/src/**/*.{js,ts,jsx,tsx}';
-/* tests and stories hold regexes and fixture strings that would be read as class names */
 @source not '../../../../packages/**/__tests__';
 ```
 
-**3. Runtime.** Load the app's theme (the Brand Engine's tokens) before or alongside the above, so the `hsl(var(--…))`
-references resolve.
-
-## What it maps
-
-Every token is declared in `@theme inline reference`:
-
-- **`inline`**: a utility embeds the `var()` expression itself (`bg-primary` is `hsl(var(--primary))`), so a token
-  resolves on the element that uses it and scoped overrides (`.dark`, a brand scope) keep working.
-- **`reference`**: the keys are not emitted as `:root` variables. Several engine tokens share Tailwind's own names
-  (`--radius-sm`, `--shadow-md`, `--text-base`, `--font-mono`, `--ease-spring`), so emitting them would shadow or
-  self-reference the runtime values.
-
-Colour tokens stay raw HSL channels, so opacity modifiers work: `bg-primary/50` is
-`color-mix(in oklab, hsl(var(--primary)) 50%, transparent)`.
-
-| Group     | Utilities                                                                                                                                                 |
-| --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Colours   | surfaces, semantic pairs, `primary-hover`, the `subtle`/`faint` text ladder, status tones (`bg-success-soft`), sidebar, charts, `overlay`                 |
-| Radius    | `rounded`, `rounded-sm` to `rounded-2xl`, `rounded-full`: per-size `--radius-{size}` with a calc fallback                                                 |
-| Type      | `text-xs` to `text-9xl` read `--text-{step}`, `--text-{step}-lh` and `--text-{step}-ls`; `font-sans/heading/mono`                                         |
-| Elevation | `shadow`, `shadow-xs` to `shadow-xl` read `--shadow-*`                                                                                                    |
-| Spacing   | `p-section`, `gap-card`, `m-element` (the app adds `p-theme-section` and friends)                                                                         |
-| Motion    | `duration-fast/normal/slow/press/theme`, `ease-theme*`, `animate-accordion-*`, `animate-page-in`, `animate-shimmer`, plus `tw-animate-css`'s `animate-in` |
-| Chrome    | bare `border`/`divide` width reads `--border-width`; `border-strong`; `z-header`…`z-toast`; theme-aware `prose`                                           |
-
-Dark mode is class-based: `@custom-variant dark (&:is(.dark *))`.
-
-Tailwind 4's own defaults are kept where the stylesheet does not override them: the colour palette (`bg-red-500`), the
-spacing scale, `container`, breakpoints. A base layer restores three Tailwind 3 defaults that v4 dropped (borders are
-`gray-200` until `@ottabase/ui`'s stylesheet points them at `--border`, placeholders are `gray-400`, enabled buttons
-have the pointer cursor).
-
-## Space between
-
-Tailwind 3 put the `space-y-*` margin on the top of every sibling after the first; Tailwind 4 puts it on the bottom of
-every child but the last. They agree for block children and differ when a child is inline or `inline-flex` (a bare
-`<label>`, the UI kit's `Label`, a button rendered as a link, a badge): the margin lands on another side of the line box
-and the gap under it comes out a few pixels short. Every stack in the apps was laid out against the v3 placement, so
-`space-compat.cjs` rewrites v4's rules back to it. It is optional: without it nothing breaks, stacks holding inline
-children are just a little tighter. New code should use flex or grid with `gap`.
-
-## Tailwind 4 differences worth knowing
-
-- **Responsive sizes keep `leading-*` and `tracking-*`.** In v3 a responsive `md:text-3xl` also reset the line height
-  and tracking set by a base `leading-relaxed` or `tracking-tight`; in v4 those utilities apply at every breakpoint, as
-  written. A heading with `text-2xl md:text-3xl tracking-tight` is now tight on desktop too.
-- Renamed: `outline-none` is `outline-hidden`, `backdrop-blur-sm` is `backdrop-blur-xs` and the bare `backdrop-blur` is
-  `backdrop-blur-sm`, `bg-gradient-to-*` is `bg-linear-to-*`. `shadow-*` and `rounded-*` keep their names: this package
-  defines those scales.
-- Arbitrary grid templates take underscores, not commas: `grid-cols-[1fr_340px]`, not `[1fr,340px]`.
-- A utility named in a variable needs parentheses: `bg-(--brand)`, not `bg-[--brand]`.
-
-## Dependencies
-
-The stylesheet resolves `tailwindcss`, `@tailwindcss/typography` and `tw-animate-css` from this package, so they are its
-dependencies; an app only brings `tailwindcss`, `postcss` and `@tailwindcss/postcss`. The package also depends on
-`tailwind-merge` (v3, for Tailwind 4 class names) for the class merging the UI kit does.
-
-There is deliberately no `@tailwindcss/forms`: its global preset paints a fixed blue focus ring, blue checkboxes and its
-own select chevron on every native control, over the theme. Fields take their look from `@ottabase/ui` and native
-checkboxes, radios and ranges are tinted by `accent-color`, which `@ottabase/ui/styles.css` points at the brand.
-
-## Tests
-
-```bash
-pnpm test --filter=@ottabase/ui-tailwind
+```tsx
+export function Notice() {
+    return <p className="rounded-lg border bg-card p-4 text-success-text shadow-sm">Saved</p>;
+}
 ```
 
-The tests compile the stylesheet with Tailwind and assert on the CSS it generates: every token mapping, the fallbacks,
-that no engine variable is shadowed, and the space compat plugin.
+`@source` names the packages whose classes Tailwind should look for. It finds the files of your app by itself, but no
+others. When a component from a package has no style, this line is the first thing to check. A path with a star needs
+the file endings.
+
+The colours come from the brand while the app runs, so they change with it, and in the dark.
+
+## Classes for your brand
+
+| Group     | Classes                                                                                                                     |
+| --------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Surfaces  | `bg-background`, `bg-card`, `bg-popover`, `bg-muted`, `bg-accent`, `bg-sidebar`, `bg-overlay`                               |
+| Text      | `text-foreground`, `text-subtle-foreground`, `text-muted-foreground`, `text-faint-foreground`, from strong to weak          |
+| Brand     | `bg-primary`, `bg-primary-hover`, `bg-primary-active`, `text-primary-foreground`                                            |
+| States    | `success`, `warning`, `destructive`, `info`, `smoke`, `neutral`, each also with `-foreground`, `-text`, `-soft` and `-line` |
+| Charts    | `chart-1` to `chart-8`, `chart-grid`, `chart-axis`, `chart-label`                                                           |
+| Corners   | `rounded`, `rounded-sm` to `rounded-2xl`, `rounded-full`                                                                    |
+| Type      | `text-xs` to `text-9xl`, `font-sans`, `font-heading`, `font-mono`, `font-handwriting`                                       |
+| Shadows   | `shadow`, `shadow-xs` to `shadow-xl`                                                                                        |
+| Space     | `p-section`, `gap-card`, `m-element`                                                                                        |
+| Lines     | `border` and `divide-x` in the width of the theme, `border-strong`                                                          |
+| Movement  | `duration-fast`, `duration-normal`, `duration-slow`, `ease-theme`, `animate-page-in`, `animate-shimmer`, `animate-live`     |
+| Layers    | `z-header`, `z-sticky`, `z-dropdown`, `z-overlay`, `z-modal`, `z-popover`, `z-toast`                                        |
+| Long text | `prose`, in the colours of the brand, light and dark                                                                        |
+
+- The names match: `bg-primary` reads `--primary`, `rounded-lg` reads `--radius-lg`, and `text-lg` reads `--text-lg`,
+  with `--text-lg-lh` for the height of a line and `--text-lg-ls` for the space between letters.
+- A part of a colour works too: `bg-primary/50`.
+- For a pointer resting on something, use `bg-primary-hover`, not `bg-primary/90`. Seen through, the text on it gets
+  hard to read.
+- `dark:` follows the class `dark` on the page, not the system.
+- All else is plain Tailwind: `bg-red-500`, `p-4`, `md:`, `container`.
+- `animate-in`, `fade-in` and the like come from `tw-animate-css`.
+
+## Add a token of your own
+
+Put it into the stylesheet of your app, in the same way:
+
+```css
+@theme inline reference {
+    --color-highlight: hsl(var(--highlight));
+}
+```
+
+With `inline`, a class reads the variable where it is used. So dark mode works, and so does another brand on part of a
+page. With `reference`, Tailwind does not write the name into the page, where it could hide the variable of the brand.
+
+## Move from Tailwind 3
+
+| Before                              | Now                                    |
+| ----------------------------------- | -------------------------------------- |
+| `outline-none`                      | `outline-hidden`                       |
+| `backdrop-blur-sm`, `backdrop-blur` | `backdrop-blur-xs`, `backdrop-blur-sm` |
+| `bg-gradient-to-r`                  | `bg-linear-to-r`                       |
+| `grid-cols-[1fr,340px]`             | `grid-cols-[1fr_340px]`                |
+| `bg-[--brand]`                      | `bg-(--brand)`                         |
+
+- `shadow-*` and `rounded-*` keep their names here.
+- `leading-*` and `tracking-*` now hold at every width. A later `md:text-3xl` no longer resets them.
+- Borders are grey, placeholders are grey and buttons have a hand as the pointer, as before.
+
+### Space between
+
+Tailwind 3 put the space of `space-y-4` above each child after the first. Tailwind 4 puts it below each child but the
+last. That differs for labels, badges and links that look like buttons. `space-compat.cjs` brings the old way back,
+which the layouts here were made for. Without it, some stacks are a few pixels tighter. In new code, use `flex` or
+`grid` with `gap`.
+
+## Limits
+
+- `@tailwindcss/forms` is left out on purpose: it would paint its own blue over the brand. Fields get their look from
+  `@ottabase/ui`.
+- `divide-x-reverse` and `divide-y-reverse` do nothing.

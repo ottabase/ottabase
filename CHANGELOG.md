@@ -9,6 +9,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added (Unreleased)
 
+- **otta-web has a new look, built on one idea: a single line.** "Otta" means one and the mark is one stroke, so one
+  marker slides between the items of a list (header, sidebars, tabs, settings), icons redraw their stroke when touched,
+  and the mark draws itself while a page loads. The verdant preset keeps its hue with more colour in it, cooler
+  neutrals, Sora headings, 12px cards and a real elevation scale, in `verdant.json`, the engine defaults, `ui.css`, the
+  bootstrap pages and the operator page alike. All-caps micro-labels are gone across the app and the package screens.
+  See `docs/DESIGN_SYSTEM.md`.
+- **Every titled button keeps its pointer.** `globals.css` gave the help cursor to anything with a `title` or an
+  `aria-describedby`, buttons and fields included.
 - **Comments can be checked before they go live.** A signed-in member's comment used to publish at once, with no check;
   only a guest's waited. `configureComments({ moderator })` (`@ottabase/comments/moderation`) registers a function
   `Comment.create()` asks about every comment that would start `active`: a hold starts it `pending` in the moderation

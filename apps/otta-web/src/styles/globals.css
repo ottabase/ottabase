@@ -5,28 +5,13 @@
 /* Import: Code highlight (syntax colors for docs & CodeBlock) */
 @import '@ottabase/ui-code-highlight/styles.css';
 
-/* Class sources. Tailwind finds the app's own files itself; the workspace packages that render with Tailwind
-   classes are named here. One narrow glob covers every Premium Package and every Pro package, so adding one needs no
-   edit. Tests and stories hold regexes and fixture strings that would be read as class names (a vault test's
-   /[-:.]/ became the invalid utility .[-:.]), so they are left out. */
-@source '../../../../packages/charts/src';
-@source '../../../../packages/ui-code-highlight/src';
+/* Class sources. Tailwind finds the app's own files itself; the workspace packages are named here, all of them, so a
+   new one is styled the day it is added (a missing entry fails silently: the class is there and its CSS is not).
+   A glob with a star in it needs its file endings. Tests and stories hold regexes and fixture strings that would be
+   read as class names (a vault test's /[-:.]/ became the invalid utility .[-:.]), so they are left out. */
+@source '../../../../packages/*/src/**/*.{js,ts,jsx,tsx}';
 @source '../../../../packages/ui/components';
-@source '../../../../packages/ottaselect/src';
-@source '../../../../packages/spotlight/src';
-@source '../../../../packages/ottarenderer/src';
-@source '../../../../packages/ottablog/src';
-@source '../../../../packages/medialibrary/src';
-@source '../../../../packages/ottaai/src';
-@source '../../../../packages/ottalanding/src';
-@source '../../../../packages/alerts/src';
-@source '../../../../packages/cf-pdf/src';
-@source '../../../../packages/vault/src';
-@source '../../../../packages/premium*/src/**/*.{js,ts,jsx,tsx}';
 @source '../../../../packages/pro/*/src/**/*.{js,ts,jsx,tsx}';
-/* ottalayout returns class names as strings from helpers (densityPadding, containerPaddingClass, contentWidthClass,
-   sidebarWidthClass); without this entry they would be missing from the build. */
-@source '../../../../packages/ottalayout/src';
 @source not '../**/__tests__';
 @source not '../../../../packages/**/__tests__';
 @source not '../../../../packages/**/*.{test,spec,stories}.{js,ts,jsx,tsx}';
@@ -51,6 +36,127 @@
         /* Sparse typography extras — identity when the theme doesn't set them */
         letter-spacing: var(--typography-heading-spacing, normal);
         text-transform: var(--typography-heading-transform, none);
+    }
+}
+
+/* ===========================
+   The one line
+   =========================== */
+
+/* The app's mark is a single stroke (components/AppMark.tsx), so it can draw itself: once when it arrives
+   (data-motion='draw'), over and over while something loads ('loop'), and again when its link is touched.
+   Paths carry pathLength=1, so one set of numbers fits any drawing. At rest there is no dash at all. */
+@media (prefers-reduced-motion: no-preference) {
+    .app-mark[data-motion='draw'] path {
+        animation: mark-draw 1.6s cubic-bezier(0.65, 0, 0.2, 1) both;
+    }
+    .app-mark[data-motion='loop'] path {
+        animation: mark-loop 2.2s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+    }
+    :is(a, button):is(:hover, :focus-visible) > .app-mark:not([data-motion]) path {
+        animation: mark-draw 900ms cubic-bezier(0.65, 0, 0.2, 1);
+    }
+}
+@keyframes mark-draw {
+    from {
+        stroke-dasharray: 1 2;
+        stroke-dashoffset: 1.01;
+    }
+    to {
+        stroke-dasharray: 1 2;
+        stroke-dashoffset: 0;
+    }
+}
+@keyframes mark-loop {
+    0% {
+        stroke-dasharray: 1 2;
+        stroke-dashoffset: 1.01;
+    }
+    50%,
+    60% {
+        stroke-dasharray: 1 2;
+        stroke-dashoffset: 0;
+    }
+    100% {
+        stroke-dasharray: 1 2;
+        stroke-dashoffset: -1.01;
+    }
+}
+
+/* A text link whose underline is drawn from the side the pointer came to, and leaves by the other. */
+@utility link-line {
+    background-image: linear-gradient(currentColor, currentColor);
+    background-position: 100% 100%;
+    background-size: 0 1px;
+    background-repeat: no-repeat;
+    transition:
+        background-size var(--duration-normal, 200ms) var(--ease),
+        color var(--duration-fast, 120ms) var(--ease);
+    &:is(:hover, :focus-visible, [aria-current='page']) {
+        background-position: 0 100%;
+        background-size: 100% 1px;
+    }
+}
+
+/* A rail fades at its edges instead of cutting a row in half. */
+.rail-scroll {
+    mask-image: linear-gradient(to bottom, transparent, #000 0.75rem, #000 calc(100% - 2rem), transparent);
+    scrollbar-width: none;
+    &:hover,
+    &:focus-within {
+        scrollbar-width: thin;
+    }
+}
+
+/* The stage beside the sign-in forms: the app's own primary, deepened, so any brand kit gets its own room. The light
+   behind the line is a masked colour rather than a second gradient stop, so it eases with the theme. */
+.auth-stage {
+    --line: 0 0% 100%;
+    --line-shadow: 0 0% 0%;
+    background-color: color-mix(in oklab, hsl(var(--primary)) 62%, #000);
+}
+.auth-stage::before {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-color: color-mix(in oklab, hsl(var(--primary)) 88%, #000);
+    content: '';
+    mask-image: radial-gradient(90% 80% at 62% 40%, #000 0%, transparent 78%);
+}
+.dark .auth-stage {
+    background-color: color-mix(in oklab, hsl(var(--primary)) 34%, #000);
+}
+.dark .auth-stage::before {
+    background-color: color-mix(in oklab, hsl(var(--primary)) 52%, #000);
+}
+
+/* Route progress: the line runs most of the way while the chunk loads, finishes when it lands, then fades. */
+.route-progress {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 60;
+    height: 2px;
+    background-color: hsl(var(--primary));
+    opacity: 0;
+    pointer-events: none;
+    transform: scaleX(1);
+    transform-origin: left;
+    transition:
+        transform var(--duration-normal) var(--ease),
+        opacity var(--duration-slow) ease 160ms;
+}
+.route-progress[data-pending] {
+    opacity: 1;
+    transform: scaleX(0.86);
+    transition: none;
+    animation: route-progress 6s cubic-bezier(0.08, 0.7, 0.2, 1) both;
+}
+@keyframes route-progress {
+    from {
+        transform: scaleX(0);
+    }
+    to {
+        transform: scaleX(0.86);
     }
 }
 
@@ -124,11 +230,9 @@
         cursor: var(--cursor-not-allowed);
     }
 
-    /* Help/tooltip elements */
-    [title],
+    /* Help/tooltip elements. Not every [title]: a titled button is still a button, and keeps its pointer. */
     .has-tooltip,
-    abbr,
-    [aria-describedby] {
+    abbr[title] {
         cursor: var(--cursor-help);
     }
 

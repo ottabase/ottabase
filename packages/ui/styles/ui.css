@@ -13,52 +13,52 @@
 @layer base {
     :root {
         /* ── Surfaces: page, surface (card/popover/sidebar), subtle fill, pressed ── */
-        --background: 150 12.5% 96.9%;
-        --foreground: 142.5 18.2% 8.6%;
+        --background: 150 14% 95.6%;
+        --foreground: 158 30% 7%;
 
-        --muted: 135 13.3% 94.1%;
-        --muted-foreground: 148 7.5% 39.4%;
-        --subtle-foreground: 148 9.1% 32.4%;
-        --faint-foreground: 150 6% 54.5%;
+        --muted: 150 13% 93.2%;
+        --muted-foreground: 154 8% 36%;
+        --subtle-foreground: 155 13% 25%;
+        --faint-foreground: 152 6% 42%;
 
         --popover: 0 0% 100%;
-        --popover-foreground: 142.5 18.2% 8.6%;
+        --popover-foreground: 158 30% 7%;
 
         --card: 0 0% 100%;
-        --card-foreground: 142.5 18.2% 8.6%;
+        --card-foreground: 158 30% 7%;
 
         /* ── Borders: hairlines, and the stronger edge inputs need ─────────── */
-        --border: 145.7 12.7% 89.2%;
-        --input: 147.3 10.1% 78.6%;
+        --border: 150 13% 87%;
+        --input: 152 10% 73%;
 
         /* ── Primary: green 600 is the action fill, 700 hover, 800 pressed ──── */
-        --primary: 156 51.7% 34.1%;
+        --primary: 157 82% 26%;
         --primary-foreground: 0 0% 100%;
-        --primary-hover: 156.2 52.5% 27.3%;
-        --primary-active: 157.5 50.9% 21.6%;
+        --primary-hover: 158 84% 21%;
+        --primary-active: 159 86% 17%;
 
-        --secondary: 140 12.5% 90.6%;
-        --secondary-foreground: 142.5 18.2% 8.6%;
+        --secondary: 150 11% 89%;
+        --secondary-foreground: 158 30% 7%;
 
         /* ── Accent: the soft green fill of an active nav item or selected row ── */
-        --accent: 145.7 38.9% 92.9%;
-        --accent-foreground: 156.2 52.5% 27.3%;
-        --accent-line: 145.5 37.7% 79.2%;
+        --accent: 152 48% 91%;
+        --accent-foreground: 158 80% 19%;
+        --accent-line: 152 42% 75%;
 
         /* ── Focus ring: green 500, the 3:1 floor on white ──────────────────── */
-        --ring: 153.1 53.2% 39.4%;
+        --ring: 156 72% 35%;
 
-        /* ── Radius base: 10px cards, 8 controls, 6 chips via the calc chain ── */
-        --radius: 0.625rem;
+        /* ── Radius base: 12px cards, 10 controls, 8 menu rows, 16 dialogs, 20 stages (calc chain) ── */
+        --radius: 0.75rem;
 
         /* ── Status tones: solid · -foreground (on solid) · -text · -soft · -line ── */
-        --success: 153.4 57.8% 39%;
+        --success: 156 74% 30%;
         --success-foreground: 0 0% 100%;
-        --success-text: 154.7 55.1% 27.1%;
-        --success-soft: 145.7 38.9% 92.9%;
-        --success-line: 145.5 37.7% 79.2%;
+        --success-text: 157 78% 22%;
+        --success-soft: 152 48% 91%;
+        --success-line: 152 42% 75%;
         --warning: 42 82.1% 46.1%;
-        --warning-foreground: 142.5 18.2% 8.6%;
+        --warning-foreground: 158 30% 7%;
         --warning-text: 39.1 100% 27.1%;
         --warning-soft: 41.8 89.2% 92.7%;
         --warning-line: 43.4 75.7% 77.5%;
@@ -79,37 +79,37 @@
         --smoke-line: 210 21.1% 85.1%;
         --neutral: 150 6.5% 57.6%;
         --neutral-foreground: 0 0% 100%;
-        --neutral-text: 148 9.1% 32.4%;
-        --neutral-soft: 135 13.3% 94.1%;
-        --neutral-line: 146.7 12% 85.3%;
+        --neutral-text: 155 13% 25%;
+        --neutral-soft: 150 13% 93.2%;
+        --neutral-line: 150 12% 84%;
 
         /* ── Sidebar chrome: the surface, the accent fill, the accent text ─── */
         --sidebar-background: 0 0% 100%;
-        --sidebar-foreground: 148 9.1% 32.4%;
-        --sidebar-border: 145.7 12.7% 89.2%;
-        --sidebar-accent: 145.7 38.9% 92.9%;
-        --sidebar-accent-foreground: 156.2 52.5% 27.3%;
-        --sidebar-ring: 153.1 53.2% 39.4%;
+        --sidebar-foreground: 155 13% 25%;
+        --sidebar-border: 150 13% 87%;
+        --sidebar-accent: 152 48% 91%;
+        --sidebar-accent-foreground: 158 80% 19%;
+        --sidebar-ring: 156 72% 35%;
 
         /* ── Data-viz palette (8 categorical slots, assigned in order) ─────── */
-        --chart-1: 156 51.7% 34.1%;
+        --chart-1: 157 82% 26%;
         --chart-2: 210.2 66.3% 50%;
         --chart-3: 42 82.1% 46.1%;
         --chart-4: 264.1 55.5% 58.6%;
         --chart-5: 21.2 71.2% 52.4%;
         --chart-6: 182.2 72.5% 37.1%;
-        --chart-7: 329.5 55.9% 60%;
+        --chart-7: 338 78% 54%;
         --chart-8: 216.3 15.8% 52.9%;
-        --chart-grid: 144 11.6% 91.6%;
-        --chart-axis: 145 9.1% 74.1%;
-        --chart-label: 148 7.5% 39.4%;
+        --chart-grid: 150 12% 91%;
+        --chart-axis: 152 9% 73%;
+        --chart-label: 154 8% 36%;
 
         /* ── Elevation: borders do the work; shadows lift only what floats ── */
-        --shadow-xs: 0 1px 2px rgb(18 26 21 / 0.05);
-        --shadow-sm: 0 1px 2px rgb(18 26 21 / 0.04), 0 2px 8px rgb(18 26 21 / 0.05);
-        --shadow-md: 0 4px 12px rgb(18 26 21 / 0.08), 0 16px 32px -12px rgb(18 26 21 / 0.16);
-        --shadow-lg: 0 24px 56px -12px rgb(18 26 21 / 0.28);
-        --shadow-xl: 0 24px 56px -12px rgb(18 26 21 / 0.28);
+        --shadow-xs: 0 1px 2px rgb(12 22 18 / 0.07);
+        --shadow-sm: 0 1px 2px rgb(12 22 18 / 0.05), 0 6px 14px -4px rgb(12 22 18 / 0.08);
+        --shadow-md: 0 2px 6px -1px rgb(12 22 18 / 0.08), 0 16px 32px -10px rgb(12 22 18 / 0.18);
+        --shadow-lg: 0 6px 18px -6px rgb(12 22 18 / 0.12), 0 32px 64px -18px rgb(12 22 18 / 0.32);
+        --shadow-xl: 0 12px 32px -10px rgb(12 22 18 / 0.18), 0 56px 104px -28px rgb(12 22 18 / 0.42);
 
         /* ── Motion: three durations, one curve ─────────────────────────── */
         --duration-fast: 120ms;
@@ -119,8 +119,12 @@
         --ease: cubic-bezier(0.16, 1, 0.3, 1);
         --ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
         --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+        --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
 
         /* ── Layout tokens (BrandEngine defaults) ────────────────── */
+        /* The sticky app header's height. Everything that sticks below it (sidebars, sub-headers,
+           table of contents) offsets by this, so the header has one height to change. */
+        --header-h: 3.75rem;
         --layout-header: topbar;
         --layout-navigation: sidebar;
         --layout-content-width: lg;
@@ -133,136 +137,135 @@
         --spacing-element: 0.5rem;
 
         /* ── Overlay scrim (dialog/sheet/drawer backdrops) ────────── */
-        --overlay: 150 16.7% 7.1%;
+        --overlay: 158 30% 7%;
 
         /* ── The two faces, as static fallbacks: an unresolved var() voids the
            whole font-family declaration (its fallback list included), so a
            render without brand CSS would otherwise drop to the UA serif. ── */
-        --font-heading: 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
+        --font-heading:
+            'Sora', 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
         --font-body: 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, 'Helvetica Neue', Arial, sans-serif;
         --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', Consolas, monospace;
         --font-handwriting: 'Indie Flower', cursive;
     }
 
-    .dark {
-        --background: 150 16.7% 7.1%;
-        --foreground: 142.5 16.7% 90.6%;
+    /* The terminal is the dark theme in one room, so any piece of the kit works inside it (see below) */
+    .dark,
+    [data-brand-scope='terminal'] {
+        --background: 156 22% 5.2%;
+        --foreground: 150 20% 93%;
 
-        --muted: 144 15.6% 12.5%;
-        --muted-foreground: 150 6.5% 57.6%;
-        --subtle-foreground: 147.3 7.3% 70.4%;
-        --faint-foreground: 148 6.8% 42.9%;
+        --muted: 154 14% 12.2%;
+        --muted-foreground: 152 7% 62%;
+        --subtle-foreground: 150 9% 76%;
+        --faint-foreground: 152 6% 50.5%;
 
-        --popover: 142.5 16% 9.8%;
-        --popover-foreground: 142.5 16.7% 90.6%;
+        --popover: 154 17% 10%;
+        --popover-foreground: 150 20% 93%;
 
-        --card: 142.5 16% 9.8%;
-        --card-foreground: 142.5 16.7% 90.6%;
+        --card: 154 18% 8.4%;
+        --card-foreground: 150 20% 93%;
 
-        --border: 147.3 12.6% 17.1%;
-        --input: 145.7 10.8% 25.5%;
+        --border: 154 12% 16%;
+        --input: 152 10% 27%;
 
         /* 500 is the fill on dark, 400 hover (brighter), 600 pressed */
-        --primary: 153.1 53.2% 39.4%;
-        --primary-foreground: 150 42.9% 5.5%;
-        --primary-hover: 152.6 40.4% 50%;
-        --primary-active: 156 51.7% 34.1%;
+        --primary: 155 54% 47%;
+        --primary-foreground: 157 70% 6%;
+        --primary-hover: 154 62% 57%;
+        --primary-active: 156 62% 40%;
 
-        --secondary: 145 14.6% 16.1%;
-        --secondary-foreground: 142.5 16.7% 90.6%;
+        --secondary: 154 12% 17%;
+        --secondary-foreground: 150 20% 93%;
 
-        --accent: 151.4 33.3% 12.4%;
-        --accent-foreground: 152.6 40.4% 50%;
-        --accent-line: 153.1 39.8% 24.1%;
+        --accent: 156 42% 12.5%;
+        --accent-foreground: 154 56% 63%;
+        --accent-line: 155 42% 25%;
 
-        --ring: 152.6 40.4% 50%;
+        --ring: 154 62% 57%;
 
-        --success: 152.8 48.1% 47.6%;
-        --success-foreground: 150 42.9% 5.5%;
-        --success-text: 148.2 48% 66.1%;
-        --success-soft: 148.7 39% 11.6%;
-        --success-line: 149.3 42.1% 21%;
+        --success: 155 54% 47%;
+        --success-foreground: 157 70% 6%;
+        --success-text: 153 56% 68%;
+        --success-soft: 156 42% 12.5%;
+        --success-line: 155 42% 25%;
         --warning: 41 75% 51.4%;
-        --warning-foreground: 150 42.9% 5.5%;
+        --warning-foreground: 157 70% 6%;
         --warning-text: 41.4 83.1% 65.1%;
         --warning-soft: 42.2 45.8% 11.6%;
         --warning-line: 41.9 56.8% 21.8%;
         --destructive: 5 82.1% 62.7%;
-        --destructive-foreground: 150 42.9% 5.5%;
+        --destructive-foreground: 157 70% 6%;
         --destructive-text: 5.5 83.2% 76.7%;
         --destructive-soft: 6.2 39.7% 14.3%;
         --destructive-line: 5.2 43.9% 25.9%;
         --info: 212.5 77.3% 60.2%;
-        --info-foreground: 150 42.9% 5.5%;
+        --info-foreground: 157 70% 6%;
         --info-text: 211.8 83.6% 76.1%;
         --info-soft: 214.1 46.8% 15.5%;
         --info-line: 215.5 50.4% 27.6%;
         --smoke: 214.7 19.4% 61.6%;
-        --smoke-foreground: 150 42.9% 5.5%;
+        --smoke-foreground: 157 70% 6%;
         --smoke-text: 212.9 20.8% 70.8%;
         --smoke-soft: 212.3 18.8% 13.5%;
         --smoke-line: 211.2 19.7% 24.9%;
         --neutral: 150 6.5% 57.6%;
-        --neutral-foreground: 150 42.9% 5.5%;
-        --neutral-text: 147.3 7.3% 70.4%;
-        --neutral-soft: 144 15.6% 12.5%;
-        --neutral-line: 147.7 12.1% 21%;
+        --neutral-foreground: 157 70% 6%;
+        --neutral-text: 150 9% 76%;
+        --neutral-soft: 154 14% 12.2%;
+        --neutral-line: 154 12% 21%;
 
-        --sidebar-background: 142.5 16% 9.8%;
-        --sidebar-foreground: 147.3 7.3% 70.4%;
-        --sidebar-border: 147.3 12.6% 17.1%;
-        --sidebar-accent: 151.4 33.3% 12.4%;
-        --sidebar-accent-foreground: 152.6 40.4% 50%;
-        --sidebar-ring: 152.6 40.4% 50%;
+        --sidebar-background: 154 18% 8.4%;
+        --sidebar-foreground: 150 9% 76%;
+        --sidebar-border: 154 12% 16%;
+        --sidebar-accent: 156 42% 12.5%;
+        --sidebar-accent-foreground: 154 56% 63%;
+        --sidebar-ring: 154 62% 57%;
 
-        --chart-1: 152.8 48.1% 47.6%;
+        --chart-1: 155 54% 46.5%;
         --chart-2: 212.5 77.3% 60.2%;
-        --chart-3: 41 75% 51.4%;
+        --chart-3: 41 75% 44.9%;
         --chart-4: 260.4 67.3% 70%;
-        --chart-5: 20 80.4% 62%;
-        --chart-6: 182.1 59.8% 45.9%;
-        --chart-7: 330 65.9% 67.8%;
+        --chart-5: 20 80.4% 59%;
+        --chart-6: 182.1 59.8% 44.9%;
+        --chart-7: 338 78% 56%;
         --chart-8: 214.7 19.4% 61.6%;
-        --chart-grid: 147.3 12.6% 17.1%;
-        --chart-axis: 145.7 10.8% 25.5%;
-        --chart-label: 150 6.5% 57.6%;
+        --chart-grid: 154 12% 16%;
+        --chart-axis: 152 10% 27%;
+        --chart-label: 152 7% 62%;
 
-        --shadow-xs: 0 1px 2px rgb(0 0 0 / 0.32);
-        --shadow-sm: 0 1px 2px rgb(0 0 0 / 0.3), 0 2px 8px rgb(0 0 0 / 0.26);
-        --shadow-md: 0 4px 12px rgb(0 0 0 / 0.36), 0 16px 32px -12px rgb(0 0 0 / 0.6);
-        --shadow-lg: 0 24px 56px -12px rgb(0 0 0 / 0.7);
-        --shadow-xl: 0 24px 56px -12px rgb(0 0 0 / 0.7);
+        --shadow-xs: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 1px 2px rgb(0 0 0 / 0.4);
+        --shadow-sm: inset 0 1px 0 rgb(255 255 255 / 0.05), 0 6px 14px -4px rgb(0 0 0 / 0.5);
+        --shadow-md: inset 0 1px 0 rgb(255 255 255 / 0.06), 0 16px 32px -10px rgb(0 0 0 / 0.7);
+        --shadow-lg: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 32px 64px -18px rgb(0 0 0 / 0.85);
+        --shadow-xl: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 56px 104px -28px rgb(0 0 0 / 0.9);
 
         --overlay: 0 0% 0%;
+    }
+
+    /* A toast is the page inside out, so its tones come from the other theme */
+    [data-sonner-toast] {
+        --success: 155 54% 47%;
+        --warning: 41 75% 51.4%;
+        --destructive: 5 82.1% 62.7%;
+        --info: 212.5 77.3% 60.2%;
+    }
+    .dark [data-sonner-toast] {
+        --success: 157 82% 26%;
+        --warning: 38.4 100% 27.1%;
+        --destructive: 4.6 72% 45%;
+        --info: 214 78% 42%;
     }
 
     /* ── The terminal: code, commands, CLI output. One dark room that never
        flips with the page theme. Wrap a subtree in data-brand-scope="terminal"
        (or <BrandScope name="terminal">) and components inside dress themselves.
-       A theme may re-bind it through `scopes.terminal`; this is the fallback. ── */
+       It takes every dark token above and sets
+       only its own ground. A theme may re-bind it through `scopes.terminal`. ── */
     [data-brand-scope='terminal'] {
-        --background: 150 16.7% 7.1%;
-        --foreground: 142.5 16.7% 90.6%;
-        --card: 142.5 16% 9.8%;
-        --card-foreground: 142.5 16.7% 90.6%;
-        --popover: 142.5 16% 9.8%;
-        --popover-foreground: 142.5 16.7% 90.6%;
-        --muted: 142.5 16% 9.8%;
-        --muted-foreground: 150 6.5% 57.6%;
-        --subtle-foreground: 150 6.5% 57.6%;
-        --faint-foreground: 156 7.7% 38.2%;
-        --border: 147.3 12.6% 17.1%;
-        --input: 147.3 12.6% 17.1%;
-        --primary: 152.6 40.4% 50%;
-        --primary-foreground: 150 42.9% 5.5%;
-        --accent: 142.5 16% 9.8%;
-        --accent-foreground: 152.6 40.4% 50%;
-        --success: 152.6 40.4% 50%;
-        --success-text: 152.6 40.4% 50%;
-        --warning: 41 76.3% 58.6%;
-        --warning-text: 41 76.3% 58.6%;
-        --destructive: 5 81.6% 68%;
-        --destructive-text: 5 81.6% 68%;
+        --background: 156 20% 6.2%;
+        --muted: 154 14% 11%;
+        --border: 154 12% 15%;
         color-scheme: dark;
     }
 }
@@ -306,6 +309,12 @@
         -webkit-tap-highlight-color: var(--tap-highlight);
         -webkit-font-smoothing: antialiased;
         text-rendering: optimizeLegibility;
+    }
+
+    /* An anchor lands below the sticky header, not under it */
+    html {
+        background-color: hsl(var(--background));
+        scroll-padding-top: calc(var(--header-h, 0px) + 1.25rem);
     }
 
     /* In-page anchors glide, unless the person asked for less motion */
@@ -361,8 +370,19 @@
         color: var(--selection-fg, hsl(var(--foreground)));
     }
 
-    /* Numbers in tables and stats are tabular in either face */
-    table,
+    /* A headline breaks into even lines; a paragraph never ends on one word */
+    h1,
+    h2,
+    h3 {
+        text-wrap: balance;
+    }
+    p {
+        text-wrap: pretty;
+    }
+
+    /* Figures line up in a stat and in a table's right-aligned columns. Not in every cell: Inter's tabular set widens
+       the hyphen as well, and "sign-in" came out as "sign - in" */
+    :is(td, th):is(.text-right, .tabular-nums, [align='right']),
     [data-slot='stat-value'] {
         font-variant-numeric: tabular-nums;
     }
@@ -503,13 +523,322 @@
    properties that have no safe static default (box-shadow, durations) are
    emitted per-theme in the generated effects stylesheet. */
 @layer base {
-    :where([data-slot='button'], [data-slot='toggle'], [data-press]):not(:disabled, [aria-disabled='true']):hover {
+    :where([data-button], [data-slot='toggle'], [data-press]):not(:disabled, [aria-disabled='true']):hover {
         transform: var(--hover-transform, none);
         filter: var(--hover-filter, none);
     }
 
-    :where([data-slot='button'], [data-slot='toggle'], [data-press]):not(:disabled, [aria-disabled='true']):active {
+    :where([data-button], [data-slot='toggle'], [data-press]):not(:disabled, [aria-disabled='true']):active {
         transform: var(--press-transform, var(--hover-transform, none));
+    }
+}
+
+/* ── Filled buttons ─────────────────────────────────────────────────────────
+   Light on the top edge and a shadow under it, so the one primary action is the
+   one raised thing in the view. In the components layer: a shadow-* utility at
+   the call site still wins. */
+@layer components {
+    [data-button]:is([data-variant='default'], [data-variant='destructive']) {
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.2),
+            var(--shadow-xs);
+    }
+    [data-button]:is([data-variant='default'], [data-variant='destructive']):hover {
+        box-shadow:
+            inset 0 1px 0 rgb(255 255 255 / 0.2),
+            var(--shadow-sm);
+    }
+}
+
+/* ── Interactive cards ──────────────────────────────────────────────────────
+   A card that is a link or a button rises one step under the pointer, or when
+   the link around it takes keyboard focus. In the utilities layer because the
+   card's own border and shadow are utilities. */
+@layer utilities {
+    [data-slot][data-interactive] {
+        transition:
+            transform var(--duration-normal) var(--ease),
+            box-shadow var(--duration-normal) var(--ease),
+            border-color var(--duration-normal) var(--ease);
+    }
+    [data-slot][data-interactive]:hover,
+    :is(a, button):focus-visible > [data-slot][data-interactive] {
+        border-color: hsl(var(--input));
+        box-shadow: var(--shadow-md);
+        transform: translateY(-2px);
+    }
+    [data-slot][data-interactive]:active {
+        transform: translateY(0) scale(0.995);
+        transition-duration: var(--duration-fast);
+    }
+}
+
+/* ── The gliding marker ─────────────────────────────────────────────────────
+   One marker per list (see components/ui/glide.tsx), placed with --glide-x/y/w/h
+   and behind the items: the list is `relative isolate`. data-at says whether it
+   rests on the current item, follows the pointer, or has nowhere to be. */
+[data-slot='glide-marker'] {
+    position: absolute;
+    top: 0;
+    left: 0;
+    z-index: -1;
+    width: var(--glide-w, 0);
+    height: var(--glide-h, 0);
+    transform: translate3d(var(--glide-x, 0), var(--glide-y, 0), 0);
+    border-radius: var(--radius-md, calc(var(--radius) - 2px));
+    background-color: hsl(var(--accent));
+    pointer-events: none;
+    transition:
+        transform calc(var(--duration-normal) * 1.4) var(--ease),
+        width calc(var(--duration-normal) * 1.4) var(--ease),
+        height calc(var(--duration-normal) * 1.4) var(--ease),
+        background-color var(--duration-normal) var(--ease),
+        opacity var(--duration-normal) var(--ease);
+}
+[data-slot='glide-marker']:not([data-at]),
+[data-slot='glide-marker'][data-at='none'] {
+    opacity: 0;
+}
+[data-slot='glide-marker'][data-at='hover'] {
+    background-color: hsl(var(--secondary));
+}
+[data-slot='glide-marker'][data-variant='rail']::before {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 3px;
+    height: 1rem;
+    border-radius: 0 3px 3px 0;
+    background-color: hsl(var(--primary));
+    content: '';
+    transform: translateY(-50%);
+    transition: height var(--duration-normal) var(--ease);
+}
+[data-slot='glide-marker'][data-variant='rail'][data-at='hover']::before {
+    height: 0;
+}
+[data-slot='glide-marker'][data-variant='tile'] {
+    border-radius: var(--radius-sm, calc(var(--radius) - 4px));
+    background-color: hsl(var(--card));
+    box-shadow: var(--shadow-sm);
+}
+/* On a dark track the card is the darker of the two and would look pressed in: the tile is the one that is lit */
+.dark [data-slot='glide-marker'][data-variant='tile'] {
+    background-color: color-mix(in oklab, hsl(var(--secondary)), white 12%);
+}
+[data-slot='glide-marker'][data-variant='line'] {
+    height: 2px;
+    border-radius: 2px;
+    background-color: hsl(var(--primary));
+    transform: translate3d(var(--glide-x, 0), calc(var(--glide-y, 0px) + var(--glide-h, 0px) - 2px), 0);
+}
+
+/* ── Icons that draw themselves ─────────────────────────────────────────────
+   Our icons are strokes, so touching the control they belong to draws the stroke
+   again. Add `draw-line` to an icon inside a link or a button (or anything marked
+   data-draw-host). One run per touch, and nothing at rest. */
+@media (prefers-reduced-motion: no-preference) {
+    :is(a, button, [data-draw-host]):is(:hover, :focus-visible)
+        .draw-line
+        :is(path, line, polyline, polygon, circle, rect, ellipse) {
+        animation: draw-line 700ms var(--ease);
+    }
+}
+/* Marks that draw themselves when they appear: a check, the icon of an empty state. */
+@media (prefers-reduced-motion: no-preference) {
+    .draw-in :is(path, line, polyline, polygon, circle, rect, ellipse) {
+        animation: draw-line 480ms var(--ease);
+    }
+}
+@keyframes draw-line {
+    from {
+        stroke-dasharray: 72;
+        stroke-dashoffset: 72;
+    }
+    to {
+        stroke-dasharray: 72;
+        stroke-dashoffset: 0;
+    }
+}
+
+/* ── The spinner ────────────────────────────────────────────────────────────
+   One line going round, drawing itself longer and shorter (components/ui/spinner). */
+.spin-line {
+    animation: spin 1.1s linear infinite;
+}
+.spin-line [data-line] {
+    stroke-dasharray: 0.3 1;
+    animation: spin-line 1.6s ease-in-out infinite;
+}
+@keyframes spin-line {
+    0%,
+    100% {
+        stroke-dasharray: 0.12 1;
+        stroke-dashoffset: 0;
+    }
+    50% {
+        stroke-dasharray: 0.66 1;
+        stroke-dashoffset: -0.2;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .spin-line {
+        animation-duration: 4s;
+    }
+    .spin-line [data-line] {
+        animation: none;
+    }
+}
+
+/* ── Progress with no value: the line runs through ────────────────────────── */
+[data-slot='progress'][data-state='indeterminate'] [data-slot='progress-indicator'] {
+    width: 40%;
+    animation: progress-run 1.4s var(--ease) infinite;
+}
+@keyframes progress-run {
+    from {
+        transform: translateX(-100%);
+    }
+    to {
+        transform: translateX(250%);
+    }
+}
+
+/* ── Slider thumb: a halo under the pointer, the value while it moves ─────── */
+[data-slot='slider-thumb']:hover {
+    box-shadow: 0 0 0 6px hsl(var(--primary) / 0.12);
+}
+[data-slot='slider-thumb']:is(:active, :focus-visible) {
+    box-shadow: 0 0 0 8px hsl(var(--primary) / 0.16);
+}
+[data-slot='slider-thumb']::after {
+    position: absolute;
+    bottom: calc(100% + 0.625rem);
+    left: 50%;
+    padding: 0.125rem 0.4375rem;
+    border-radius: var(--radius-sm, calc(var(--radius) - 4px));
+    background-color: hsl(var(--foreground));
+    color: hsl(var(--background));
+    content: attr(aria-valuenow);
+    font: 500 0.75rem/1.25rem var(--font-body);
+    font-variant-numeric: tabular-nums;
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(-50%, 0.375rem) scale(0.9);
+    transition:
+        opacity var(--duration-fast) var(--ease),
+        transform var(--duration-normal) var(--ease-spring);
+}
+[data-slot='slider-thumb']:is(:active, :focus-visible)::after {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+}
+
+/* ── Rows that open something ───────────────────────────────────────────────
+   The rail's stroke, on a table row or a list item: it is drawn down the leading
+   edge when the row is under the pointer or has the keyboard. */
+[data-row='interactive'] > :first-child,
+[data-slot='item']:is(a, button) {
+    position: relative;
+}
+[data-row='interactive'] > :first-child::before,
+[data-slot='item']:is(a, button)::before {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 3px;
+    height: min(1.5rem, 60%);
+    border-radius: 0 3px 3px 0;
+    background-color: hsl(var(--primary));
+    content: '';
+    transform: translateY(-50%) scaleY(0);
+    transition: transform var(--duration-normal) var(--ease);
+}
+[data-row='interactive']:is(:hover, :focus-visible, :has(:focus-visible)) > :first-child::before,
+[data-slot='item']:is(a, button):is(:hover, :focus-visible)::before {
+    transform: translateY(-50%) scaleY(1);
+}
+
+/* ── Small controls ─────────────────────────────────────────────────────────
+   A checkbox, a radio and a switch that is off are nothing but their edge, so it
+   has 3:1 on the page in every theme. A text field has its label and its text
+   and keeps the lighter --input. Mixed here, where a scoped brand is known. */
+@layer base {
+    :where([role='checkbox'], [role='radio'], [role='switch']) {
+        --control-edge: color-mix(in oklab, hsl(var(--input)), hsl(var(--foreground)) 35%);
+    }
+}
+
+/* ── Fingers ─────────────────────────────────────────────────────────────────
+   Small controls keep their size and get a larger place to land: an invisible edge around them, on touch screens only.
+   Neighbours in a segmented control grow up and down, not into each other. In the base layer, so a control that is
+   placed (`absolute`) stays where it was put. */
+@layer base {
+    @media (pointer: coarse) {
+        :where(
+            [data-button]:is([data-size^='icon'], [data-size='xs'], [data-size='sm']),
+            [data-slot='toggle-group-item'],
+            [data-slot='password-input-toggle'],
+            [data-slot='number-input-controls'] button,
+            [data-slot='color-input-preset'],
+            [data-slot='code-block'] button,
+            button:is([role='checkbox'], [role='radio'], [role='switch'])
+        ) {
+            position: relative;
+        }
+        :where(
+            [data-button]:is([data-size^='icon'], [data-size='xs'], [data-size='sm']),
+            [data-slot='password-input-toggle'],
+            [data-slot='color-input-preset'],
+            [data-slot='code-block'] button,
+            button[role='switch']
+        )::after {
+            position: absolute;
+            inset: -6px;
+            content: '';
+        }
+        :where([data-slot='checkbox'], [data-slot='radio-group-item'])::after {
+            position: absolute;
+            inset: -8px;
+            content: '';
+        }
+        :where([data-slot='toggle-group-item'])::after {
+            position: absolute;
+            inset: -8px 0;
+            content: '';
+        }
+        /* One over the other: each grows away from its neighbour */
+        :where([data-slot='number-input-increment'])::after {
+            position: absolute;
+            inset: -8px -8px 0;
+            content: '';
+        }
+        :where([data-slot='number-input-decrement'])::after {
+            position: absolute;
+            inset: 0 -8px -8px;
+            content: '';
+        }
+    }
+}
+
+/* ── Theme reveal ───────────────────────────────────────────────────────────
+   Where the browser has view transitions, DarkModeToggle opens the new theme as a
+   circle from the switch itself. It sets --reveal-x/y/r and the class for the
+   length of the transition; every other browser gets the colour ease above. */
+.theme-reveal::view-transition-old(root),
+.theme-reveal::view-transition-new(root) {
+    animation: none;
+    mix-blend-mode: normal;
+}
+.theme-reveal::view-transition-new(root) {
+    animation: theme-reveal calc(var(--duration-slow) * 1.5) var(--ease) both;
+}
+@keyframes theme-reveal {
+    from {
+        clip-path: circle(0 at var(--reveal-x, 50%) var(--reveal-y, 0));
+    }
+    to {
+        clip-path: circle(var(--reveal-r, 150vmax) at var(--reveal-x, 50%) var(--reveal-y, 0));
     }
 }
 
