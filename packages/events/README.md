@@ -1,89 +1,126 @@
 # @ottabase/events
 
-Typed in-process event bus for Ottabase apps and packages, with optional queue fan-out for slow subscribers.
-
-A package announces that something happened (`payport.license.activated`, `ottablog.post.published`); other packages
-subscribe without the emitter knowing who listens. One bus per app, created in the app's wiring. Packages contribute
-subscriptions through their manifest (`@ottabase/kernel`), so a lifecycle-email package can react to a billing event
-without either package importing the other.
+One part of an app says that something happened, and others react without the two knowing each other. Use it when a
+package or a feature should respond to a sign-up, a payment or an incoming mail that it did not cause.
 
 ## Install
 
-```bash
-pnpm add @ottabase/events
+Apps made from the `web` and `worker` templates have it, with its bus in `ottabase/events.ts`. To declare subscribers in
+a package you need only [`@ottabase/kernel`](../kernel/README.md).
+
+## Quick example
+
+Subscribe in a [manifest](../kernel/README.md):
+
+```typescript
+import { definePackage } from '@ottabase/kernel';
+
+export const welcomePackage = definePackage<CloudflareEnv>({
+    key: 'welcome',
+    name: 'Welcome mail',
+    version: '1.0.0',
+    events: [
+        {
+            event: 'user.created',
+            via: 'queue',
+            handler: async (event, { env }) => {
+                console.log(event.name, event.payload);
+            },
+        },
+    ],
+});
 ```
 
-## Quick start
+Send an event of your own from a route:
+
+```typescript
+import { events } from '../../ottabase/events';
+
+await events.emit(
+    env,
+    'order.paid',
+    { orderId: '1042' },
+    { actor: { userId, organizationId }, defer: (work) => ctx.waitUntil(work) },
+);
+```
+
+## Choose when a subscriber runs
+
+| `via`                  | Runs                                 | Use it for                                  |
+| ---------------------- | ------------------------------------ | ------------------------------------------- |
+| `inline` (the default) | During `emit`, before it returns     | A counter, one row in the database          |
+| `queue`                | In a [queue](../queue/README.md) job | Mail, other services, anything that is slow |
+
+- An `inline` subscriber can still hand work on with `defer(promise)`. It continues after the response if `emit` was
+  given `defer`; otherwise `emit` waits for it.
+- All `queue` subscribers of an event share one job. When one of them throws, the job runs again and all of them with
+  it, so they must be able to repeat without harm.
+- Without a queue, or when the queue refuses the job, `queue` subscribers run at once. The event is not lost.
+
+## What happens when a subscriber fails
+
+The others still run, and `emit` does not throw. The error goes to the bus's `onError`, by default one line in the log
+without private data. `emit` returns `{ id, delivered, queued, failed }` if you want to know.
+
+## Events the app sends
+
+| Event                                                   | When                                                 |
+| ------------------------------------------------------- | ---------------------------------------------------- |
+| `user.created`                                          | Once for each account                                |
+| `user.verified`                                         | Once, when the address is confirmed                  |
+| `user.signed-in`                                        | At every sign-in                                     |
+| `user.seen`                                             | When someone uses the app, about once an hour        |
+| `user.factor.changed`                                   | Two-factor sign-in or a passkey was added or removed |
+| `lead.created`                                          | A form on the landing site was sent                  |
+| `email.inbound`, `email.provider`, `email.unsubscribed` | Mail arrived, bounced, or somebody left a list       |
+
+`ottabase/events.ts` in otta-web lists what each one carries. The mail events come with
+[`@ottabase/postmaster`](../postmaster/README.md).
+
+## Make a bus
 
 ```typescript
 import { createEventBus } from '@ottabase/events';
 
-// Declare the events once per package; intersect the maps in the app.
-export type UserEvents = {
-    'user.created': { userId: string; email: string };
-};
+type ShopEvents = { 'order.paid': { orderId: string } };
 
-// The app owns the bus.
-export const events = createEventBus<CloudflareEnv, UserEvents>({
+export const bus = createEventBus<CloudflareEnv, ShopEvents>({
     queue: (env) => env.OBCF_QUEUE ?? null,
 });
 
-// A package subscribes (a manifest does this for you).
-events.on('user.created', async (event, { env, defer }) => {
-    defer(sendWelcomeMail(env, event.payload.email)); // runs after the response when emit() got waitUntil
-});
-
-// Something happens.
-await events.emit(env, 'user.created', { userId, email }, { actor: { userId }, defer: (p) => ctx.waitUntil(p) });
+bus.on('order.paid', async (event) => console.log(event.payload.orderId));
 ```
 
-## The envelope
+The second type makes the names and payloads checked. For `queue` subscribers, register `bus.jobHandler()` in your queue
+registry under `EVENT_JOB_TYPE`. The core package of otta-web does this.
 
-Every subscriber receives the same `OttaEvent`:
+## Reference
 
-| Field     | Meaning                                                        |
-| --------- | -------------------------------------------------------------- |
-| `id`      | Unique per emission; identical for every subscriber            |
-| `name`    | The event name                                                 |
-| `payload` | Typed by the event map                                         |
-| `at`      | Epoch milliseconds at emission                                 |
-| `actor`   | `{ userId, organizationId, appId }` from the session, if given |
+### The bus
 
-The envelope is plain JSON on purpose: it is the body of the queue job.
+| Method                                           | What it does                                                          |
+| ------------------------------------------------ | --------------------------------------------------------------------- |
+| `emit(env, name, payload, { actor, defer, id })` | Sends an event                                                        |
+| `on(name, handler, { via, name })`               | Subscribes, and returns a function that ends it. `'*'` is every event |
+| `subscribe(list)`                                | Subscribes a manifest's list                                          |
+| `subscribers(name)`                              | Who listens                                                           |
+| `jobHandler()`                                   | The queue handler for `EVENT_JOB_TYPE`                                |
 
-## Inline or queued
+Options of `createEventBus`: `queue(env)`, `onError(error, { event, subscriber, via })` and `now`.
 
-| `via`      | Runs                                              | For                                             |
-| ---------- | ------------------------------------------------- | ----------------------------------------------- |
-| `'inline'` | In the emitting request, before `emit()` resolves | Bookkeeping, counters, writing a row            |
-| `'queue'`  | In the queue consumer, one job per event          | Mail, third-party calls, anything slow or flaky |
+### The event
 
-`emit()` dispatches **one** job (type `events:deliver`) for all queued subscribers of an event. Register
-`bus.jobHandler()` under that type in your queue registry; it runs the queued subscribers and throws if one fails, so
-the queue retries. Queued handlers must therefore be idempotent, which is the ordinary queue contract.
+| Field     | Meaning                                                                       |
+| --------- | ----------------------------------------------------------------------------- |
+| `id`      | The same for every subscriber                                                 |
+| `name`    | The event's name                                                              |
+| `payload` | What you sent                                                                 |
+| `at`      | When, in milliseconds                                                         |
+| `actor`   | `{ userId, organizationId, appId }`, if you gave it. Take it from the session |
 
-Without a queue (local dev, a Worker with no binding), queued subscribers run inline. A missing binding never drops an
-event.
+## Limits
 
-## Failure isolation
-
-A subscriber that throws is reported to `onError` (default: one redacted structured line on `console.error`) and counted
-in `EmitResult.failed`. It never stops other subscribers and never rejects `emit()`. The emitter's request succeeds even
-when a listener is broken; that is the whole point of decoupling them.
-
-## Deferred work
-
-`ctx.defer(promise)` hands slow work to the request's `waitUntil` when `emit()` received one. When it did not (cron,
-tests, a queue consumer), the promise is awaited before `emit()` resolves, so nothing is silently dropped.
-
-## API
-
-- `createEventBus<Env, Events>(options?)` → `EventBus`
-- `bus.on(event | '*', handler, { via?, name? })` → unsubscribe function
-- `bus.subscribe(subscriptions)` — register a manifest's list
-- `bus.emit(env, name, payload, { actor?, defer?, id? })` → `{ id, delivered, queued, failed }`
-- `bus.deliver(env, envelope)` — the consumer half
-- `bus.jobHandler()` — a `@ottabase/queue` handler for `EVENT_JOB_TYPE`
-- `bus.subscribers(event?)` — what is listening
-
-Event names are dotted lowercase segments (`payport.license.activated`); anything else throws at subscription time.
+- An event stays inside one app. To tell another system, use [`@ottabase/webhooks`](../webhooks/README.md).
+- Nothing keeps past events. A subscriber added today does not hear yesterday's.
+- The payload must survive as JSON, because it travels through the queue.
+- A name is words joined by dots, such as `order.paid`. `on` throws on anything else.

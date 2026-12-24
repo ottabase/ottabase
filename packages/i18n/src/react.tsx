@@ -22,6 +22,22 @@ export const initReactI18n = async (options?: InitI18nOptions): Promise<typeof i
     return i18n;
 };
 
+/**
+ * The words of your app, for TypeScript: `t()` then knows them beside the package's. Say it once, next to the
+ * `resources` you give the provider.
+ *
+ * @example
+ * ```ts
+ * import type en from './locales/en/app.json';
+ * type Words = typeof en;
+ *
+ * declare module '@ottabase/i18n/react' {
+ *     interface AppWords extends Words {}
+ * }
+ * ```
+ */
+export interface AppWords {}
+
 export interface I18nProviderProps extends InitI18nOptions {
     children: ReactNode;
     fallback?: ReactNode;

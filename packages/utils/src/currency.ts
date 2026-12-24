@@ -27,9 +27,10 @@ export function parseCurrencyValue(input: string | number): number | null {
 }
 
 /**
- * Format a numeric value as currency with proper locale formatting.
+ * Format a numeric value as currency with proper locale formatting. Without `decimalPlaces` it has the decimals the
+ * currency has: two for dollars, none for yen.
  */
-export function formatCurrencyValue(value: number, currencyCode: string, decimalPlaces: number = 2): string {
+export function formatCurrencyValue(value: number, currencyCode: string, decimalPlaces?: number): string {
     if (typeof value !== 'number' || isNaN(value)) return '';
 
     const currencyInfo = CURRENCY_MAP.find((currency) => currency.cur === currencyCode);

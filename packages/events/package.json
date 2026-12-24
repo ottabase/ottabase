@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/events",
     "version": "0.1.0",
-    "description": "Typed in-process event bus for Ottabase apps and packages, with optional queue fan-out for slow subscribers",
+    "description": "The event bus.",
     "type": "module",
     "exports": {
         ".": {

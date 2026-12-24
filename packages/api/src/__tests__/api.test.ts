@@ -140,6 +140,30 @@ describe('API Client', () => {
             expect(url).toContain('skip=5');
         });
 
+        it.each([
+            [500, 'Internal Server Error', 'The server could not do it. Try again in a moment.'],
+            [502, '', 'The server could not do it. Try again in a moment.'],
+            [403, 'Forbidden', 'You are not allowed to do this.'],
+            [429, '', 'Too many tries at once. Wait a moment.'],
+        ])('says what a %i means when the answer has no words of its own', async (status, statusText, words) => {
+            global.fetch = vi.fn(() =>
+                Promise.resolve(createMockResponse({ ok: false, status, statusText, jsonData: {} })),
+            );
+            await expect(createApiClient()('/posts', { method: 'POST' })).rejects.toMatchObject({
+                message: words,
+                status,
+            });
+        });
+
+        it('keeps the browser’s own words for the log when the server cannot be reached', async () => {
+            global.fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')));
+            await expect(createApiClient()('/posts', { method: 'POST' })).rejects.toMatchObject({
+                message: 'The server cannot be reached. Check your connection.',
+                code: 'NETWORK_ERROR',
+                details: 'Failed to fetch',
+            });
+        });
+
         it('should handle error responses', async () => {
             const mockFetch = vi.fn(() =>
                 Promise.resolve(
@@ -275,7 +299,7 @@ describe('API Client', () => {
             const api = createApiClient();
             const error = await captureApiError(api('/forbidden'));
 
-            expect(error.message).toBe('Forbidden');
+            expect(error.message).toBe('You are not allowed to do this.');
             expect(error.status).toBe(403);
             expect(error.retryable).toBe(false);
             expect(mockFetch).toHaveBeenCalledTimes(1);

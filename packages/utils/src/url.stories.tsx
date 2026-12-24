@@ -14,7 +14,7 @@ const FunctionDemo = ({
 }) => {
     return (
         <div className="p-6 max-w-4xl">
-            <h3 className="text-xl font-bold text-blue-600 mb-4">{title}</h3>
+            <h3 className="text-xl font-bold text-accent-foreground mb-4">{title}</h3>
             <div className="space-y-4">
                 {examples.map((example, index) => {
                     let result;
@@ -30,11 +30,11 @@ const FunctionDemo = ({
                         (error === null && JSON.stringify(result) === JSON.stringify(example.expected));
 
                     return (
-                        <div key={index} className="border rounded-lg p-4 bg-gray-50">
+                        <div key={index} className="border rounded-lg p-4 bg-muted">
                             <div className="grid grid-cols-1 md:grid-cols-4 gap-4 text-sm">
                                 <div>
                                     <strong>Input:</strong>
-                                    <div className="font-mono text-xs bg-gray-200 p-1 rounded mt-1">
+                                    <div className="font-mono text-xs bg-secondary p-1 rounded mt-1">
                                         {example.input.map((arg, i) => (
                                             <div key={i}>{JSON.stringify(arg)}</div>
                                         ))}
@@ -45,7 +45,9 @@ const FunctionDemo = ({
                                     <strong>Result:</strong>
                                     <div
                                         className={`font-mono text-xs p-1 rounded mt-1 ${
-                                            error ? 'bg-red-100 text-red-700' : 'bg-green-100'
+                                            error
+                                                ? 'bg-destructive-soft text-destructive-text'
+                                                : 'bg-success-soft text-success-text'
                                         }`}
                                     >
                                         {error || JSON.stringify(result)}
@@ -54,7 +56,7 @@ const FunctionDemo = ({
 
                                 <div>
                                     <strong>Expected:</strong>
-                                    <div className="font-mono text-xs bg-blue-100 p-1 rounded mt-1">
+                                    <div className="font-mono text-xs bg-accent p-1 rounded mt-1">
                                         {JSON.stringify(example.expected)}
                                     </div>
                                 </div>
@@ -106,7 +108,7 @@ const InteractiveTester = () => {
             </div>
 
             {input && (
-                <div className="bg-gray-50 p-4 rounded-lg">
+                <div className="bg-muted p-4 rounded-lg">
                     <h4 className="font-semibold mb-3">Results:</h4>
                     <div className="space-y-2 text-sm font-mono">
                         <div>
@@ -131,7 +133,7 @@ const InteractiveTester = () => {
                 </div>
             )}
 
-            <div className="mt-6 p-4 bg-blue-50 rounded-lg">
+            <div className="mt-6 p-4 bg-accent rounded-lg">
                 <h4 className="font-semibold mb-2">💡 Try these examples:</h4>
                 <ul className="text-sm space-y-1">
                     <li>

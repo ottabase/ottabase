@@ -5,10 +5,11 @@
 
 import 'i18next';
 import { resources, defaultNS } from './config';
+import type { AppWords } from './react';
 
 declare module 'i18next' {
     interface CustomTypeOptions {
         defaultNS: typeof defaultNS;
-        resources: (typeof resources)['en'];
+        resources: { common: (typeof resources)['en']['common'] & AppWords };
     }
 }

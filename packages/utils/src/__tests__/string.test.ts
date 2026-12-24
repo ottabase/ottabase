@@ -220,6 +220,11 @@ describe('String Utilities', () => {
             }
         });
 
+        it('is a UUID when no length is given', () => {
+            expect(generateUUID()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+            expect(generateUUID()).not.toBe(generateUUID());
+        });
+
         it('should return empty string for length 0 or less', () => {
             expect(generateUUID(0)).toBe('');
             expect(generateUUID(-5)).toBe('');

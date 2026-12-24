@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/api",
     "version": "1.0.0",
-    "description": "Type-safe API client with standardized error handling, auth token injection, and configurable request options.",
+    "description": "The typed fetch client.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

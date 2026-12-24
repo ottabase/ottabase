@@ -1,5 +1,8 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+    parseInTimezone,
+    toUTC,
+    currentTimezoneName,
     getCommonTimezones,
     getTimezonesForSelect,
     isDST,
@@ -76,6 +79,60 @@ describe('Timezone Utilities', () => {
             const tzs = getTimezonesForSelect({ preferredTimezone: '' });
             expect(tzs.length).toBeGreaterThan(0);
         });
+
+        it("lists a zone under today's name, once", () => {
+            const names = getTimezonesForSelect().map((tz) => tz.name);
+            expect(names).toContain('Asia/Kolkata');
+            expect(names).not.toContain('Asia/Calcutta');
+            expect(names).toContain('Europe/Kyiv');
+            expect(names).not.toContain('Europe/Kiev');
+            expect(new Set(names).size).toBe(names.length);
+            const kolkata = getTimezonesForSelect().find((tz) => tz.name === 'Asia/Kolkata');
+            expect(kolkata).toMatchObject({ offset: 330, label: 'Asia/Kolkata (UTC+05:30)' });
+        });
+
+        it('finds the stored zone also under its old name', () => {
+            expect(getTimezonesForSelect({ preferredTimezone: 'Asia/Calcutta' })[0]?.name).toBe('Asia/Kolkata');
+        });
+    });
+
+    describe('currentTimezoneName', () => {
+        it("gives today's name for every old one, for the same clock", () => {
+            const january = new Date('2026-01-15T12:00:00Z');
+            const july = new Date('2026-07-15T12:00:00Z');
+            for (const old of [
+                'Africa/Asmera',
+                'America/Buenos_Aires',
+                'America/Catamarca',
+                'America/Coral_Harbour',
+                'America/Cordoba',
+                'America/Godthab',
+                'America/Indianapolis',
+                'America/Jujuy',
+                'America/Louisville',
+                'America/Mendoza',
+                'Asia/Calcutta',
+                'Asia/Katmandu',
+                'Asia/Rangoon',
+                'Asia/Saigon',
+                'Atlantic/Faeroe',
+                'Europe/Kiev',
+                'Pacific/Enderbury',
+                'Pacific/Ponape',
+                'Pacific/Truk',
+            ]) {
+                const now = currentTimezoneName(old);
+                expect(now, old).not.toBe(old);
+                expect(getTimezoneOffsetMinutes(now, january), old).toBe(getTimezoneOffsetMinutes(old, january));
+                expect(getTimezoneOffsetMinutes(now, july), old).toBe(getTimezoneOffsetMinutes(old, july));
+            }
+        });
+
+        it('leaves every other name alone', () => {
+            for (const zone of ['Asia/Kolkata', 'UTC', 'America/New_York', 'Not/AZone', '']) {
+                expect(currentTimezoneName(zone)).toBe(zone);
+            }
+        });
     });
 
     describe('isValidTimezone', () => {
@@ -132,5 +189,20 @@ describe('Timezone Utilities', () => {
             expect(isDST(new Date('2024-06-15T12:00:00Z'), 'Asia/Tokyo')).toBe(false);
             expect(isDST(new Date('2024-12-15T12:00:00Z'), 'UTC')).toBe(false);
         });
+    });
+});
+
+describe('toUTC', () => {
+    it('reads a wall-clock time in the zone it is given', () => {
+        expect(toUTC('2024-01-15T14:30:00', 'America/New_York')?.toISOString()).toBe('2024-01-15T19:30:00.000Z');
+    });
+
+    it('leaves text that names its own zone as the moment it says', () => {
+        expect(toUTC('2024-01-15T14:30:00Z', 'America/New_York')?.toISOString()).toBe('2024-01-15T14:30:00.000Z');
+        expect(toUTC('2024-01-15T14:30:00+05:30', 'America/New_York')?.toISOString()).toBe('2024-01-15T09:00:00.000Z');
+        expect(parseInTimezone('2024-01-15T14:30:00Z', 'America/New_York')?.toISOString()).toBe(
+            '2024-01-15T14:30:00.000Z',
+        );
+        expect(parseInTimezone('2024-01-15T14:30', 'America/New_York')?.toISOString()).toBe('2024-01-15T19:30:00.000Z');
     });
 });

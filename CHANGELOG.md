@@ -33,6 +33,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ui`**: menus of every kind look and behave the same and stay on a phone's screen, tooltips and hover
   cards are no longer cut off by the box they are in, `CommandDialog` has a `title`, and only a `destructive` `Alert`
   interrupts a screen reader (`role="status"` otherwise).
+- **`@ottabase/utils`**: time zones under today's names (`Asia/Kolkata`), old ones still understood; `generateUUID()`
+  gives a UUID; currencies use their own decimals.
+- **`@ottabase/i18n`**: `interface AppWords` types an app's own words.
+- **The browser logger sends nothing** unless `VITE_LOG_ENDPOINT` is set. It posted to `/api/logs`, which does not
+  exist.
+- **Links to the next and previous page keep the search, filter and order**, and a page size over the limit gives the
+  limit instead of the default.
+- **`toUTC` leaves text that names its own zone alone** (`2026-01-15T14:30:00Z`).
+- **`relativeTime(date)`** in `@ottabase/utils/timezone`: "3 hours ago" in the person's locale. It replaces four private
+  copies, one of them `ago` in `@ottabase/alerts/react`.
 - **Every titled button keeps its pointer.** `globals.css` gave the help cursor to anything with a `title` or an
   `aria-describedby`, buttons and fields included.
 - **Comments can be checked before they go live.** A signed-in member's comment used to publish at once, with no check;
@@ -1153,6 +1163,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   are closed when they lie outside the limits. The keyboard starts on the first day that can be picked, walks the months
   and years with the arrows and stays in the panel after choosing one. The panel has a name and closes when Tab leaves
   it.
+- **`@ottabase/api`**: an error answer without words gets a plain sentence ("The server could not do it. Try again in a
+  moment.") instead of "Internal Server Error", or "HTTP 500" over HTTP/2. The same for a timeout and a lost connection;
+  the browser's own words are in `details`.
 - **A right password or code goes through when the count of wrong tries cannot be cleared.** The password change in
   otta-web cleared that count with nothing to catch a failure, so one failed database write answered 500 and kept the
   old password although everything typed was right. The same clear at the second sign-in step lost a recovery code for

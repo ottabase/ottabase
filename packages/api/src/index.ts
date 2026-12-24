@@ -198,12 +198,23 @@ function optionalString(value: unknown): string | undefined {
     return typeof value === 'string' ? value : undefined;
 }
 
+/**
+ * What to tell a person when the answer brought no words of its own. The number stays on `error.status`; a status text is
+ * no help either: "Internal Server Error" over HTTP/1, and nothing at all over HTTP/2.
+ */
+function plainReason(status: number): string {
+    if (status === 401) return 'Sign in and try again.';
+    if (status === 403) return 'You are not allowed to do this.';
+    if (status === 404) return 'It is not here, or it is gone.';
+    if (status === 409) return 'Somebody else changed this first. Load it again.';
+    if (status === 413) return 'It is too large to send.';
+    if (status === 429) return 'Too many tries at once. Wait a moment.';
+    if (status >= 500) return 'The server could not do it. Try again in a moment.';
+    return 'The server refused it.';
+}
+
 function normalizeErrorResponse(raw: unknown, response: Response): ApiErrorResponse {
-    if (!isRecord(raw)) {
-        return {
-            error: response.statusText || `HTTP ${response.status}`,
-        };
-    }
+    if (!isRecord(raw)) return { error: plainReason(response.status) };
 
     const messages = Array.isArray(raw.messages)
         ? raw.messages.filter((message): message is string => typeof message === 'string')
@@ -220,7 +231,7 @@ function normalizeErrorResponse(raw: unknown, response: Response): ApiErrorRespo
         : undefined;
 
     return {
-        error: optionalString(raw.error) || response.statusText || `HTTP ${response.status}`,
+        error: optionalString(raw.error) || plainReason(response.status),
         code: optionalString(raw.code),
         details: optionalString(raw.details),
         hint: optionalString(raw.hint),
@@ -384,15 +395,12 @@ export function createApiClient(config: ApiClientConfig = {}): ApiFunction {
                         ) {
                             throw error;
                         }
-                        errorData = {
-                            error: responseForRead.statusText || `HTTP ${responseForRead.status}`,
-                        };
+                        errorData = { error: plainReason(responseForRead.status) };
                     }
 
                     const apiError = new ApiError(
                         {
                             ...errorData,
-                            error: errorData.error || responseForRead.statusText,
                             status: responseForRead.status,
                             retryable: isQueryRetryableFailure(requestMethod, responseForRead.status, errorData.code),
                             retryAfterMs: parseRetryAfterMs(responseForRead),
@@ -442,7 +450,7 @@ export function createApiClient(config: ApiClientConfig = {}): ApiFunction {
 
                     throw new ApiError(
                         {
-                            error: 'Invalid JSON response',
+                            error: 'The server sent an answer that cannot be read.',
                             code: 'INVALID_RESPONSE',
                             status: responseForRead.status,
                             retryable: false,
@@ -467,7 +475,7 @@ export function createApiClient(config: ApiClientConfig = {}): ApiFunction {
             // Handle abort/timeout
             if (error instanceof RequestTimeoutError) {
                 const timeoutError = new ApiError({
-                    error: 'Request timeout',
+                    error: 'The server took too long to answer. Try again.',
                     code: 'TIMEOUT',
                     details: `Request to ${endpoint} timed out after ${timeout}ms`,
                     status: 0,
@@ -484,9 +492,10 @@ export function createApiClient(config: ApiClientConfig = {}): ApiFunction {
 
             // Handle network errors
             const networkError = new ApiError({
-                error: error instanceof Error ? error.message : 'Network error',
+                error: 'The server cannot be reached. Check your connection.',
                 code: 'NETWORK_ERROR',
-                details: 'Unable to connect to the server',
+                // The browser's own words ("Failed to fetch"), for a log
+                details: error instanceof Error ? error.message : undefined,
                 status: 0,
                 retryable: requestMethod === 'GET' || requestMethod === 'HEAD',
             });
@@ -544,7 +553,7 @@ export function getErrorMessage(error: unknown): string {
     if (typeof error === 'string') {
         return error;
     }
-    return 'An unknown error occurred';
+    return 'Something went wrong.';
 }
 
 /**

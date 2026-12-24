@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/utils",
     "version": "1.0.0",
-    "description": "Set of common utility functions for file operations, string manipulation, currency formatting, email parsing, JSON handling, git operations, browser detection, timezone management, and more.",
+    "description": "Time zones, sanitizing, URLs, errors and strings.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

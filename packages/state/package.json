@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/state",
     "version": "1.0.0",
-    "description": "Shared state management utilities for Ottabase applications",
+    "description": "Shared state in the browser, on Jotai.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

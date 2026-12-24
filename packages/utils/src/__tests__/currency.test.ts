@@ -101,5 +101,12 @@ describe('Currency Utilities', () => {
             expect(formatted2).toContain('100');
             expect(formatted0).toContain('101');
         });
+
+        it('writes as many decimals as the currency has', () => {
+            expect(formatCurrencyValue(1234, 'JPY')).toMatch(/1,234$/);
+            expect(formatCurrencyValue(1234, 'KRW')).toMatch(/1,234$/);
+            expect(formatCurrencyValue(1234, 'USD')).toBe('$1,234.00');
+            expect(formatCurrencyValue(1234, 'JPY', 2)).toMatch(/1,234\.00$/);
+        });
     });
 });

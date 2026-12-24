@@ -1,77 +1,114 @@
 # @ottabase/api
 
-Type-safe fetch wrapper with error handling.
+Calls a JSON API from the browser or the server, and turns every failure into one kind of error with a status, a code
+and the messages for each field. Reach for it instead of `fetch`.
 
-## Usage
+In a component you rarely call it yourself. The [data hooks](../ottaorm/README.md) use it, and add caching and retries.
 
-```typescript
-import { api, createApiClient, isApiError } from '@ottabase/api';
+## Install
 
-// GET (default)
-const user = await api<User>('/api/users/me');
+Every app made from the `web` template has it, set up in `src/lib/api.ts`. For another app:
 
-// GET with params
-const posts = await api<Post[]>('/api/posts', { params: { limit: 10 } });
-
-// POST with body
-await api('/api/posts', { method: 'POST', body: { title: 'Hello' } });
-
-// Shorthand methods
-await api('/api/posts/1', 'DELETE');
-await api('/api/posts/1', 'GET');
+```bash
+pnpm --filter ./apps/my-app add "@ottabase/api@workspace:*"
 ```
 
-## Custom Client
+## Quick example
 
 ```typescript
-const api = createApiClient({
-    baseUrl: '/api',
-    getAuthToken: () => localStorage.getItem('token'),
-    timeout: 30000,
-});
+import { api } from '@/lib/api';
+
+interface Post {
+    id: string;
+    title: string;
+}
+
+const posts = await api<{ data: Post[] }>('/api/ottaorm/posts', { params: { limit: 10 } });
+await api('/api/ottaorm/posts', { method: 'POST', body: { title: 'Hello' } });
+await api('/api/ottaorm/posts/1', 'DELETE');
+console.log(posts.data.length);
 ```
 
-### One request, one HTTP attempt
+The app's `api` sends the session, the app and the organization along.
 
-The transport deliberately performs exactly one fetch. It does not retry or coalesce requests. A query orchestrator such
-as TanStack Query owns safe-read deduplication and retry policy, which guarantees one retry budget and one terminal
-error event. Mutation repeat protection belongs on the server behind an explicit idempotency key.
-
-The client is intentionally presentation-free: it normalizes and throws `ApiError`, while a query cache or interaction
-boundary decides whether to show a toast, inline message, redirect, or remain silent.
-
-For binary or text endpoints, select the decoder explicitly so the same authenticated transport can serve downloads:
+## Show what went wrong
 
 ```typescript
-const pdf = await api<Blob>('/api/cf-pdf', {
-    method: 'POST',
-    body: { html },
-    headers: { Accept: 'application/pdf' },
-    responseType: 'blob',
-});
-```
+import { api } from '@/lib/api';
+import { getErrorMessage, isApiError } from '@ottabase/api';
 
-## Error Handling
-
-```typescript
 try {
-    await api('/api/resource');
+    await api('/api/ottaorm/posts', { method: 'POST', body: { title: '' } });
 } catch (error) {
-    if (isApiError(error)) {
-        console.log(error.status); // HTTP status code
-        console.log(error.code); // Error code (e.g., "UNAUTHORIZED")
-        console.log(error.details); // Additional context
-        console.log(error.hint); // Actionable suggestion
-        console.log(error.fieldErrors); // Form validation errors
-        console.log(error.metadata); // Safe machine-readable conflict context
-        console.log(error.requestId); // Correlation ID for server-side logs
-        console.log(error.retryable); // Safe for a read orchestrator to retry
-        console.log(error.retryAfterMs); // Parsed Retry-After delay, when supplied
-    }
+    if (isApiError(error) && error.fieldErrors) console.log(error.fieldErrors.title);
+    else console.log(getErrorMessage(error));
 }
 ```
 
-Caller cancellation is composed with the request timeout through response-body consumption and preserved as an
-`AbortError`; it is never converted into a network failure. Invalid JSON from an otherwise successful response becomes a
-non-retryable `INVALID_RESPONSE` error. Malformed error bodies retain their HTTP status and are never misclassified as
-network failures.
+It never shows anything by itself. That is up to the page, or to the data hooks.
+
+## Download a file
+
+```typescript
+import { api } from '@/lib/api';
+
+const pdf = await api<Blob>('/api/cf-pdf', {
+    method: 'POST',
+    body: { html: '<h1>Invoice</h1>' },
+    responseType: 'blob',
+});
+console.log(pdf.size);
+```
+
+Without `responseType`, an answer that is not JSON gives `undefined`.
+
+## Set up a client of your own
+
+```typescript
+import { createApiClient } from '@ottabase/api';
+
+export const createCrm = (env: { CRM_TOKEN: string }) =>
+    createApiClient({
+        baseUrl: 'https://crm.example.com',
+        getAuthToken: () => env.CRM_TOKEN,
+        timeout: 10_000,
+    });
+```
+
+## Reference
+
+### Options
+
+| Option           | Of         | Meaning                                                     | Default   |
+| ---------------- | ---------- | ----------------------------------------------------------- | --------- |
+| `baseUrl`        | The client | Put before an address that does not start with `http`       | None      |
+| `getAuthToken`   | The client | Sent as `Authorization: Bearer …`                           | None      |
+| `defaultHeaders` | The client | An object, or a function that gives one                     | None      |
+| `timeout`        | Both       | Milliseconds                                                | 30 000    |
+| `params`         | A call     | The part after the `?`. `null` and `undefined` are left out | None      |
+| `body`           | A call     | Sent as JSON. A `FormData` is sent as it is                 | None      |
+| `headers`        | A call     | More headers                                                | None      |
+| `responseType`   | A call     | `json`, `blob`, `arrayBuffer` or `text`                     | By itself |
+| `skipAuth`       | A call     | Leaves the token out                                        | `false`   |
+
+A call also takes what `fetch` takes, such as `signal`.
+
+### An `ApiError`
+
+| Field                       | Meaning                                                         |
+| --------------------------- | --------------------------------------------------------------- |
+| `status`, `code`, `message` | Such as 404, `NOT_FOUND` and a sentence                         |
+| `details`, `hint`           | More about it, and what to do                                   |
+| `messages`, `fieldErrors`   | All messages, and those for each field of a form                |
+| `metadata`                  | Data for your code                                              |
+| `requestId`                 | To find it in the server's log                                  |
+| `retryable`, `retryAfterMs` | Whether to try again, and how long the server wants you to wait |
+
+It has `isUnauthorized()`, `isForbidden()`, `isNotFound()`, `isRateLimited()`, `isServerError()`, `is(status)` and
+`getAllMessages()`. The server's half is `errorResponse` in [`@ottabase/utils`](../utils/README.md).
+
+## Limits
+
+- One call is one request. It does not try again, and does not join two equal ones. The data hooks do.
+- When no answer comes, `status` is 0 and `code` is `TIMEOUT` or `NETWORK_ERROR`.
+- A request that you cancel throws an `AbortError`, not an `ApiError`.

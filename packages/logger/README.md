@@ -1,489 +1,144 @@
 # @ottabase/logger
 
-Extensible logger for Ottabase with support for multiple transports and formatters.
+Writes log lines with a level, a time and extra fields, and sends them to the console, a file or a server. The same code
+runs in the browser, in a Worker and in Node.
 
-## Features
+For things you have to be able to show later, use the [audit log](../audit/README.md). To be told when something breaks,
+use [alerts](../alerts/README.md).
 
-- **Multiple log levels** (debug, info, warn, error, silent)
-- **Extensible transport system** with built-in transports:
-    - Console (with colors)
-    - File (with rotation)
-    - HTTP (buffered)
-    - Sentry (error tracking)
-    - Memory (testing)
-    - Multi, Filter, Buffered
-- **Configuration-based setup** for easy environment management
-- **Multiple built-in formatters** (JSON, pretty, simple, custom)
-- **Child loggers** with inherited context
-- **TypeScript support** with full type definitions
-- **Multi-environment** - Works in Node.js, Cloudflare Workers, and browsers
-- **Zero runtime dependencies** (peer dependencies for Sentry integration)
-
-## Installation
+## Install
 
 ```bash
-pnpm add @ottabase/logger
+pnpm --filter ./apps/my-app add "@ottabase/logger@workspace:*"
 ```
 
-## Quick Start
+otta-web already has it, and a logger that is set up: `import { logger } from '@/ottabase/utils/logger'`. Its settings
+are in `src/ottabase/config/log.config.ts`.
 
-By default, `createLogger()` uses **Console transport**: logs go to `console.debug`, `console.info`, `console.warn`, and
-`console.error`. This works in the **browser**, **Node.js**, and **Cloudflare Workers** (Wrangler), so the same code
-runs on client and server.
+## Quick example
 
 ```typescript
 import { createLogger } from '@ottabase/logger';
 
-const logger = createLogger();
+const logger = createLogger({ name: 'import' });
 
-logger.debug('Debug message');
-logger.info('Info message');
-logger.warn('Warning message');
-logger.error('Error message', new Error('Something went wrong'));
+logger.info('Import started', { rows: 120 });
+logger.error('Import failed', new Error('The file is empty'), { file: 'may.csv' });
 ```
 
-Open DevTools → Console (browser) or your terminal/worker logs to see output.
+This goes to the console. In a Worker that is `wrangler tail` and the logs in Cloudflare's dashboard.
 
-## Usage
+## Choose what is written
 
-### Basic Logging
+A logger writes its level and everything above it. The levels are `DEBUG`, `INFO` (the default), `WARN`, `ERROR` and
+`SILENT`.
 
 ```typescript
 import { createLogger, LogLevelEnum } from '@ottabase/logger';
 
-const logger = createLogger({
-    level: LogLevelEnum.INFO,
-    name: 'my-app',
-});
-
-logger.info('Application started');
-logger.warn('This is a warning');
-logger.error('An error occurred', new Error('Error details'));
+const logger = createLogger({ level: LogLevelEnum.WARN });
+logger.setLevel(LogLevelEnum.DEBUG);
 ```
 
-### Logging with Context
-
-Add contextual information to your logs:
+## Add the same fields to many lines
 
 ```typescript
-logger.info('User logged in', { userId: 123, email: 'user@example.com' });
+import { createLogger } from '@ottabase/logger';
+
+const logger = createLogger({ context: { service: 'api' } });
+const forRequest = logger.child({ requestId: crypto.randomUUID() });
+forRequest.info('Order saved', { orderId: '1042' });
 ```
 
-### Child Loggers
+The line has `service`, `requestId` and `orderId`.
 
-Create child loggers that inherit and extend parent context:
+## Write JSON
+
+Colours suit a terminal. A log that a machine reads should be JSON:
 
 ```typescript
-const logger = createLogger({
-    context: { service: 'api' },
-});
+import { ConsoleTransport, createLogger, jsonFormatter } from '@ottabase/logger';
 
-const requestLogger = logger.child({ requestId: 'abc-123' });
-requestLogger.info('Processing request'); // Includes both service and requestId
-```
-
-### Custom Transports
-
-Create custom transports to send logs anywhere:
-
-```typescript
-import { createLogger, type Transport, type LogEntry } from '@ottabase/logger';
-
-const customTransport: Transport = {
-    log: (entry: LogEntry) => {
-        // Send to external service
-        fetch('https://logs.example.com', {
-            method: 'POST',
-            body: JSON.stringify(entry),
-        });
-    },
-};
-
-const logger = createLogger({
-    transports: [customTransport],
-});
-```
-
-## Configuration-Based Setup
-
-For applications, use configuration-based logging to easily manage different environments:
-
-```typescript
-import { createAutoLogger, type LogConfig, LogLevelEnum } from '@ottabase/logger';
-
-const logConfig: LogConfig = {
-    level: LogLevelEnum.INFO,
-    context: { app: 'my-app', version: '1.0.0' },
-
-    // Server-side configuration
-    server: {
-        console: { enabled: true },
-        file: {
-            enabled: true,
-            options: {
-                path: './logs/app.log',
-                maxSize: 10 * 1024 * 1024, // 10MB
-                maxFiles: 5,
-            },
-        },
-        sentry: {
-            enabled: true,
-            options: {
-                dsn: 'your-sentry-dsn',
-                environment: 'production',
-            },
-        },
-    },
-
-    // Client-side configuration
-    client: {
-        console: { enabled: true },
-        http: {
-            enabled: true,
-            options: {
-                url: '/api/logs',
-                bufferSize: 50,
-            },
-        },
-    },
-};
-
-// Automatically detects environment and creates appropriate logger
-const logger = createAutoLogger(logConfig, {
-    file: (opts) => new FileTransport({ path: opts?.path as string }),
-    sentry: (opts) => new SentryTransport({ dsn: opts?.dsn as string }),
-});
-```
-
-### Environment-Specific Loggers
-
-Create loggers for specific environments:
-
-```typescript
-import { createLoggerFromConfig } from '@ottabase/logger';
-
-// Explicitly create a server logger
-const serverLogger = createLoggerFromConfig(logConfig, 'server');
-
-// Explicitly create a client logger
-const clientLogger = createLoggerFromConfig(logConfig, 'client');
-
-// Explicitly create a worker logger
-const workerLogger = createLoggerFromConfig(logConfig, 'worker');
-```
-
-### Built-in Transports
-
-#### ConsoleTransport
-
-Logs to the console with colored output. This is the **default transport** when you call `createLogger()` with no
-options. Uses `console.debug` / `console.info` / `console.warn` / `console.error` so logs appear in browser DevTools,
-Node.js stdout, and Cloudflare Workers logs.
-
-```typescript
-import { createLogger, ConsoleTransport } from '@ottabase/logger';
-
-const logger = createLogger({
-    transports: [new ConsoleTransport()],
-});
-```
-
-#### MemoryTransport
-
-Stores logs in memory (useful for testing):
-
-```typescript
-import { MemoryTransport } from '@ottabase/logger/transports';
-
-const memoryTransport = new MemoryTransport({ maxSize: 1000 });
-const logger = createLogger({
-    transports: [memoryTransport],
-});
-
-logger.info('test');
-const logs = memoryTransport.getLogs();
-```
-
-#### BufferedTransport
-
-Buffers logs and flushes them in batches:
-
-```typescript
-import { BufferedTransport } from '@ottabase/logger/transports';
-
-const buffered = new BufferedTransport({
-    bufferSize: 100,
-    flushInterval: 5000,
-    onFlush: async (entries) => {
-        // Send batch of entries
-        await sendToExternalService(entries);
-    },
-});
-```
-
-#### HttpTransport
-
-Sends logs to an HTTP endpoint:
-
-```typescript
-import { HttpTransport } from '@ottabase/logger/transports';
-
-const httpTransport = new HttpTransport({
-    url: 'https://logs.example.com/ingest',
-    bufferSize: 50,
-    flushInterval: 3000,
-});
-```
-
-#### MultiTransport
-
-Send logs to multiple transports:
-
-```typescript
-import { MultiTransport, ConsoleTransport, HttpTransport } from '@ottabase/logger/transports';
-
-const multi = new MultiTransport([new ConsoleTransport(), new HttpTransport({ url: 'https://logs.example.com' })]);
-```
-
-#### FileTransport
-
-Write logs to a file with automatic rotation (Node.js only):
-
-```typescript
-import { FileTransport } from '@ottabase/logger';
-
-const fileTransport = new FileTransport({
-    path: './logs/app.log',
-    maxSize: 10 * 1024 * 1024, // 10MB
-    maxFiles: 5, // Keep up to 5 rotated files
-});
-
-const logger = createLogger({
-    transports: [fileTransport],
-});
-```
-
-#### SentryTransport
-
-Send errors to Sentry for monitoring (requires @sentry/node or @sentry/browser):
-
-```typescript
-import { SentryTransport } from '@ottabase/logger';
-
-const sentryTransport = new SentryTransport({
-    dsn: 'your-sentry-dsn',
-    environment: 'production',
-    release: '1.0.0',
-    sampleRate: 1.0,
-    tracesSampleRate: 0.1,
-    minLevel: 3, // Only send ERROR and above (default)
-});
-
-const logger = createLogger({
-    transports: [new ConsoleTransport(), sentryTransport],
-});
-
-// Errors are automatically sent to Sentry
-logger.error('Payment failed', new Error('Insufficient funds'), {
-    userId: 123,
-    amount: 50.0,
-});
-```
-
-**Note:** Install Sentry SDK. Use a single `SentryTransport` instance per app to avoid multiple `Sentry.init()` calls.
-
-```bash
-# For Node.js
-pnpm add @sentry/node
-
-# For browser
-pnpm add @sentry/browser
-```
-
-#### FilterTransport
-
-Filter logs before sending to another transport:
-
-```typescript
-import { FilterTransport, ConsoleTransport } from '@ottabase/logger/transports';
-
-const filtered = new FilterTransport(new ConsoleTransport(), (entry) => entry.level >= 2); // Only WARN and ERROR
-```
-
-### Formatters
-
-#### JSON Formatter
-
-Outputs logs as JSON strings:
-
-```typescript
-import { ConsoleTransport, jsonFormatter } from '@ottabase/logger';
-
-const logger = createLogger({
+export const logger = createLogger({
     transports: [new ConsoleTransport({ formatter: jsonFormatter })],
 });
 ```
 
-#### Pretty Formatter
+`prettyFormatter` is the default, `simpleFormatter` has no colours, and `createFormatter((entry) => '…')` makes your
+own.
 
-Outputs human-readable colored logs (default):
+## Send the lines somewhere else
+
+Give the logger one or more transports:
+
+| Transport           | Where the lines go                                                                    |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `ConsoleTransport`  | The console                                                                           |
+| `HttpTransport`     | A server, as one `POST` with a JSON object on each line, every 100 lines or 5 seconds |
+| `FileTransport`     | A file, with older ones kept: 10 MB each, five of them. Node only                     |
+| `SentryTransport`   | Sentry, errors only. Node only, with `@sentry/node` installed                         |
+| `BufferedTransport` | Your own function, in groups                                                          |
+| `FilterTransport`   | Another transport, if your function says yes                                          |
+| `MultiTransport`    | Several at once                                                                       |
+| `MemoryTransport`   | Memory. Read them with `getLogs()` in a test                                          |
 
 ```typescript
-import { ConsoleTransport, prettyFormatter } from '@ottabase/logger';
+import { ConsoleTransport, createLogger, FilterTransport, HttpTransport, LogLevelEnum } from '@ottabase/logger';
 
+const remote = new HttpTransport({ url: 'https://logs.example.com/ingest' });
 const logger = createLogger({
-    transports: [new ConsoleTransport({ formatter: prettyFormatter })],
-});
-```
-
-#### Simple Formatter
-
-Outputs logs without colors (suitable for production/files):
-
-```typescript
-import { ConsoleTransport, simpleFormatter } from '@ottabase/logger';
-
-const logger = createLogger({
-    transports: [new ConsoleTransport({ formatter: simpleFormatter })],
-});
-```
-
-#### Custom Formatter
-
-Create your own formatter:
-
-```typescript
-import { createFormatter } from '@ottabase/logger/formatters';
-
-const customFormatter = createFormatter((entry) => {
-    return `[${new Date(entry.timestamp).toUTCString()}] ${entry.levelName.toUpperCase()}: ${entry.message}`;
-});
-```
-
-### Log Levels
-
-Control which logs are output:
-
-```typescript
-import { createLogger, LogLevelEnum } from '@ottabase/logger';
-
-const logger = createLogger({
-    level: LogLevelEnum.WARN, // Only WARN and ERROR
+    transports: [new ConsoleTransport(), new FilterTransport(remote, (entry) => entry.level >= LogLevelEnum.WARN)],
 });
 
-logger.debug('Not logged');
-logger.info('Not logged');
-logger.warn('Logged');
-logger.error('Logged');
-
-// Change level at runtime
-logger.setLevel(LogLevelEnum.DEBUG);
-```
-
-Available log levels:
-
-- `LogLevelEnum.DEBUG` (0)
-- `LogLevelEnum.INFO` (1)
-- `LogLevelEnum.WARN` (2)
-- `LogLevelEnum.ERROR` (3)
-- `LogLevelEnum.SILENT` (4)
-
-### Flushing and Cleanup
-
-Ensure all logs are written before shutdown (e.g. in serverless or before process exit):
-
-```typescript
-const logger = createLogger();
-
-// Flush all transports (waits for buffered/async transports)
 await logger.flush();
-
-// Close all transports (also flushes)
-await logger.close();
 ```
 
-**Production tip:** Call `await logger.flush()` before process exit so buffered transports (HTTP, file) have time to
-write.
+Call `flush()` before a request or a program ends, or the last lines are lost. In a Worker, make an `HttpTransport`
+while you handle a request, not at the top of a file: it starts a timer, and Cloudflare does not allow that there.
 
-## Advanced Examples
+A transport of your own is an object with a `log(entry)` method, and `flush()` and `close()` if it needs them.
 
-### Multiple Environments
+## Set it up for several places
+
+One configuration can describe the server, the browser and the Worker:
 
 ```typescript
-import { createLogger, ConsoleTransport, HttpTransport, LogLevelEnum } from '@ottabase/logger';
-import { prettyFormatter, jsonFormatter } from '@ottabase/logger/formatters';
+import { createLoggerFromConfig, LogLevelEnum, type LogConfig } from '@ottabase/logger';
 
-const isDev = process.env.NODE_ENV === 'development';
+const config: LogConfig = {
+    level: LogLevelEnum.INFO,
+    context: { app: 'my-app' },
+    client: { console: { enabled: true } },
+    worker: { level: LogLevelEnum.WARN, console: { enabled: true } },
+};
 
-const logger = createLogger({
-    level: isDev ? LogLevelEnum.DEBUG : LogLevelEnum.INFO,
-    transports: isDev
-        ? [new ConsoleTransport({ formatter: prettyFormatter })]
-        : [new ConsoleTransport({ formatter: jsonFormatter }), new HttpTransport({ url: 'https://logs.example.com' })],
-});
+export const logger = createLoggerFromConfig(config, 'worker');
 ```
 
-### Structured Logging
+`createAutoLogger(config)` finds out where it runs. For any transport other than the console, both also need a function
+that makes it, as their last argument: `{ file: () => new FileTransport({ path: './app.log' }) }`.
 
-```typescript
-const logger = createLogger({
-    context: {
-        service: 'api',
-        version: '1.0.0',
-        environment: process.env.NODE_ENV,
-    },
-});
+## Reference
 
-logger.info('Request received', {
-    method: 'GET',
-    path: '/api/users',
-    responseTime: 123,
-    statusCode: 200,
-});
-```
+### Entry points
 
-### Error Logging
+| Import                        | Holds                                                |
+| ----------------------------- | ---------------------------------------------------- |
+| `@ottabase/logger`            | Everything, and a ready logger as the default export |
+| `@ottabase/logger/transports` | The transports                                       |
+| `@ottabase/logger/formatters` | The formatters                                       |
+| `@ottabase/logger/config`     | `createLoggerFromConfig`, `createAutoLogger`         |
 
-```typescript
-try {
-    throw new Error('Something went wrong');
-} catch (error) {
-    logger.error('Failed to process request', error as Error, {
-        userId: 123,
-        action: 'checkout',
-    });
-}
-```
+### A logger
 
-## API Reference
+`debug`, `info` and `warn` take a message and fields. `error` takes a message, an `Error` and fields. The rest is
+`child(fields)`, `setLevel(level)`, `getLevel()`, `addTransport(transport)`, `removeTransport(transport)`, `flush()` and
+`close()`.
 
-### `createLogger(options?): ILogger`
+## Limits
 
-Creates a new logger instance.
-
-**Options:**
-
-- `level?: LogLevel` - Minimum log level (default: `INFO`)
-- `name?: string` - Logger name/identifier
-- `transports?: Transport[]` - Transports to use (default: `[ConsoleTransport]`)
-- `context?: Record<string, unknown>` - Additional context for all logs
-
-### `ILogger`
-
-**Methods:**
-
-- `debug(message: string, context?: Record<string, unknown>): void`
-- `info(message: string, context?: Record<string, unknown>): void`
-- `warn(message: string, context?: Record<string, unknown>): void`
-- `error(message: string, error?: Error, context?: Record<string, unknown>): void`
-- `child(context: Record<string, unknown>): ILogger`
-- `setLevel(level: LogLevel): void`
-- `getLevel(): LogLevel`
-- `addTransport(transport: Transport): void`
-- `removeTransport(transport: Transport): void`
-- `flush(): Promise<void>`
-- `close(): Promise<void>`
-
-## License
-
-MIT
+- Nothing is removed from the lines. Do not log tokens, request bodies or a raw error from the Worker. Pass errors
+  through `redactErrorForLog` from `@ottabase/utils/http-errors` first.
+- A group of lines that `HttpTransport` could not send is dropped, with a line in the console.
+- `AuditDbTransport`, from `@ottabase/logger/audit-transport`, writes to the audit log from Node only. In a Worker use
+  [`@ottabase/audit`](../audit/README.md).

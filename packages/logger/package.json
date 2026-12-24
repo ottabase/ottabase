@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/logger",
     "version": "0.0.1",
-    "description": "Extensible logger for Ottabase with support for multiple transports and formatters",
+    "description": "Structured logs.",
     "author": "Ottabase",
     "license": "MIT",
     "type": "module",

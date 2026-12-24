@@ -1,197 +1,111 @@
 # @ottabase/i18n
 
-Internationalization (i18n) package for the Ottabase monorepo, built with i18next and react-i18next.
+Shows the app's words in the reader's language. It is i18next, set up with English, Spanish, French and German, and with
+the most common words already translated.
 
-## Features
+Dates, numbers and time zones are not part of it. See the [time zone guide](../../docs/TIMEZONE_GUIDE.md).
 
-- Multi-language support (English, Spanish, French, German)
-- Type-safe translations with TypeScript
-- React integration with hooks
-- Automatic language detection
-- LocalStorage persistence
-- Namespace-based organization
-- Tree-shakeable
-- Hot module replacement support
-
-## Installation
-
-This package is part of the Ottabase monorepo and uses pnpm workspaces.
+## Install
 
 ```bash
-pnpm add @ottabase/i18n
+pnpm --filter ./apps/my-app add "@ottabase/i18n@workspace:*"
 ```
 
-## Usage
+otta-web already has it, with the provider in `src/providers/Providers.tsx`.
 
-### React Applications
+## Quick example
 
 ```tsx
-import { I18nProvider, useTranslation } from '@ottabase/i18n/react';
+import { useTranslation } from '@ottabase/i18n/react';
 
-// Wrap your app with I18nProvider
-function App() {
+export function SaveButton() {
+    const { t, i18n } = useTranslation();
     return (
-        <I18nProvider defaultLanguage="en">
-            <YourApp />
-        </I18nProvider>
-    );
-}
-
-// Use the useTranslation hook in your components
-function MyComponent() {
-    const { t, i18n } = useTranslation('common');
-
-    return (
-        <div>
-            <h1>{t('welcome')}</h1>
-            <button onClick={() => i18n.changeLanguage('es')}>{t('language')}</button>
-        </div>
+        <button lang={i18n.language} type="submit">
+            {t('save')}
+        </button>
     );
 }
 ```
 
-### Non-React Usage
+## Add words of your own
 
-```ts
-import { initI18n, i18n } from '@ottabase/i18n';
+Write a file for each language, such as `src/locales/en/app.json`, and give them to the provider:
 
-// Initialize i18n
-initI18n({ defaultLanguage: 'en' });
+```tsx
+import { I18nProvider } from '@ottabase/i18n/react';
+import type { ReactNode } from 'react';
 
-// Use translations
-const message = i18n.t('common:welcome');
-console.log(message); // "Welcome to Ottabase"
+const resources = {
+    en: { common: { invoice: { sent: 'Sent to {{name}}' } } },
+    es: { common: { invoice: { sent: 'Enviada a {{name}}' } } },
+};
 
-// Change language
-i18n.changeLanguage('es');
-console.log(i18n.t('common:welcome')); // "Bienvenido a Ottabase"
+export const Languages = ({ children }: { children: ReactNode }) => (
+    <I18nProvider defaultLanguage="en" resources={resources}>
+        {children}
+    </I18nProvider>
+);
 ```
 
-## Supported Languages
+They are laid over the package's own, so a word with the same name replaces it. Tell TypeScript about them once, in the
+same file, and `t('invoice.sent', { name: 'Acme' })` is checked like the rest:
 
-| Code | Language | Native Name |
-| ---- | -------- | ----------- |
-| `en` | English  | English     |
-| `es` | Spanish  | Español     |
-| `fr` | French   | Français    |
-| `de` | German   | Deutsch     |
+```typescript
+type Words = (typeof resources)['en']['common'];
 
-## Translation Structure
-
-Translations are organized by namespace:
-
-```
-src/locales/
-├── en/
-│   └── common.json
-├── es/
-│   └── common.json
-├── fr/
-│   └── common.json
-└── de/
-    └── common.json
-```
-
-### Adding New Translations
-
-1. Add the key to all language files in the same namespace
-2. TypeScript will automatically provide autocomplete and type checking
-
-Example:
-
-```json
-// src/locales/en/common.json
-{
-    "myNewKey": "My New Translation"
+declare module '@ottabase/i18n/react' {
+    interface AppWords extends Words {}
 }
 ```
 
-```tsx
-// Your component
-const { t } = useTranslation('common');
-t('myNewKey'); // Type-safe and autocompleted!
+A word that is not there in the reader's language is shown in the fallback language.
+
+## Choose the languages
+
+The language is the one the reader chose before, or else that of their browser, or else `defaultLanguage`.
+`supportedLngs={['en', 'es']}` leaves the others out. In otta-web both come from `ottabase/locale.ts`, which the Worker
+uses too.
+
+Let people change it with `i18n.changeLanguage('es')`. The choice is kept in the browser, under `ottabase.language`.
+otta-web has a `LanguageSwitcher`, and keeps the choice with the person's account.
+
+## Use it outside React
+
+```typescript
+import { i18n, initI18n } from '@ottabase/i18n';
+
+await initI18n({ defaultLanguage: 'en' });
+console.log(i18n.t('welcome'));
 ```
 
-## API Reference
+## Add a language to the package
 
-### React API
+In `packages/i18n/src`, add `locales/it/common.json` with every key of the English file, then list it in `resources`,
+`supportedLanguages` and `languageNames` in `config.ts`.
 
-#### `I18nProvider`
+## Reference
 
-Wraps your application to provide i18n context.
+### Entry points
 
-**Props:**
+| Import                 | Holds                                                                  |
+| ---------------------- | ---------------------------------------------------------------------- |
+| `@ottabase/i18n`       | `initI18n`, `i18n`, `supportedLanguages`, `languageNames`, `resources` |
+| `@ottabase/i18n/react` | `I18nProvider`, `useTranslation`, `Trans`, and most of the above       |
 
-- `children`: ReactNode - Your app components
-- `defaultLanguage?`: SupportedLanguage - Fallback when no language is detected or persisted (does not override
-  localStorage/navigator)
-- `supportedLngs?`: readonly string[] - Languages the app allows (constrains package list; e.g. app `enabledLanguages`)
-- `fallbackLng?`: string - Fallback when a translation is missing (defaults to defaultLanguage or 'en')
-- `debug?`: boolean - Enable debug mode (default: false)
-- `fallback?`: ReactNode - Loading fallback component
+### Options of `I18nProvider` and `initI18n`
 
-#### `useTranslation(namespace)`
+| Option               | Meaning                                                  | Default                    |
+| -------------------- | -------------------------------------------------------- | -------------------------- |
+| `defaultLanguage`    | When neither the reader nor the browser says one we have | None                       |
+| `supportedLngs`      | The languages of this app                                | All four                   |
+| `fallbackLng`        | For words that are missing                               | `defaultLanguage`, or `en` |
+| `resources`          | Your own words                                           | None                       |
+| `lookupLocalStorage` | Where the choice is kept                                 | `ottabase.language`        |
+| `debug`              | Tells in the console what it does                        | `false`                    |
+| `fallback`           | What to show until it is ready. Provider only            | Nothing                    |
 
-Hook for using translations in components.
+## Limits
 
-**Returns:**
-
-- `t`: Translation function
-- `i18n`: i18next instance
-- `ready`: boolean - Whether translations are loaded
-
-### Core API
-
-#### `initI18n(options?)`
-
-Initialize i18next instance.
-
-**Options:**
-
-- `defaultLanguage?`: SupportedLanguage - Used only when no language is detected (localStorage/navigator) or detected
-  language is not in supportedLngs
-- `supportedLngs?`: readonly string[] - Allowed languages (passed to i18next)
-- `fallbackLng?`: string - Fallback for missing translations
-- `debug?`: boolean
-
-#### `supportedLanguages`
-
-Array of supported language codes.
-
-#### `languageNames`
-
-Object mapping language codes to display names.
-
-## Type Safety
-
-The package provides full TypeScript support with autocomplete for translation keys:
-
-```tsx
-const { t } = useTranslation('common');
-
-// ✅ TypeScript knows this key exists
-t('welcome');
-
-// ❌ TypeScript error - key doesn't exist
-t('nonExistentKey');
-```
-
-## Development
-
-```bash
-# Build the package
-pnpm build
-
-# Watch mode for development
-pnpm dev
-
-# Type check
-pnpm type-check
-
-# Lint
-pnpm lint
-```
-
-## License
-
-MIT
+- `resources` are read once, at the start. A later change does nothing.
+- The components of the other packages speak English.

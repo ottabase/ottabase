@@ -1,145 +1,108 @@
 # @ottabase/state
 
-Layout structure in `ThemeInfo.layout` uses and re-exports the canonical `LayoutConfig` from `@ottabase/ottalayout`;
-state does not maintain a narrower copy of the layout variants.
+Keeps what the whole app needs to know in one place in the browser: who is signed in, which organization they work in,
+the language, the sidebar. It is a thin layer on [Jotai](https://jotai.org).
 
-Simple global state management for Ottabase apps using Jotai.
+What comes from the server belongs in the [data hooks](../ottaorm/README.md) instead, which load it again when it
+changes.
 
-## Installation
+## Install
+
+Every app made from the `web` template has it, in `src/ottabase/state/appState.ts`. For another app:
 
 ```bash
-pnpm add @ottabase/state jotai
+pnpm --filter ./apps/my-app add "@ottabase/state@workspace:*" jotai
 ```
 
-## Quick Start
+## Quick example
 
-### 1. Create App State
+```tsx
+import { organizationIdAtom, userAtom } from '@/ottabase/state/appState';
+import { useAtomValue } from 'jotai';
+
+export function Greeting() {
+    const user = useAtomValue(userAtom);
+    const organizationId = useAtomValue(organizationIdAtom);
+    if (!user) return null;
+    return <p title={organizationId ?? undefined}>Hello, {user.name}</p>;
+}
+```
+
+A component draws again only when a value it reads has changed.
+
+`useAtomValue` reads, `useSetAtom` changes, and `useAtom` does both. In otta-web the session sets the user, the
+organization and the language, so do not set those yourself. After you change somebody's profile, call
+`refreshSession()` from [`useSession`](../auth/README.md).
+
+## Set it up
 
 ```typescript
-// src/ottabase/state/appState.ts
-import { createAppState } from '@ottabase/state';
+import { createAppState, type BaseUser } from '@ottabase/state';
+import { createStore } from 'jotai';
 
-const { appStateAtom, atoms, createAtom } = createAppState({
+interface AppUser extends BaseUser {
+    role?: string;
+}
+
+const { atoms, appStateAtom, createAtom } = createAppState<AppUser>({
     appName: 'My App',
-    initialState: {
-        theme: 'dark',
-    },
+    initialState: { language: 'en' },
 });
 
-export const { themeAtom, userAtom, isAuthenticatedAtom, sidebarOpenAtom, sidebarCollapsedAtom, isLoadingAtom } = atoms;
-
+export const globalStore = createStore();
+export const { userAtom, organizationIdAtom, languageAtom } = atoms;
 export { appStateAtom, createAtom };
 ```
 
-### 2. Add Provider
+Put the provider around the app:
 
 ```tsx
-// src/providers/Providers.tsx
 import { ProviderState } from '@ottabase/state';
+import { createStore } from 'jotai';
+import type { ReactNode } from 'react';
 
-export function Providers({ children }) {
-    return <ProviderState>{children}</ProviderState>;
-}
+const store = createStore();
+export const State = ({ children }: { children: ReactNode }) => <ProviderState store={store}>{children}</ProviderState>;
 ```
 
-### 3. Use in Components
+With a store of your own, code outside React can use the values too: `globalStore.get(userAtom)`.
 
-```tsx
-import { useAtom, useAtomValue, useSetAtom } from 'jotai';
-import { themeAtom, userAtom, sidebarOpenAtom } from '@/ottabase/state/appState';
+## Add something of your own
 
-function Header() {
-    const theme = useAtomValue(themeAtom);
-    const [sidebarOpen, setSidebarOpen] = useAtom(sidebarOpenAtom);
-    const setUser = useSetAtom(userAtom);
-
-    return (
-        <header>
-            <button onClick={() => setSidebarOpen(!sidebarOpen)}>Toggle Sidebar</button>
-            <span>Theme: {theme}</span>
-        </header>
-    );
-}
-```
-
-## State Properties
-
-| Property           | Type                | Default   | Description             |
-| ------------------ | ------------------- | --------- | ----------------------- |
-| `appName`          | `string`            | required  | Application name        |
-| `theme`            | `"light" \| "dark"` | `"light"` | Current theme           |
-| `user`             | `BaseUser \| null`  | `null`    | Current user object     |
-| `isAuthenticated`  | `boolean`           | `false`   | Auth status             |
-| `sidebarOpen`      | `boolean`           | `true`    | Sidebar visibility      |
-| `sidebarCollapsed` | `boolean`           | `false`   | Sidebar collapsed state |
-| `isLoading`        | `boolean`           | `false`   | Global loading state    |
-
-## Custom User Type
+Use Jotai as it is. There is no need to go through this package:
 
 ```typescript
-import { createAppState, BaseUser } from '@ottabase/state';
+import { atomWithStorage } from 'jotai/utils';
 
-interface AppUser extends BaseUser {
-    role: 'admin' | 'user';
-    preferences: { notifications: boolean };
-}
-
-const { atoms, appStateAtom } = createAppState<AppUser>({
-    appName: 'My App',
-});
-
-// userAtom is now typed as AppUser | null
+export const compactAtom = atomWithStorage('my-app.compact', false);
 ```
 
-## Custom Atoms
+## Reference
 
-Create focused atoms for additional properties:
+### Values
 
-```typescript
-const { createAtom, appStateAtom } = createAppState({ appName: 'My App' });
+Each has an atom, `userAtom` for `user`, and so on:
 
-// For properties in AppState
-const myAtom = createAtom('theme');
+| Value             | Type                                                | At the start   |
+| ----------------- | --------------------------------------------------- | -------------- |
+| `user`            | A user with `id`, `email`, `name`, `image`, or null | None           |
+| `isAuthenticated` | Yes or no                                           | No             |
+| `appId`           | Text                                                | None           |
+| `organizationId`  | Text or null                                        | None           |
+| `language`        | Text                                                | `en`           |
+| `theme`           | `light` or `dark`                                   | `light`        |
+| `themeInfo`       | `{ name, layout }`                                  | `default`      |
+| `sidebarState`    | `{ isOpen, isCollapsed, width }`                    | Open, 250 wide |
+| `scale`, `zoom`   | Number                                              | 1              |
+| `isLoading`       | Yes or no                                           | No             |
 
-// For custom state, use Jotai directly
-import { atom } from 'jotai';
-const customAtom = atom('custom value');
-```
+`appName` has no atom of its own. `createAtom('appName')` makes one.
 
-## Session Sync (app integration)
+### Exports
 
-In Ottabase apps the `userAtom` is kept in sync with the auth session via `useSession().user`. After you mutate
-`/api/users/me`, call `refreshSession()` (or `updateUser()`) so the session cache (persisted via `atomWithStorage`)
-picks up the server-side profile version bump (`auth:profile:version:{userId}`) without hitting D1 on every request.
-This keeps global state, UI headers, and KV-backed JWTs consistent while avoiding unnecessary polling.
+`createAppState`, `ProviderState` with `store` and `initialValues`, and the types.
 
-## API
+## Limits
 
-### `createAppState(config)`
-
-Creates the app state with atoms.
-
-```typescript
-interface AppStateConfig<TUser> {
-    appName: string;
-    initialState?: Partial<AppState<TUser>>;
-}
-```
-
-**Returns:**
-
-- `appStateAtom` - Main atom with entire state
-- `createAtom(key)` - Creates focused atom for a property
-- `atoms` - Pre-created atoms for common properties
-
-### `ProviderState`
-
-Jotai provider wrapper. Wrap your app root with this.
-
-```tsx
-<ProviderState>{children}</ProviderState>
-```
-
-## License
-
-MIT
+- Nothing is kept when the page is loaded again. Use `atomWithStorage` for that.
+- `theme` does not switch the page to dark. In otta-web, `next-themes` does that.

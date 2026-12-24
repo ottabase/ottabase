@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/i18n",
     "version": "1.0.0",
-    "description": "Internationalization (i18n) configuration and utilities for the Ottabase monorepo",
+    "description": "Translations, with English, Spanish, French and German files.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

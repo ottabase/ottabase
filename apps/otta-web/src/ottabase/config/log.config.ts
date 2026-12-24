@@ -79,11 +79,11 @@ export const logConfig: LogConfig = {
             enabled: true,
         },
 
-        // HTTP logging - send client logs to server
+        // HTTP logging - only to a log service of your own. The app has no route that takes logs: anyone could write to it
         http: {
-            enabled: !isDev,
+            enabled: !isDev && Boolean(env?.VITE_LOG_ENDPOINT),
             options: {
-                url: '/api/logs',
+                url: env?.VITE_LOG_ENDPOINT,
                 bufferSize: 50,
                 flushInterval: 10000,
             },

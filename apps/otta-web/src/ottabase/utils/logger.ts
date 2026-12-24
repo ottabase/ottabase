@@ -29,7 +29,7 @@ export const logger = createAutoLogger(logConfig, {
     // HTTP transport factory
     http: (options) =>
         new HttpTransport({
-            url: (options?.url as string) || '/api/logs',
+            url: options?.url as string,
             bufferSize: (options?.bufferSize as number) || 100,
             flushInterval: (options?.flushInterval as number) || 5000,
             headers: (options?.headers as Record<string, string>) || {},

@@ -186,10 +186,11 @@ export function replaceStringTokens(
 }
 
 /**
- * Generate a random identifier from a CSPRNG (`crypto.getRandomValues`).
+ * Generate a random identifier from a CSPRNG. Without a `length` it is a UUID. With one it is that many characters:
  * `alphanumeric` (default) draws from `[A-Za-z0-9]`; otherwise `_~-` may also appear, but never first or last.
  */
-export function generateUUID(length: number, alphanumeric: boolean = true): string {
+export function generateUUID(length?: number, alphanumeric: boolean = true): string {
+    if (length === undefined) return crypto.randomUUID();
     if (length <= 0) return '';
 
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_~-';

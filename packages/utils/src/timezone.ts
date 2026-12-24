@@ -186,6 +186,31 @@ export function formatDateForUser(
     }
 }
 
+const RELATIVE_STEPS: [Intl.RelativeTimeFormatUnit, seconds: number][] = [
+    ['year', 31_536_000],
+    ['month', 2_592_000],
+    ['week', 604_800],
+    ['day', 86_400],
+    ['hour', 3_600],
+    ['minute', 60],
+];
+
+/**
+ * A moment the way a person says it, in their locale: "3 hours ago", "yesterday", "in 2 days". Under a minute it is
+ * "now". Empty for an invalid input.
+ */
+export function relativeTime(date: DateInput | null | undefined, now: number = Date.now()): string {
+    if (date === null || date === undefined || date === '') return '';
+    const value = validateAndConvertToDate(date);
+    if (!value) return '';
+    const seconds = (value.getTime() - now) / 1000;
+    const format = new Intl.RelativeTimeFormat(getUserLocale(), { numeric: 'auto' });
+    for (const [unit, size] of RELATIVE_STEPS) {
+        if (Math.abs(seconds) >= size) return format.format(Math.trunc(seconds / size), unit);
+    }
+    return format.format(0, 'second');
+}
+
 /** Format a number for a person (their locale), e.g. a count or an amount. */
 export function formatNumberForUser(value: number, options?: Intl.NumberFormatOptions & { locale?: string }): string {
     const { locale, ...rest } = options ?? {};
@@ -221,11 +246,14 @@ function validateAndConvertToDate(date: DateInput): Date | null {
     return null;
 }
 
+/** Text that names its own zone (`…Z`, `…+05:30`) is already a moment: there is nothing to convert. */
+const namesItsZone = (text: string) => /T.*(?:Z|[+-]\d{2}:?\d{2})$/i.test(text.trim());
+
 /**
- * Convert a date from any timezone to UTC
- * Use this when storing dates in the database
+ * Convert a wall-clock time in a timezone to UTC. Use this when storing what someone typed.
+ * Text that names its own zone (`2024-01-15T14:30:00Z`) comes back as the moment it says, whatever `timezone` is.
  *
- * @param date - Date in any timezone
+ * @param date - The wall-clock time
  * @param timezone - Source timezone (defaults to user's timezone)
  * @returns Date object in UTC
  *
@@ -239,6 +267,8 @@ function validateAndConvertToDate(date: DateInput): Date | null {
 export function toUTC(date: DateInput, timezone?: Timezone): Date | null {
     const dateObj = validateAndConvertToDate(date);
     if (!dateObj) return null;
+
+    if (typeof date === 'string' && namesItsZone(date)) return dateObj;
 
     const tz = timezone || getUserTimezone();
 
@@ -581,6 +611,7 @@ export function parseInTimezone(dateStr: string, timezone?: Timezone): Date | nu
     try {
         const parsed = parseISO(dateStr);
         if (!isValid(parsed)) return null;
+        if (namesItsZone(dateStr)) return parsed;
 
         const tz = timezone || getUserTimezone();
         return fromZonedTime(parsed, tz);
@@ -640,6 +671,50 @@ export function isValidTimezone(timezone: string): boolean {
     }
 }
 
+/** Zones the world has renamed since: `Intl` still lists and reports most of them under the old name. */
+const RENAMED_ZONES: Partial<Record<Timezone, Timezone>> = {
+    'Africa/Asmera': 'Africa/Asmara',
+    'America/Buenos_Aires': 'America/Argentina/Buenos_Aires',
+    'America/Catamarca': 'America/Argentina/Catamarca',
+    'America/Coral_Harbour': 'America/Atikokan',
+    'America/Cordoba': 'America/Argentina/Cordoba',
+    'America/Godthab': 'America/Nuuk',
+    'America/Indianapolis': 'America/Indiana/Indianapolis',
+    'America/Jujuy': 'America/Argentina/Jujuy',
+    'America/Louisville': 'America/Kentucky/Louisville',
+    'America/Mendoza': 'America/Argentina/Mendoza',
+    'Asia/Calcutta': 'Asia/Kolkata',
+    'Asia/Katmandu': 'Asia/Kathmandu',
+    'Asia/Rangoon': 'Asia/Yangon',
+    'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+    'Atlantic/Faeroe': 'Atlantic/Faroe',
+    'Europe/Kiev': 'Europe/Kyiv',
+    'Pacific/Enderbury': 'Pacific/Kanton',
+    'Pacific/Ponape': 'Pacific/Pohnpei',
+    'Pacific/Truk': 'Pacific/Chuuk',
+};
+
+/**
+ * Today's name of a zone: `Asia/Calcutta` is `Asia/Kolkata`. Any other name comes back as it is, and so does an old
+ * one whose new name this runtime does not know. Use it on a stored or detected zone before looking it up in a list.
+ */
+export function currentTimezoneName(zone: Timezone): Timezone {
+    const renamed = RENAMED_ZONES[zone];
+    return renamed && isValidTimezone(renamed) ? renamed : zone;
+}
+
+/** A zone as a picker shows it, with its offset today. */
+function timezoneOption(name: Timezone): { name: Timezone; offset: number; label: string } {
+    const offset = getTimezoneOffsetMinutes(name);
+    const hours = Math.floor(Math.abs(offset) / 60);
+    const minutes = Math.abs(offset) % 60;
+    // Negative offset means behind UTC (e.g., EST is -300, shown as UTC-05:00)
+    // Positive offset means ahead of UTC (e.g., Tokyo is 540, shown as UTC+09:00)
+    const sign = offset < 0 ? '-' : '+';
+    const offsetStr = `UTC${sign}${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
+    return { name, offset, label: `${name.replace(/_/g, ' ')} (${offsetStr})` };
+}
+
 /**
  * Get a list of common timezones with their current offset
  * Useful for timezone selector dropdowns
@@ -681,7 +756,7 @@ export function getCommonTimezones(): Array<{
         'America/Lima',
         'America/Caracas',
         'America/Sao_Paulo',
-        'America/Buenos_Aires',
+        'America/Argentina/Buenos_Aires',
         // Europe
         'Europe/London',
         'Europe/Dublin',
@@ -732,45 +807,25 @@ export function getCommonTimezones(): Array<{
         'Pacific/Guam',
     ];
 
-    return commonTzs.map((tz) => {
-        const offset = getTimezoneOffsetMinutes(tz);
-        const hours = Math.floor(Math.abs(offset) / 60);
-        const minutes = Math.abs(offset) % 60;
-        // Negative offset means behind UTC (e.g., EST is -300, shown as UTC-05:00)
-        // Positive offset means ahead of UTC (e.g., Tokyo is 540, shown as UTC+09:00)
-        const sign = offset < 0 ? '-' : '+';
-        const offsetStr = `UTC${sign}${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
-
-        return {
-            name: tz,
-            offset,
-            label: `${tz.replace(/_/g, ' ')} (${offsetStr})`,
-        };
-    });
+    return commonTzs.map(timezoneOption);
 }
 
 /**
- * Get all IANA timezones (when supported) or common timezones as fallback.
+ * Get all IANA timezones (when supported) or common timezones as fallback, under today's names.
  * Use for searchable timezone selectors.
  *
- * @param options.preferredTimezone - IANA timezone to show first (e.g. browser guess or saved user preference)
+ * @param options.preferredTimezone - IANA timezone to show first (e.g. browser guess or saved user preference). An old
+ * name finds the zone too.
  */
 export function getTimezonesForSelect(options?: {
     preferredTimezone?: Timezone;
 }): Array<{ name: Timezone; offset: number; label: string }> {
-    const preferred = options?.preferredTimezone?.trim();
+    const preferred = currentTimezoneName(options?.preferredTimezone?.trim() ?? '');
     const buildList = () => {
         try {
             if (typeof Intl !== 'undefined' && 'supportedValuesOf' in Intl) {
                 const all = (Intl as any).supportedValuesOf('timeZone') as string[];
-                return all.map((tz) => {
-                    const offset = getTimezoneOffsetMinutes(tz);
-                    const hours = Math.floor(Math.abs(offset) / 60);
-                    const minutes = Math.abs(offset) % 60;
-                    const sign = offset < 0 ? '-' : '+';
-                    const offsetStr = `UTC${sign}${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
-                    return { name: tz, offset, label: `${tz.replace(/_/g, ' ')} (${offsetStr})` };
-                });
+                return [...new Set(all.map(currentTimezoneName))].sort().map(timezoneOption);
             }
         } catch {
             // Fallback to common list

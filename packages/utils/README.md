@@ -1,621 +1,281 @@
 # @ottabase/utils
 
-A set of utility functions for file operations, string manipulation, URL handling, environment detection, currency
-formatting, email parsing, JSON handling, git operations, and more.
+This package holds the small functions every part of an Ottabase app needs: error and JSON responses, typed endpoints,
+HTML cleaning, dates in a person's time zone, URLs, text and money. Look here before you write a helper of your own.
+Nearly all of it runs in a Worker, in the browser and in Node.
 
-## Installation
-
-```bash
-pnpm add @ottabase/utils
-```
-
-## Usage
-
-### Import All Utilities
-
-```typescript
-import {
-    isEmail,
-    changeCase,
-    makeSlug,
-    isValidUrl,
-    isDev,
-    isStaging,
-    isCI,
-    parseCurrencyValue,
-    parseNameAndEmail,
-    parseJsonFromString,
-    isBrowser,
-    isMobileBrowser,
-} from '@ottabase/utils';
-```
-
-The root is edge-safe. The Node-only helpers (`node:fs`, `child_process`) are only at their subpaths,
-`@ottabase/utils/file` and `@ottabase/utils/git`, so a Worker or browser bundle never pulls them in.
-
-### Tree-Shakeable Imports (Recommended)
-
-Import only what you need for optimal bundle size:
-
-```typescript
-// File utilities
-import { fileExists, readFile, writeFile, mkdirSync, copyDirectoryContents } from '@ottabase/utils/file';
-
-// String utilities
-import {
-    isEmail,
-    changeCase,
-    getInitials,
-    isEmptyStr,
-    humanizeString,
-    ucFirst,
-    replaceStringTokens,
-    generateUUID,
-} from '@ottabase/utils/string';
-
-// URL utilities
-import { makeSlug, getSegment, getDomainName, joinPaths, isValidUrl } from '@ottabase/utils/url';
-
-// HTML sanitization utilities (browser + Node/SSR safe)
-import { sanitizeUrl, sanitizeInlineHtml, sanitizeBlockHtml, sanitizeSvgHtml } from '@ottabase/utils/sanitize';
-
-// Shared RBAC wildcard semantics (`resource:action`)
-import { hasGrantedPermission, permissionMatches } from '@ottabase/utils/permissions';
-
-// Environment utilities (server-side)
-import { isDev, isProd, isTest, isStaging, isCI, getEnvironment, isRunningOnServer } from '@ottabase/utils/env';
-
-// Browser utilities (client-side)
-import { isBrowser, isMobileBrowser, getBrowserInfo, getViewportSize, supportsFeature } from '@ottabase/utils/browser';
-
-// Currency utilities
-import { parseCurrencyValue, formatCurrencyValue, getCurrencySymbol } from '@ottabase/utils/currency';
-
-// Email utilities
-import { parseNameAndEmail, parseEmailId, urlSafeBase64Decode } from '@ottabase/utils/email';
-
-// Gmail-specific email utilities
-import { verifySenderGmail, checkHeaderPass, getAuthenticationResults } from '@ottabase/utils/email-gmail';
-
-// JSON utilities
-import { parseJsonFromString, safeStringify, deepClone, isValidJson } from '@ottabase/utils/json';
-
-// Git utilities
-import { getLastCommitMessage, getCurrentBranch, getLatestCommitHash, isGitRepository } from '@ottabase/utils/git';
-
-// Timezone utilities
-import {
-    toUTC,
-    fromUTC,
-    formatInUserTimezone,
-    getUserTimezone,
-    setTimezoneConfig,
-    nowUTC,
-    parseInTimezone,
-    getCommonTimezones,
-    getTimezonesForSelect,
-    isValidTimezone,
-} from '@ottabase/utils/timezone';
-```
-
-## Available Utilities
-
-### File Operations (`@ottabase/utils/file`)
-
-- **`fileExists(filePath: PathLike): boolean`** - Check if file/directory exists
-- **`readFile(filePath: PathLike, encoding?: string): string | null`** - Read file content safely
-- **`writeFile(filePath: PathLike, content: string | Uint8Array, encoding?: string): void`** - Write file content with
-  error handling
-- **`mkdirSync(dirPath: PathLike, options?: MakeDirectoryOptions): void`** - Create directories recursively
-- **`copyDirectoryContents(src: PathLike, dest: PathLike): void`** - Copy all contents of a directory recursively
-- **`removeFileExtension(filePath: string): string`** - Remove file extension from path
-- **`getFileExtension(filePath: string): string`** - Get file extension from path
-
-### String Utilities (`@ottabase/utils/string`)
-
-- **`isEmail(email: string): boolean`** - Email validation
-- **`changeCase(str: string, caseType: CaseType): string`** - Convert strings to various case formats
-- **`getInitials(name: string | null | undefined, defaultInitials?: string): string`** - Extract initials from names
-- **`isEmptyStr(str: string | null | undefined): boolean`** - Check if string is empty or whitespace
-- **`humanizeString(input: string, capitalizeFirstLetter?: boolean, capitalizeAllWords?: boolean): string`** - Convert
-  to human-readable format
-- **`ucFirst(str: string): string`** - Uppercase the first letter
-- **`replaceStringTokens(str: string, replacements: object, identifier?: string): string`** - Replace tokens in strings
-- **`generateUUID(length: number, alphanumeric?: boolean): string`** - Generate a random ID from
-  `crypto.getRandomValues`
-- **`stripHtml(html: string): string`** - Convert HTML to readable plain text, removing scripts/styles and decoding
-  entities
-
-### URL Utilities (`@ottabase/utils/url`)
-
-- **`makeSlug(str: string, replaceSpaceWith?: string): string`** - Convert string to URL-friendly slug
-- **`getSegment(slug: string | null, separator?: string, segmentNumber?: number): string | null`** - Get specific
-  segment from path
-- **`getDomainName(url: string, removeWww?: boolean): string | null`** - Extract domain name from URL
-- **`joinPaths(...paths: string[]): string`** - Join multiple path segments
-- **`getBaseUrl(): string`** - Get base URL from window location
-- **`prependBaseUrlForRelativePath(url: string, baseUrl?: string): string`** - Prepend base URL to relative paths
-- **`isValidUrl(url: string): boolean`** - Check if string is valid URL
-- **`replaceDoubleSlashes(url: string): string`** - Replace multiple slashes with single slash
-- **`withNotice(url: string, code: string): string`** - Append `notice=<code>` (keeps other params and the hash). The
-  one way servers build redirect links that should show a message; codes travel, never text
-- **`readNotice(search: string): { code, search }`** - Read and strip the notice from a search string; malformed codes
-  read as `null` and are still stripped
-- **`isNoticeCode(code: string): boolean`** - kebab-case with one optional package namespace
-  (`payport.checkout-complete`)
-
-### Sanitization Utilities (`@ottabase/utils/sanitize`)
-
-- **`sanitizeUrl(url: string | null | undefined): string`** - Allowlist URL schemes (`http`, `https`, `mailto`, `tel`,
-  `sms`) and safe relative links, else fallback to `#`. Protocol-relative URLs (`//host`, `/\host`, `/<TAB>/host`) are
-  blocked.
-- **`sanitizeInlineHtml(html: string): string`** - Sanitize inline EditorJS markup (safe for `dangerouslySetInnerHTML`)
-- **`sanitizeBlockHtml(html: string): string`** - Sanitize broader block-level HTML content
-- **`sanitizeSvgHtml(svg: string): string`** - Sanitize inline SVG content
-- **`markUgcLinks(html: string): string`** - On already sanitized user-generated HTML (comments, tenant posts), give
-  every link `rel="ugc nofollow noopener"` (`UGC_LINK_REL`), replacing any `rel` it had
-- **`sanitizeJsonForScript(data: unknown): string`** - Serialize and escape JSON for safe `<script>` embedding
-- **`sanitizeCssForStyleTag(css: string): string`** - Neutralize unsafe CSS when injecting into `<style>` tags
-- **`safeImageProps(value, sizes)`** - `<img>` attributes for a content image (`FileSource`): a stored file's renditions
-  with `srcSet`/`sizes`/`width`/`height`, or a sanitized outside address as a lone `src`; null otherwise
-- **`sanitizeHtmlWithoutDom(html: string): string`** - The DOM-free pass on its own, exported for tests. App code calls
-  the `sanitize*Html` functions, which pick the parser when there is one
-
-The three `sanitize*Html` functions run DOMPurify wherever a DOM exists (a browser, Node with jsdom). A Worker has no
-DOM, so they fall back to a single-pass, linear-time cleaner: it cuts `<script>` and `<style>` elements with their
-content, drops what is left of script, style, iframe, object, embed, link, meta, base, form and SVG `<animate>`/`<set>`
-tags (closed or not), strips `on*` handlers and rewrites `href`/`src` through `sanitizeUrl` inside tags only (also after
-a slash or a quote, as in `<img/src=x/onerror=…>`), then applies the same tag allowlist.
-
-Use the appropriate sanitizer helper for each untrusted renderer input type:
-
-- `sanitizeInlineHtml` for inline rich text (for example list items and step content)
-- `sanitizeBlockHtml` for full HTML blocks
-- `sanitizeSvgHtml` for inline icon/SVG markup
-- `sanitizeUrl` for anchor/link URL fields before assigning to `href`
-- `sanitizeJsonForScript` for `application/ld+json` and other inline JSON script tags
-- `sanitizeCssForStyleTag` for generated theme CSS inserted via `dangerouslySetInnerHTML`
-
-### Stored Files (`@ottabase/utils/media`)
-
-Content never keeps a stored file's URL. It keeps a `StoredFile` (`{ key, width?, height?, variants? }`: the original's
-key in the public files bucket and the WebP renditions the files service made of it), or a plain string for an outside
-address (`FileSource = StoredFile | string`). URLs are built at render time on one base.
-
-- **`configureMedia({ publicUrl })`** - Set the public files base once per runtime (the Worker per request, the browser
-  at boot before the first render, an SSR host on both sides with the same value). Default `/api/files/public`.
-- **`imageSources(source, base?)`** - `{ src, srcSet?, width?, height? }` for an `<img>`: the renditions up to `full`,
-  plus the original only when no `full` was made. Pair `srcSet` with a `sizes` for the layout.
-- **`fileUrl(source, variant?, base?)`** - One URL: an outside string as it is, a stored original, or a rendition (the
-  original when that one was not made). Use the original for og:image, feeds and mail.
-- **`storedFileOf(record)`** - The `StoredFile` for an upload response or media library item; null for a private file.
-- **`isStoredFile(value)`** - Strict validator for request bodies and stored JSON.
-- **`publicFileUrl(key, base?)`**, **`variantKey(key, variant)`**, **`fileIdFromKey(key)`**, **`mediaBase()`**,
-  `FILE_VARIANT_WIDTHS` (thumb 160, card 640, full 1600), `DEFAULT_PUBLIC_FILES_URL`.
-
-```tsx
-import { imageSources } from '@ottabase/utils/media';
-
-const { src, srcSet, width, height } = imageSources(post.heroImage?.image);
-<img src={src} srcSet={srcSet} sizes="(min-width: 768px) 720px, 100vw" width={width} height={height} alt="" />;
-// Content from people: safeImageProps(value, sizes) from @ottabase/utils/sanitize validates and sanitizes first.
-```
-
-### HTTP Errors (`@ottabase/utils/http-errors`)
-
-`errorResponse()` maps HTTP statuses to stable codes and adds `Cache-Control: no-store`. Responses with a 5xx status are
-opaque by default: exception messages, details, hints, field errors, and metadata are not serialized. Preserve an
-internal failure code and optional request ID for correlation:
+It is part of every Ottabase app. In another workspace package, add `"@ottabase/utils": "workspace:*"` to its
+`package.json`. Import from the subpath, so a bundle only carries what it uses:
 
 ```typescript
 import { errorResponse } from '@ottabase/utils/http-errors';
+import { makeSlug } from '@ottabase/utils/url';
+```
 
-return errorResponse(error instanceof Error ? error.message : 'Database failure', 503, {
-    code: 'DATABASE_UNAVAILABLE',
-    requestId,
+| Import                                                                    | What it is for                        |
+| ------------------------------------------------------------------------- | ------------------------------------- |
+| [`/http-errors`](#answer-with-an-error), `/http-response`                 | Answers from an API route             |
+| [`/endpoint`](#declare-an-endpoint-once)                                  | A route typed on both sides           |
+| [`/pagination`](#return-a-page-of-results)                                | Page numbers in, a page out           |
+| [`/permissions`](#check-a-permission)                                     | Wildcard permission matching          |
+| [`/sanitize`](#clean-untrusted-html-and-urls)                             | Untrusted HTML, links, JSON and CSS   |
+| [`/media`](#show-a-stored-file)                                           | Addresses for stored files            |
+| [`/outbound-url`, `/hmac-signature`](#call-other-servers-safely)          | Requests to and from other servers    |
+| [`/timezone`](#timezone-utilities-ottabaseutilstimezone)                  | Dates, times and numbers for a person |
+| [`/string`, `/url`, `/currency`, `/email`, `/json`](#text-urls-and-money) | Everyday conversions                  |
+| [`/browser`, `/env`, `/file`, `/git`](#know-where-you-run)                | The environment around the code       |
+
+The root, `@ottabase/utils`, has the same functions, except those of `/endpoint`, `/sanitize`, `/media`,
+`/outbound-url`, `/hmac-signature`, `/file` and `/git`. The last two need Node.
+
+## Answer with an error
+
+```typescript
+import { errorResponse } from '@ottabase/utils/http-errors';
+import { jsonResponse } from '@ottabase/utils/http-response';
+
+export function getNote(note: { title: string } | null) {
+    if (!note) return errorResponse('Note not found', 404, { code: 'NOTE_NOT_FOUND' });
+    return jsonResponse({ note });
+}
+
+export function databaseDown(error: Error, requestId: string) {
+    return errorResponse(error.message, 503, { code: 'DATABASE_UNAVAILABLE', requestId });
+}
+```
+
+The body is `{ error, code, messages, details, hint, fieldErrors, metadata, requestId }`. Leave `code` out and the
+status gives one.
+
+For a status of 500 or above, only `code` and `requestId` reach the caller. The message is replaced by a general one, so
+you can pass the real error without leaking it. Set `exposure: 'public'` when you wrote the message for people to read.
+
+Deep inside your code, throw `new ServiceError(message, status, options)`. The app turns it into the same response, and
+logs its `internalCause`.
+
+`redactErrorForLog(error)` makes any thrown value safe to log. It removes passwords, tokens, cookies, keys and the
+credentials in a URL, and keeps the rest readable. Use it around every error you log.
+
+## Declare an endpoint once
+
+Put the declaration in a module that both sides import. The path's parameters, the input and the answer are typed from
+it.
+
+```typescript
+// ottabase/endpoints/notes.ts
+import { defineEndpoint, returns } from '@ottabase/utils/endpoint';
+import { z } from 'zod';
+
+export const renameNote = defineEndpoint({
+    method: 'PATCH',
+    path: '/api/notes/:id',
+    input: z.object({ title: z.string().trim().min(1).max(120) }),
+    output: returns<{ note: { id: string; title: string } }>(),
 });
 ```
 
-Use `exposure: 'public'` only when the 5xx message is deliberately authored as safe public API copy. Use `metadata` for
-JSON-safe machine-readable context on 4xx responses; `details` remains human-readable text. A typed `ServiceError` may
-carry `internalCause` for the server error boundary to redact and log once; it is never part of `toApiResponse()`.
-
-`redactErrorForLog(error, maxLength = 2000)` turns any thrown value into `{ name, message, stack? }` safe for a log sink
-(lint requires it around `console.error`). It redacts private keys (also one cut off before its END line), URL
-credentials (an empty user or an `@` in the password included), an `Authorization` value of any scheme, every cookie of
-a `Cookie`/`Set-Cookie` line, `Bearer` tokens, named secrets (`password`, `access_token`, `clientSecret`,
-`aws_secret_access_key`...) after `=`, `:` or `=>` and inside a JSON string (even one nested in another), `key` and
-`client_secret` in a query string, and tokens recognisable by shape (JWT, AWS key id, Google API key, Stripe, GitHub,
-Slack, Anthropic, OpenAI, `whsec_`, npm, GitLab, a Telegram bot token in its `/bot` path, a Slack webhook path). Words
-that merely contain a keyword (`design`, `tokenizer`, `sessionStorage`) stay readable, and so does a name followed by no
-secret at all: `Unexpected token: <`, `password: Required`, `secrets: permission denied`. Every pattern is bounded and
-the input is read only a fixed distance past `maxLength`, so a hostile error costs a known amount of CPU.
-
-### Typed Endpoints (`@ottabase/utils/endpoint`)
-
-A custom route declared once, in a module the Worker and the browser both import. The path's `:params`, the input and
-the response are typed from that one value; no codegen.
+In the Worker, `endpointHandler` checks the caller, reads the parameters and the input, and sends what you return:
 
 ```typescript
-import { defineEndpoint, endpointHandler, returns } from '@ottabase/utils/endpoint';
-import { z } from 'zod';
+import { endpointHandler } from '@ottabase/utils/endpoint';
+import { errorResponse } from '@ottabase/utils/http-errors';
+import { renameNote } from '../../ottabase/endpoints/notes';
 
-// ottabase/endpoints/sessions.ts: shared
-export const renameSession = defineEndpoint({
-    method: 'PATCH',
-    path: '/api/users/me/sessions/:id',
-    input: z.object({ name: z.string().trim().min(1).max(40) }), // zod-like (parse/safeParse) or any Standard Schema
-    output: returns<{ session: SessionSummary }>(),
-});
-
-// The Worker: the guard runs first; params.id, input.name and auth are typed; returning anything
-// but the output is a type error.
 router.patch(
-    renameSession.path,
+    renameNote.path,
     endpointHandler(
-        renameSession,
+        renameNote,
         async (c, { params, input, auth }) => {
-            const session = await rename(auth.userId, params.id, input.name);
-            return session ? { session } : errorResponse('Session not found', 404, { code: 'SESSION_NOT_FOUND' });
+            const note = await rename(auth.userId, params.id, input.title);
+            return note ? { note } : errorResponse('Note not found', 404);
         },
-        { guard: requireIdentity, headers: { 'Cache-Control': 'private, no-store' } },
+        { guard: requireIdentity },
     ),
 );
 ```
 
-`endpointHandler(endpoint, handler, { guard?, headers?, status? })` works in this order:
+In React, call it with `useEndpointMutation` or `useEndpointQuery` from
+[`@ottabase/ottaorm/client`](../ottaorm/README.md#call-an-endpoint-of-your-own).
 
-1. **`guard(c)`** runs before anything is read: a returned `Response` (a 401) goes out as is, so an anonymous caller
-   never learns which fields are invalid; a returned value reaches the handler as `call.auth`.
-2. **Path params** come from the router, else from the URL (one trailing slash ignored). No match, or a segment that is
-   not valid percent-encoding, is a 404.
-3. **The input**, only when the endpoint declares one (a body is never read otherwise): the query string for GET, where
-   a repeated key is a `string[]`, or the JSON body. 400 `INVALID_JSON` / `VALIDATION_ERROR` with field errors.
-4. **The result**: a value is sent as JSON with `status` (`204` sends no body); a returned `Response` passes through.
-   `headers` are added to either when the response lacks them.
+- **`guard`** runs first, before anything is read. Return a `Response` to stop there. Anything else reaches the handler
+  as `auth`.
+- **Input** comes from the JSON body, or from the query string for a `GET`, where every value is a string and a repeated
+  key is a list. Bad input answers 400, `INVALID_JSON` or `VALIDATION_ERROR`, with `fieldErrors`.
+- **The answer** is sent as JSON with `status` (200 unless you set it). A `Response` you return goes out as it is.
+- `output` is a check for the compiler. To also check or strip the answer at run time, add an `outputSchema`. An answer
+  that does not fit is a 500 `INVALID_RESPONSE`.
+- `input` takes a Zod schema, any Standard Schema, or an object with a `parse` function.
+- Optional parameters (`:id?`) are not supported.
 
-Types: the browser sends the parser's **input** type (zod `_input`, Standard Schema `types.input`: a field with a
-default may be left out) and the handler receives its **output** type. A GET input must be strings
-(`string | string[] | undefined` per field; zod's `z.coerce.number()` has a `number` input type, so take a string and
-convert it in the handler), and a path param is read up to the first character outside `[A-Za-z0-9_]` (`/files/:id.json`
-gives `{ id }`); `:id?` optional params are refused. A hand-written parser annotates its argument
-(`parse: (value: unknown) => ...`), or TypeScript cannot infer it.
+`endpointUrl(endpoint, params)` and `endpointQuery(input)` build the address without React.
 
-`output: returns<T>()` is a compile-time check only: whatever the handler returns is sent, extra fields included. To
-strip or validate the response at runtime, also declare `outputSchema` (a zod object strips unknown keys); a response
-that fails it is logged and answered 500 `INVALID_RESPONSE`.
-
-`endpointUrl(endpoint, params)` builds the URL (each param encoded; a missing one throws), `endpointQuery(input)` the
-query string, `matchEndpointPath(path, pathname)` reads params back. The browser side is `useEndpointQuery` /
-`useEndpointMutation` in `@ottabase/ottaorm/client`.
-
-### Environment Utilities (`@ottabase/utils/env`) - Server-side
-
-- **`isDev: boolean`** - Check if running in development environment
-- **`isProd: boolean`** - Check if running in production environment
-- **`isTest: boolean`** - Check if running in test environment
-- **`isStaging: boolean`** - Check if running in staging environment
-- **`isRunningOnServer: boolean`** - Check if running on server (Node.js)
-- **`isRunningOnClient: boolean`** - Check if running on client (browser)
-- **`getEnvironment(): Environment`** - Get current environment with type safety ('development' | 'production' | 'test'
-  | 'staging')
-- **`getEnvVar(key: string, defaultValue?: string): string`** - Safe environment variable access
-- **`isCI(): boolean`** - Check if running in CI/CD environment
-
-### Browser Utilities (`@ottabase/utils/browser`) - Client-side
-
-- **`isBrowser(): boolean`** - Check if running in browser (comprehensive window + document check)
-- **`isMobileBrowser(): boolean`** - Check if running on mobile browser using user agent
-- **`getBrowserInfo(): object`** - Get detailed browser information object
-- **`getViewportSize(): object | null`** - Get viewport dimensions
-- **`supportsFeature(feature: string): boolean`** - Check browser feature support
-- **`getBrowserDetails(): object | null`** - Get browser name and version
-
-### Currency Utilities (`@ottabase/utils/currency`)
-
-- **`parseCurrencyValue(input: string | number): number | null`** - Parse currency string to numeric value
-- **`formatCurrencyValue(value: number, currencyCode: string, decimalPlaces?: number): string`** - Format number as
-  currency
-- **`getCurrencySymbol(currencyCode: string): string`** - Get currency symbol for code
-- **`getCurrencyInfo(currencyCode: string): CurrencyInfo | null`** - Get currency information
-- **`getSupportedCurrencies(): CurrencyInfo[]`** - Get all supported currencies
-
-### Email Utilities (`@ottabase/utils/email`)
-
-- **`parseNameAndEmail(str: string): ParsedNameEmail`** - Parse "Name <email>" format
-- **`parseEmailId(str: string): string`** - Extract email from "Name <email>" format
-- **`urlSafeBase64Decode(encodedString: string): string`** - Decode URL-safe base64
-- **`urlSafeBase64Encode(str: string): string`** - Encode to URL-safe base64
-
-### Gmail Email Utilities (`@ottabase/utils/email-gmail`)
-
-- **`verifySenderGmail(headers: EmailHeader[], domain?: string): boolean`** - Verify Gmail sender authenticity
-- **`checkHeaderPass(headers: EmailHeader[], headerName: string): boolean`** - Check authentication pass status
-- **`getAuthenticationResults(headers: EmailHeader[]): object`** - Extract SPF/DKIM/DMARC results
-
-### JSON Utilities (`@ottabase/utils/json`)
-
-- **`parseJsonFromString(str: string, sanitize?: boolean): unknown | null`** - Parse JSON from mixed content
-- **`safeStringify(obj: any, space?: number): string`** - Safe JSON stringify with error handling
-- **`deepClone<T>(obj: T): T | null`** - Deep clone object using JSON
-- **`isValidJson(str: string): boolean`** - Check if string is valid JSON
-
-### Git Utilities (`@ottabase/utils/git`)
-
-- **`getLastCommitMessage(): string`** - Get last commit message with date
-- **`getCurrentBranch(): string`** - Get current git branch name
-- **`getLatestCommitHash(short?: boolean): string`** - Get latest commit hash (short or full)
-- **`getLatestCommitInfo(): GitCommitInfo`** - Get detailed commit information
-- **`isGitRepository(): boolean`** - Check if current directory is a git repository
-- **`getRepositoryUrl(): string | null`** - Get git repository URL (origin remote)
-- **`hasUncommittedChanges(): boolean`** - Check for uncommitted changes
-- **`getCommitCount(): number`** - Get number of commits in current branch
-
-### Timezone Utilities (`@ottabase/utils/timezone`)
-
-**Production-ready timezone standardization for SaaS applications**
-
-Formatting for a person follows two module configs: `setTimezoneConfig({ userTimezone })` and
-`setLocaleConfig({ userLocale })`. The app pushes the signed-in user's `timezone` and `locale` into both, and every "for
-a person" formatter reads them (user preference, then the browser, then `UTC` / `en`):
-
-- **`formatDateForUser(date, style?: 'date' | 'datetime' | 'time' | 'long', { locale?, timeZone? })`** - Intl formatting
-  in the user's locale and timezone; empty string for an invalid date
-- **`formatNumberForUser(value, options?)`** - Intl number formatting in the user's locale
-- **`getUserLocale()`**, **`isValidLocale(tag)`**, **`canonicalLocale(tag)`** (`en-us` to `en-US`),
-  **`canonicalTimezone(zone)`** (the zone as given when Intl accepts it, else `null`)
-
-Core principles:
-
-- **Server/DB**: Always store in UTC
-- **Client**: Convert to user's timezone for display
-- **Lightweight**: Uses date-fns-tz (~2KB gzipped)
-- **Type-safe**: Full TypeScript support
-
-#### Configuration
-
-- **`setTimezoneConfig(config: TimezoneConfig): void`** - Set global timezone configuration
-- **`getTimezoneConfig(): TimezoneConfig`** - Get current timezone configuration
-- **`getUserTimezone(): Timezone`** - Get user's timezone (auto-detected or configured)
-
-#### UTC Conversion (For Database Storage)
-
-- **`toUTC(date: DateInput, timezone?: Timezone): Date | null`** - Convert any date to UTC for storage
-- **`nowUTC(): Date`** - Get current date/time in UTC (Date object for display/formatting; use `Date.now()` for storage)
-- **`parseInTimezone(dateStr: string, timezone?: Timezone): Date | null`** - Parse user input to UTC
-
-#### User Display (From Database)
-
-- **`fromUTC(date: DateInput, timezone?: Timezone): Date | null`** - Convert UTC date to user's timezone
-- **`formatInUserTimezone(date: DateInput, format?: string, timezone?: Timezone): string | null`** - Format UTC date in
-  user's timezone (with custom format string)
-- **`formatWithTimezone(date: DateInput, format?: string, timezone?: Timezone): string | null`** - Format with timezone
-  abbreviation
-
-#### Preset Format Functions (Convenience Wrappers)
-
-Ready-to-use format presets for common display patterns:
-
-- **`formatShortDateTime(date: DateInput, timezone?: Timezone): string | null`** - "Aug 10, 2025 11:10 AM"
-- **`formatDayMonthDateTime(date: DateInput, timezone?: Timezone): string | null`** - "10-Aug-2025 11:10 AM"
-- **`formatLongDateTime(date: DateInput, timezone?: Timezone): string | null`** - "August 10, 2025 11:10 AM"
-- **`formatShortDate(date: DateInput, timezone?: Timezone): string | null`** - "Aug 10, 2025"
-- **`formatSlashDate(date: DateInput, timezone?: Timezone): string | null`** - "10/Aug/2025"
-- **`formatISODateTime(date: DateInput, timezone?: Timezone): string | null`** - "2025-08-10 11:10 AM"
-- **`formatTime12Hour(date: DateInput, timezone?: Timezone): string | null`** - "11:10 AM"
-- **`formatTime24Hour(date: DateInput, timezone?: Timezone): string | null`** - "14:30"
-- **`formatFullDate(date: DateInput, timezone?: Timezone): string | null`** - "Monday, August 10, 2025"
-- **`formatCompactDateTime(date: DateInput, timezone?: Timezone): string | null`** - "Mon, Aug 10, 2025 11:10 AM"
-- **`formatDateAtTime(date: DateInput, timezone?: Timezone): string | null`** - "Aug 10 at 11:10 AM"
-
-#### Timezone Information
-
-- **`getCommonTimezones(): Array<{name, offset, label}>`** - Get list of common timezones (~55 major regions; fallback
-  when `Intl.supportedValuesOf` unavailable)
-- **`getTimezonesForSelect(options?: { preferredTimezone? }): Array<{name, offset, label}>`** - Full IANA list when
-  supported, or common list. Use `preferredTimezone` to show user's timezone first.
-- **`isValidTimezone(timezone: string): boolean`** - Validate IANA timezone string
-- **`getTimezoneOffsetMinutes(timezone?: Timezone, date?: DateInput): number`** - Get timezone offset in minutes
-- **`isDST(date: DateInput, timezone?: Timezone): boolean`** - Check if date is in daylight saving time
-
-#### Advanced
-
-- **`nowInTimezone(timezone?: Timezone): Date`** - Get current time in specific timezone
-- **`convertTimezone(date: DateInput, from: Timezone, to: Timezone): Date | null`** - Convert between timezones
-
-#### Case Types
-
-The `changeCase` function supports these case formats:
-
-- `'camel'` - camelCase
-- `'snake'` - snake_case
-- `'kebab'` - kebab-case
-- `'pascal'` - PascalCase
-- `'title'` - Title Case
-- `'sentence'` - Sentence case
-- `'lower'` - lowercase
-- `'upper'` - UPPERCASE
-- `'constant'` - CONSTANT_CASE
-- `'path'` - path-case
-- `'none'` - no transformation
-
-## Examples
+## Return a page of results
 
 ```typescript
-// File operations
-import { fileExists, readFile, copyDirectoryContents } from '@ottabase/utils/file';
+import { paginatedJsonResponse, parsePaginationParams } from '@ottabase/utils/pagination';
 
-if (fileExists('./config.json')) {
-    const config = readFile('./config.json');
-    console.log(config);
+export async function listNotes(url: URL) {
+    const { page, perPage, search } = parsePaginationParams(url.searchParams);
+    const { rows, total } = await findNotes({ page, perPage, search });
+    return paginatedJsonResponse({ data: rows, total, page, perPage, path: url.pathname });
 }
-
-// Copy directory contents
-copyDirectoryContents('./source', './destination');
-
-// String utilities
-import { isEmail, changeCase, getInitials, humanizeString, replaceStringTokens } from '@ottabase/utils/string';
-
-console.log(isEmail('user@example.com')); // true
-console.log(changeCase('hello world', 'camel')); // 'helloWorld'
-console.log(getInitials('John Doe')); // 'JD'
-console.log(humanizeString('hello_world')); // 'Hello world'
-console.log(replaceStringTokens('Hello :name', { name: 'world' })); // 'Hello world'
-
-// URL utilities
-import { makeSlug, getDomainName, joinPaths, isValidUrl } from '@ottabase/utils/url';
-
-console.log(makeSlug('Hello World!')); // 'hello-world'
-console.log(getDomainName('https://www.example.com/path')); // 'example.com'
-console.log(joinPaths('/api', 'users', '123')); // '/api/users/123'
-console.log(isValidUrl('https://example.com')); // true
-
-// Environment utilities
-import { isDev, isStaging, getEnvironment, getEnvVar, isCI } from '@ottabase/utils/env';
-
-console.log(isDev); // true/false
-console.log(isStaging); // true/false
-console.log(getEnvironment()); // 'development' | 'production' | 'test' | 'staging'
-console.log(getEnvVar('API_URL', 'http://localhost:3000')); // Safe env var access
-console.log(isCI()); // true/false
-
-// Browser utilities (client-side)
-import { isBrowser, isMobileBrowser, getBrowserInfo, supportsFeature } from '@ottabase/utils/browser';
-
-console.log(isBrowser()); // true/false
-console.log(isMobileBrowser()); // true/false
-console.log(getBrowserInfo()); // { isBrowser: true, isMobile: false, userAgent: "...", ... }
-console.log(supportsFeature('localstorage')); // true/false
-
-// Currency utilities
-import { parseCurrencyValue, formatCurrencyValue, getCurrencySymbol } from '@ottabase/utils/currency';
-
-console.log(parseCurrencyValue('₹1,112.78')); // 1112.78
-console.log(formatCurrencyValue(1112.78, 'INR')); // ₹1,112.78
-console.log(getCurrencySymbol('USD')); // $
-
-// Email utilities
-import { parseNameAndEmail, urlSafeBase64Decode } from '@ottabase/utils/email';
-
-console.log(parseNameAndEmail('John Doe <john@example.com>')); // { name: "John Doe", email: "john@example.com" }
-
-// JSON utilities
-import { parseJsonFromString, isValidJson } from '@ottabase/utils/json';
-
-console.log(parseJsonFromString('Some text {"key": "value"} more text', true)); // { key: "value" }
-console.log(isValidJson('{"valid": true}')); // true
-
-// Git utilities
-import { getLastCommitMessage, getCurrentBranch, getLatestCommitHash, isGitRepository } from '@ottabase/utils/git';
-
-console.log(getLastCommitMessage()); // "feat: New feature @ Mon Jan 1 12:00:00 2024"
-console.log(getCurrentBranch()); // "main"
-console.log(getLatestCommitHash()); // "a1b2c3d"
-console.log(isGitRepository()); // true
-
-// Timezone utilities
-import { toUTC, fromUTC, formatInUserTimezone, setTimezoneConfig, getCommonTimezones } from '@ottabase/utils/timezone';
-
-// Configure user's timezone (e.g., from user profile)
-setTimezoneConfig({ userTimezone: 'America/New_York' });
-
-// SAVING TO DATABASE: Convert user input to UTC
-const userInput = '2024-01-15T14:30:00'; // User enters in their timezone
-const utcDate = toUTC(userInput); // Convert to UTC
-// Save utcDate?.getTime() to database
-
-// DISPLAYING FROM DATABASE: Convert UTC to user's timezone
-const dbTimestamp = Date.now(); // UTC ms from database
-const dbDate = new Date(dbTimestamp);
-const userDate = fromUTC(dbDate); // Convert to user's timezone
-console.log(formatInUserTimezone(dbTimestamp, 'PPpp')); // "Jan 15, 2024, 2:30:00 PM"
-
-// PRESET FORMATS: Use ready-made format presets
-import { formatShortDateTime, formatDayMonthDateTime, formatDateAtTime } from '@ottabase/utils/timezone';
-console.log(formatShortDateTime(dbTimestamp)); // "Jan 15, 2024 2:30 PM"
-console.log(formatDayMonthDateTime(dbTimestamp)); // "15-JAN-2024 2:30 PM"
-console.log(formatDateAtTime(dbTimestamp)); // "Jan 15 at 2:30 PM"
-
-// CREATE NEW RECORDS: Always use UTC
-const newRecord = {
-    title: 'New Post',
-    createdAt: Date.now(), // Current time in UTC (ms)
-};
-
-// TIMEZONE SELECTOR: Full list (or common fallback). Pass preferredTimezone to show user's tz first.
-const timezones = getTimezonesForSelect({
-    preferredTimezone: typeof Intl !== 'undefined' ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined,
-});
-// [{ name: 'America/New_York', offset: -300, label: 'America New York (UTC-05:00)' }, ...]
 ```
 
-### Real-World SaaS Example
+The defaults are page 1 of 15 rows, and at most 100. A bad number becomes the default.
+`toPaginatedResponse(result, path)` takes what a model's `paginate()` returns.
+[API pagination](../../docs/API_PAGINATION.md) shows the format.
+
+## Check a permission
 
 ```typescript
-import { toUTC, fromUTC, formatInUserTimezone, setTimezoneConfig } from '@ottabase/utils/timezone';
+import { hasGrantedPermission } from '@ottabase/utils/permissions';
 
-// 1. User Registration: Store user's preferred timezone
-async function registerUser(email: string, timezone: string) {
-    return db.user.create({
-        data: {
-            email,
-            timezone, // Store user's timezone preference
-            createdAt: Date.now(), // Always UTC in database (ms)
-        },
-    });
-}
+hasGrantedPermission(['posts:*'], 'posts:edit'); // true
+hasGrantedPermission(['*'], 'posts:edit'); // false: write *:* for everything
+```
 
-// 2. Creating Content: Convert user's time to UTC
-async function createPost(userId: string, scheduledTime: string) {
-    const user = await db.user.findUnique({ where: { id: userId } });
+This is the one matcher that the server and the browser share. [`@ottabase/rbac`](../rbac/README.md) uses it.
 
-    return db.post.create({
-        data: {
-            userId,
-            // Convert scheduled time from user's timezone to UTC
-            scheduledAt: toUTC(scheduledTime, user.timezone),
-            createdAt: Date.now(),
-        },
-    });
-}
+## Clean untrusted HTML and URLs
 
-// 3. Displaying Content: Convert UTC to user's timezone
-async function getUserPosts(userId: string) {
-    const user = await db.user.findUnique({ where: { id: userId } });
-    const posts = await db.post.findMany({ where: { userId } });
+| Function                        | Use it for                                                                              |
+| ------------------------------- | --------------------------------------------------------------------------------------- |
+| `sanitizeInlineHtml(html)`      | Bold, italic, code and links inside a line                                              |
+| `sanitizeBlockHtml(html)`       | A block of HTML                                                                         |
+| `sanitizeSvgHtml(svg)`          | Inline SVG                                                                              |
+| `sanitizeUrl(url)`              | An `href`. Allows web, mail, phone and SMS links and paths in the app, else returns `#` |
+| `markUgcLinks(html)`            | Links written by users: adds `rel="ugc nofollow noopener"`. Clean the HTML first        |
+| `safeImageProps(source, sizes)` | The attributes of an `<img>` for an image a person chose, or `null`                     |
+| `sanitizeJsonForScript(data)`   | JSON inside a `<script>`                                                                |
+| `sanitizeCssForStyleTag(css)`   | CSS inside a `<style>`                                                                  |
 
-    return posts.map((post) => ({
-        ...post,
-        // Display in user's timezone
-        scheduledAtFormatted: formatInUserTimezone(post.scheduledAt, 'PPpp', user.timezone),
-    }));
-}
+Where there is a DOM, the HTML functions use DOMPurify. A Worker has none, so there they use a simpler cleaner with the
+same list of allowed tags.
 
-// 4. Client-side: Auto-detect and use user's timezone
-// In your app initialization
-if (typeof window !== 'undefined') {
-    setTimezoneConfig({ userTimezone: getUserTimezone() });
+## Show a stored file
+
+Content keeps a `StoredFile` (`{ key, width, height, variants }`), never an address, so files can move to another
+domain. The address is built when you draw it.
+
+```tsx
+import { type FileSource, imageSources } from '@ottabase/utils/media';
+
+export function Photo({ image, alt }: { image: FileSource; alt: string }) {
+    const { src, srcSet, width, height } = imageSources(image);
+    return (
+        <img
+            src={src}
+            srcSet={srcSet}
+            sizes="(min-width: 768px) 720px, 100vw"
+            width={width}
+            height={height}
+            alt={alt}
+        />
+    );
 }
 ```
 
-## Future Utilities
+`fileUrl(source, variant)` returns one address. The variants are `thumb` (160 pixels wide), `card` (640) and `full`
+(1,600). Without a variant you get the original, which is what link previews, feeds and mail need. `isStoredFile(value)`
+checks what a request sent you. An outside address as a string works everywhere a stored file does.
 
-This package is designed to be extensible. Future additions may include:
+The app calls `configureMedia({ publicUrl })` once on each side. The default is `/api/files/public`.
+[`@ottabase/ottaupload`](../ottaupload/README.md) explains how files get there.
 
-- `@ottabase/utils/html` - HTML manipulation utilities
-- `@ottabase/utils/table` - Table/data utilities
-- `@ottabase/utils/validation` - Validation utilities
+## Call other servers safely
 
-## Requirements
+```typescript
+import { buildSignatureHeader, verifySignatureHeader } from '@ottabase/utils/hmac-signature';
+import { assertPublicHttpsUrl } from '@ottabase/utils/outbound-url';
 
-- Node.js ≥ 24.0.0
-- TypeScript support included
+export async function deliver(target: string, secret: string, payload: unknown) {
+    const url = assertPublicHttpsUrl(target, 'Webhook URLs'); // throws for http, private and local addresses
+    const body = JSON.stringify(payload);
+    const signature = await buildSignatureHeader(secret, body, Math.floor(Date.now() / 1000));
+    return fetch(url, { method: 'POST', body, headers: { 'X-Signature': signature } });
+}
 
-## Build Artifact Verification
-
-Run this after build when validating publish-ready sanitize output:
-
-```bash
-pnpm --filter @ottabase/utils build
-pnpm --filter @ottabase/utils verify:dist-sanitize
+export const isGenuine = (secret: string, body: string, header: string | null) =>
+    verifySignatureHeader(secret, body, header); // refuses anything older than five minutes
 ```
+
+`generateSigningSecret()` makes a secret, and `timingSafeEqual(a, b)` compares two of them. `assertPublicHttpsUrl` reads
+the address, not the DNS answer behind it.
+
+## Timezone utilities (`@ottabase/utils/timezone`)
+
+Store a moment as milliseconds (`Date.now()`), and format it when you show it. The app tells this module the signed-in
+person's time zone and language, and these functions use them:
+
+| Function                                    | Example                                                                       |
+| ------------------------------------------- | ----------------------------------------------------------------------------- |
+| `formatDateForUser(date, style)`            | "Jan 15, 2026, 2:30 PM". Styles: `date`, `datetime` (default), `time`, `long` |
+| `relativeTime(date)`                        | "3 hours ago", "now", "in 2 days"                                             |
+| `formatNumberForUser(value, options)`       | "1,234,567.5"                                                                 |
+| `parseInTimezone('2026-01-15T14:30', zone)` | A form's date and time as a real moment                                       |
+
+An invalid date gives an empty string, or `null` where a date is returned. On the server, pass `{ timeZone, locale }`,
+because one Worker serves many people.
+
+[Time zones](../../docs/TIMEZONE_GUIDE.md) covers forms, email and scheduled work.
+
+| More                                                                       | What it does                                                                 |
+| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `formatInUserTimezone(date, format, zone)`, `formatWithTimezone`           | A `date-fns` pattern of your own, and one that adds "EST"                    |
+| `formatShortDate`, `formatFullDate`, `formatTime24Hour` and others         | Fixed English patterns                                                       |
+| `toUTC(text, zone)`, `convertTimezone(date, from, to)`                     | Read a clock time in a zone as a moment                                      |
+| `fromUTC(date, zone)`, `nowInTimezone(zone)`                               | A `Date` whose clock shows the zone's time. For display only, never store it |
+| `getUserTimezone`, `setTimezoneConfig`, `setLocaleConfig`, `getUserLocale` | What the functions above use                                                 |
+| `isValidTimezone`, `canonicalTimezone`, `isValidLocale`, `canonicalLocale` | Check a value from a request                                                 |
+| `getTimezonesForSelect({ preferredTimezone })`, `getCommonTimezones`       | Options for a picker                                                         |
+| `currentTimezoneName('Asia/Calcutta')`                                     | Today's name of a zone: `Asia/Kolkata`                                       |
+| `getTimezoneOffsetMinutes(zone, date)`, `isDST(date, zone)`                | Facts about a zone                                                           |
+
+> [!WARNING]
+>
+> `toUTC` and `parseInTimezone` read a time without a zone, such as `2026-01-15T14:30`. Text that names its zone, by
+> ending in `Z` or `+02:00`, comes back as the moment it says. A `Date` or a number is a moment too, and `toUTC` shifts
+> it.
+
+## Text, URLs and money
+
+| Function                                                | Result                                                                                             |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `makeSlug('Hello World! Ünï')`                          | `hello-world-uni`                                                                                  |
+| `changeCase('hello big world', 'pascal')`               | `HelloBigWorld`. Also `camel`, `snake`, `kebab`, `title`, `sentence`, `constant`, `upper`, `lower` |
+| `humanizeString('hello_world')`                         | `Hello world`                                                                                      |
+| `getInitials('John Doe')`                               | `JD`                                                                                               |
+| `replaceStringTokens('Hello :name', { name: 'world' })` | `Hello world`                                                                                      |
+| `stripHtml('<p>a &amp; b</p>')`                         | `a & b`                                                                                            |
+| `isEmail(text)`, `isEmptyStr(text)`                     | `true` or `false`                                                                                  |
+| `generateUUID()`, `generateUUID(12)`                    | A UUID, and 12 random letters and digits                                                           |
+| `getDomainName('https://www.example.com/path')`         | `example.com`                                                                                      |
+| `joinPaths('/api', 'users', '123')`                     | `/api/users/123`                                                                                   |
+| `getSegment('path/to/page', '/', 2)`                    | `to`. A leading slash counts as an empty first segment                                             |
+| `isValidUrl(text)`, `getSearchParam`, `getBaseUrl`      | Small checks and readings                                                                          |
+| `parseCurrencyValue('₹1,112.78')`                       | `1112.78`                                                                                          |
+| `formatCurrencyValue(1112.78, 'EUR')`                   | `1.112,78 €`, in the currency's home style                                                         |
+| `getCurrencySymbol('USD')`, `getSupportedCurrencies()`  | `$`, and the 19 currencies it knows                                                                |
+| `parseNameAndEmail('John Doe <john@example.com>')`      | `{ name, email }`                                                                                  |
+| `parseJsonFromString('text {"a": 1} text')`             | The object, or `null`                                                                              |
+| `safeStringify`, `deepClone`, `isValidJson`             | JSON without a throw                                                                               |
+
+`formatCurrencyValue` writes the decimals the currency has, none for yen, unless you pass a number.
+
+To show a message after a redirect, send a code in the address, never the text:
+`withNotice('/login', 'auth.verification')` gives `/login?notice=auth.verification`. The page reads and removes it with
+`readNotice(search)`.
+
+`@ottabase/utils/email` also has `urlSafeBase64Encode` and `urlSafeBase64Decode`. `@ottabase/utils/email-gmail` reads
+the SPF, DKIM and DMARC results in a Gmail message's headers.
+
+## Know where you run
+
+| Import     | Functions                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------- |
+| `/browser` | `isBrowser`, `isMobileBrowser`, `getBrowserInfo`, `getBrowserDetails`, `getViewportSize`, `supportsFeature`   |
+| `/env`     | `isDev`, `isProd`, `isTest`, `isStaging`, `getEnvironment`, `getEnvVar`, `isCI`, `isRunningOnServer`          |
+| `/file`    | `fileExists`, `readFile`, `writeFile`, `mkdirSync`, `copyDirectoryContents`, `getFileExtension`. Node only    |
+| `/git`     | `getCurrentBranch`, `getLatestCommitHash`, `getLatestCommitInfo`, `hasUncommittedChanges` and more. Node only |
+
+`/env` reads `NODE_ENV` once, when it loads. In a Worker, read `env.ENVIRONMENT` instead.

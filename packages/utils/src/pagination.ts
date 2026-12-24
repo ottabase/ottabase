@@ -149,13 +149,23 @@ export function parsePaginationParams(
         search: options?.defaults?.search ?? '',
     };
     const MAX_PAGE = 1000;
+    const { maxPerPage } = PAGINATION_DEFAULTS;
 
-    function parsePage(value: unknown, fallback: number): number {
-        if (value === undefined || value === null || value === '') return fallback;
-        const raw = String(value);
+    function parseCount(value: unknown, fallback: number): number {
+        const raw = String(value ?? '');
         if (!/^\d+$/.test(raw)) return fallback;
         const parsed = Number(raw);
-        return Number.isSafeInteger(parsed) && parsed >= 1 && parsed <= MAX_PAGE ? parsed : fallback;
+        return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : fallback;
+    }
+
+    function parsePage(value: unknown, fallback: number): number {
+        const parsed = parseCount(value, fallback);
+        return parsed <= MAX_PAGE ? parsed : fallback;
+    }
+
+    /** Asking for more than the most gives the most, however much more was asked for. */
+    function parsePerPage(value: unknown): number {
+        return Math.min(parseCount(value, defaults.perPage), maxPerPage);
     }
 
     // Handle URLSearchParams
@@ -166,13 +176,9 @@ export function parsePaginationParams(
         const orderStr = source.get('order') || source.get('direction');
         const searchStr = source.get('search') || source.get('q');
 
-        const page = parsePage(pageStr, defaults.page);
-        const perPage = parsePage(perPageStr, defaults.perPage);
-
         return {
-            page,
-            perPage:
-                isNaN(perPage) || perPage < 1 ? defaults.perPage : Math.min(perPage, PAGINATION_DEFAULTS.maxPerPage),
+            page: parsePage(pageStr, defaults.page),
+            perPage: parsePerPage(perPageStr),
             orderBy: orderByStr || defaults.orderBy,
             order: orderStr === 'asc' || orderStr === 'desc' ? orderStr : defaults.order,
             search: searchStr || defaults.search,
@@ -180,22 +186,12 @@ export function parsePaginationParams(
     }
 
     // Handle plain object
-    const page = parsePage(source.page, defaults.page);
-
-    const perPageValue = source.perPage ?? source.per_page;
-    const perPage =
-        typeof perPageValue === 'number'
-            ? perPageValue
-            : perPageValue
-              ? parseInt(String(perPageValue), 10)
-              : defaults.perPage;
-
     const orderByValue = source.orderBy ?? source.order_by ?? source.sort;
     const orderValue = source.order ?? source.direction;
 
     return {
-        page,
-        perPage: isNaN(perPage) || perPage < 1 ? defaults.perPage : Math.min(perPage, PAGINATION_DEFAULTS.maxPerPage),
+        page: parsePage(source.page, defaults.page),
+        perPage: parsePerPage(source.perPage ?? source.per_page),
         orderBy: (orderByValue as string) || defaults.orderBy,
         order: orderValue === 'asc' || orderValue === 'desc' ? orderValue : defaults.order,
         search: (source.search as string) || (source.q as string) || defaults.search,
@@ -223,8 +219,31 @@ export interface CreatePaginatedResponseOptions<T> {
     page: number;
     /** Number of items per page */
     perPage: number;
-    /** Base path for generating URLs (e.g., "/api/users") */
+    /**
+     * The address of the list, for the links to the next and the previous page. Pass the request's query with it
+     * (`url.pathname + url.search`), and the links keep the search, the filter and the order.
+     */
     path: string;
+}
+
+/** The links to the pages around this one: the same address, with everything it asks for, at another page. */
+export function pageLinks(
+    path: string,
+    { page, perPage, totalPages }: { page: number; perPage: number; totalPages: number },
+): { next: string | null; prev: string | null } {
+    const [base, search = ''] = path.split('?');
+    const at = (target: number) => {
+        const query = new URLSearchParams(search);
+        query.delete('perPage');
+        query.set('page', String(target));
+        query.set('per_page', String(perPage));
+        return `${base}?${query}`;
+    };
+    return {
+        next: page < totalPages ? at(page + 1) : null,
+        // From past the end, back is the last page that has rows
+        prev: page > 1 ? at(Math.min(page - 1, totalPages)) : null,
+    };
 }
 
 /**
@@ -247,7 +266,8 @@ export function createPaginatedResponse<T>(options: CreatePaginatedResponseOptio
     const { data, total, page, perPage, path } = options;
 
     const totalPages = Math.max(1, Math.ceil(total / perPage));
-    const currentPage = Math.min(Math.max(1, page), totalPages);
+    // The page that was asked for, also when it lies past the end: the rows that come with it are that page's
+    const currentPage = Math.max(1, page);
 
     return {
         data,
@@ -256,8 +276,7 @@ export function createPaginatedResponse<T>(options: CreatePaginatedResponseOptio
             perPage,
             total,
             totalPages,
-            next: currentPage < totalPages ? `${path}?page=${currentPage + 1}&per_page=${perPage}` : null,
-            prev: currentPage > 1 ? `${path}?page=${currentPage - 1}&per_page=${perPage}` : null,
+            ...pageLinks(path, { page: currentPage, perPage, totalPages }),
         },
     };
 }
