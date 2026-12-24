@@ -151,3 +151,51 @@ describe('parseFuzzyInput — strictness', () => {
         expect(parse('32 jan 2020')).toBeNull();
     });
 });
+
+// July 21 2026 is a Tuesday
+describe('parseFuzzyInput — pointing words', () => {
+    it.each([
+        ['tomorrow', 'July 22, 2026'],
+        ['next friday', 'July 24, 2026'],
+        ['next tuesday', 'July 28, 2026'],
+        ['last tuesday', 'July 14, 2026'],
+        ['last friday', 'July 17, 2026'],
+        ['this monday', 'July 20, 2026'],
+        ['this sun', 'July 26, 2026'],
+        ['3 days ago', 'July 18, 2026'],
+        ['a week ago', 'July 14, 2026'],
+        ['in two weeks', 'August 4, 2026'],
+        ['next friday 9pm', 'July 24, 2026 at 21:00'],
+        ['last friday evening', 'Evening of July 17, 2026'],
+    ])('%s', (input, label) => {
+        expect(parse(input)!.label).toBe(label);
+    });
+
+    it.each([
+        ['last month', 'month', 2026, 5],
+        ['next month', 'month', 2026, 7],
+        ['last may', 'month', 2026, 4],
+        ['last december', 'month', 2025, 11],
+        ['next may', 'month', 2027, 4],
+        ['two months ago', 'month', 2026, 4],
+        ['last year', 'year', 2025, 0],
+        ['ten years ago', 'year', 2016, 0],
+    ])('%s stays at %s resolution', (input, resolution, year, month) => {
+        const f = parse(input)!;
+        const at = new Date(f.timestamp * 1000);
+        expect([f.resolution, at.getUTCFullYear(), at.getUTCMonth()]).toEqual([resolution, year, month]);
+    });
+
+    it('takes the last season that is over, and the next that has not begun', () => {
+        expect(parse('last summer')!.label).toBe('Summer 2025'); // 2026's is still on
+        expect(parse('last spring')!.label).toBe('Spring 2026');
+        expect(parse('next summer')!.label).toBe('Summer 2027');
+        expect(parse('early last year')!.label).toBe('Early 2025');
+    });
+
+    it('still refuses what it cannot be sure of', () => {
+        for (const input of ['friday', 'next', 'last banana', 'next friday may', 'last friday yesterday', '3 days']) {
+            expect(parse(input)).toBeNull();
+        }
+    });
+});

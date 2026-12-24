@@ -65,16 +65,6 @@ export function clearChildren(element: HTMLElement): void {
     }
 }
 
-/** Set display of an element */
-export function setVisible(element: HTMLElement, visible: boolean): void {
-    element.style.display = visible ? '' : 'none';
-}
-
-/** Toggle a CSS class on an element */
-export function toggleClass(element: HTMLElement, className: string, force?: boolean): void {
-    element.classList.toggle(className, force);
-}
-
 /** Add click-outside listener that calls handler when clicking outside target */
 export function onClickOutside(target: HTMLElement, handler: () => void): () => void {
     const listener = (e: MouseEvent) => {
@@ -83,101 +73,91 @@ export function onClickOutside(target: HTMLElement, handler: () => void): () => 
         }
     };
     // Delay adding the listener to avoid the opening click triggering it
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
         document.addEventListener('mousedown', listener);
     });
-    return () => document.removeEventListener('mousedown', listener);
+    return () => {
+        cancelAnimationFrame(frame);
+        document.removeEventListener('mousedown', listener);
+    };
 }
 
-/** Add keyboard listener for Escape key */
+/**
+ * Escape, for the innermost open thing only. Heard on the window before anything in the document, so a dialog or a sheet
+ * around the picker stays open and gets the next one.
+ */
 export function onEscape(handler: () => void): () => void {
     const listener = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') handler();
+        if (e.key !== 'Escape') return;
+        e.preventDefault();
+        e.stopPropagation();
+        handler();
     };
-    document.addEventListener('keydown', listener);
-    return () => document.removeEventListener('keydown', listener);
+    window.addEventListener('keydown', listener, true);
+    return () => window.removeEventListener('keydown', listener, true);
 }
 
-export type FixedPopoverPositionOptions = {
-    gap?: number;
-    margin?: number;
-    zIndex?: string;
-};
+/** Motion the page allows: the element can animate and the person has not asked for less of it. */
+export function canMove(element: Element): boolean {
+    return typeof element.animate === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+}
 
-export type FixedPopoverPositioner = {
+export type PopoverPositioner = {
     update: () => void;
     dispose: () => void;
 };
 
 /**
- * Keeps a popover in `position: fixed` under the trigger so it is not clipped by
- * `overflow: auto|hidden` ancestors (e.g. narrow sidebars). Clamps to the viewport
- * and flips above the trigger when there is not enough room below.
+ * Holds a popover under its trigger, or over it when there is more room there. It is shown in the browser's top layer
+ * where there is one, so no clipping or scrolling box around the field can cut it off, and it never leaves the window.
  */
-export function createFixedPopoverPositioner(
-    trigger: HTMLElement,
-    popover: HTMLElement,
-    options: FixedPopoverPositionOptions = {},
-): FixedPopoverPositioner {
-    const gap = options.gap ?? 6;
-    const margin = options.margin ?? 8;
-    const zIndex = options.zIndex ?? '110';
+export function createPopoverPositioner(trigger: HTMLElement, popover: HTMLElement): PopoverPositioner {
+    const gap = 6;
+    const margin = 8;
+    if (typeof popover.showPopover === 'function') {
+        popover.setAttribute('popover', 'manual');
+        popover.showPopover();
+    }
 
+    // Chosen once per opening: a panel that grows or shrinks while it is used must not jump over its field
+    let side: 'top' | 'bottom' | null = null;
     const update = () => {
         if (popover.style.display === 'none') return;
         const rect = trigger.getBoundingClientRect();
-        popover.style.position = 'fixed';
-        popover.style.zIndex = zIndex;
-        popover.style.boxSizing = 'border-box';
-        popover.style.right = 'auto';
-        popover.style.bottom = 'auto';
+        const room = { bottom: window.innerHeight - rect.bottom - gap - margin, top: rect.top - gap - margin };
+        popover.style.maxHeight = `${window.innerHeight - margin * 2}px`;
+        const width = popover.offsetWidth;
+        const height = popover.offsetHeight;
+        side ??= height > room.bottom && room.top > room.bottom ? 'top' : 'bottom';
+        popover.dataset.side = side;
 
-        const pw = popover.offsetWidth;
-        const ph = popover.offsetHeight;
-        let left = rect.left;
-        let top = rect.bottom + gap;
-
-        left = Math.max(margin, Math.min(left, window.innerWidth - pw - margin));
-        if (top + ph > window.innerHeight - margin && rect.top - gap - ph >= margin) {
-            top = rect.top - ph - gap;
-        }
-        top = Math.max(margin, Math.min(top, window.innerHeight - ph - margin));
-
+        const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
+        const wanted = side === 'bottom' ? rect.bottom + gap : rect.top - gap - height;
+        const top = Math.max(margin, Math.min(wanted, window.innerHeight - height - margin));
         popover.style.left = `${Math.round(left)}px`;
         popover.style.top = `${Math.round(top)}px`;
     };
-
     update();
-    const raf = requestAnimationFrame(() => {
-        requestAnimationFrame(update);
-    });
 
-    window.addEventListener('scroll', update, true);
-    window.addEventListener('resize', update);
-    const vv = window.visualViewport;
-    if (vv) {
-        vv.addEventListener('resize', update);
-        vv.addEventListener('scroll', update);
-    }
-
-    const dispose = () => {
-        cancelAnimationFrame(raf);
-        window.removeEventListener('scroll', update, true);
-        window.removeEventListener('resize', update);
-        if (vv) {
-            vv.removeEventListener('resize', update);
-            vv.removeEventListener('scroll', update);
-        }
-        popover.style.position = '';
-        popover.style.left = '';
-        popover.style.top = '';
-        popover.style.right = '';
-        popover.style.bottom = '';
-        popover.style.zIndex = '';
-        popover.style.boxSizing = '';
+    const onScroll = (e: Event) => {
+        if (!(e.target instanceof Node && popover.contains(e.target))) update();
     };
+    window.addEventListener('scroll', onScroll, true);
+    window.addEventListener('resize', update);
+    window.visualViewport?.addEventListener('resize', update);
 
-    return { update, dispose };
+    return {
+        update,
+        dispose() {
+            window.removeEventListener('scroll', onScroll, true);
+            window.removeEventListener('resize', update);
+            window.visualViewport?.removeEventListener('resize', update);
+            if (popover.isConnected && popover.hasAttribute('popover')) popover.hidePopover();
+            popover.style.left = '';
+            popover.style.top = '';
+            popover.style.maxHeight = '';
+        },
+    };
 }
 
 // ---------------------------------------------------------------------------

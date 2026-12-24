@@ -43,6 +43,8 @@ import type { OttaDateConfig, TimestampFormat } from './types';
 // Config defaults
 // ---------------------------------------------------------------------------
 
+const DEFAULT_DISPLAY_FORMAT = 'MMM d, yyyy';
+
 const DEFAULT_CONFIG: Required<
     Pick<
         OttaDateConfig,
@@ -61,11 +63,11 @@ const DEFAULT_CONFIG: Required<
     timestampFormat: 'unix',
     locale: 'en-US',
     firstDayOfWeek: 1,
-    displayFormat: 'MMM d, yyyy',
+    displayFormat: DEFAULT_DISPLAY_FORMAT,
     timeDisplayFormat: 'HH:mm',
     classPrefix: 'ottadate',
     inline: false,
-    placeholder: 'Select date…',
+    placeholder: 'Select a date',
     disabled: false,
 };
 
@@ -173,9 +175,10 @@ export function getWeekdayLabels(weekStartsOn: 0 | 1 = 1, localeStr: string = 'e
     // Jan 3 2021 is Sunday
     const dates = Array.from({ length: 7 }, (_, i) => new Date(2021, 0, 3 + i));
     const labels = dates.map((d) => {
-        const label = formatter.format(d);
-        // Truncate to 2 characters for common calendar headers (e.g., "Mon" -> "Mo")
-        return label.slice(0, 2);
+        // Two letters, as printed calendars do ("Mon" -> "Mo"), counted the way a reader counts them: a letter with its
+        // vowel sign is one in Malayalam or Hindi, and must not be cut in half
+        const letters = formatter.format(d).match(/\P{M}\p{M}*/gu) ?? [];
+        return letters.slice(0, 2).join('');
     });
     if (weekStartsOn === 1) {
         return [...labels.slice(1), labels[0]];
@@ -207,8 +210,14 @@ export function formatDate(date: Date | null, formatStr: string, localeObj?: any
     return fnsFormat(date, formatStr, options);
 }
 
-/** Format a date for display with user's timezone context */
+/**
+ * Format a date for display with user's timezone context. With no `displayFormat` of its own, a date is written the way
+ * its locale writes it: "Dec 29, 2026" in en-US, "29.12.2026" in de-DE.
+ */
 export function formatDisplay(date: Date | null, displayFormat: string, localeObj?: any): string {
+    if (typeof localeObj === 'string' && displayFormat === DEFAULT_DISPLAY_FORMAT && date && isValid(date)) {
+        return new Intl.DateTimeFormat(localeObj, { dateStyle: 'medium' }).format(date);
+    }
     return formatDate(date, displayFormat, localeObj);
 }
 

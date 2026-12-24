@@ -1,8 +1,8 @@
 /**
  * @ottabase/ottadate — DateTimePicker
  *
- * Framework-agnostic date + time picker. Calendar with time inputs below.
- * Getter/setter works with UTC unix timestamps by default.
+ * Framework-agnostic date + time picker. A calendar, and under it the day as a line: drag along it for the time, or type
+ * the hour and the minute. Getter/setter works with UTC unix timestamps by default.
  *
  * Usage:
  *   const picker = OttaDate.createDateTimePicker(container, {
@@ -16,48 +16,29 @@
 import { toZonedTime } from 'date-fns-tz';
 import type { DateTimePickerInstance, DateTimePickerOptions } from '../core/types';
 import {
-    buildCalendarGrid,
     formatDisplay,
     formatTime,
     fromDate,
     getIntlLocale,
-    getMonthNames,
-    getMonthNamesShort,
-    getWeekdayLabels,
-    getYearRange,
-    isDateInBounds,
-    isSameDay,
-    isSameMonth,
     pad2,
     resolveConfig,
     resolveTimezone,
     toDate,
 } from '../core/utils';
-import {
-    btn,
-    clearChildren,
-    createFixedPopoverPositioner,
-    div,
-    el,
-    iconCalendar,
-    iconChevronLeft,
-    iconChevronRight,
-    iconClock,
-    iconX,
-    onClickOutside,
-    onEscape,
-    span,
-    type FixedPopoverPositioner,
-} from '../dom/helpers';
+import { createCalendar, isOut, nearestDay, rememberMonths } from '../dom/calendar';
+import { btn, div, el, span } from '../dom/helpers';
+import { createShell } from '../dom/shell';
 
-type ViewMode = 'days' | 'months' | 'years';
+const DAY = 24 * 60;
+/** The line snaps to this many minutes, or to the picker's own step when that is wider. */
+const LINE_STEP = 15;
 
 export function createDateTimePicker(
     container: HTMLElement,
     options: DateTimePickerOptions = {},
 ): DateTimePickerInstance {
     let config = resolveConfig({
-        placeholder: 'Select date & time…',
+        placeholder: 'Select date and time',
         showSeconds: false,
         use12Hour: false,
         minuteStep: 1,
@@ -65,571 +46,297 @@ export function createDateTimePicker(
     });
 
     const tz = resolveTimezone(config.timezone!);
-    let selectedDate = toDate(config.value, tz);
-    let viewDate = selectedDate ? new Date(selectedDate) : tz ? toZonedTime(new Date(), tz) : new Date();
-    let viewMode: ViewMode = 'days';
-    let isOpen = false;
-    let removeClickOutside: (() => void) | null = null;
-    let removeEscapeHandler: (() => void) | null = null;
-    let popoverPosition: FixedPopoverPositioner | null = null;
+    const now = () => (tz ? toZonedTime(new Date(), tz) : new Date());
+    const min = config.minDate ? toDate(config.minDate as any, tz) : null;
+    const max = config.maxDate ? toDate(config.maxDate as any, tz) : null;
+    let selected = toDate(config.value, tz);
 
-    const minDate = config.minDate ? toDate(config.minDate as any, tz) : null;
-    const maxDate = config.maxDate ? toDate(config.maxDate as any, tz) : null;
+    // The clock is kept beside the date, so a time can be set first and the next day picked keeps it
+    let hours = 0;
+    let minutes = 0;
+    let seconds = 0;
+    const readClock = (date: Date) => {
+        hours = date.getHours();
+        minutes = date.getMinutes();
+        seconds = date.getSeconds();
+    };
+    readClock(selected ?? now());
 
-    // Initialize time from selected date or now
-    const initialTimeSource = selectedDate || (tz ? toZonedTime(new Date(), tz) : new Date());
-    let hours = initialTimeSource.getHours();
-    let minutes = initialTimeSource.getMinutes();
-    let seconds = initialTimeSource.getSeconds();
-
-    const root = div('ottadate');
-    if (config.inline) root.classList.add('ottadate--inline');
-    container.appendChild(root);
-
-    // Trigger
-    const trigger = el('button', {
-        className: 'ottadate-trigger',
-        type: 'button',
-        'aria-haspopup': 'dialog',
-        'aria-expanded': 'false',
-    }) as HTMLButtonElement;
-
-    if (config.disabled) {
-        trigger.setAttribute('aria-disabled', 'true');
-    }
-
-    const triggerIcon = span('ottadate-trigger-icon', '');
-    triggerIcon.innerHTML = iconCalendar();
-    const triggerText = span('ottadate-trigger-text', '');
-    const triggerClear = el('button', {
-        className: 'ottadate-trigger-clear',
-        type: 'button',
-        'aria-label': 'Clear',
-    }) as HTMLButtonElement;
-    triggerClear.innerHTML = iconX();
-    triggerClear.style.display = 'none';
-
-    trigger.append(triggerIcon, triggerText, triggerClear);
-    if (!config.inline) root.appendChild(trigger);
-
-    // Popover
-    const popover = div('ottadate-popover');
-    popover.style.display = config.inline ? '' : 'none';
-    if (config.inline) isOpen = true;
-    root.appendChild(popover);
-
-    // --- Rendering ---
-
-    function getDisplayText(): string {
-        const localeStr = getIntlLocale(config.locale);
-        if (!selectedDate) return '';
-        const dateStr = formatDisplay(selectedDate, config.displayFormat!, config.locale);
-        const timeFmt = config.showSeconds ? 'HH:mm:ss' : 'HH:mm';
-        const formatStr12h = config.showSeconds ? 'hh:mm:ss a' : 'hh:mm a';
-        const timeStr = formatTime(selectedDate, config.use12Hour ? formatStr12h : timeFmt, config.locale);
-        return `${dateStr} ${timeStr}`;
-    }
-
-    function updateTriggerText() {
-        const text = getDisplayText();
-        if (text) {
-            triggerText.textContent = text;
-            triggerText.classList.remove('ottadate-trigger-placeholder');
-            triggerClear.style.display = '';
-        } else {
-            triggerText.textContent = config.placeholder!;
-            triggerText.classList.add('ottadate-trigger-placeholder');
-            triggerClear.style.display = 'none';
-        }
-    }
-
-    function renderHeader() {
-        const header = div('ottadate-header');
-
-        const prevBtn = btn('ottadate-nav-btn', '', () => {
-            if (viewMode === 'days') {
-                viewDate = new Date(viewDate.getFullYear(), viewDate.getMonth() - 1, 1);
-            } else if (viewMode === 'months') {
-                viewDate = new Date(viewDate.getFullYear() - 1, viewDate.getMonth(), 1);
-            } else {
-                viewDate = new Date(viewDate.getFullYear() - 20, viewDate.getMonth(), 1);
-            }
+    const shell = createShell(container, {
+        inline: config.inline,
+        isDisabled: () => Boolean(config.disabled),
+        label: 'Choose a date and time',
+        clearLabel: 'Clear',
+        onOpen() {
+            calendar.show(selected ?? now());
+            if (selected) readClock(selected);
             render();
-        });
-        prevBtn.innerHTML = iconChevronLeft();
+        },
+        onClear: () => pick(null),
+    });
 
-        let titleText: string;
-        const localeStr = getIntlLocale(config.locale);
-        if (viewMode === 'days') {
-            titleText = `${getMonthNames(localeStr)[viewDate.getMonth()]} ${viewDate.getFullYear()}`;
-        } else if (viewMode === 'months') {
-            titleText = `${viewDate.getFullYear()}`;
-        } else {
-            const start = viewDate.getFullYear() - 10;
-            const end = viewDate.getFullYear() + 10;
-            titleText = `${start} – ${end}`;
-        }
+    const calendar = createCalendar({
+        look: () => ({
+            locale: getIntlLocale(config.locale),
+            weekStart: config.firstDayOfWeek ?? 1,
+            today: now(),
+            min,
+            max,
+            disabled: config.disabled,
+        }),
+        selected: () => selected,
+        onPick: (day) => pick(at(day)),
+        repaint: render,
+        within: () => shell.popover,
+    });
 
-        const titleBtn = btn('ottadate-header-title', titleText, () => {
-            if (viewMode === 'days') viewMode = 'months';
-            else if (viewMode === 'months') viewMode = 'years';
-            else viewMode = 'days';
-            render();
-        });
+    /** Where a time goes that is set before any day: today, or the nearest day that may be picked. */
+    const anyDay = () => selected ?? nearestDay(now(), { min, max });
+    /** A day, at the time on the clock. */
+    const at = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate(), hours, minutes, seconds);
 
-        const nextBtn = btn('ottadate-nav-btn', '', () => {
-            if (viewMode === 'days') {
-                viewDate = new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 1);
-            } else if (viewMode === 'months') {
-                viewDate = new Date(viewDate.getFullYear() + 1, viewDate.getMonth(), 1);
-            } else {
-                viewDate = new Date(viewDate.getFullYear() + 20, viewDate.getMonth(), 1);
-            }
-            render();
-        });
-        nextBtn.innerHTML = iconChevronRight();
-
-        header.append(prevBtn, titleBtn, nextBtn);
-        return header;
+    function label(): string | null {
+        if (!selected) return null;
+        const clock = config.showSeconds ? ':ss' : '';
+        const time = formatTime(selected, config.use12Hour ? `hh:mm${clock} a` : `HH:mm${clock}`, config.locale);
+        return `${formatDisplay(selected, config.displayFormat!, config.locale)} ${time}`;
     }
 
-    function renderDayGrid() {
-        const fragment = document.createDocumentFragment();
+    // --- The time ---
 
-        const weekdaysRow = div('ottadate-weekdays');
-        const localeStr = getIntlLocale(config.locale);
-        for (const label of getWeekdayLabels(config.firstDayOfWeek, localeStr)) {
-            weekdaysRow.appendChild(span('ottadate-weekday', label));
-        }
-        fragment.appendChild(weekdaysRow);
-
-        const daysGrid = div('ottadate-days');
-        const days = buildCalendarGrid(viewDate.getFullYear(), viewDate.getMonth(), config.firstDayOfWeek);
-        const today = tz ? toZonedTime(new Date(), tz) : new Date();
-
-        for (const day of days) {
-            const dayBtn = btn('ottadate-day', day.getDate().toString(), () => {
-                selectDay(day);
-            });
-
-            if (!isSameMonth(day, viewDate)) {
-                dayBtn.classList.add('ottadate-day--outside');
-            }
-            if (isSameDay(day, today)) {
-                dayBtn.classList.add('ottadate-day--today');
-            }
-            if (selectedDate && isSameDay(day, selectedDate)) {
-                dayBtn.classList.add('ottadate-day--selected');
-            }
-            if (!isDateInBounds(day, minDate, maxDate)) {
-                dayBtn.classList.add('ottadate-day--disabled');
-            }
-
-            daysGrid.appendChild(dayBtn);
-        }
-        fragment.appendChild(daysGrid);
-        return fragment;
-    }
-
-    function renderMonthGrid() {
-        const grid = div('ottadate-months');
-        const localeStr = getIntlLocale(config.locale);
-        const months = getMonthNamesShort(localeStr);
-        const today = tz ? toZonedTime(new Date(), tz) : new Date();
-        const currentYear = today.getFullYear();
-        const currentMonth = today.getMonth();
-
-        months.forEach((name, idx) => {
-            const monthBtn = btn('ottadate-month-cell', name, () => {
-                viewDate = new Date(viewDate.getFullYear(), idx, 1);
-                viewMode = 'days';
-                render();
-            });
-            if (viewDate.getFullYear() === currentYear && idx === currentMonth) {
-                monthBtn.classList.add('ottadate-month-cell--current');
-            }
-            if (
-                selectedDate &&
-                viewDate.getFullYear() === selectedDate.getFullYear() &&
-                idx === selectedDate.getMonth()
-            ) {
-                monthBtn.classList.add('ottadate-month-cell--selected');
-            }
-            grid.appendChild(monthBtn);
-        });
-        return grid;
-    }
-
-    function renderYearGrid() {
-        const grid = div('ottadate-years');
-        const years = getYearRange(viewDate.getFullYear(), 10);
-        const today = tz ? toZonedTime(new Date(), tz) : new Date();
-        const currentYear = today.getFullYear();
-
-        for (const year of years) {
-            const yearBtn = btn('ottadate-year-cell', year.toString(), () => {
-                viewDate = new Date(year, viewDate.getMonth(), 1);
-                viewMode = 'months';
-                render();
-            });
-            if (year === currentYear) yearBtn.classList.add('ottadate-year-cell--current');
-            if (selectedDate && year === selectedDate.getFullYear())
-                yearBtn.classList.add('ottadate-year-cell--selected');
-            grid.appendChild(yearBtn);
-        }
-        return grid;
-    }
-
-    function renderTimeSelector() {
-        const timeRow = div('ottadate-time');
-
-        const label = span('ottadate-time-label', '');
-        label.innerHTML = iconClock() + ' <span>Time</span>';
-
-        const scrollContainer = div('ottadate-time-scroll');
-
-        // Compute display hour for 12h mode
-        const displayHour = config.use12Hour ? hours % 12 || 12 : hours;
-        const hourMax = config.use12Hour ? 12 : 23;
-        const hourMin = config.use12Hour ? 1 : 0;
-
-        // Hour input
-        const hourInput = el('input', {
-            className: 'ottadate-time-input',
-            type: 'number',
+    function timeRow(): HTMLElement {
+        const inputs: { input: HTMLInputElement; read: () => number }[] = [];
+        const line = el('input', {
+            className: 'ottadate-timeline-input',
+            type: 'range',
+            min: '0',
+            max: String(DAY - 1),
+            step: '1',
+            'aria-label': 'Time of day',
         }) as HTMLInputElement;
-        hourInput.min = String(hourMin);
-        hourInput.max = String(hourMax);
-        hourInput.value = pad2(displayHour);
-        hourInput.addEventListener('change', () => {
-            if (config.disabled) {
-                hourInput.value = pad2(config.use12Hour ? hours % 12 || 12 : hours);
-                return;
-            }
-            let val = parseInt(hourInput.value, 10) || 0;
-            if (config.use12Hour) {
-                val = Math.max(1, Math.min(12, val));
-                const isPM = hours >= 12;
-                hours = val === 12 ? (isPM ? 12 : 0) : isPM ? val + 12 : val;
-            } else {
-                hours = Math.max(0, Math.min(23, val));
-            }
-            hourInput.value = pad2(config.use12Hour ? hours % 12 || 12 : hours);
-            applyTimeToSelected();
+        line.dataset.key = 'timeline';
+        line.disabled = Boolean(config.disabled);
+
+        const period = btn('ottadate-time-period', '', () => {
+            if (config.disabled) return;
+            hours = (hours + 12) % 24;
+            commit();
         });
+        period.setAttribute('aria-label', 'AM or PM');
 
-        const sep1 = span('ottadate-time-separator', ':');
+        /** The clock on the fields and on the line, wherever it was changed from. */
+        const sync = () => {
+            for (const { input, read } of inputs) if (input !== document.activeElement) input.value = pad2(read());
+            const minuteOfDay = hours * 60 + minutes;
+            line.value = String(minuteOfDay);
+            line.style.setProperty('--od-at', String(minuteOfDay / DAY));
+            line.setAttribute('aria-valuetext', `${pad2(hours)}:${pad2(minutes)}`);
+            period.textContent = hours < 12 ? 'AM' : 'PM';
+            shell.show(label(), config.placeholder!);
+        };
+        const commit = () => {
+            selected = at(anyDay());
+            sync();
+            emit();
+        };
 
-        // Minute input
-        const minInput = el('input', {
-            className: 'ottadate-time-input',
-            type: 'number',
-        }) as HTMLInputElement;
-        minInput.min = '0';
-        minInput.max = '59';
-        minInput.value = pad2(minutes);
-        minInput.addEventListener('change', () => {
-            if (config.disabled) {
-                minInput.value = pad2(minutes);
-                return;
-            }
-            minutes = Math.max(0, Math.min(59, parseInt(minInput.value, 10) || 0));
-            minInput.value = pad2(minutes);
-            applyTimeToSelected();
-        });
-
-        scrollContainer.append(hourInput, sep1, minInput);
-
-        // Optional seconds input
-        if (config.showSeconds) {
-            const sep2 = span('ottadate-time-separator', ':');
-            const secInput = el('input', {
+        const field = (
+            name: string,
+            range: () => [number, number],
+            step: number,
+            read: () => number,
+            write: (value: number) => void,
+        ) => {
+            const [from, to] = range();
+            const input = el('input', {
                 className: 'ottadate-time-input',
                 type: 'number',
+                inputmode: 'numeric',
+                min: String(from),
+                max: String(to),
+                step: String(step),
+                'aria-label': name,
             }) as HTMLInputElement;
-            secInput.min = '0';
-            secInput.max = '59';
-            secInput.value = pad2(seconds);
-            secInput.addEventListener('change', () => {
-                if (config.disabled) {
-                    secInput.value = pad2(seconds);
-                    return;
-                }
-                seconds = Math.max(0, Math.min(59, parseInt(secInput.value, 10) || 0));
-                secInput.value = pad2(seconds);
-                applyTimeToSelected();
+            input.dataset.key = `time-${name}`;
+            input.disabled = Boolean(config.disabled);
+            const apply = (value: number) => {
+                write(Math.max(from, Math.min(to, value)));
+                input.value = pad2(read());
+                commit();
+            };
+            input.addEventListener('focus', () => input.select());
+            input.addEventListener('change', () => apply(parseInt(input.value, 10) || 0));
+            // Up and Down go round: after 55, in fives, comes 00
+            input.addEventListener('keydown', (e) => {
+                if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+                e.preventDefault();
+                const next = read() + (e.key === 'ArrowUp' ? step : -step);
+                apply(next > to ? from : next < from ? to - ((to - from) % step) : next);
             });
-            scrollContainer.append(sep2, secInput);
-        }
+            inputs.push({ input, read });
+            return input;
+        };
 
-        // 12-hour AM/PM toggle (shown when in 12h mode)
-        if (config.use12Hour) {
-            const period = hours < 12 ? 'AM' : 'PM';
-            const periodBtn = btn('ottadate-time-period', period, () => {
-                if (config.disabled) return;
-                if (hours < 12) hours += 12;
-                else hours -= 12;
-                applyTimeToSelected();
-                render();
-            });
-            scrollContainer.appendChild(periodBtn);
-        }
-
-        // 12h / 24h clock toggle — always visible
-        const clockToggle = div('ottadate-clock-toggle');
-        const btn12 = btn('ottadate-clock-toggle-btn', '12h', () => {
-            if (config.disabled) return;
-            if (config.use12Hour) return;
-            config = resolveConfig({ ...config, use12Hour: true });
-            render();
-        });
-        const btn24 = btn('ottadate-clock-toggle-btn', '24h', () => {
-            if (config.disabled) return;
-            if (!config.use12Hour) return;
-            config = resolveConfig({ ...config, use12Hour: false });
-            render();
-        });
-        if (config.use12Hour) btn12.classList.add('ottadate-clock-toggle-btn--active');
-        else btn24.classList.add('ottadate-clock-toggle-btn--active');
-        clockToggle.append(btn12, btn24);
-
-        timeRow.append(label, scrollContainer, clockToggle);
-
-        const container = div('ottadate-time-container');
-        container.style.display = 'flex';
-        container.style.flexDirection = 'column';
-        container.appendChild(timeRow);
-
-        // Time Presets Row
-        const presetsRow = div('ottadate-time-presets');
-        presetsRow.style.display = 'flex';
-        presetsRow.style.gap = '0.5rem';
-        presetsRow.style.marginTop = '0.5rem';
-
-        const btnStartOfDay = btn('ottadate-footer-btn', '00:00', () => {
-            if (config.disabled) return;
-            hours = 0;
-            minutes = 0;
-            seconds = 0;
-            applyTimeToSelected();
-            render();
-        });
-        const btnNoon = btn('ottadate-footer-btn', '12:00', () => {
-            if (config.disabled) return;
-            hours = 12;
-            minutes = 0;
-            seconds = 0;
-            applyTimeToSelected();
-            render();
-        });
-        const btnEndOfDay = btn('ottadate-footer-btn', '23:59', () => {
-            if (config.disabled) return;
-            hours = 23;
-            minutes = 59;
-            seconds = 59;
-            applyTimeToSelected();
-            render();
-        });
-        btnStartOfDay.style.flex = '1';
-        btnNoon.style.flex = '1';
-        btnEndOfDay.style.flex = '1';
-
-        presetsRow.append(btnStartOfDay, btnNoon, btnEndOfDay);
-        container.appendChild(presetsRow);
-
-        return container;
-    }
-
-    function renderFooter() {
-        const footer = div('ottadate-footer');
-
-        const nowBtn = btn('ottadate-footer-btn ottadate-footer-btn--primary', 'Now', () => {
-            if (config.disabled) return;
-            const now = tz ? toZonedTime(new Date(), tz) : new Date();
-            selectedDate = now;
-            hours = now.getHours();
-            minutes = now.getMinutes();
-            seconds = now.getSeconds();
-            viewDate = new Date(now);
-            viewMode = 'days';
-            updateTriggerText();
-            emitChange();
-            render();
-        });
-
-        const clearBtn = btn('ottadate-footer-btn', 'Clear', () => {
-            if (config.disabled) return;
-            selectedDate = null;
-            updateTriggerText();
-            emitChange();
-            render();
-        });
-
-        footer.append(nowBtn, clearBtn);
-        return footer;
-    }
-
-    function render() {
-        clearChildren(popover);
-        popover.appendChild(renderHeader());
-
-        if (viewMode === 'days') {
-            popover.appendChild(renderDayGrid());
-            popover.appendChild(renderTimeSelector());
-        } else if (viewMode === 'months') {
-            popover.appendChild(renderMonthGrid());
-        } else {
-            popover.appendChild(renderYearGrid());
-        }
-
-        popover.appendChild(renderFooter());
-
-        if (isOpen && !config.inline) {
-            popoverPosition?.update();
-            requestAnimationFrame(() => popoverPosition?.update());
-        }
-    }
-
-    // --- Actions ---
-
-    function selectDay(date: Date) {
-        if (config.disabled) return;
-        // Preserve current time when selecting a new day
-        selectedDate = new Date(date.getFullYear(), date.getMonth(), date.getDate(), hours, minutes, seconds);
-        updateTriggerText();
-        emitChange();
-        render();
-    }
-
-    function applyTimeToSelected() {
-        if (!selectedDate) {
-            // If no date selected yet, use today
-            const today = new Date();
-            selectedDate = new Date(today.getFullYear(), today.getMonth(), today.getDate(), hours, minutes, seconds);
-        } else {
-            selectedDate = new Date(
-                selectedDate.getFullYear(),
-                selectedDate.getMonth(),
-                selectedDate.getDate(),
-                hours,
-                minutes,
-                seconds,
+        const hour = field(
+            'Hour',
+            () => (config.use12Hour ? [1, 12] : [0, 23]),
+            1,
+            () => (config.use12Hour ? hours % 12 || 12 : hours),
+            (value) => (hours = config.use12Hour ? (value % 12) + (hours >= 12 ? 12 : 0) : value),
+        );
+        const minute = field(
+            'Minute',
+            () => [0, 59],
+            config.minuteStep || 1,
+            () => minutes,
+            (value) => (minutes = value),
+        );
+        const clock = div('ottadate-time-scroll', hour, span('ottadate-time-separator', ':'), minute);
+        if (config.showSeconds) {
+            clock.append(
+                span('ottadate-time-separator', ':'),
+                field(
+                    'Second',
+                    () => [0, 59],
+                    1,
+                    () => seconds,
+                    (value) => (seconds = value),
+                ),
             );
         }
-        updateTriggerText();
-        emitChange();
+        if (config.use12Hour) clock.appendChild(period);
+
+        // Moving along the line shows the time at once and reports it when you let go
+        const snap = Math.max(LINE_STEP, config.minuteStep || 1);
+        line.addEventListener('input', () => {
+            const value = Math.min(DAY - 1, Math.round(Number(line.value) / snap) * snap);
+            hours = Math.floor(value / 60);
+            minutes = value % 60;
+            seconds = 0;
+            selected = at(anyDay());
+            sync();
+        });
+        line.addEventListener('change', emit);
+        line.addEventListener('keydown', (e) => {
+            const by = { ArrowRight: snap, ArrowUp: snap, ArrowLeft: -snap, ArrowDown: -snap }[e.key];
+            if (!by) return;
+            e.preventDefault();
+            const value = Math.max(0, Math.min(DAY - 1, Math.round((hours * 60 + minutes + by) / snap) * snap));
+            hours = Math.floor(value / 60);
+            minutes = value % 60;
+            commit();
+        });
+
+        const preset = (text: string, h: number, m: number, s: number) => {
+            const button = btn('ottadate-timeline-mark', text, () => {
+                if (config.disabled) return;
+                [hours, minutes, seconds] = [h, m, s];
+                commit();
+            });
+            button.dataset.key = `mark-${text}`;
+            return button;
+        };
+        const marks = config.use12Hour ? ['12 am', 'Noon', '11:59 pm'] : ['00:00', '12:00', '23:59'];
+
+        const face = (text: string, on: boolean) => {
+            const button = btn('ottadate-clock-toggle-btn', text, () => {
+                if (config.disabled || on === config.use12Hour) return;
+                config = resolveConfig({ ...config, use12Hour: on });
+                update();
+            });
+            button.classList.toggle('ottadate-clock-toggle-btn--active', on === Boolean(config.use12Hour));
+            button.setAttribute('aria-pressed', String(on === Boolean(config.use12Hour)));
+            button.dataset.key = `face-${text}`;
+            return button;
+        };
+
+        const row = div(
+            'ottadate-time-container',
+            div('ottadate-time', clock, div('ottadate-clock-toggle', face('12h', true), face('24h', false))),
+            div(
+                'ottadate-timeline',
+                line,
+                div(
+                    'ottadate-timeline-marks',
+                    preset(marks[0], 0, 0, 0),
+                    preset(marks[1], 12, 0, 0),
+                    preset(marks[2], 23, 59, 59),
+                ),
+            ),
+        );
+        sync();
+        return row;
     }
 
-    function emitChange() {
-        if (config.onChange) {
-            config.onChange(fromDate(selectedDate, config.timestampFormat!, tz));
-        }
+    function footer(): HTMLElement {
+        const nowButton = btn('ottadate-footer-btn ottadate-footer-btn--primary', 'Now', () => {
+            if (config.disabled) return;
+            readClock(now());
+            calendar.show(now());
+            pick(now());
+        });
+        const clear = btn('ottadate-footer-btn', 'Clear', () => {
+            if (!config.disabled) pick(null);
+        });
+        nowButton.disabled = isOut(now(), { min, max });
+        nowButton.dataset.key = 'now';
+        clear.dataset.key = 'clear';
+        const group = div('ottadate-footer-group', nowButton, clear);
+        if (config.inline) return div('ottadate-footer', group);
+        const done = btn('ottadate-footer-btn ottadate-footer-btn--done', 'Done', shell.close);
+        done.dataset.key = 'done';
+        return div('ottadate-footer', group, done);
     }
 
-    function openPicker() {
-        if (isOpen || config.disabled) return;
-        isOpen = true;
-        popover.style.display = '';
-        trigger.setAttribute('aria-expanded', 'true');
-        viewMode = 'days';
-        if (selectedDate) {
-            viewDate = new Date(selectedDate);
-            hours = selectedDate.getHours();
-            minutes = selectedDate.getMinutes();
-            seconds = selectedDate.getSeconds();
-        }
-        render();
+    // --- Painting and picking ---
 
-        removeClickOutside = onClickOutside(root, closePicker);
-        removeEscapeHandler = onEscape(closePicker);
-
-        popoverPosition?.dispose();
-        popoverPosition = createFixedPopoverPositioner(trigger, popover);
+    function render() {
+        const settle = rememberMonths(shell.popover);
+        shell.paint(...calendar.render(), ...(calendar.mode() === 'days' ? [timeRow()] : []), footer());
+        settle();
     }
 
-    function closePicker() {
-        if (!isOpen || config.inline) return;
-        popoverPosition?.dispose();
-        popoverPosition = null;
-        isOpen = false;
-        popover.style.display = 'none';
-        trigger.setAttribute('aria-expanded', 'false');
-        removeClickOutside?.();
-        removeEscapeHandler?.();
-        removeClickOutside = null;
-        removeEscapeHandler = null;
+    function update() {
+        shell.show(label(), config.placeholder!);
+        if (shell.isOpen()) render();
     }
 
-    // --- Events ---
+    function emit() {
+        config.onChange?.(fromDate(selected, config.timestampFormat!, tz));
+    }
 
-    trigger.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (isOpen) closePicker();
-        else openPicker();
-    });
+    function pick(date: Date | null) {
+        selected = date;
+        update();
+        emit();
+    }
 
-    triggerClear.addEventListener('click', (e) => {
-        e.stopPropagation();
-        selectedDate = null;
-        updateTriggerText();
-        emitChange();
-        if (isOpen) render();
-    });
+    function set(value: DateTimePickerOptions['value']) {
+        selected = toDate(value, tz);
+        // With nothing picked the clock goes back to now, or the next day picked would take the old time with it
+        readClock(selected ?? now());
+        if (selected) calendar.show(selected);
+    }
 
-    // --- Initial render ---
-
-    updateTriggerText();
-    if (config.inline) render();
-
-    // --- Public API ---
+    calendar.show(selected ?? now());
+    update();
 
     return {
-        open: openPicker,
-        close: closePicker,
-        toggle() {
-            if (isOpen) closePicker();
-            else openPicker();
-        },
+        open: shell.open,
+        close: shell.close,
+        toggle: shell.toggle,
         setValue(value) {
-            selectedDate = toDate(value, tz);
-            if (selectedDate) {
-                viewDate = new Date(selectedDate);
-                hours = selectedDate.getHours();
-                minutes = selectedDate.getMinutes();
-                seconds = selectedDate.getSeconds();
-            } else {
-                // Clear ghost time so the next interaction does not immediately
-                // materialize a date from the previous selection's clock parts.
-                const now = tz ? toZonedTime(new Date(), tz) : new Date();
-                hours = now.getHours();
-                minutes = now.getMinutes();
-                seconds = now.getSeconds();
-            }
-            updateTriggerText();
-            if (isOpen) render();
+            set(value);
+            update();
         },
-        getValue() {
-            return fromDate(selectedDate, config.timestampFormat!, tz);
+        getValue: () => fromDate(selected, config.timestampFormat!, tz),
+        setOptions(next) {
+            config = resolveConfig({ ...config, ...next });
+            if (next.value !== undefined) set(next.value);
+            update();
         },
-        setOptions(newOptions) {
-            config = resolveConfig({ ...config, ...newOptions });
-            if (newOptions.value !== undefined) {
-                selectedDate = toDate(newOptions.value, tz);
-                if (selectedDate) {
-                    viewDate = new Date(selectedDate);
-                    hours = selectedDate.getHours();
-                    minutes = selectedDate.getMinutes();
-                    seconds = selectedDate.getSeconds();
-                }
-            }
-            updateTriggerText();
-            if (isOpen) render();
-        },
-        destroy() {
-            closePicker();
-            root.remove();
-        },
-        isOpen: () => isOpen,
-        element: root,
+        destroy: shell.destroy,
+        isOpen: shell.isOpen,
+        element: shell.root,
     };
 }

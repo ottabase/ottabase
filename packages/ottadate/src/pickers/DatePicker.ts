@@ -13,418 +13,106 @@
 
 import { toZonedTime } from 'date-fns-tz';
 import type { DatePickerInstance, DatePickerOptions } from '../core/types';
-import {
-    buildCalendarGrid,
-    formatDisplay,
-    fromDate,
-    getIntlLocale,
-    getMonthNames,
-    getMonthNamesShort,
-    getWeekdayLabels,
-    getYearRange,
-    isDateInBounds,
-    isSameDay,
-    isSameMonth,
-    resolveConfig,
-    resolveTimezone,
-    toDate,
-} from '../core/utils';
-import {
-    btn,
-    clearChildren,
-    createFixedPopoverPositioner,
-    div,
-    el,
-    iconCalendar,
-    iconChevronLeft,
-    iconChevronRight,
-    iconX,
-    onClickOutside,
-    onEscape,
-    span,
-    type FixedPopoverPositioner,
-} from '../dom/helpers';
-
-/** View modes: day grid, month picker, year picker */
-type ViewMode = 'days' | 'months' | 'years';
+import { formatDisplay, fromDate, getIntlLocale, resolveConfig, resolveTimezone, toDate } from '../core/utils';
+import { createCalendar, isOut, rememberMonths } from '../dom/calendar';
+import { btn, div } from '../dom/helpers';
+import { createShell } from '../dom/shell';
 
 export function createDatePicker(container: HTMLElement, options: DatePickerOptions = {}): DatePickerInstance {
     let config = resolveConfig(options);
     const tz = resolveTimezone(config.timezone!);
-    let selectedDate = toDate(config.value, tz);
-    let viewDate = selectedDate ? new Date(selectedDate) : new Date();
-    if (!selectedDate && tz) {
-        viewDate = toZonedTime(new Date(), tz);
-    }
-    let viewMode: ViewMode = 'days';
-    let isOpen = false;
-    let removeClickOutside: (() => void) | null = null;
-    let removeEscapeHandler: (() => void) | null = null;
-    let popoverPosition: FixedPopoverPositioner | null = null;
+    const now = () => (tz ? toZonedTime(new Date(), tz) : new Date());
+    const min = config.minDate ? toDate(config.minDate as any, tz) : null;
+    const max = config.maxDate ? toDate(config.maxDate as any, tz) : null;
+    let selected = toDate(config.value, tz);
 
-    const minDate = config.minDate ? toDate(config.minDate as any, tz) : null;
-    const maxDate = config.maxDate ? toDate(config.maxDate as any, tz) : null;
-
-    // Root wrapper
-    const root = div('ottadate');
-    if (config.inline) root.classList.add('ottadate--inline');
-    container.appendChild(root);
-
-    // Trigger button
-    const trigger = el('button', {
-        className: 'ottadate-trigger',
-        type: 'button',
-        'aria-haspopup': 'dialog',
-        'aria-expanded': 'false',
-    }) as HTMLButtonElement;
-
-    if (config.disabled) {
-        trigger.setAttribute('aria-disabled', 'true');
-    }
-
-    const triggerIcon = span('ottadate-trigger-icon', '');
-    triggerIcon.innerHTML = iconCalendar();
-    const triggerText = span('ottadate-trigger-text', '');
-    const triggerClear = el('button', {
-        className: 'ottadate-trigger-clear',
-        type: 'button',
-        'aria-label': 'Clear date',
-    }) as HTMLButtonElement;
-    triggerClear.innerHTML = iconX();
-    triggerClear.style.display = 'none';
-
-    trigger.append(triggerIcon, triggerText, triggerClear);
-    if (!config.inline) root.appendChild(trigger);
-
-    // Popover
-    const popover = div('ottadate-popover');
-    popover.style.display = config.inline ? '' : 'none';
-
-    // If inline, the popover is always visible
-    if (config.inline) {
-        isOpen = true;
-    }
-
-    root.appendChild(popover);
-
-    // --- Rendering functions ---
-
-    function updateTriggerText() {
-        if (selectedDate) {
-            triggerText.textContent = formatDisplay(selectedDate, config.displayFormat!, config.locale);
-            triggerText.classList.remove('ottadate-trigger-placeholder');
-            triggerClear.style.display = '';
-        } else {
-            triggerText.textContent = config.placeholder!;
-            triggerText.classList.add('ottadate-trigger-placeholder');
-            triggerClear.style.display = 'none';
-        }
-    }
-
-    function renderHeader() {
-        const header = div('ottadate-header');
-
-        const prevBtn = btn('ottadate-nav-btn', '', () => {
-            if (viewMode === 'days') {
-                viewDate = new Date(viewDate.getFullYear(), viewDate.getMonth() - 1, 1);
-            } else if (viewMode === 'months') {
-                viewDate = new Date(viewDate.getFullYear() - 1, viewDate.getMonth(), 1);
-            } else {
-                viewDate = new Date(viewDate.getFullYear() - 20, viewDate.getMonth(), 1);
-            }
+    const shell = createShell(container, {
+        inline: config.inline,
+        isDisabled: () => Boolean(config.disabled),
+        label: 'Choose a date',
+        clearLabel: 'Clear date',
+        onOpen() {
+            calendar.show(selected ?? now());
             render();
+        },
+        onClear: () => pick(null),
+    });
+
+    const calendar = createCalendar({
+        look: () => ({
+            locale: getIntlLocale(config.locale),
+            weekStart: config.firstDayOfWeek ?? 1,
+            today: now(),
+            min,
+            max,
+            disabled: config.disabled,
+        }),
+        selected: () => selected,
+        onPick(day) {
+            pick(day);
+            shell.close();
+        },
+        repaint: render,
+        within: () => shell.popover,
+    });
+
+    function footer(): HTMLElement {
+        const today = btn('ottadate-footer-btn ottadate-footer-btn--primary', 'Today', () => {
+            if (config.disabled) return;
+            calendar.show(now());
+            pick(now());
+            shell.close();
         });
-        prevBtn.innerHTML = iconChevronLeft();
-
-        let titleText: string;
-        const localeStr = getIntlLocale(config.locale);
-        if (viewMode === 'days') {
-            titleText = `${getMonthNames(localeStr)[viewDate.getMonth()]} ${viewDate.getFullYear()}`;
-        } else if (viewMode === 'months') {
-            titleText = `${viewDate.getFullYear()}`;
-        } else {
-            const start = viewDate.getFullYear() - 10;
-            const end = viewDate.getFullYear() + 10;
-            titleText = `${start} – ${end}`;
-        }
-
-        const titleBtn = btn('ottadate-header-title', titleText, () => {
-            // Cycle: days → months → years → days
-            if (viewMode === 'days') viewMode = 'months';
-            else if (viewMode === 'months') viewMode = 'years';
-            else viewMode = 'days';
-            render();
+        const clear = btn('ottadate-footer-btn', 'Clear', () => {
+            if (!config.disabled) pick(null);
         });
-
-        const nextBtn = btn('ottadate-nav-btn', '', () => {
-            if (viewMode === 'days') {
-                viewDate = new Date(viewDate.getFullYear(), viewDate.getMonth() + 1, 1);
-            } else if (viewMode === 'months') {
-                viewDate = new Date(viewDate.getFullYear() + 1, viewDate.getMonth(), 1);
-            } else {
-                viewDate = new Date(viewDate.getFullYear() + 20, viewDate.getMonth(), 1);
-            }
-            render();
-        });
-        nextBtn.innerHTML = iconChevronRight();
-
-        header.append(prevBtn, titleBtn, nextBtn);
-        return header;
-    }
-
-    function renderDayGrid() {
-        const fragment = document.createDocumentFragment();
-
-        // Weekday headers
-        const weekdaysRow = div('ottadate-weekdays');
-        const localeStr = getIntlLocale(config.locale);
-        for (const label of getWeekdayLabels(config.firstDayOfWeek, localeStr)) {
-            weekdaysRow.appendChild(span('ottadate-weekday', label));
-        }
-        fragment.appendChild(weekdaysRow);
-
-        // Day cells
-        const daysGrid = div('ottadate-days');
-        const days = buildCalendarGrid(viewDate.getFullYear(), viewDate.getMonth(), config.firstDayOfWeek);
-        const today = tz ? toZonedTime(new Date(), tz) : new Date();
-
-        for (const day of days) {
-            const dayBtn = btn('ottadate-day', day.getDate().toString(), () => {
-                selectDate(day);
-            });
-
-            // Outside current month
-            if (!isSameMonth(day, viewDate)) {
-                dayBtn.classList.add('ottadate-day--outside');
-            }
-
-            // Today
-            if (isSameDay(day, today)) {
-                dayBtn.classList.add('ottadate-day--today');
-            }
-
-            // Selected
-            if (selectedDate && isSameDay(day, selectedDate)) {
-                dayBtn.classList.add('ottadate-day--selected');
-            }
-
-            // Disabled (out of bounds)
-            if (!isDateInBounds(day, minDate, maxDate)) {
-                dayBtn.classList.add('ottadate-day--disabled');
-            }
-
-            daysGrid.appendChild(dayBtn);
-        }
-        fragment.appendChild(daysGrid);
-
-        return fragment;
-    }
-
-    function renderMonthGrid() {
-        const grid = div('ottadate-months');
-        const localeStr = getIntlLocale(config.locale);
-        const months = getMonthNamesShort(localeStr);
-        const today = tz ? toZonedTime(new Date(), tz) : new Date();
-        const currentYear = today.getFullYear();
-        const currentMonth = today.getMonth();
-
-        months.forEach((name, idx) => {
-            const monthBtn = btn('ottadate-month-cell', name, () => {
-                viewDate = new Date(viewDate.getFullYear(), idx, 1);
-                viewMode = 'days';
-                render();
-            });
-
-            if (viewDate.getFullYear() === currentYear && idx === currentMonth) {
-                monthBtn.classList.add('ottadate-month-cell--current');
-            }
-            if (
-                selectedDate &&
-                viewDate.getFullYear() === selectedDate.getFullYear() &&
-                idx === selectedDate.getMonth()
-            ) {
-                monthBtn.classList.add('ottadate-month-cell--selected');
-            }
-
-            grid.appendChild(monthBtn);
-        });
-
-        return grid;
-    }
-
-    function renderYearGrid() {
-        const grid = div('ottadate-years');
-        const years = getYearRange(viewDate.getFullYear(), 10);
-        const today = tz ? toZonedTime(new Date(), tz) : new Date();
-        const currentYear = today.getFullYear();
-
-        for (const year of years) {
-            const yearBtn = btn('ottadate-year-cell', year.toString(), () => {
-                viewDate = new Date(year, viewDate.getMonth(), 1);
-                viewMode = 'months';
-                render();
-            });
-
-            if (year === currentYear) {
-                yearBtn.classList.add('ottadate-year-cell--current');
-            }
-            if (selectedDate && year === selectedDate.getFullYear()) {
-                yearBtn.classList.add('ottadate-year-cell--selected');
-            }
-
-            grid.appendChild(yearBtn);
-        }
-
-        return grid;
-    }
-
-    function renderFooter() {
-        const footer = div('ottadate-footer');
-
-        const todayBtn = btn('ottadate-footer-btn ottadate-footer-btn--primary', 'Today', () => {
-            const today = tz ? toZonedTime(new Date(), tz) : new Date();
-            viewDate = new Date(today);
-            viewMode = 'days';
-            selectDate(today);
-        });
-
-        const clearBtn = btn('ottadate-footer-btn', 'Clear', () => {
-            selectedDate = null;
-            updateTriggerText();
-            emitChange();
-            render();
-        });
-
-        footer.append(todayBtn, clearBtn);
-        return footer;
+        today.disabled = isOut(now(), { min, max });
+        today.dataset.key = 'today';
+        clear.dataset.key = 'clear';
+        return div('ottadate-footer', today, clear);
     }
 
     function render() {
-        clearChildren(popover);
-        popover.appendChild(renderHeader());
-
-        if (viewMode === 'days') {
-            popover.appendChild(renderDayGrid());
-        } else if (viewMode === 'months') {
-            popover.appendChild(renderMonthGrid());
-        } else {
-            popover.appendChild(renderYearGrid());
-        }
-
-        popover.appendChild(renderFooter());
-
-        if (isOpen && !config.inline) {
-            popoverPosition?.update();
-            requestAnimationFrame(() => popoverPosition?.update());
-        }
+        const settle = rememberMonths(shell.popover);
+        shell.paint(...calendar.render(), footer());
+        settle();
     }
 
-    // --- Actions ---
-
-    function selectDate(date: Date) {
-        selectedDate = date;
-        updateTriggerText();
-        emitChange();
-        render();
-
-        // Close popover after selection (unless inline)
-        if (!config.inline) {
-            closePicker();
-        }
+    function update() {
+        shell.show(selected && formatDisplay(selected, config.displayFormat!, config.locale), config.placeholder!);
+        if (shell.isOpen()) render();
     }
 
-    function emitChange() {
-        if (config.onChange) {
-            config.onChange(fromDate(selectedDate, config.timestampFormat!, tz));
-        }
+    function pick(day: Date | null) {
+        selected = day;
+        update();
+        config.onChange?.(fromDate(selected, config.timestampFormat!, tz));
     }
 
-    function openPicker() {
-        if (isOpen || config.disabled) return;
-        isOpen = true;
-        popover.style.display = '';
-        trigger.setAttribute('aria-expanded', 'true');
-        viewMode = 'days';
-        if (selectedDate) {
-            viewDate = new Date(selectedDate);
-        }
-        render();
-
-        removeClickOutside = onClickOutside(root, closePicker);
-        removeEscapeHandler = onEscape(closePicker);
-
-        popoverPosition?.dispose();
-        popoverPosition = createFixedPopoverPositioner(trigger, popover);
+    function set(value: DatePickerOptions['value']) {
+        selected = toDate(value, tz);
+        if (selected) calendar.show(selected);
     }
 
-    function closePicker() {
-        if (!isOpen || config.inline) return;
-        popoverPosition?.dispose();
-        popoverPosition = null;
-        isOpen = false;
-        popover.style.display = 'none';
-        trigger.setAttribute('aria-expanded', 'false');
-        removeClickOutside?.();
-        removeEscapeHandler?.();
-        removeClickOutside = null;
-        removeEscapeHandler = null;
-    }
-
-    // --- Event bindings ---
-
-    trigger.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (isOpen) closePicker();
-        else openPicker();
-    });
-
-    triggerClear.addEventListener('click', (e) => {
-        e.stopPropagation();
-        selectedDate = null;
-        updateTriggerText();
-        emitChange();
-        if (isOpen) render();
-    });
-
-    // --- Initial render ---
-
-    updateTriggerText();
-    if (config.inline) {
-        render();
-    }
-
-    // --- Public API ---
+    calendar.show(selected ?? now());
+    update();
 
     return {
-        open: openPicker,
-        close: closePicker,
-        toggle() {
-            if (isOpen) closePicker();
-            else openPicker();
-        },
+        open: shell.open,
+        close: shell.close,
+        toggle: shell.toggle,
         setValue(value) {
-            selectedDate = toDate(value, tz);
-            if (selectedDate) viewDate = new Date(selectedDate);
-            updateTriggerText();
-            if (isOpen) render();
+            set(value);
+            update();
         },
-        getValue() {
-            return fromDate(selectedDate, config.timestampFormat!, tz);
+        getValue: () => fromDate(selected, config.timestampFormat!, tz),
+        setOptions(next) {
+            config = resolveConfig({ ...config, ...next });
+            if (next.value !== undefined) set(next.value);
+            update();
         },
-        setOptions(newOptions) {
-            config = resolveConfig({ ...config, ...newOptions });
-            if (newOptions.value !== undefined) {
-                selectedDate = toDate(newOptions.value, tz);
-                if (selectedDate) viewDate = new Date(selectedDate);
-            }
-            updateTriggerText();
-            if (isOpen) render();
-        },
-        destroy() {
-            closePicker();
-            root.remove();
-        },
-        isOpen: () => isOpen,
-        element: root,
+        destroy: shell.destroy,
+        isOpen: shell.isOpen,
+        element: shell.root,
     };
 }

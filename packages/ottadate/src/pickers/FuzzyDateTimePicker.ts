@@ -8,614 +8,330 @@
  * DERIVED from how deep the user went (see core/fuzzy-selection.ts).
  *
  * Layout (decade mode shown; default mode starts at the year stepper):
- *   Early 1990s                        ← live sentence headline   [~ Roughly]
- *   DECADE  ‹  1990s  ›
- *   WHEN IN THE 1990S? · if you remember
- *   [Early][Mid][Late]                 ← decade parts (terminal)
- *   [1990][1991]…[1999]                ← or name the year (drills deeper)
- *   WHEN IN 1996?
+ *   [ early 90s, summer 98, 21 jul 2010 ]   ← type it; the sentence below follows as you type
+ *   Early 1990s                  Roughly    ← the live sentence
+ *   Jan 1, 1990 to Dec 31, 1993             ← what it covers
+ *   ━━━━━━━━━━──────────────────            ← the same, on its decade or its year
+ *   ‹  1990s  ›
+ *   When in the 1990s?
+ *   [Early][Mid][Late]                      ← decade parts (terminal)
+ *   [1990][1991]…[1999]                     ← or name the year (drills deeper)
+ *   When in 1996?
  *   [Early][Mid][Late][Spring][Summer][Autumn][Winter]
  *   [Jan][Feb]…[Dec]
- *   WHEN IN MAY? … WHEN ON MAY 21? …   ← same pattern all the way down
- *   [Today] [Clear]          [Done]    ← every change auto-applies
+ *   When in May? … When on May 21? …        ← same pattern all the way down
+ *   [Today] [Clear]              [Done]     ← every change auto-applies
  *
  * Usage:
  *   const picker = OttaDate.createFuzzyDateTimePicker(container, {
  *       onChange: (fuzzy) => console.log(fuzzy),
- *       resolutions: ['decade', 'year', 'month', 'day'], // decade is opt-in
  *   });
  */
 
-import { PART_LABELS, resolutionIndex } from '../core/fuzzy';
-import { createFuzzySelection, type FuzzySelection } from '../core/fuzzy-selection';
-import { parseFuzzyInput } from '../core/parse';
+import { PART_LABELS } from '../core/fuzzy';
+import { describeFuzzyWindow, placeFuzzyDate } from '../core/fuzzy-window';
+import { parseFuzzyInput, parseWeekday } from '../core/parse';
 import type { FuzzyDateTime, FuzzyDateTimePickerInstance, FuzzyDateTimePickerOptions } from '../core/types';
-import { getIntlLocale, getMonthNames, getMonthNamesShort, pad2, resolveConfig } from '../core/utils';
-import {
-    btn,
-    clearChildren,
-    div,
-    el,
-    iconCalendar,
-    iconChevronLeft,
-    iconChevronRight,
-    iconX,
-    onClickOutside,
-    onEscape,
-    span,
-} from '../dom/helpers';
+import { getIntlLocale, getMonthNames, getMonthNamesShort } from '../core/utils';
+import { navButton } from '../dom/calendar';
+import { createFuzzyPicker, fuzzyTimeFields, isTooCoarse, type FuzzyPicker } from '../dom/fuzzy';
+import { btn, canMove, div, el, span } from '../dom/helpers';
 
 export function createFuzzyDateTimePicker(
     container: HTMLElement,
     options: FuzzyDateTimePickerOptions = {},
 ): FuzzyDateTimePickerInstance {
-    let config = resolveConfig({
-        placeholder: 'Select approximate date…',
-        ...options,
-    });
+    // --- The answer so far: the sentence, what it covers, and where that is ---
 
-    function buildSelection(value: FuzzyDateTime | null): FuzzySelection {
-        return createFuzzySelection({
-            resolutions: config.resolutions,
-            parts: config.parts,
-            hemisphere: config.hemisphere,
-            formatLabel: config.formatLabel,
-            value,
-        });
-    }
+    const sentence = div('ottadate-fuzzy-headline');
+    const covers = div('ottadate-fuzzy-covers');
+    covers.setAttribute('aria-live', 'polite');
+    const soft = span('ottadate-fuzzy-line-soft', '');
+    const ink = span('ottadate-fuzzy-line-ink', '');
+    const track = div('ottadate-fuzzy-line-track', soft, ink);
+    const ends = div('ottadate-fuzzy-line-ends', span('', ''), span('', ''));
+    const line = div('ottadate-fuzzy-line', track, ends);
+    line.setAttribute('aria-hidden', 'true');
+    let drawn = { from: 0, to: 0 };
 
-    let sel = buildSelection(config.value ?? null);
-    let currentFuzzy: FuzzyDateTime | null = config.value ?? null;
+    /** Shows a value: the picked one, or the one being typed. */
+    function showAnswer(picker: FuzzyPicker, value: FuzzyDateTime | null) {
+        const { locale, hemisphere } = picker.config();
+        sentence.textContent = value ? value.label : 'Pick what you remember';
+        sentence.classList.toggle('ottadate-fuzzy-headline--empty', !value);
+        covers.textContent = value
+            ? describeFuzzyWindow(value, getIntlLocale(locale))
+            : 'A year is enough. Stop wherever you are unsure.';
+        covers.classList.remove('ottadate-fuzzy-covers--wrong');
 
-    let isOpen = false;
-    let removeClickOutside: (() => void) | null = null;
-    let removeEscapeHandler: (() => void) | null = null;
+        const place = value && placeFuzzyDate(value, { hemisphere });
+        const { state, base, decadeStart } = picker.sel();
+        const decade = place ? place.unit === 'decade' : base === 'decade' && !state.yearSet;
+        const start = place ? place.start : decade ? decadeStart() : state.year;
+        track.style.setProperty('--od-ticks', decade ? '10' : '12');
+        const names = getMonthNamesShort(getIntlLocale(locale));
+        ends.children[0].textContent = decade ? String(start) : `${names[0]} ${start}`;
+        ends.children[1].textContent = decade ? String(start + 9) : names[11];
 
-    const root = div('ottadate');
-    if (config.inline) root.classList.add('ottadate--inline');
-    container.appendChild(root);
-
-    // Trigger
-    const trigger = el('button', {
-        className: 'ottadate-trigger',
-        type: 'button',
-        'aria-haspopup': 'dialog',
-        'aria-expanded': 'false',
-    }) as HTMLButtonElement;
-
-    if (config.disabled) {
-        trigger.setAttribute('aria-disabled', 'true');
-    }
-
-    const triggerIcon = span('ottadate-trigger-icon', '');
-    triggerIcon.innerHTML = iconCalendar();
-    const triggerText = span('ottadate-trigger-text', '');
-    const triggerClear = el('button', {
-        className: 'ottadate-trigger-clear',
-        type: 'button',
-        'aria-label': 'Clear',
-    }) as HTMLButtonElement;
-    triggerClear.innerHTML = iconX();
-    triggerClear.style.display = 'none';
-
-    trigger.append(triggerIcon, triggerText, triggerClear);
-    if (!config.inline) root.appendChild(trigger);
-
-    // Popover
-    const popover = div('ottadate-popover');
-    popover.style.display = config.inline ? '' : 'none';
-    popover.style.minWidth = '17rem';
-    if (config.inline) isOpen = true;
-    root.appendChild(popover);
-
-    // --- Actions ---
-
-    function emitChange() {
-        if (config.onChange) {
-            config.onChange(currentFuzzy);
+        // A day of a year is a hair: keep it wide enough to see
+        const width = (a: number, b: number) => ({ left: `${a * 100}%`, width: `max(4px, ${(b - a) * 100}%)` });
+        Object.assign(ink.style, place ? width(place.from, place.to) : { left: '0', width: '0' });
+        Object.assign(soft.style, place ? width(place.softFrom, place.softTo) : { left: '0', width: '0' });
+        const next = place ? { from: place.from, to: place.to } : { from: 0, to: 0 };
+        if ((next.from !== drawn.from || next.to !== drawn.to) && canMove(ink)) {
+            ink.animate([width(drawn.from, drawn.to), width(next.from, next.to)], {
+                duration: 320,
+                easing: 'cubic-bezier(0.16, 1, 0.3, 1)',
+            });
         }
-    }
-
-    /** Every interaction commits immediately — each partial state is a valid fuzzy date */
-    function commit() {
-        currentFuzzy = sel.build();
-        updateTriggerText();
-        emitChange();
-        render();
-    }
-
-    // --- Rendering ---
-
-    function updateTriggerText() {
-        if (currentFuzzy) {
-            triggerText.textContent = currentFuzzy.label;
-            triggerText.classList.remove('ottadate-trigger-placeholder');
-            triggerClear.style.display = '';
-        } else {
-            triggerText.textContent = config.placeholder!;
-            triggerText.classList.add('ottadate-trigger-placeholder');
-            triggerClear.style.display = 'none';
-        }
-    }
-
-    /** Section label row: micro-label on the left, muted hint on the right */
-    function labelRow(label: string, hint?: string): HTMLElement {
-        const row = div('ottadate-fuzzy-label-row');
-        row.appendChild(span('ottadate-fuzzy-label', label));
-        if (hint) row.appendChild(span('ottadate-fuzzy-hint', hint));
-        return row;
+        drawn = next;
     }
 
     /**
-     * Type-to-parse field: "early 90s" / "summer 98" / "21 jul 2010" parses
-     * straight into the selection. Strict — an unparseable or out-of-bounds
-     * entry gets a red ring instead of a silent guess.
+     * Type-to-parse field: "summer 98" or "next friday" goes straight into the selection, and the sentence says what it
+     * was taken for before it is. Strict: what cannot be read is said so, never guessed at.
      */
-    function renderQuickEntry(): HTMLElement {
+    function quickEntry(picker: FuzzyPicker): HTMLElement {
+        const { hemisphere, formatLabel, disabled } = picker.config();
+        const examples =
+            picker.sel().base === 'decade'
+                ? 'early 90s, summer 98, 21 jul 2010'
+                : 'summer 98, last friday, 21 jul 2010';
         const entry = el('input', {
             className: 'ottadate-fuzzy-entry',
             type: 'text',
-            placeholder: 'Type it: early 90s · summer 98 · 21 jul 2010',
-            'aria-label': 'Type an approximate date',
+            placeholder: examples,
+            autocomplete: 'off',
+            spellcheck: 'false',
+            'aria-label': 'Type a date',
         }) as HTMLInputElement;
-        if (config.disabled) entry.disabled = true;
+        entry.dataset.key = 'entry';
+        entry.dataset.autofocus = '';
+        entry.disabled = Boolean(disabled);
 
-        const tryParse = () => {
-            const raw = entry.value.trim();
-            if (!raw) return;
-            const parsed = parseFuzzyInput(raw, {
-                hemisphere: config.hemisphere,
-                formatLabel: config.formatLabel,
-            });
-            // Reject values coarser than this field's baseline (e.g. a decade
-            // typed into a year-based picker) — loading would silently degrade.
-            if (!parsed || resolutionIndex(parsed.resolution) < resolutionIndex(sel.base)) {
-                entry.classList.add('ottadate-fuzzy-entry--invalid');
-                return;
+        const read = () => parseFuzzyInput(entry.value, { hemisphere, formatLabel });
+        const wrong = (message: string) => {
+            entry.classList.add('ottadate-fuzzy-entry--invalid');
+            entry.setAttribute('aria-invalid', 'true');
+            covers.textContent = message;
+            covers.classList.add('ottadate-fuzzy-covers--wrong');
+        };
+        const take = () => {
+            const typed = entry.value.trim();
+            if (!typed) return;
+            const value = read();
+            if (value && !isTooCoarse(value, picker.sel())) {
+                entry.value = '';
+                picker.change((sel) => sel.load(value));
+            } else if (value) {
+                wrong('That is a whole decade. This date needs a year, like 1994.');
+            } else if (parseWeekday(typed.toLowerCase()) != null) {
+                wrong(`Which ${typed.toLowerCase()}? Try “last ${typed.toLowerCase()}”.`);
+            } else {
+                wrong('That did not read as a date. Try “summer 98” or “last friday”.');
             }
-            sel.load(parsed);
-            commit();
         };
 
         entry.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                tryParse();
-            }
+            if (e.key !== 'Enter') return;
+            e.preventDefault();
+            take();
         });
-        entry.addEventListener('change', tryParse);
-        entry.addEventListener('input', () => entry.classList.remove('ottadate-fuzzy-entry--invalid'));
-
+        entry.addEventListener('change', take);
+        entry.addEventListener('input', () => {
+            entry.classList.remove('ottadate-fuzzy-entry--invalid');
+            entry.removeAttribute('aria-invalid');
+            const value = read();
+            showAnswer(picker, value && !isTooCoarse(value, picker.sel()) ? value : picker.sel().build());
+        });
         return entry;
     }
 
-    /** Headline row: the live sentence + the "~ Roughly" toggle */
-    function renderHeadlineRow(): HTMLElement {
-        const row = div('ottadate-fuzzy-headline-row');
-
-        const headline = div('ottadate-fuzzy-headline');
-        const preview = sel.build();
-        if (preview) {
-            headline.textContent = preview.label;
-        } else {
-            headline.textContent = 'Pick what you remember…';
-            headline.classList.add('ottadate-fuzzy-headline--empty');
-        }
-        row.appendChild(headline);
-
-        if (config.allowApproximate !== false) {
-            const toggle = btn('ottadate-fuzzy-approx-toggle', '~ Roughly', () => {
-                if (config.disabled) return;
-                sel.toggleApproximate();
-                commit();
-            });
-            toggle.title = 'The boundary is soft — widens the stored range';
-            if (sel.state.approximate) toggle.classList.add('ottadate-fuzzy-approx-toggle--active');
+    function answer(picker: FuzzyPicker): HTMLElement {
+        showAnswer(picker, picker.sel().build());
+        const row = div('ottadate-fuzzy-headline-row', sentence);
+        if (picker.config().allowApproximate !== false) {
+            const on = picker.sel().state.approximate;
+            const toggle = btn('ottadate-fuzzy-approx-toggle', 'Roughly', () =>
+                picker.change((sel) => sel.toggleApproximate()),
+            );
+            toggle.title = 'Could be a little before or after';
+            toggle.classList.toggle('ottadate-fuzzy-approx-toggle--active', on);
+            toggle.setAttribute('aria-pressed', String(on));
+            toggle.dataset.key = 'roughly';
             row.appendChild(toggle);
         }
-
-        return row;
+        return div('ottadate-fuzzy-answer', row, covers, line);
     }
 
-    /** Part chips — the coarse terminal answers to "when in X?" */
-    function renderPartsRow(): HTMLElement | null {
-        const parts = sel.partOptions();
-        if (!parts.length) return null;
+    // --- The questions, one level at a time ---
 
-        const rowEl = div('ottadate-fuzzy-parts');
-        for (const part of parts) {
-            const chip = btn('ottadate-part-chip', PART_LABELS[part], () => {
-                if (config.disabled) return;
-                sel.togglePart(part);
-                commit();
-            });
-            if (sel.state.part === part) chip.classList.add('ottadate-part-chip--active');
-            rowEl.appendChild(chip);
-        }
-        return rowEl;
-    }
-
-    /** Hint text for an optional, toggleable level */
-    function levelHint(isSet: boolean, required: boolean): string | undefined {
-        if (required) return undefined;
-        return isSet ? 'tap again to clear' : 'if you remember';
-    }
-
-    /** Decade stepper — only rendered when 'decade' is the base level */
-    function renderDecadeSection(): HTMLElement {
-        const section = div('ottadate-fuzzy-section');
-        section.appendChild(labelRow('Decade'));
-
-        const stepper = div('ottadate-fuzzy-year-stepper');
-
-        const prevBtn = btn('ottadate-nav-btn', '', () => {
-            if (config.disabled) return;
-            sel.stepDecade(-1);
-            commit();
-        });
-        prevBtn.innerHTML = iconChevronLeft();
-        prevBtn.setAttribute('aria-label', 'Previous decade');
-
-        const value = span('ottadate-fuzzy-stepper-value', `${sel.decadeStart()}s`);
-
-        const nextBtn = btn('ottadate-nav-btn', '', () => {
-            if (config.disabled) return;
-            sel.stepDecade(1);
-            commit();
-        });
-        nextBtn.innerHTML = iconChevronRight();
-        nextBtn.setAttribute('aria-label', 'Next decade');
-
-        stepper.append(prevBtn, value, nextBtn);
-        section.appendChild(stepper);
-        return section;
-    }
-
-    /** "When in the 1990s?" — decade parts + a 10-year grid (decade mode) */
-    function renderYearGridSection(): HTMLElement {
-        const section = div('ottadate-fuzzy-section');
-        section.appendChild(labelRow(`When in the ${sel.decadeStart()}s?`, levelHint(sel.state.yearSet, false)));
-
-        if (!sel.state.yearSet) {
-            const parts = renderPartsRow();
-            if (parts) section.appendChild(parts);
-        }
-
-        const grid = div('ottadate-months');
-        const start = sel.decadeStart();
-        for (let y = start; y < start + 10; y++) {
-            const yearBtn = btn('ottadate-month-cell', String(y), () => {
-                if (config.disabled) return;
-                sel.toggleYear(y);
-                commit();
-            });
-            if (sel.state.yearSet && y === sel.state.year) {
-                yearBtn.classList.add('ottadate-month-cell--selected');
+    /** "When in 1996?" with the chips that answer it coarsely, over the control that answers it exactly. */
+    function question(picker: FuzzyPicker, text: string, named: boolean, exact: HTMLElement): HTMLElement {
+        const section = div('ottadate-fuzzy-section', span('ottadate-fuzzy-label', text));
+        const parts = named ? [] : picker.sel().partOptions();
+        if (parts.length) {
+            const row = div('ottadate-fuzzy-parts');
+            for (const part of parts) {
+                // Early, mid and late on one row, the seasons on the next
+                if (part === 'spring') row.appendChild(span('ottadate-fuzzy-break', ''));
+                const on = picker.sel().state.part === part;
+                const chip = btn('ottadate-part-chip', PART_LABELS[part], () =>
+                    picker.change((sel) => sel.togglePart(part)),
+                );
+                chip.classList.toggle('ottadate-part-chip--active', on);
+                chip.setAttribute('aria-pressed', String(on));
+                chip.dataset.key = `part-${part}`;
+                row.appendChild(chip);
             }
-            grid.appendChild(yearBtn);
+            section.appendChild(row);
         }
-        section.appendChild(grid);
+        section.appendChild(exact);
         return section;
     }
 
-    /** Year stepper with a directly editable value — type "1994" instead of clicking 30 times */
-    function renderYearStepperSection(): HTMLElement {
-        const section = div('ottadate-fuzzy-section');
-        section.appendChild(labelRow('Year'));
-
-        const stepper = div('ottadate-fuzzy-year-stepper');
-
-        const prevBtn = btn('ottadate-nav-btn', '', () => {
-            if (config.disabled) return;
-            sel.stepYear(-1);
-            commit();
+    /** A grid of answers; pressing the chosen one again takes it back. */
+    function choices(
+        className: string,
+        cell: string,
+        key: string,
+        items: { text: string; on: boolean; pick: () => void }[],
+    ): HTMLElement {
+        const grid = div(className);
+        items.forEach(({ text, on, pick }, index) => {
+            const button = btn(cell, text, pick);
+            button.classList.toggle(`${cell}--selected`, on);
+            button.setAttribute('aria-pressed', String(on));
+            if (on) button.title = 'Press again to clear';
+            button.dataset.key = `${key}-${index}`;
+            grid.appendChild(button);
         });
-        prevBtn.innerHTML = iconChevronLeft();
-        prevBtn.setAttribute('aria-label', 'Previous year');
+        return grid;
+    }
 
-        const yearInput = el('input', {
+    function decadeStepper(picker: FuzzyPicker): HTMLElement {
+        return div(
+            'ottadate-fuzzy-year-stepper',
+            navButton('previous', 'Previous decade', () => picker.change((sel) => sel.stepDecade(-1))),
+            span('ottadate-fuzzy-stepper-value', `${picker.sel().decadeStart()}s`),
+            navButton('next', 'Next decade', () => picker.change((sel) => sel.stepDecade(1))),
+        );
+    }
+
+    /** The year can be typed: 1994 is four keys, not thirty presses. */
+    function yearStepper(picker: FuzzyPicker): HTMLElement {
+        const { state } = picker.sel();
+        const input = el('input', {
             className: 'ottadate-fuzzy-year-input',
-            type: 'number',
+            type: 'text',
+            inputmode: 'numeric',
+            maxlength: '4',
+            autocomplete: 'off',
             'aria-label': 'Year',
         }) as HTMLInputElement;
-        yearInput.value = String(sel.state.year);
-        if (config.disabled) yearInput.disabled = true;
-        yearInput.addEventListener('change', () => {
-            const parsed = parseInt(yearInput.value, 10);
-            if (!isNaN(parsed)) {
-                sel.setYear(parsed);
-                commit();
-            } else {
-                yearInput.value = String(sel.state.year);
-            }
+        input.value = String(state.year);
+        input.dataset.key = 'year';
+        input.disabled = Boolean(picker.config().disabled);
+        const take = () => {
+            if (/^[1-9]\d{3}$/.test(input.value)) picker.change((sel) => sel.setYear(Number(input.value)));
+        };
+        input.addEventListener('focus', () => input.select());
+        // Taken with its fourth digit, so nothing is left to happen when the next control is pressed
+        input.addEventListener('input', () => Number(input.value) !== state.year && take());
+        input.addEventListener('blur', () => (input.value = String(state.year)));
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') take();
+            else if (e.key === 'ArrowUp') picker.change((sel) => sel.stepYear(1));
+            else if (e.key === 'ArrowDown') picker.change((sel) => sel.stepYear(-1));
+            else return;
+            e.preventDefault();
         });
-
-        const nextBtn = btn('ottadate-nav-btn', '', () => {
-            if (config.disabled) return;
-            sel.stepYear(1);
-            commit();
-        });
-        nextBtn.innerHTML = iconChevronRight();
-        nextBtn.setAttribute('aria-label', 'Next year');
-
-        stepper.append(prevBtn, yearInput, nextBtn);
-        section.appendChild(stepper);
-        return section;
+        return div(
+            'ottadate-fuzzy-year-stepper',
+            navButton('previous', 'Previous year', () => picker.change((sel) => sel.stepYear(-1))),
+            input,
+            navButton('next', 'Next year', () => picker.change((sel) => sel.stepYear(1))),
+        );
     }
 
-    /** "When in 1996?" — year parts (incl. seasons) + the month grid */
-    function renderMonthSection(): HTMLElement {
-        const required = sel.base !== 'decade' && sel.base !== 'year';
-        const section = div('ottadate-fuzzy-section');
-        section.appendChild(labelRow(`When in ${sel.state.year}?`, levelHint(sel.state.monthSet, required)));
+    function questions(picker: FuzzyPicker): HTMLElement[] {
+        const sel = picker.sel();
+        const { state } = sel;
+        const locale = getIntlLocale(picker.config().locale);
+        const month = getMonthNames(locale)[state.month];
+        const list: HTMLElement[] = [sel.base === 'decade' ? decadeStepper(picker) : yearStepper(picker)];
 
-        if (!sel.state.monthSet) {
-            const parts = renderPartsRow();
-            if (parts) section.appendChild(parts);
+        if (sel.base === 'decade' && sel.levelAllowed('year')) {
+            const start = sel.decadeStart();
+            const years = Array.from({ length: 10 }, (_, i) => start + i).map((year) => ({
+                text: String(year),
+                on: state.yearSet && year === state.year,
+                pick: () => picker.change((s) => s.toggleYear(year)),
+            }));
+            const grid = choices('ottadate-months ottadate-months--years', 'ottadate-month-cell', 'year', years);
+            list.push(question(picker, `When in the ${start}s?`, state.yearSet, grid));
         }
-
-        const grid = div('ottadate-months');
-        const months = getMonthNamesShort(getIntlLocale(config.locale));
-        months.forEach((name, idx) => {
-            const monthBtn = btn('ottadate-month-cell', name, () => {
-                if (config.disabled) return;
-                sel.toggleMonth(idx);
-                commit();
-            });
-            if (sel.state.monthSet && idx === sel.state.month) {
-                monthBtn.classList.add('ottadate-month-cell--selected');
-            }
-            grid.appendChild(monthBtn);
-        });
-        section.appendChild(grid);
-        return section;
-    }
-
-    /** "When in May?" — month parts + the day grid */
-    function renderDaySection(): HTMLElement {
-        const required = sel.base !== 'decade' && sel.base !== 'year' && sel.base !== 'month';
-        const monthName = getMonthNames(getIntlLocale(config.locale))[sel.state.month];
-        const section = div('ottadate-fuzzy-section');
-        section.appendChild(labelRow(`When in ${monthName}?`, levelHint(sel.state.daySet, required)));
-
-        if (!sel.state.daySet) {
-            const parts = renderPartsRow();
-            if (parts) section.appendChild(parts);
+        if (sel.levelAllowed('month') && state.yearSet) {
+            const months = getMonthNamesShort(locale).map((text, index) => ({
+                text,
+                on: state.monthSet && index === state.month,
+                pick: () => picker.change((s) => s.toggleMonth(index)),
+            }));
+            const grid = choices('ottadate-months', 'ottadate-month-cell', 'month', months);
+            list.push(question(picker, `When in ${state.year}?`, state.monthSet, grid));
         }
-
-        const grid = div('ottadate-days ottadate-days--fuzzy');
-        const daysInMonth = sel.daysInMonth();
-        for (let d = 1; d <= daysInMonth; d++) {
-            const dayBtn = btn('ottadate-day', d.toString(), () => {
-                if (config.disabled) return;
-                sel.toggleDay(d);
-                commit();
-            });
-            if (sel.state.daySet && d === sel.state.day) {
-                dayBtn.classList.add('ottadate-day--selected');
-            }
-            grid.appendChild(dayBtn);
+        if (sel.levelAllowed('day') && state.monthSet) {
+            const days = Array.from({ length: sel.daysInMonth() }, (_, i) => i + 1).map((day) => ({
+                text: String(day),
+                on: state.daySet && day === state.day,
+                pick: () => picker.change((s) => s.toggleDay(day)),
+            }));
+            const grid = choices('ottadate-days ottadate-days--fuzzy', 'ottadate-day', 'day', days);
+            list.push(question(picker, `When in ${month}?`, state.daySet, grid));
         }
-        section.appendChild(grid);
-        return section;
+        if (sel.levelAllowed('hour') && state.daySet) {
+            const section = question(
+                picker,
+                `When on ${month} ${state.day}?`,
+                false,
+                div(
+                    'ottadate-fuzzy-time',
+                    // An hour is a finer answer than "evening": the chips step back while there is one
+                    ...fuzzyTimeFields(picker, () =>
+                        section.classList.toggle('ottadate-fuzzy-section--timed', state.hour != null),
+                    ),
+                    span('ottadate-fuzzy-hint', 'Leave blank if you are not sure'),
+                ),
+            );
+            section.classList.toggle('ottadate-fuzzy-section--timed', state.hour != null);
+            list.push(section);
+        }
+        return list;
     }
 
-    /** Cascading time input: blank = "don't remember" */
-    function timeInput(
-        value: number | null,
-        enabled: boolean,
-        ariaLabel: string,
-        onCommit: (value: number | null) => void,
-    ): HTMLInputElement {
-        const input = el('input', {
-            className: 'ottadate-time-input',
-            type: 'number',
-            placeholder: '––',
-            'aria-label': ariaLabel,
-        }) as HTMLInputElement;
-        input.value = value != null ? pad2(value) : '';
-        input.disabled = config.disabled || !enabled;
-        input.addEventListener('change', () => {
-            const raw = input.value.trim();
-            if (raw === '') {
-                onCommit(null);
-            } else {
-                const parsed = parseInt(raw, 10);
-                onCommit(isNaN(parsed) ? null : parsed);
-            }
-            commit();
-        });
-        return input;
+    function footer(picker: FuzzyPicker): HTMLElement {
+        const today = btn('ottadate-footer-btn', 'Today', () => picker.change((sel) => sel.setToday()));
+        const clear = btn('ottadate-footer-btn', 'Clear', () => picker.change((sel) => sel.clear()));
+        today.dataset.key = 'today';
+        clear.dataset.key = 'clear';
+        const group = div('ottadate-footer-group', today, clear);
+        if (picker.config().inline) return div('ottadate-footer', group);
+        const done = btn('ottadate-footer-btn ottadate-footer-btn--done', 'Done', () => picker.shell().close());
+        done.dataset.key = 'done';
+        return div('ottadate-footer', group, done);
     }
 
-    /** "When on May 21?" — day parts (morning/night) + the hh:mm:ss cascade */
-    function renderTimeSection(): HTMLElement {
-        const monthName = getMonthNames(getIntlLocale(config.locale))[sel.state.month];
-        const section = div('ottadate-fuzzy-section');
-        section.appendChild(
-            labelRow(
-                `When on ${monthName} ${sel.state.day}?`,
-                sel.state.hour == null ? 'if you remember' : 'blank = not sure',
+    return createFuzzyPicker(container, options, {
+        className: 'ottadate--fuzzy',
+        content: (picker) => [
+            div(
+                'ottadate-fuzzy',
+                picker.config().quickEntry !== false ? quickEntry(picker) : null,
+                answer(picker),
+                ...questions(picker),
             ),
-        );
-
-        if (sel.state.hour == null) {
-            const parts = renderPartsRow();
-            if (parts) section.appendChild(parts);
-        }
-
-        const row = div('ottadate-fuzzy-time');
-        row.appendChild(timeInput(sel.state.hour, true, 'Hour', (v) => sel.setHour(v)));
-
-        if (sel.levelAllowed('minute')) {
-            row.appendChild(span('ottadate-time-separator', ':'));
-            row.appendChild(timeInput(sel.state.minute, sel.state.hour != null, 'Minute', (v) => sel.setMinute(v)));
-        }
-        if (sel.levelAllowed('second')) {
-            row.appendChild(span('ottadate-time-separator', ':'));
-            row.appendChild(timeInput(sel.state.second, sel.state.minute != null, 'Second', (v) => sel.setSecond(v)));
-        }
-
-        section.appendChild(row);
-        return section;
-    }
-
-    function renderFooter(): HTMLElement {
-        const footer = div('ottadate-footer');
-
-        const group = div('ottadate-footer-group');
-        group.appendChild(
-            btn('ottadate-footer-btn', 'Today', () => {
-                if (config.disabled) return;
-                sel.setToday();
-                commit();
-            }),
-        );
-        group.appendChild(
-            btn('ottadate-footer-btn', 'Clear', () => {
-                if (config.disabled) return;
-                sel.clear();
-                commit();
-            }),
-        );
-        footer.appendChild(group);
-
-        if (!config.inline) {
-            footer.appendChild(btn('ottadate-footer-btn ottadate-footer-btn--primary', 'Done', () => closePicker()));
-        }
-
-        return footer;
-    }
-
-    function render() {
-        clearChildren(popover);
-
-        const fuzzyContainer = div('ottadate-fuzzy');
-
-        if (config.quickEntry !== false) {
-            fuzzyContainer.appendChild(renderQuickEntry());
-        }
-        fuzzyContainer.appendChild(renderHeadlineRow());
-        fuzzyContainer.appendChild(el('div', { className: 'ottadate-fuzzy-divider' }));
-
-        // Progressive drill-down: each level appears only when the previous is
-        // named; a part is terminal, so deeper sections never open past it.
-        if (sel.base === 'decade') {
-            fuzzyContainer.appendChild(renderDecadeSection());
-            if (sel.levelAllowed('year')) {
-                fuzzyContainer.appendChild(renderYearGridSection());
-            }
-        } else {
-            fuzzyContainer.appendChild(renderYearStepperSection());
-        }
-        if (sel.levelAllowed('month') && sel.state.yearSet) {
-            fuzzyContainer.appendChild(renderMonthSection());
-        }
-        if (sel.levelAllowed('day') && sel.state.monthSet) {
-            fuzzyContainer.appendChild(renderDaySection());
-        }
-        if (sel.levelAllowed('hour') && sel.state.daySet) {
-            fuzzyContainer.appendChild(renderTimeSection());
-        }
-
-        popover.appendChild(fuzzyContainer);
-        popover.appendChild(renderFooter());
-    }
-
-    function openPicker() {
-        if (isOpen || config.disabled) return;
-        isOpen = true;
-        popover.style.display = '';
-        trigger.setAttribute('aria-expanded', 'true');
-        render();
-
-        removeClickOutside = onClickOutside(root, closePicker);
-        removeEscapeHandler = onEscape(closePicker);
-    }
-
-    function closePicker() {
-        if (!isOpen || config.inline) return;
-        isOpen = false;
-        popover.style.display = 'none';
-        trigger.setAttribute('aria-expanded', 'false');
-        removeClickOutside?.();
-        removeEscapeHandler?.();
-        removeClickOutside = null;
-        removeEscapeHandler = null;
-    }
-
-    // --- Events ---
-
-    trigger.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (isOpen) closePicker();
-        else openPicker();
+            footer(picker),
+        ],
+        refresh: (picker) => showAnswer(picker, picker.sel().build()),
     });
-
-    triggerClear.addEventListener('click', (e) => {
-        e.stopPropagation();
-        sel.clear();
-        currentFuzzy = null;
-        updateTriggerText();
-        emitChange();
-        if (isOpen) render();
-    });
-
-    // --- Initial render ---
-
-    updateTriggerText();
-    if (config.inline) render();
-
-    // --- Value plumbing ---
-
-    function applyValue(value: FuzzyDateTime | null) {
-        if (value) {
-            sel.load(value);
-            currentFuzzy = value;
-        } else {
-            sel.clear();
-            currentFuzzy = null;
-        }
-        updateTriggerText();
-        if (isOpen) render();
-    }
-
-    // --- Public API ---
-
-    return {
-        open: openPicker,
-        close: closePicker,
-        toggle() {
-            if (isOpen) closePicker();
-            else openPicker();
-        },
-        setValue: applyValue,
-        getValue() {
-            return currentFuzzy;
-        },
-        setOptions(newOptions) {
-            config = resolveConfig({ ...config, ...newOptions });
-            // Constraint changes need a fresh selection controller
-            if (
-                newOptions.resolutions !== undefined ||
-                newOptions.parts !== undefined ||
-                newOptions.hemisphere !== undefined ||
-                newOptions.formatLabel !== undefined
-            ) {
-                sel = buildSelection(currentFuzzy);
-            }
-            if (newOptions.value !== undefined) {
-                applyValue(newOptions.value);
-            } else {
-                updateTriggerText();
-                if (isOpen) render();
-            }
-        },
-        destroy() {
-            closePicker();
-            root.remove();
-        },
-        isOpen: () => isOpen,
-        element: root,
-    };
 }

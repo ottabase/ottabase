@@ -1,449 +1,225 @@
 # @ottabase/ottadate
 
-Framework-agnostic date picker library with range, datetime, and fuzzy date support. Works with any framework or vanilla
-JS — no React, Vue, or Angular required.
-
-## Features
-
-- **DatePicker** — Single date selection with calendar popover or inline mode
-- **DateRangePicker** — Two-calendar layout for start/end range selection
-- **DateRangePicker (with Presets)** — Sidebar with quick-select presets + Apply/Cancel footer
-- **DateTimePicker** — Calendar + time inputs (hours, minutes, optional seconds, 12h/24h toggle)
-- **FuzzyDateTimePicker** — Half-remembered dates ("Early 1990s", "Summer 1998", "Late May 2010") via a recursive "when
-  in X?" drill-down: precision is derived from how deep the user goes, part chips give the coarse human answers, and
-  every value stores a queryable `[earliest, latest]` interval
-- **FuzzyDateTimeCompact** — Space-efficient fuzzy picker: sentence-style native `<select>`s that read like the stored
-  label ("Summer · 1998", "Late · May · 2010")
-- **UTC-first** — Getter/setter uses UTC unix timestamps (seconds) by default; configurable to ISO strings or Date
-  objects
-- **Auto timezone** — Displays dates in user's detected timezone automatically
-- **Inline or popover** — Both modes supported for all picker variants
-- **Popover not clipped in scroll panes** — `DatePicker` / `DateTimePicker` popovers use `position: fixed` with viewport
-  clamping so narrow sidebars (`overflow: auto`) do not cut off the calendar
-- **Theme-aware** — CSS custom properties integrate with shadcn/tailwind design tokens; dark mode supported
-- **Tree-shakeable** — Import only what you need via sub-path exports
-
-## Installation
-
-```bash
-pnpm add @ottabase/ottadate
-```
-
-## Quick Start
-
-```typescript
-import { OttaDate } from '@ottabase/ottadate';
-import '@ottabase/ottadate/styles.css';
-
-const picker = OttaDate.createDatePicker(document.getElementById('container')!, {
-    value: 1704067200, // Jan 1, 2024 00:00 UTC
-    onChange: (timestamp) => console.log('Selected:', timestamp),
-});
-```
-
-## API
-
-### `OttaDate.createDatePicker(container, options)`
-
-Single date selector.
-
-```typescript
-const picker = OttaDate.createDatePicker(container, {
-    value: 1704067200, // UTC unix timestamp (seconds)
-    onChange: (ts) => {}, // Called on selection
-    timezone: 'auto', // 'auto' detects browser TZ (default)
-    timestampFormat: 'unix', // 'unix' | 'iso' | 'date'
-    displayFormat: 'MMM d, yyyy', // date-fns format string
-    firstDayOfWeek: 1, // 0 = Sunday, 1 = Monday
-    inline: false, // true = always visible, no popover
-    placeholder: 'Select date…',
-    minDate: 1672531200, // Constraint: min selectable
-    maxDate: 1735689600, // Constraint: max selectable
-    disabled: false,
-});
-
-// Programmatic control
-picker.open();
-picker.close();
-picker.toggle();
-picker.setValue(1735689600); // Set programmatically
-picker.getValue(); // Get current value
-picker.setOptions({ disabled: true }); // Update options
-picker.destroy(); // Clean up DOM
-picker.isOpen(); // Check open state
-```
-
-### `OttaDate.createDateRangePicker(container, options)`
-
-Start/end date range selector with dual calendar.
-
-```typescript
-// Basic — auto-apply on selection, Today/Clear footer
-const range = OttaDate.createDateRangePicker(container, {
-    value: { start: 1704067200, end: 1704672000 },
-    onChange: ({ start, end }) => console.log(start, end),
-    allowSameDay: true, // Allow same start/end (default: true)
-    startPlaceholder: 'Start date',
-    endPlaceholder: 'End date',
-});
-
-range.getValue(); // { start: 1704067200, end: 1704672000 }
-```
-
-#### With Preset Sidebar
-
-Pass `presets` to enable a quick-select sidebar with Apply/Cancel footer:
-
-```typescript
-import { OttaDate, getDefaultRangePresets } from '@ottabase/ottadate';
-
-const range = OttaDate.createDateRangePicker(container, {
-    presets: getDefaultRangePresets(),
-    onChange: ({ start, end }) => console.log(start, end),
-});
-```
-
-Default presets: Today, Last 3 Days, Last 7 Days, Last 30 Days, Last 3 Months, Last 6 Months, Last 1 Year.
-
-**Custom presets:**
-
-```typescript
-import type { DateRangePreset } from '@ottabase/ottadate';
-import { startOfDay, endOfDay, subDays } from 'date-fns';
-
-const myPresets: DateRangePreset[] = [
-    {
-        label: 'This Week',
-        range: () => ({ start: startOfDay(subDays(new Date(), 6)), end: endOfDay(new Date()) }),
-    },
-    {
-        label: 'Custom Period',
-        range: () => ({ start: new Date(2025, 0, 1), end: new Date(2025, 5, 30) }),
-    },
-];
-
-const range = OttaDate.createDateRangePicker(container, {
-    presets: myPresets,
-    onChange: console.log,
-});
-```
-
-**Preset mode behavior:**
-
-- Sidebar lists presets with a "Customised »" first item for manual calendar selection
-- Selecting a preset highlights it and auto-navigates both calendars to show the range
-- Cancel reverts to the previously committed selection; Apply commits the draft
-- Without `presets`, the picker behaves as classic mode (auto-apply, Today/Clear footer)
-
-### `OttaDate.createDateTimePicker(container, options)`
-
-Calendar + time inputs.
-
-```typescript
-const dt = OttaDate.createDateTimePicker(container, {
-    value: 1704067200,
-    onChange: (ts) => console.log(ts),
-    showSeconds: false, // Show seconds input (default: false)
-    use12Hour: false, // 12h AM/PM pill toggle (default: false, 24h)
-    minuteStep: 1, // Minute increment (default: 1)
-});
-```
-
-### `OttaDate.createFuzzyDateTimePicker(container, options)`
-
-For dates the user only partially remembers — "early 90s", "1996", "Summer 1998", "Late May 2010", "21 July 2026 at
-14:30". There is no upfront "pick your precision" step. Every section asks the same recursive question — **"when in
-X?"** — answerable at three fidelities:
-
-1. **Name the sub-unit** (pick a year / month / day / time) — drills one level deeper.
-2. **Pick a part chip** — the coarse terminal answer: early / mid / late (decades, years, months), seasons (years),
-   morning / afternoon / evening / night (days). A part is terminal: naming a deeper unit clears it.
-3. **Stop** — the resolution is simply the deepest level filled.
-
-The live sentence headline shows exactly what will be stored ("Early 1990s", "Sometime in May 2010"), next to a single
-**~ Roughly** toggle that marks the boundary itself as soft ("Around 1996" → could be 1995 or 1997). Tapping an active
-month/day/part again clears it; time is a cascading `hh : mm : ss` row where blank means "don't remember". **Every
-change applies immediately**; the footer offers Today / Clear plus Done (popover mode).
-
-```typescript
-const fuzzy = OttaDate.createFuzzyDateTimePicker(container, {
-    onChange: (fuzzyDate) => console.log(fuzzyDate),
-    resolutions: ['decade', 'year', 'month', 'day'], // decade is opt-in; default is year → second
-    parts: true, // part chips (default: true)
-    allowApproximate: true, // the ~ Roughly toggle (default: true)
-    hemisphere: 'north', // season → month mapping (default: 'north')
-    inline: true, // Works great inline
-});
-```
-
-Apps can re-voice labels without touching internals via `formatLabel`, which receives everything but the label:
-
-```typescript
-import { buildFuzzyLabel } from '@ottabase/ottadate/fuzzy';
-
-const journal = OttaDate.createFuzzyDateTimePicker(container, {
-    formatLabel: (f) =>
-        `Watched ${buildFuzzyLabel(new Date(f.timestamp * 1000), f.resolution, {
-            part: f.part,
-            approximate: f.approximate,
-        }).toLowerCase()}`,
-    onChange: console.log,
-});
-```
-
-**`resolutions` semantics:** the list bounds the drill-down. The _coarsest_ entry is the required baseline (e.g.
-`['month', 'day']` keeps a month always selected), and the _finest_ entry caps how deep the UI goes (e.g.
-`['year', 'month', 'day']` never shows the time step). Pass `'decade'` to start the drill-down at decades.
-
-### `OttaDate.createFuzzyDateTimeCompact(container, options)`
-
-Space-efficient fuzzy date picker for forms and sidebars. Same derived-resolution model, rendered as a **sentence of
-native `<select>`s that reads like the stored label** — the first select is the part ("Sometime" = none), and a small
-`~` chip marks the value as approximate:
-
-```text
-[ Sometime ▾ ] [ Any month ▾ ] [ 2020 ▾ ]        → "Sometime in 2020"
-[ Summer ▾ ]   [ Any month ▾ ] [ 1998 ▾ ]        → "Summer 1998"
-[ Late ▾ ] [ May ▾ ] [ Any day ▾ ] [ 2010 ▾ ]    → "Late May 2010"
-[ Sometime ▾ ] [ 1990s ▾ ] [ Any year ▾ ]        → "Sometime in the 1990s"  (decade mode)
-```
-
-Choosing "Any month" / "Any day" / "Any year" keeps the selection coarse; picking a real value refines it. Time inputs
-cascade in once a day is set. The year dropdown spans 10 years ahead to 100 years back (fuzzy recall is past-heavy); in
-decade mode the decade select pages the year select. Footer: Now (current date-time at the finest allowed depth, not
-approximate) and Clear. Auto-applies on change.
-
-```typescript
-const compact = OttaDate.createFuzzyDateTimeCompact(container, {
-    onChange: (fuzzyDate) => console.log(fuzzyDate),
-    resolutions: ['year', 'month', 'day'],
-    inline: true,
-});
-```
-
-### FuzzyDateTime Object
-
-```typescript
-interface FuzzyDateTime {
-    timestamp: number; // UTC unix seconds — start of the (part-narrowed) core window; stable sort anchor
-    resolution: 'decade' | 'year' | 'month' | 'day' | 'hour' | 'minute' | 'second';
-    part?: DatePart; // terminal refinement: early/mid/late, seasons, day-parts
-    approximate?: boolean; // "~ish" — soft boundary
-    earliest: number; // inclusive interval bounds (UTC unix seconds) —
-    latest: number; //   the machine-usable truth: range queries, timeline bands
-    label: string; // "Early 1990s", "Summer 1998", "Sometime in May 2010"
-}
-```
-
-**Interval behavior (the machine-usable core):** every value carries `[earliest, latest]`. Sort a journal by
-`timestamp`, filter "everything in the 90s" with an overlap query (`earliest <= rangeEnd AND latest >= rangeStart`),
-render precise entries as points and fuzzy ones as bands.
-
-| Selection        | Label                          | Interval                        |
-| ---------------- | ------------------------------ | ------------------------------- |
-| decade           | "Sometime in the 1990s"        | 1990-01-01 → 1999-12-31         |
-| decade + `early` | "Early 1990s"                  | 1990 → 1993 (mid 4–6, late 7–9) |
-| year             | "Sometime in 1996"             | the calendar year               |
-| year + `summer`  | "Summer 1998"                  | Jun–Aug (north; south Dec–Feb)  |
-| year + `~`       | "Around 1996"                  | 1995 → 1997 (±1 year)           |
-| month + `late`   | "Late May 2010"                | May 21 → May 31                 |
-| day + `night`    | "Night of May 21, 2010"        | 21:00 → 23:59                   |
-| minute           | "May 21, 2010 at 14:30"        | that minute                     |
-| minute + `~`     | "Around 14:30 on May 21, 2010" | ±15 minutes                     |
-
-Part conventions: decade thirds are 0–3 / 4–6 / 7–9; year thirds are Jan–Apr / May–Aug / Sep–Dec; month thirds are 1–10
-/ 11–20 / 21–end; day-parts are morning 05–11, afternoon 12–16, evening 17–20, night 21–23 (same date). "Winter 1998"
-belongs to the year it starts in (Dec 1998 – Feb 1999). The `approximate` widening table: decade ±3y (±1y with a part),
-year ±1y (±1mo), month ±1mo (±3d), day ±1d (±2h), hour ±1h, minute/second ±15.
-
-### Serialization
-
-A compact canonical string encoding (EDTF-inspired) for storing a fuzzy date in one column and round-tripping it:
-
-```typescript
-import { encodeFuzzyDateTime, decodeFuzzyDateTime } from '@ottabase/ottadate/fuzzy';
-
-encodeFuzzyDateTime(fuzzy); // "199X:early~", "1998:summer", "2010-05:late", "2010-05-21T14:30"
-decodeFuzzyDateTime('1998:summer'); // full FuzzyDateTime with label + interval, or null if malformed
-```
-
-`199X` is a decade, `:part` suffixes the named period, a trailing `~` marks approximate, and `T` starts a time (parts
-never apply at time resolutions).
-
-### Type-to-parse
-
-`parseFuzzyInput` turns typed memories into FuzzyDateTime values — the text front-end to the same vocabulary. The full
-fuzzy picker embeds it as a quick-entry field at the top (disable with `quickEntry: false`):
-
-```typescript
-import { parseFuzzyInput } from '@ottabase/ottadate/parse';
-
-parseFuzzyInput('early 90s'); // "Early 1990s" (decade + part)
-parseFuzzyInput('summer 98'); // "Summer 1998"
-parseFuzzyInput('late may 2010'); // "Late May 2010"
-parseFuzzyInput('21 july 2026 9pm'); // "July 21, 2026 at 21:00"
-parseFuzzyInput('1996ish'); // "Around 1996" (approximate)
-parseFuzzyInput('last night'); // "Night of <yesterday>"
-parseFuzzyInput('banana'); // null — strict: unknown tokens never guess
-```
-
-Conventions: English-only for now; "may 10" reads as May 10 of the current year (a day, not 2010); 2-digit years and
-decades resolve to the most recent past occurrence ("98" → 1998, "30s" → 1930s); relative words (today, yesterday,
-tonight, last night, this morning) cover the journaling hot path; a time requires a full date. Pass `{ now }` for a
-deterministic reference date.
-
-## Shared Options (all pickers)
-
-| Option              | Type                        | Default          | Description                     |
-| ------------------- | --------------------------- | ---------------- | ------------------------------- |
-| `timezone`          | `string \| 'auto'`          | `'auto'`         | Timezone for display            |
-| `timestampFormat`   | `'unix' \| 'iso' \| 'date'` | `'unix'`         | Format for getter/setter values |
-| `locale`            | `string`                    | `'en-US'`        | Locale for date formatting      |
-| `firstDayOfWeek`    | `0 \| 1`                    | `1`              | 0 = Sunday, 1 = Monday          |
-| `displayFormat`     | `string`                    | `'MMM d, yyyy'`  | date-fns format string          |
-| `timeDisplayFormat` | `string`                    | `'HH:mm'`        | Time format string              |
-| `classPrefix`       | `string`                    | `'ottadate'`     | CSS class prefix                |
-| `inline`            | `boolean`                   | `false`          | Always visible, no popover      |
-| `placeholder`       | `string`                    | `'Select date…'` | Placeholder text                |
-| `disabled`          | `boolean`                   | `false`          | Disable the picker              |
-| `minDate`           | `number \| Date`            | —                | Min selectable date             |
-| `maxDate`           | `number \| Date`            | —                | Max selectable date             |
-
-## Programmatic API (all pickers)
-
-Every picker returns an instance with:
-
-```typescript
-interface PickerInstance {
-    open(): void; // Open popover (no-op when inline)
-    close(): void; // Close popover (no-op when inline)
-    toggle(): void; // Toggle open/close
-    setValue(value): void; // Set value programmatically
-    getValue(): value; // Get current value
-    setOptions(opts): void; // Update options dynamically
-    destroy(): void; // Remove from DOM, clean up listeners
-    isOpen(): boolean; // Whether popover is currently open
-    element: HTMLElement; // Root container element
-}
-```
-
-## Sub-path Exports
-
-```typescript
-// Full library (pickers + core + fuzzy)
-import { OttaDate } from '@ottabase/ottadate';
-
-// Core utilities only (no DOM — safe for SSR/server)
-import { toDate, fromDate, formatDate, detectTimezone, resolveTimezone } from '@ottabase/ottadate/core';
-
-// FuzzyDateTime logic only (no DOM)
-import { createFuzzyDateTime, snapToResolution, buildFuzzyLabel } from '@ottabase/ottadate/fuzzy';
-
-// Headless fuzzy selection-state controller — the derived-resolution state
-// machine both fuzzy pickers render from. Use it to build custom fuzzy UIs.
-import { createFuzzySelection } from '@ottabase/ottadate/fuzzy';
-
-// Type-to-parse (no DOM): "early 90s" / "summer 98" → FuzzyDateTime
-import { parseFuzzyInput } from '@ottabase/ottadate/parse';
-
-// Controlled React components (React is an optional peer) — see "React" below
-import { DatePicker, DateRangePicker, DateTimePicker, FuzzyDateTimePicker } from '@ottabase/ottadate/react';
-
-// Stylesheet
-import '@ottabase/ottadate/styles.css';
-```
-
-## Theming
-
-CSS custom properties integrate with shadcn/tailwind theme tokens. Raw HSL channels (e.g. `0 0% 100%`) are wrapped in
-`hsl()` automatically. Standalone fallbacks ensure the picker works without any theme:
-
-```css
-.ottadate {
-    --od-bg: hsl(var(--popover, var(--background, 0 0% 100%)));
-    --od-fg: hsl(var(--popover-foreground, var(--foreground, 240 10% 3.9%)));
-    --od-primary: hsl(var(--primary, 240 5.9% 10%));
-    --od-border: hsl(var(--border, 240 5.9% 90%));
-    --od-radius: var(--radius, 0.5rem);
-    /* Transitions use brandkit motion tokens when available */
-    --od-transition: var(--duration-fast, 100ms) var(--ease, cubic-bezier(0.4, 0, 0.2, 1));
-}
-```
-
-Override any variable on `.ottadate` or a parent element:
-
-```css
-.my-theme .ottadate {
-    --od-primary: hsl(217 91% 60%);
-    --od-radius: 0.25rem;
-}
-```
-
-Dark mode is automatically supported via `.dark` parent class or `prefers-color-scheme: dark`.
-
-## React
-
-`@ottabase/ottadate/react` ships controlled components over the vanilla pickers: `DatePicker`, `DateRangePicker`,
-`DateTimePicker`, `FuzzyDateTimePicker` and `FuzzyDateTimeCompact`. React is an optional peer dependency, so the root
-entry stays framework-agnostic. Import the stylesheet once, anywhere in the app.
+This package has the date pickers: a day, a range, a date with a time, and dates people only half remember, such as
+"early 1990s" or "summer 1998". Use it wherever someone chooses a date; for a plain day in a form, the `Calendar` of
+[`@ottabase/ui`](../ui/README.md) or a native date input may be enough.
 
 ```tsx
-import { useState } from 'react';
-import { getDefaultRangePresets, type DateRange, type FuzzyDateTime } from '@ottabase/ottadate';
-import { DatePicker, DateRangePicker, DateTimePicker, FuzzyDateTimePicker } from '@ottabase/ottadate/react';
+import { DatePicker } from '@ottabase/ottadate/react';
 import '@ottabase/ottadate/styles.css';
+import { useState } from 'react';
 
-// Build presets once: a new list every render is pushed into the picker every render
-const PRESETS = getDefaultRangePresets();
-
-export function EventForm() {
-    const [due, setDue] = useState<number | string | Date | null>(null); // UTC unix seconds
-    const [startsAt, setStartsAt] = useState<number | string | Date | null>(null);
-    const [range, setRange] = useState<DateRange>({ start: null, end: null });
-    const [happened, setHappened] = useState<FuzzyDateTime | null>(null);
-
+export function DueDate() {
+    const [due, setDue] = useState<number | string | Date | null>(null);
     return (
-        <form>
+        <>
             <label htmlFor="due">Due date</label>
-            <DatePicker id="due" name="due" placeholder="Pick a date…" value={due} onChange={setDue} />
-
-            <DateTimePicker aria-label="Starts at" minuteStep={15} use12Hour value={startsAt} onChange={setStartsAt} />
-
-            <DateRangePicker aria-label="Reporting window" presets={PRESETS} value={range} onChange={setRange} />
-
-            <FuzzyDateTimePicker
-                aria-label="When did it happen?"
-                resolutions={['decade', 'year', 'month', 'day']}
-                value={happened}
-                onChange={setHappened}
-            />
-        </form>
+            <DatePicker id="due" name="due" value={due} onChange={setDue} />
+        </>
     );
 }
 ```
 
-- **Props** are the vanilla options (`timezone`, `timestampFormat`, `minDate`, `presets`, `showSeconds`, `resolutions`,
-  …) plus `value`, `onChange`, `className` (wrapper div), `disabled`, `placeholder`, and `id` / `aria-label` /
-  `aria-labelledby` / `aria-describedby` / `aria-invalid` / `aria-required`, which land on the trigger button (on the
-  picker root when `inline`). `name` renders a hidden input carrying `value` (the last pick when uncontrolled) for
-  native form posts (unix/ISO as-is, `Date` as ISO, ranges and fuzzy values as JSON, empty when null).
-- **Controlled.** A changed `value` goes through the instance's `setValue`; the picker is not rebuilt. A parent render
-  that leaves `value` alone does not touch the picker, so a half-picked range survives it. If the parent ignores an
-  `onChange`, the picker snaps back to `value`. Leave `value` out for an uncontrolled picker.
-- **Rebuilds** happen only when an option the picker reads once at creation changes: `timezone`, `inline`, `minDate`,
-  `maxDate`, or `presets` going from none to some. Other option changes go through `setOptions`. A new `onChange`
-  identity never rebuilds.
-- **SSR-safe.** Nothing touches the DOM until the mount effect runs.
+To install it, add `"@ottabase/ottadate": "workspace:*"` to your app, and import the stylesheet once. The pickers are
+plain DOM code, so they also work [without React](#use-it-without-react). Try them at `/demo/ottadate`.
 
-## Nuances
+## Know what you get
 
-- **Timestamps are seconds, not milliseconds.** JS `Date.now()` returns ms; divide by 1000 or use `toDate()` which
-  handles both.
-- **FuzzyDateTime timestamp is snapped.** For resolution `'month'`, the timestamp points to the 1st of that month at
-  00:00 UTC. The `resolution` field tells renderers to only display down to that granularity.
-- **Preset mode is opt-in.** Pass `presets` to `createDateRangePicker` to enable the sidebar + Apply/Cancel footer.
-  Without it, the picker auto-applies on selection (classic mode).
-- **Inline mode disables close.** When `inline: true`, `open()` / `close()` are no-ops; the calendar is always rendered.
-- **Popover positioning.** The popover uses `position: absolute` relative to the picker root. Ensure the parent
-  container has `position: relative` or uses normal flow.
-- **No keyboard navigation (yet).** Focus management and arrow-key navigation are planned for a future release.
+Values are Unix time **in seconds**, in UTC. People see and choose dates in their own time zone. Set `timestampFormat`
+to `iso` for a string or `date` for a `Date`, and `timezone` to a name such as `Asia/Kolkata` to fix the zone.
+
+- `Date.now()` is in milliseconds. Divide it by 1000 before you pass it in.
+- A day from the calendar is midnight at the start of that day, in the person's time zone. The Today button gives the
+  present moment.
+- **The end of a range is the start of its last day** when people pick it in the calendar. Compare with the end of that
+  day, and nothing of it is missed. The ready-made ranges end at 23:59:59 instead.
+
+## Pick a range
+
+```tsx
+import { getDefaultRangePresets, type DateRange } from '@ottabase/ottadate';
+import { DateRangePicker } from '@ottabase/ottadate/react';
+import { useState } from 'react';
+
+const presets = getDefaultRangePresets(); // once, not on every render
+
+export function ReportRange() {
+    const [range, setRange] = useState<DateRange>({ start: null, end: null });
+    return <DateRangePicker aria-label="Period" presets={presets} value={range} onChange={setRange} />;
+}
+```
+
+With `presets`, people see a list of ready-made ranges beside the calendars, and the choice counts when they press
+Apply. Without it, the second day they press is enough. A double click picks one day, unless `allowSameDay` is `false`.
+
+The default list runs from Today to Last 12 months. A preset of your own is
+`{ label, range: () => ({ start: Date, end: Date }) }`.
+
+## Pick a date and a time
+
+```tsx
+<DateTimePicker aria-label="Starts at" minuteStep={15} value={startsAt} onChange={setStartsAt} />
+```
+
+People drag along the day or type the time. The arrow keys move the minutes by `minuteStep`. Dragging moves by a quarter
+of an hour, or by `minuteStep` if that is more. `showSeconds` adds seconds. `use12Hour` starts with AM and PM, and
+people can switch.
+
+## Pick a date someone half remembers
+
+```tsx
+import type { FuzzyDateTime } from '@ottabase/ottadate';
+import { FuzzyDateTimePicker } from '@ottabase/ottadate/react';
+
+export function WhenWasIt({ value, onChange }: Props) {
+    return (
+        <FuzzyDateTimePicker
+            aria-label="When was it?"
+            resolutions={['decade', 'year', 'month', 'day']}
+            value={value}
+            onChange={onChange}
+        />
+    );
+}
+```
+
+People go as deep as they remember: a decade, a year, a month, a day, a time. At each step they can stop, or say early,
+mid or late, a season, or a part of the day. Roughly marks the answer as uncertain. They can also type "late may 2010".
+Every change counts at once. `FuzzyDateTimeCompact` gives the same value from a row of selects, for a tight form.
+
+| Option             | Default            | What it does                                                      |
+| ------------------ | ------------------ | ----------------------------------------------------------------- |
+| `resolutions`      | `year` to `second` | How coarse and how fine it goes. The coarsest is always filled in |
+| `parts`            | `true`             | Offers early, summer, evening and so on                           |
+| `allowApproximate` | `true`             | Offers Roughly                                                    |
+| `quickEntry`       | `true`             | The field to type in. Only in the full picker                     |
+| `hemisphere`       | `north`            | When the seasons are                                              |
+| `formatLabel`      |                    | Your own words, from everything but the label                     |
+
+The value is a `FuzzyDateTime`:
+
+| Field                | What it is                            |
+| -------------------- | ------------------------------------- |
+| `label`              | "Late May 2010", ready to show        |
+| `earliest`, `latest` | The first and last second it can mean |
+| `timestamp`          | Where to sort it                      |
+| `resolution`, `part` | How exact it is: `month` and `late`   |
+| `approximate`        | Whether it is rough                   |
+
+A fuzzy date has no time zone. What people say is kept as if it were UTC, so it reads the same everywhere.
+
+### Find and store fuzzy dates
+
+To find everything in a period, look for an overlap: `earliest` is not after its end, and `latest` is not before its
+start. To keep the value in one column, turn it into a short text and back:
+
+```typescript
+import { decodeFuzzyDateTime, encodeFuzzyDateTime } from '@ottabase/ottadate/fuzzy';
+
+const text = encodeFuzzyDateTime(value); // '2010-05:late'
+const back = decodeFuzzyDateTime(text); // the full value, or null if the text is not one
+```
+
+| Label                        | Text                | From and to                                 |
+| ---------------------------- | ------------------- | ------------------------------------------- |
+| Sometime in the 1990s        | `199X`              | 1990 to 1999                                |
+| Early 1990s                  | `199X:early`        | 1990 to 1993                                |
+| Summer 1998                  | `1998:summer`       | June to August. South: December to February |
+| Winter 1998                  | `1998:winter`       | December 1998 to February 1999              |
+| Around 1996                  | `1996~`             | 1995 to 1997                                |
+| Late May 2010                | `2010-05:late`      | 21 to 31 May                                |
+| Night of May 21, 2010        | `2010-05-21:night`  | 21:00 to 23:59                              |
+| Around 14:30 on May 21, 2010 | `2010-05-21T14:30~` | 14:15 to 14:45                              |
+
+Early, mid and late are the years 0 to 3, 4 to 6 and 7 to 9 of a decade. In a year they are four months each. In a month
+they are the days 1 to 10, 11 to 20 and the rest. Morning starts at 5, afternoon at 12, evening at 17 and night at 21.
+
+### Read a date from text
+
+```typescript
+import { parseFuzzyInput } from '@ottabase/ottadate/parse';
+
+parseFuzzyInput('early 90s'); // Early 1990s
+parseFuzzyInput('1996ish'); // Around 1996
+parseFuzzyInput('21 july 2026 9pm'); // July 21, 2026 at 21:00
+parseFuzzyInput('two months ago'); // that month
+parseFuzzyInput('next friday 9pm'); // the first Friday after today
+parseFuzzyInput('friday'); // null, because it does not say which
+```
+
+It reads English only and never guesses: a word it does not know gives `null`. "98" is 1998, and "may 10" is a day of
+this year. Pass `{ now }` to fix today in a test.
+
+## Shared options
+
+Every picker takes these, as props or as options:
+
+| Option                        | Default            | What it does                                                         |
+| ----------------------------- | ------------------ | -------------------------------------------------------------------- |
+| `value`, `onChange`           |                    | The chosen date                                                      |
+| `minDate`, `maxDate`          |                    | The first and last day that can be chosen, in seconds or as a `Date` |
+| `timezone`, `timestampFormat` | `auto`, `unix`     | See [Know what you get](#know-what-you-get)                          |
+| `locale`                      | `en-US`            | The language of months, weekdays and dates                           |
+| `firstDayOfWeek`              | 1                  | 1 for Monday, 0 for Sunday                                           |
+| `displayFormat`               | As the locale does | A `date-fns` pattern such as `d MMM yyyy`                            |
+| `inline`                      | `false`            | Always visible, without a field                                      |
+| `placeholder`, `disabled`     |                    | As on any field                                                      |
+
+In React there are also `className`, `name` for an ordinary form post, and `id` and the `aria-` attributes, which go to
+the button. Leave `value` out and the picker keeps its own. Changing `timezone`, `inline`, `minDate` or `maxDate`
+rebuilds the picker.
+
+## Use it without React
+
+```typescript
+import { OttaDate } from '@ottabase/ottadate';
+import '@ottabase/ottadate/styles.css';
+
+const picker = OttaDate.createDatePicker(document.getElementById('due')!, {
+    value: 1704067200, // 1 January 2024
+    onChange: (seconds) => console.log(seconds),
+});
+
+picker.setOptions({ disabled: true });
+picker.destroy(); // removes it and its listeners
+```
+
+The others are `createDateRangePicker`, `createDateTimePicker`, `createFuzzyDateTimePicker` and
+`createFuzzyDateTimeCompact`. Each returns `open`, `close`, `toggle`, `isOpen`, `setValue`, `getValue`, `setOptions`,
+`destroy` and its `element`.
+
+| Import                     | What it holds                                                                           |
+| -------------------------- | --------------------------------------------------------------------------------------- |
+| `@ottabase/ottadate`       | The pickers and everything below, without React                                         |
+| `@ottabase/ottadate/react` | The React components                                                                    |
+| `@ottabase/ottadate/core`  | Converting and formatting dates. Safe on a server                                       |
+| `@ottabase/ottadate/fuzzy` | Fuzzy dates, and `createFuzzySelection` to build a picker of your own. Safe on a server |
+| `@ottabase/ottadate/parse` | `parseFuzzyInput`. Safe on a server                                                     |
+
+## Change how it looks
+
+The pickers take their colours, corners and fonts from the app's theme, in light and dark. To differ, set variables on
+`.ottadate` or on something around it:
+
+```css
+.booking .ottadate {
+    --od-primary: hsl(217 91% 60%);
+    --od-radius: 0.25rem;
+    --od-cell: 2.5rem;
+}
+```
+
+The others start with `--od-` too, and stand at the top of `src/styles/ottadate.css`.
+
+## Keyboard
+
+Arrow keys walk the days, Home and End go to the ends of the week, and Page Up and Page Down change the month, or the
+year with Shift. Escape closes only the picker and returns to its field. So does Tab when it leaves the panel, and what
+was not applied is not kept. The arrows walk the months and years too.
+
+## Limits
+
+- The words on the buttons, and the questions of the fuzzy pickers, are English. Only dates follow `locale`.
+- The panel opens above everything else, so a scrolling box does not cut it off. A browser without the `popover`
+  attribute can still do that.
+- With `inline`, `open()` and `close()` do nothing.

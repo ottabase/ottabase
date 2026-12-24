@@ -6,7 +6,7 @@
  * "~ Roughly" approximate toggle, opt-in decade mode, and auto-apply.
  */
 
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { FuzzyDateTime } from '../core/types';
 import { createFuzzyDateTimeCompact } from '../pickers/FuzzyDateTimeCompact';
 import { createFuzzyDateTimePicker } from '../pickers/FuzzyDateTimePicker';
@@ -214,6 +214,58 @@ describe('createFuzzyDateTimePicker — quick entry (type-to-parse)', () => {
         const entry = typeEntry(container, 'banana');
         expect(entry.classList.contains('ottadate-fuzzy-entry--invalid')).toBe(true);
         expect(changes).toHaveLength(0);
+    });
+
+    it('says what it takes the text for before it is taken, and asks when it cannot tell', () => {
+        const container = mount();
+        const onChange = vi.fn();
+        createFuzzyDateTimePicker(container, { inline: true, onChange });
+        const entry = container.querySelector<HTMLInputElement>('.ottadate-fuzzy-entry')!;
+        const read = () => container.querySelector('.ottadate-fuzzy-headline')!.textContent;
+        const covers = () => container.querySelector('.ottadate-fuzzy-covers')!.textContent;
+
+        entry.value = 'summer 98';
+        entry.dispatchEvent(new Event('input'));
+        expect(read()).toBe('Summer 1998');
+        expect(covers()).toBe('Jun 1 to Aug 31, 1998');
+        entry.value = 'tomorrow';
+        entry.dispatchEvent(new Event('input'));
+        expect(covers()).toContain('tomorrow');
+        expect(onChange).not.toHaveBeenCalled();
+
+        typeEntry(container, 'friday');
+        expect(covers()).toBe('Which friday? Try “last friday”.');
+        expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('takes a typed year with its fourth digit, and leaves the field in place', () => {
+        const container = mount();
+        const onChange = vi.fn();
+        createFuzzyDateTimePicker(container, { inline: true, onChange });
+        const year = () => container.querySelector<HTMLInputElement>('.ottadate-fuzzy-year-input')!;
+        year().focus();
+        year().value = '199';
+        year().dispatchEvent(new Event('input'));
+        expect(onChange).not.toHaveBeenCalled();
+        year().value = '1994';
+        year().dispatchEvent(new Event('input'));
+        expect(onChange.mock.lastCall![0].label).toBe('Sometime in 1994');
+        expect(document.activeElement).toBe(year());
+    });
+
+    it('takes a typed hour without repainting, so the minutes can be tabbed to', () => {
+        const container = mount();
+        const onChange = vi.fn();
+        createFuzzyDateTimePicker(container, { inline: true, onChange });
+        clickMonth(container, 4);
+        container.querySelectorAll<HTMLButtonElement>('.ottadate-day')[20].click();
+        const [hour, minute] = container.querySelectorAll<HTMLInputElement>('.ottadate-time-input');
+        expect(minute.disabled).toBe(true);
+        hour.value = '9';
+        hour.dispatchEvent(new Event('input'));
+        expect(minute.isConnected).toBe(true);
+        expect(minute.disabled).toBe(false);
+        expect(onChange.mock.lastCall![0].resolution).toBe('hour');
     });
 
     it('rejects input coarser than the baseline (decade typed into a year picker)', () => {

@@ -1145,6 +1145,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       moves a button that was placed by hand. A `Button` keeps its recipe when a trigger renames its `data-slot`: style
       it through `[data-button]`.
     - A key event without a key, as autofill sends it, no longer throws.
+- **A range in a calendar is one band.** The kit's `Calendar` drew a rounded tile for each day, and `@ottabase/ottadate`
+  a square-cornered strip with a line under it that showed behind the first and the last day. In both it is now one band
+  with the two days as its ends, lighter while you choose, and today is a ring on it. The kit's `Calendar` also shows
+  what the next press would take, and no longer makes its days anew at every render.
+- **`@ottabase/ottadate`**: a range that was never applied no longer stays in the field after Escape. "Today" and "Now"
+  are closed when they lie outside the limits. The keyboard starts on the first day that can be picked, walks the months
+  and years with the arrows and stays in the panel after choosing one. The panel has a name and closes when Tab leaves
+  it.
 - **A right password or code goes through when the count of wrong tries cannot be cleared.** The password change in
   otta-web cleared that count with nothing to catch a failure, so one failed database write answered 500 and kept the
   old password although everything typed was right. The same clear at the second sign-in step lost a recovery code for

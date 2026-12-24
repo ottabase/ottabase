@@ -24,12 +24,12 @@ describe('getDefaultRangePresets', () => {
         const labels = presets.map((p) => p.label);
         expect(labels).toEqual([
             'Today',
-            'Last 3 Days',
-            'Last 7 Days',
-            'Last 30 Days',
-            'Last 3 Months',
-            'Last 6 Months',
-            'Last 1 Year',
+            'Last 3 days',
+            'Last 7 days',
+            'Last 30 days',
+            'Last 3 months',
+            'Last 6 months',
+            'Last 12 months',
         ]);
     });
 
@@ -68,7 +68,7 @@ describe('getDefaultRangePresets', () => {
         expect(end.getSeconds()).toBe(59);
     });
 
-    it('"Last 7 Days" spans 7 calendar days', () => {
+    it('"Last 7 days" spans 7 calendar days', () => {
         const { start, end } = presets[2].range();
         const diffMs = end.getTime() - start.getTime();
         const diffDays = diffMs / (1000 * 60 * 60 * 24);

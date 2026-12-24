@@ -41,17 +41,20 @@ describe('DatePicker (react)', () => {
         const { container, unmount } = render(<DatePicker timezone="UTC" placeholder="Pick one" />);
         expect(container.querySelectorAll('.ottadate')).toHaveLength(1);
         expect(triggerText(container)).toBe('Pick one');
-        // Open it so the picker holds document listeners that destroy() must release
+        // Open it so the picker holds page-wide listeners that destroy() must release
         fireEvent.click(trigger(container));
         const wrapper = container.firstElementChild!;
         const removed = vi.spyOn(document, 'removeEventListener');
+        const removedFromWindow = vi.spyOn(window, 'removeEventListener');
         unmount();
         // React detaches the wrapper but leaves its children; only destroy() empties it
         expect(wrapper.childNodes).toHaveLength(0);
-        const types = removed.mock.calls.map(([type]) => type);
-        expect(types).toContain('mousedown');
-        expect(types).toContain('keydown');
+        expect(removed.mock.calls.map(([type]) => type)).toContain('mousedown');
+        // Escape, scroll and resize are heard on the window
+        const types = removedFromWindow.mock.calls.map(([type]) => type);
+        for (const type of ['keydown', 'scroll', 'resize']) expect(types).toContain(type);
         removed.mockRestore();
+        removedFromWindow.mockRestore();
     });
 
     it('mounts exactly one picker under StrictMode', () => {

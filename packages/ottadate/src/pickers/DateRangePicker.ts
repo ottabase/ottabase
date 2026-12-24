@@ -1,8 +1,9 @@
 /**
  * @ottabase/ottadate — DateRangePicker
  *
- * Framework-agnostic date range picker. Two-calendar layout for start/end selection.
- * Optionally supports a preset sidebar with Apply/Cancel flow (see `presets` option).
+ * Framework-agnostic date range picker. Two months side by side (one on a phone) and the range as one band between its
+ * two days: light while you are choosing, whole when it is chosen.
+ * Optionally supports a list of presets with an Apply/Cancel flow (see `presets` option).
  *
  * Getter/setter works with UTC unix timestamps by default.
  *
@@ -13,7 +14,7 @@
  *       onChange: (range) => console.log(range),
  *   });
  *
- *   // With presets sidebar + Apply/Cancel
+ *   // With presets + Apply/Cancel
  *   import { getDefaultRangePresets } from '@ottabase/ottadate';
  *   const picker = OttaDate.createDateRangePicker(container, {
  *       presets: getDefaultRangePresets(),
@@ -24,42 +25,29 @@
 import { toZonedTime } from 'date-fns-tz';
 import type { DateRange, DateRangePickerInstance, DateRangePickerOptions } from '../core/types';
 import {
-    buildCalendarGrid,
     formatDisplay,
     fromDate,
     getIntlLocale,
     getMonthNames,
-    getWeekdayLabels,
-    isAfter,
     isBefore,
-    isDateInBounds,
     isSameDay,
-    isSameMonth,
     resolveConfig,
     resolveTimezone,
     toDate,
 } from '../core/utils';
-// Note: getMonthNames used in both preset-mode sidebar and classic arrow-nav title
-import {
-    btn,
-    clearChildren,
-    div,
-    el,
-    iconCalendar,
-    iconChevronLeft,
-    iconChevronRight,
-    iconX,
-    onClickOutside,
-    onEscape,
-    span,
-} from '../dom/helpers';
+import { focusDay, isOut, monthGrid, navButton, rememberMonths } from '../dom/calendar';
+import { btn, canMove, div, span } from '../dom/helpers';
+import { createShell } from '../dom/shell';
+
+const month = (date: Date, by = 0) => new Date(date.getFullYear(), date.getMonth() + by, 1);
+const monthsBetween = (a: Date, b: Date) => (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth());
 
 export function createDateRangePicker(
     container: HTMLElement,
     options: DateRangePickerOptions = {},
 ): DateRangePickerInstance {
     let config = resolveConfig({
-        placeholder: 'Select range…',
+        placeholder: 'Select a range',
         startPlaceholder: 'Start date',
         endPlaceholder: 'End date',
         allowSameDay: true,
@@ -67,579 +55,391 @@ export function createDateRangePicker(
     });
 
     const tz = resolveTimezone(config.timezone!);
+    const now = () => (tz ? toZonedTime(new Date(), tz) : new Date());
+    const min = config.minDate ? toDate(config.minDate as any, tz) : null;
+    const max = config.maxDate ? toDate(config.maxDate as any, tz) : null;
     const hasPresets = Boolean(config.presets && config.presets.length > 0);
 
     // --- State ---
 
-    let startDate: Date | null = config.value?.start ? toDate(config.value.start, tz) : null;
-    let endDate: Date | null = config.value?.end ? toDate(config.value.end, tz) : null;
+    let start: Date | null = null;
+    let end: Date | null = null;
+    // What was reported last: where Cancel goes back to
+    let committed: { start: Date | null; end: Date | null } = { start: null, end: null };
+    // Between the first press and the second
+    let choosing = false;
+    let hovered: Date | null = null;
+    // -1 is "Custom"
+    let activePreset = -1;
+    let left = month(now());
+    let right = month(left, 1);
+    let focus = now();
 
-    // Committed state — what was emitted last (used for Cancel in preset mode)
-    let committedStart: Date | null = startDate ? new Date(startDate) : null;
-    let committedEnd: Date | null = endDate ? new Date(endDate) : null;
+    const read = (value: DateRange | undefined) => {
+        start = value?.start ? toDate(value.start, tz) : null;
+        end = value?.end ? toDate(value.end, tz) : null;
+        committed = { start, end };
+        if (start) look(start);
+    };
+    /** Two months from this day on. */
+    const look = (day: Date) => {
+        left = month(day);
+        right = month(day, 1);
+        focus = day;
+    };
 
-    // Track which part is being selected: 'start' or 'end'
-    let selectingEnd = false;
-    let hoverDate: Date | null = null;
+    const shell = createShell(container, {
+        inline: config.inline,
+        isDisabled: () => Boolean(config.disabled),
+        label: 'Choose a range',
+        clearLabel: 'Clear range',
+        className: hasPresets ? 'ottadate--range ottadate--presets' : 'ottadate--range',
+        onOpen() {
+            choosing = false;
+            hovered = null;
+            activePreset = -1;
+            committed = { start, end };
+            look(start ?? now());
+            render('draw');
+        },
+        onClose() {
+            // What was not applied was never reported, so the field must not show it
+            ({ start, end } = committed);
+            choosing = false;
+            hovered = null;
+            update();
+        },
+        onClear() {
+            start = end = hovered = null;
+            choosing = false;
+            committed = { start, end };
+            update();
+            emit();
+        },
+    });
 
-    // Preset sidebar state: -1 = Custom, 0+ = preset index
-    let activePresetIdx = -1;
+    // --- The band between the days ---
 
-    let leftViewDate = startDate ? new Date(startDate) : tz ? toZonedTime(new Date(), tz) : new Date();
-    let rightViewDate = new Date(leftViewDate.getFullYear(), leftViewDate.getMonth() + 1, 1);
-
-    let isOpen = false;
-    let removeClickOutside: (() => void) | null = null;
-    let removeEscapeHandler: (() => void) | null = null;
-
-    const minDate = config.minDate ? toDate(config.minDate as any, tz) : null;
-    const maxDate = config.maxDate ? toDate(config.maxDate as any, tz) : null;
-
-    // Root wrapper
-    const root = div('ottadate');
-    if (config.inline) root.classList.add('ottadate--inline');
-    container.appendChild(root);
-
-    // Trigger button
-    const trigger = el('button', {
-        className: 'ottadate-trigger',
-        type: 'button',
-        'aria-haspopup': 'dialog',
-        'aria-expanded': 'false',
-    }) as HTMLButtonElement;
-
-    if (config.disabled) {
-        trigger.setAttribute('aria-disabled', 'true');
+    /** The range as it stands: chosen, or from the first day to the one under the pointer. */
+    function currentRange(): { from: Date; to: Date; done: boolean } | null {
+        const other = choosing ? hovered : end;
+        if (!start) return null;
+        const to = other ?? start;
+        return isBefore(to, start) ? { from: to, to: start, done: !choosing } : { from: start, to, done: !choosing };
     }
 
-    const triggerIcon = span('ottadate-trigger-icon', '');
-    triggerIcon.innerHTML = iconCalendar();
-    const triggerText = span('ottadate-trigger-text', '');
-    const triggerClear = el('button', {
-        className: 'ottadate-trigger-clear',
-        type: 'button',
-        'aria-label': 'Clear range',
-    }) as HTMLButtonElement;
-    triggerClear.innerHTML = iconX();
-    triggerClear.style.display = 'none';
-
-    trigger.append(triggerIcon, triggerText, triggerClear);
-    if (!config.inline) root.appendChild(trigger);
-
-    // Popover — wider when presets are shown
-    const popover = div('ottadate-popover');
-    if (hasPresets) popover.classList.add('ottadate-popover--wide');
-    popover.style.display = config.inline ? '' : 'none';
-    if (config.inline) isOpen = true;
-    root.appendChild(popover);
-
-    // -----------------------------------------------------------------------
-    // Rendering
-    // -----------------------------------------------------------------------
-
-    function updateTriggerText() {
-        const localeStr = getIntlLocale(config.locale);
-        if (startDate && endDate) {
-            const startStr = formatDisplay(startDate, config.displayFormat!, config.locale);
-            const endStr = formatDisplay(endDate, config.displayFormat!, config.locale);
-            triggerText.textContent = `${startStr}  →  ${endStr}`;
-            triggerText.classList.remove('ottadate-trigger-placeholder');
-            triggerClear.style.display = '';
-        } else if (startDate) {
-            triggerText.textContent = `${formatDisplay(startDate, config.displayFormat!, config.locale)}  →  …`;
-            triggerText.classList.remove('ottadate-trigger-placeholder');
-            triggerClear.style.display = '';
-        } else {
-            triggerText.textContent = config.placeholder!;
-            triggerText.classList.add('ottadate-trigger-placeholder');
-            triggerClear.style.display = 'none';
+    /**
+     * Lays the band over the months: one piece for each week it crosses, from the edge of its first day to the edge of
+     * its last. `draw` runs it in from the start, week after week, so the pieces read as one.
+     */
+    function drawLine(how: 'follow' | 'draw') {
+        const range = currentRange();
+        const pieces: { element: HTMLElement; days: number }[] = [];
+        for (const grid of shell.popover.querySelectorAll<HTMLElement>('.ottadate-days[data-month]')) {
+            const cells = [...grid.querySelectorAll<HTMLElement>('.ottadate-day')];
+            cells.forEach((cell) => {
+                if (cell.classList.contains('ottadate-day--outside')) return;
+                const day = new Date(Number(cell.dataset.time));
+                const isStart = Boolean(range && isSameDay(day, range.from));
+                const isEnd = Boolean(range && isSameDay(day, range.to) && (range.done || choosing));
+                const inside = Boolean(range && !isStart && !isEnd && day > range.from && day < range.to);
+                cell.classList.toggle('ottadate-day--range-start', isStart);
+                cell.classList.toggle('ottadate-day--range-end', isEnd);
+                cell.classList.toggle('ottadate-day--range-middle', inside);
+                cell.classList.toggle(
+                    'ottadate-day--range-loose',
+                    Boolean(choosing && hovered && isSameDay(day, hovered) && !isSameDay(day, start!)),
+                );
+                cell.setAttribute('aria-pressed', String(isStart || isEnd || inside));
+            });
+            for (let week = 0; week < 6; week++) {
+                let line = grid.querySelector<HTMLElement>(`.ottadate-line[data-week="${week}"]`);
+                if (!line) {
+                    line = span('ottadate-line', '');
+                    line.dataset.week = String(week);
+                    line.style.setProperty('--od-week', String(week));
+                    line.appendChild(span('ottadate-line-ink', ''));
+                    grid.appendChild(line);
+                }
+                const row = cells.slice(week * 7, week * 7 + 7);
+                const inked = row.flatMap((cell, column) =>
+                    /ottadate-day--range-/.test(cell.className) ? [{ cell, column }] : [],
+                );
+                const first = inked[0];
+                const last = inked[inked.length - 1];
+                const one =
+                    inked.length === 1 &&
+                    /range-start/.test(first.cell.className) &&
+                    /range-end/.test(first.cell.className);
+                line.classList.toggle('ottadate-line--on', inked.length > 0 && !one);
+                line.classList.toggle('ottadate-line--done', Boolean(range?.done));
+                if (!inked.length || one) continue;
+                const from = first.column;
+                const to = last.column + 1;
+                line.style.setProperty('--od-from', String(from / 7));
+                line.style.setProperty('--od-to', String(to / 7));
+                pieces.push({ element: line.firstElementChild as HTMLElement, days: to - from });
+            }
+        }
+        if (how !== 'draw' || !range?.done || !pieces.length || !canMove(shell.popover)) return;
+        const total = pieces.reduce((sum, piece) => sum + piece.days, 0);
+        const duration = Math.min(560, 200 + total * 14);
+        let before = 0;
+        for (const { element, days } of pieces) {
+            element.animate([{ clipPath: 'inset(0 100% 0 0)' }, { clipPath: 'inset(0 0 0 0)' }], {
+                duration: (days / total) * duration,
+                delay: (before / total) * duration,
+                easing: 'linear',
+                fill: 'backwards',
+            });
+            before += days;
         }
     }
 
-    /** Render a single month calendar — same arrow-nav header for all modes */
-    function renderCalendar(viewDate: Date, isLeft: boolean): HTMLElement {
-        const cal = div('');
+    // --- Parts of the panel ---
 
-        // ← Month Year → nav header (shared between preset and classic modes)
-        const header = div('ottadate-header');
-        const prevBtn = btn('ottadate-nav-btn', '', () => {
-            if (isLeft) {
-                leftViewDate = new Date(leftViewDate.getFullYear(), leftViewDate.getMonth() - 1, 1);
-                if (rightViewDate <= leftViewDate) {
-                    rightViewDate = new Date(leftViewDate.getFullYear(), leftViewDate.getMonth() + 1, 1);
+    const turnLeft = (by: number) => {
+        const joined = monthsBetween(left, right) === 1;
+        left = month(left, by);
+        if (joined || right <= left) right = month(left, 1);
+        render('follow');
+    };
+    const turnRight = (by: number) => {
+        const joined = monthsBetween(left, right) === 1;
+        right = month(right, by);
+        if (joined || right <= left) left = month(right, -1);
+        render('follow');
+    };
+
+    function calendar(view: Date, slot: 'left' | 'right'): HTMLElement {
+        const locale = getIntlLocale(config.locale);
+        const title = span('ottadate-header-title', `${getMonthNames(locale)[view.getMonth()]} ${view.getFullYear()}`);
+        const turn = slot === 'left' ? turnLeft : turnRight;
+        const back = navButton('previous', 'Previous month', () => turn(-1));
+        const on = navButton('next', 'Next month', () => turn(1));
+        back.dataset.key = `${slot}-back`;
+        on.dataset.key = `${slot}-on`;
+        const grid = monthGrid({
+            locale,
+            weekStart: config.firstDayOfWeek ?? 1,
+            today: now(),
+            min,
+            max,
+            disabled: config.disabled,
+            month: view,
+            slot,
+            focus,
+            hideOutside: true,
+            onPick: pickDay,
+            onReach(day) {
+                focus = day;
+                // Into the other month when it is already on screen, else turn to it
+                if (slot === 'left' && monthsBetween(right, day) !== 0) turnLeft(Math.sign(monthsBetween(left, day)));
+                else if (slot === 'right' && monthsBetween(left, day) !== 0) {
+                    turnRight(Math.sign(monthsBetween(right, day)));
                 }
-            } else {
-                rightViewDate = new Date(rightViewDate.getFullYear(), rightViewDate.getMonth() - 1, 1);
-                if (rightViewDate <= leftViewDate) {
-                    leftViewDate = new Date(rightViewDate.getFullYear(), rightViewDate.getMonth() - 1, 1);
-                }
-            }
-            render();
-        });
-        prevBtn.innerHTML = iconChevronLeft();
-
-        const localeStr = getIntlLocale(config.locale);
-        const titleBtn = btn(
-            'ottadate-header-title',
-            `${getMonthNames(localeStr)[viewDate.getMonth()]} ${viewDate.getFullYear()}`,
-            () => {},
-        );
-        titleBtn.style.cursor = 'default';
-
-        const nextBtn = btn('ottadate-nav-btn', '', () => {
-            if (isLeft) {
-                leftViewDate = new Date(leftViewDate.getFullYear(), leftViewDate.getMonth() + 1, 1);
-                if (rightViewDate <= leftViewDate) {
-                    rightViewDate = new Date(leftViewDate.getFullYear(), leftViewDate.getMonth() + 1, 1);
-                }
-            } else {
-                rightViewDate = new Date(rightViewDate.getFullYear(), rightViewDate.getMonth() + 1, 1);
-            }
-            render();
-        });
-        nextBtn.innerHTML = iconChevronRight();
-
-        header.append(prevBtn, titleBtn, nextBtn);
-        cal.appendChild(header);
-
-        // Weekday labels
-        const weekdaysRow = div('ottadate-weekdays');
-        for (const label of getWeekdayLabels(config.firstDayOfWeek, localeStr)) {
-            weekdaysRow.appendChild(span('ottadate-weekday', label));
-        }
-        cal.appendChild(weekdaysRow);
-
-        // Day grid
-        const daysGrid = div('ottadate-days');
-        const days = buildCalendarGrid(viewDate.getFullYear(), viewDate.getMonth(), config.firstDayOfWeek);
-        const today = tz ? toZonedTime(new Date(), tz) : new Date();
-
-        for (const day of days) {
-            const dayBtn = btn('ottadate-day', day.getDate().toString(), () => {
-                handleDayClick(day);
-            });
-            dayBtn.dataset.time = day.getTime().toString();
-
-            dayBtn.addEventListener('dblclick', () => {
-                if (config.disabled) return;
-                // Double click selects the single day as range and auto-applies
-                if (hasPresets && activePresetIdx !== -1) {
-                    activePresetIdx = -1;
-                }
-                startDate = day;
-                endDate = day;
-                selectingEnd = false;
-                committedStart = new Date(day);
-                committedEnd = new Date(day);
-                updateTriggerText();
-                updateRangeHighlights();
-                emitChange();
-                if (!config.inline) closePicker();
-            });
-
-            dayBtn.addEventListener('mouseenter', () => {
-                if (selectingEnd && startDate) {
-                    hoverDate = day;
-                    updateRangeHighlights();
-                }
-            });
-
-            if (!isSameMonth(day, viewDate)) {
-                dayBtn.classList.add('ottadate-day--outside');
-            }
-
-            if (isSameDay(day, today)) {
-                dayBtn.classList.add('ottadate-day--today');
-            }
-
-            if (!isDateInBounds(day, minDate, maxDate)) {
-                dayBtn.classList.add('ottadate-day--disabled');
-            }
-
-            // Hover/range classes are strictly handled by updateRangeHighlights
-            daysGrid.appendChild(dayBtn);
-        }
-        cal.appendChild(daysGrid);
-
-        return cal;
-    }
-
-    // -----------------------------------------------------------------------
-    // Preset mode — sidebar, top-bar actions, calendar with dropdowns
-    // -----------------------------------------------------------------------
-
-    /** Render the preset list sidebar */
-    function renderPresetSidebar(): HTMLElement {
-        const sidebar = div('ottadate-range-presets');
-
-        // "Custom" is always first — with › icon to indicate custom calendar mode
-        const customItem = btn(
-            `ottadate-range-preset${activePresetIdx === -1 ? ' ottadate-range-preset--active' : ''}`,
-            '',
-            () => {
-                activePresetIdx = -1;
-                startDate = null;
-                endDate = null;
-                selectingEnd = false;
-                hoverDate = null;
-                render();
+                focusDay(shell.popover, day);
+                follow(day);
             },
-        );
-        // Use inner HTML so we can add the › icon
-        const customText = span('ottadate-range-preset-label', 'Custom');
-        const customIcon = span('ottadate-range-preset-icon', '›');
-        customItem.append(customText, customIcon);
-        sidebar.appendChild(customItem);
-
-        // User-provided presets
-        const presets = config.presets!;
-        for (let i = 0; i < presets.length; i++) {
-            const preset = presets[i];
-            const isActive = activePresetIdx === i;
-            const presetBtn = btn(
-                `ottadate-range-preset${isActive ? ' ottadate-range-preset--active' : ''}`,
-                preset.label,
-                () => {
-                    if (config.disabled) return;
-                    activePresetIdx = i;
-                    const { start, end } = preset.range();
-                    startDate = start;
-                    endDate = end;
-                    selectingEnd = false;
-                    hoverDate = null;
-
-                    // Navigate calendars to show the start/end of the range
-                    leftViewDate = new Date(start);
-                    rightViewDate = new Date(end.getFullYear(), end.getMonth(), 1);
-                    // If same month, shift right to next month
-                    if (
-                        leftViewDate.getFullYear() === rightViewDate.getFullYear() &&
-                        leftViewDate.getMonth() === rightViewDate.getMonth()
-                    ) {
-                        rightViewDate = new Date(leftViewDate.getFullYear(), leftViewDate.getMonth() + 1, 1);
-                    }
-
-                    render();
-                },
-            );
-            sidebar.appendChild(presetBtn);
-        }
-
-        return sidebar;
-    }
-
-    /** Render the bottom footer for preset mode — Cancel + Apply (right-aligned) */
-    function renderPresetFooter(): HTMLElement {
-        const footer = div('ottadate-range-footer');
-
-        const cancelBtn = btn('ottadate-range-cancel-btn', 'Cancel', () => {
-            // Revert to committed state
-            startDate = committedStart ? new Date(committedStart) : null;
-            endDate = committedEnd ? new Date(committedEnd) : null;
-            selectingEnd = false;
-            hoverDate = null;
-            activePresetIdx = -1;
-
-            if (!config.inline) {
-                closePicker();
-            } else {
-                render();
-            }
         });
-
-        const applyBtn = btn('ottadate-range-apply-btn', 'Apply', () => {
-            // Commit the current draft selection
-            committedStart = startDate ? new Date(startDate) : null;
-            committedEnd = endDate ? new Date(endDate) : null;
-            updateTriggerText();
-            emitChange();
-
-            if (!config.inline) {
-                closePicker();
-            }
+        const follow = (day: Date) => {
+            if (!choosing || (hovered && isSameDay(hovered, day))) return;
+            hovered = day;
+            drawLine('follow');
+            count.textContent = describe();
+        };
+        const dayOf = (target: EventTarget | null) => {
+            const cell = (target as HTMLElement).closest?.<HTMLElement>('.ottadate-day:not(.ottadate-day--outside)');
+            return cell?.dataset.time ? new Date(Number(cell.dataset.time)) : null;
+        };
+        grid.addEventListener('mouseover', (e) => {
+            const day = dayOf(e.target);
+            if (day) follow(day);
         });
-
-        // Disable Apply when no complete range is selected
-        if (!startDate || !endDate) {
-            applyBtn.setAttribute('disabled', 'true');
-            applyBtn.classList.add('ottadate-range-apply-btn--disabled');
-        }
-
-        footer.append(cancelBtn, applyBtn);
-        return footer;
-    }
-
-    // -----------------------------------------------------------------------
-    // Classic (non-preset) footer — Today / Clear
-    // -----------------------------------------------------------------------
-
-    function renderClassicFooter(): HTMLElement {
-        const footer = div('ottadate-footer');
-
-        const todayBtn = btn('ottadate-footer-btn ottadate-footer-btn--primary', 'Today', () => {
-            if (config.disabled) return;
-            const today = tz ? toZonedTime(new Date(), tz) : new Date();
-            leftViewDate = new Date(today);
-            rightViewDate = new Date(today.getFullYear(), today.getMonth() + 1, 1);
-            startDate = today;
-            endDate = null;
-            selectingEnd = true;
-            hoverDate = null;
-            updateTriggerText();
-            render();
+        grid.addEventListener('focusin', (e) => {
+            const day = dayOf(e.target);
+            if (day) follow(day);
         });
-
-        const clearBtn = btn('ottadate-footer-btn', 'Clear', () => {
-            if (config.disabled) return;
-            startDate = null;
-            endDate = null;
-            selectingEnd = false;
-            hoverDate = null;
-            updateTriggerText();
-            emitChange();
-            render();
+        grid.addEventListener('dblclick', (e) => {
+            const day = dayOf(e.target);
+            if (!day || config.disabled) return;
+            // A double click is that one day, applied
+            activePreset = -1;
+            start = end = day;
+            choosing = false;
+            committed = { start, end };
+            update();
+            emit();
+            shell.close();
         });
-
-        footer.append(todayBtn, clearBtn);
-        return footer;
+        const header = div('ottadate-header', title, div('ottadate-header-nav', back, on));
+        return div(`ottadate-calendar ottadate-calendar--${slot}`, header, grid);
     }
 
-    // -----------------------------------------------------------------------
-    // Main render
-    // -----------------------------------------------------------------------
-
-    function render() {
-        clearChildren(popover);
-
-        if (hasPresets) {
-            // Preset mode: sidebar | calendars, footer at bottom
-            const panel = div('ottadate-range-panel');
-
-            // Left: preset sidebar
-            panel.appendChild(renderPresetSidebar());
-
-            // Right: two calendars side-by-side
-            const calGrid = div('ottadate-range-calendars');
-            calGrid.appendChild(renderCalendar(leftViewDate, true));
-            calGrid.appendChild(renderCalendar(rightViewDate, false));
-            panel.appendChild(calGrid);
-
-            popover.appendChild(panel);
-
-            // Bottom footer: Cancel + Apply
-            popover.appendChild(renderPresetFooter());
-        } else {
-            // Classic mode: two calendars + Today/Clear
-            const grid = div('');
-            grid.style.display = 'flex';
-            grid.style.gap = '1rem';
-
-            grid.appendChild(renderCalendar(leftViewDate, true));
-            grid.appendChild(renderCalendar(rightViewDate, false));
-
-            popover.appendChild(grid);
-            popover.appendChild(renderClassicFooter());
-        }
-
-        // Apply initial range highlights
-        updateRangeHighlights();
-    }
-
-    function updateRangeHighlights() {
-        const effectiveEnd = selectingEnd && hoverDate ? hoverDate : endDate;
-        const rangeStart =
-            startDate && effectiveEnd ? (isBefore(startDate, effectiveEnd) ? startDate : effectiveEnd) : startDate;
-        const rangeEnd =
-            startDate && effectiveEnd ? (isAfter(effectiveEnd, startDate) ? effectiveEnd : startDate) : effectiveEnd;
-
-        const days = popover.querySelectorAll('.ottadate-day');
-        days.forEach((btn) => {
-            const time = Number((btn as HTMLElement).dataset.time);
-            if (!time) return;
-            const d = new Date(time);
-
-            btn.classList.remove('ottadate-day--range-start', 'ottadate-day--range-end', 'ottadate-day--range-middle');
-
-            if (rangeStart && isSameDay(d, rangeStart)) btn.classList.add('ottadate-day--range-start');
-            if (rangeEnd && isSameDay(d, rangeEnd)) btn.classList.add('ottadate-day--range-end');
-
-            if (
-                rangeStart &&
-                rangeEnd &&
-                isAfter(d, rangeStart) &&
-                isBefore(d, rangeEnd) &&
-                !isSameDay(d, rangeStart) &&
-                !isSameDay(d, rangeEnd)
-            ) {
-                btn.classList.add('ottadate-day--range-middle');
-            }
-        });
-    }
-
-    // -----------------------------------------------------------------------
-    // Actions
-    // -----------------------------------------------------------------------
-
-    function handleDayClick(date: Date) {
-        if (config.disabled) return;
-        // In preset mode, clicking a day switches to "Custom"
-        if (hasPresets && activePresetIdx !== -1) {
-            activePresetIdx = -1;
-        }
-
-        if (!selectingEnd) {
-            // First click: set start
-            startDate = date;
-            endDate = null;
-            selectingEnd = true;
-            hoverDate = null;
-        } else {
-            // Second click: set end
-            if (startDate && isBefore(date, startDate)) {
-                endDate = startDate;
-                startDate = date;
-            } else if (startDate && isSameDay(date, startDate) && !config.allowSameDay) {
-                return;
-            } else {
-                endDate = date;
-            }
-            selectingEnd = false;
-            hoverDate = null;
-
-            if (!hasPresets) {
-                // Classic mode: auto-apply and close
-                updateTriggerText();
-                emitChange();
-                if (!config.inline) {
-                    closePicker();
-                }
-            }
-            // Preset mode: selection is buffered — wait for Apply
-        }
-
-        updateTriggerText();
-        render();
-    }
-
-    function emitChange() {
-        if (config.onChange) {
-            config.onChange({
-                start: fromDate(startDate, config.timestampFormat!, tz),
-                end: fromDate(endDate, config.timestampFormat!, tz),
+    function presets(): HTMLElement {
+        const list = div('ottadate-range-presets');
+        list.setAttribute('role', 'group');
+        list.setAttribute('aria-label', 'Ranges');
+        const item = (label: string, index: number, pick: () => void) => {
+            const button = btn('ottadate-range-preset', label, () => {
+                if (config.disabled) return;
+                activePreset = index;
+                choosing = false;
+                hovered = null;
+                pick();
+                render('draw');
             });
+            button.classList.toggle('ottadate-range-preset--active', activePreset === index);
+            button.setAttribute('aria-pressed', String(activePreset === index));
+            button.dataset.key = `preset-${index}`;
+            list.appendChild(button);
+        };
+        item('Custom', -1, () => (start = end = null));
+        config.presets!.forEach((preset, index) =>
+            item(preset.label, index, () => {
+                ({ start, end } = preset.range());
+                left = month(start);
+                right = month(end);
+                if (right <= left) right = month(left, 1);
+                focus = start;
+            }),
+        );
+        return list;
+    }
+
+    /** The range in words, with how long it is; it counts along while you choose. */
+    function describe(): string {
+        const range = currentRange();
+        if (!range) return 'Pick the first day';
+        if (choosing && !hovered) return 'Now the last day';
+        const day = (date: Date) => Date.UTC(date.getFullYear(), date.getMonth(), date.getDate());
+        const days = Math.round((day(range.to) - day(range.from)) / 86_400_000) + 1;
+        return days === 1 ? '1 day' : `${days} days`;
+    }
+    const count = span('ottadate-range-count', '');
+    count.setAttribute('aria-live', 'polite');
+
+    function footer(): HTMLElement {
+        count.textContent = describe();
+        if (!hasPresets) {
+            const today = btn('ottadate-footer-btn ottadate-footer-btn--primary', 'Today', () => {
+                if (config.disabled) return;
+                look(now());
+                start = now();
+                end = hovered = null;
+                choosing = true;
+                update();
+            });
+            const clear = btn('ottadate-footer-btn', 'Clear', () => {
+                if (config.disabled) return;
+                start = end = hovered = null;
+                choosing = false;
+                committed = { start, end };
+                update();
+                emit();
+            });
+            today.disabled = isOut(now(), { min, max });
+            today.dataset.key = 'today';
+            clear.dataset.key = 'clear';
+            return div('ottadate-footer', div('ottadate-footer-group', today, clear), count);
         }
+        const cancel = btn('ottadate-range-cancel-btn', 'Cancel', () => {
+            ({ start, end } = committed);
+            choosing = false;
+            hovered = null;
+            activePreset = -1;
+            // Inline there is nothing to close, so it paints itself
+            update();
+            shell.close();
+        });
+        const apply = btn('ottadate-range-apply-btn', 'Apply', () => {
+            committed = { start, end };
+            update();
+            emit();
+            shell.close();
+        });
+        apply.disabled = !start || !end;
+        apply.classList.toggle('ottadate-range-apply-btn--disabled', apply.disabled);
+        cancel.dataset.key = 'cancel';
+        apply.dataset.key = 'apply';
+        return div('ottadate-footer ottadate-range-footer', count, div('ottadate-footer-group', cancel, apply));
     }
 
-    function openPicker() {
-        if (isOpen || config.disabled) return;
-        isOpen = true;
-        popover.style.display = '';
-        trigger.setAttribute('aria-expanded', 'true');
-        selectingEnd = false;
-        hoverDate = null;
-        activePresetIdx = -1;
+    // --- Painting and picking ---
 
-        // Snapshot committed state (for Cancel to revert to)
-        committedStart = startDate ? new Date(startDate) : null;
-        committedEnd = endDate ? new Date(endDate) : null;
-
-        if (startDate) {
-            leftViewDate = new Date(startDate);
-            rightViewDate = new Date(startDate.getFullYear(), startDate.getMonth() + 1, 1);
+    function render(how: 'follow' | 'draw') {
+        const settle = rememberMonths(shell.popover);
+        const calendars = div('ottadate-range-calendars', calendar(left, 'left'), calendar(right, 'right'));
+        calendars.classList.toggle('ottadate-range-calendars--joined', monthsBetween(left, right) === 1);
+        if (hasPresets) {
+            const body = div('ottadate-range-body', calendars, footer());
+            shell.paint(div('ottadate-range-panel', presets(), body));
+        } else {
+            shell.paint(calendars, footer());
         }
-        render();
-
-        removeClickOutside = onClickOutside(root, closePicker);
-        removeEscapeHandler = onEscape(closePicker);
+        drawLine(how);
+        settle();
     }
 
-    function closePicker() {
-        if (!isOpen || config.inline) return;
-        isOpen = false;
-        popover.style.display = 'none';
-        trigger.setAttribute('aria-expanded', 'false');
-        selectingEnd = false;
-        hoverDate = null;
-        removeClickOutside?.();
-        removeEscapeHandler?.();
-        removeClickOutside = null;
-        removeEscapeHandler = null;
+    function update() {
+        const text = (date: Date) => formatDisplay(date, config.displayFormat!, config.locale);
+        shell.show(start && (end ? `${text(start)} – ${text(end)}` : `${text(start)} – …`), config.placeholder!);
+        if (shell.isOpen()) render('follow');
     }
 
-    // -----------------------------------------------------------------------
-    // Event bindings
-    // -----------------------------------------------------------------------
+    function pickDay(day: Date) {
+        activePreset = -1;
+        focus = day;
+        if (!choosing) {
+            start = day;
+            end = hovered = null;
+            choosing = true;
+            update();
+            return;
+        }
+        if (isSameDay(day, start!) && !config.allowSameDay) return;
+        [start, end] = isBefore(day, start!) ? [day, start] : [start, day];
+        choosing = false;
+        hovered = null;
+        update();
+        // With presets the choice waits for Apply
+        if (hasPresets) return;
+        committed = { start, end };
+        emit();
+        shell.close();
+    }
 
-    trigger.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (isOpen) closePicker();
-        else openPicker();
-    });
+    function emit() {
+        config.onChange?.({
+            start: fromDate(start, config.timestampFormat!, tz),
+            end: fromDate(end, config.timestampFormat!, tz),
+        });
+    }
 
-    triggerClear.addEventListener('click', (e) => {
-        e.stopPropagation();
-        startDate = null;
-        endDate = null;
-        committedStart = null;
-        committedEnd = null;
-        selectingEnd = false;
-        updateTriggerText();
-        emitChange();
-        if (isOpen) render();
-    });
-
-    // -----------------------------------------------------------------------
-    // Initial render
-    // -----------------------------------------------------------------------
-
-    updateTriggerText();
-    if (config.inline) render();
-
-    // -----------------------------------------------------------------------
-    // Public API
-    // -----------------------------------------------------------------------
+    read(config.value);
+    update();
 
     return {
-        open: openPicker,
-        close: closePicker,
-        toggle() {
-            if (isOpen) closePicker();
-            else openPicker();
-        },
+        open: shell.open,
+        close: shell.close,
+        toggle: shell.toggle,
         setValue(value: DateRange) {
-            startDate = value.start ? toDate(value.start, tz) : null;
-            endDate = value.end ? toDate(value.end, tz) : null;
-            committedStart = startDate ? new Date(startDate) : null;
-            committedEnd = endDate ? new Date(endDate) : null;
-            if (startDate) {
-                leftViewDate = new Date(startDate);
-                rightViewDate = new Date(startDate.getFullYear(), startDate.getMonth() + 1, 1);
-            }
-            updateTriggerText();
-            if (isOpen) render();
+            read(value);
+            choosing = false;
+            hovered = null;
+            update();
         },
-        getValue() {
-            return {
-                start: fromDate(startDate, config.timestampFormat!, tz),
-                end: fromDate(endDate, config.timestampFormat!, tz),
-            };
+        getValue: () => ({
+            start: fromDate(start, config.timestampFormat!, tz),
+            end: fromDate(end, config.timestampFormat!, tz),
+        }),
+        setOptions(next) {
+            config = resolveConfig({ ...config, ...next });
+            if (next.value) read(next.value);
+            update();
         },
-        setOptions(newOptions) {
-            config = resolveConfig({ ...config, ...newOptions });
-            if (newOptions.value) {
-                startDate = newOptions.value.start ? toDate(newOptions.value.start, tz) : null;
-                endDate = newOptions.value.end ? toDate(newOptions.value.end, tz) : null;
-                committedStart = startDate ? new Date(startDate) : null;
-                committedEnd = endDate ? new Date(endDate) : null;
-            }
-            updateTriggerText();
-            if (isOpen) render();
-        },
-        destroy() {
-            closePicker();
-            root.remove();
-        },
-        isOpen: () => isOpen,
-        element: root,
+        destroy: shell.destroy,
+        isOpen: shell.isOpen,
+        element: shell.root,
     };
 }

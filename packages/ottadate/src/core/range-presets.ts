@@ -11,8 +11,8 @@ import type { DateRangePreset } from './types';
 /**
  * Returns a default set of range presets matching common analytics/reporting UIs.
  *
- * Presets: Today, Last 3 Days, Last 7 Days, Last 30 Days,
- *          Last 3 Months, Last 6 Months, Last 1 Year
+ * Presets: Today, Last 3 days, Last 7 days, Last 30 days,
+ *          Last 3 months, Last 6 months, Last 12 months
  */
 export function getDefaultRangePresets(): DateRangePreset[] {
     return [
@@ -24,42 +24,42 @@ export function getDefaultRangePresets(): DateRangePreset[] {
             },
         },
         {
-            label: 'Last 3 Days',
+            label: 'Last 3 days',
             range: () => {
                 const now = new Date();
                 return { start: startOfDay(subDays(now, 2)), end: endOfDay(now) };
             },
         },
         {
-            label: 'Last 7 Days',
+            label: 'Last 7 days',
             range: () => {
                 const now = new Date();
                 return { start: startOfDay(subDays(now, 6)), end: endOfDay(now) };
             },
         },
         {
-            label: 'Last 30 Days',
+            label: 'Last 30 days',
             range: () => {
                 const now = new Date();
                 return { start: startOfDay(subDays(now, 29)), end: endOfDay(now) };
             },
         },
         {
-            label: 'Last 3 Months',
+            label: 'Last 3 months',
             range: () => {
                 const now = new Date();
                 return { start: startOfDay(subMonths(now, 3)), end: endOfDay(now) };
             },
         },
         {
-            label: 'Last 6 Months',
+            label: 'Last 6 months',
             range: () => {
                 const now = new Date();
                 return { start: startOfDay(subMonths(now, 6)), end: endOfDay(now) };
             },
         },
         {
-            label: 'Last 1 Year',
+            label: 'Last 12 months',
             range: () => {
                 const now = new Date();
                 return { start: startOfDay(subYears(now, 1)), end: endOfDay(now) };

@@ -10,13 +10,18 @@
  *   "late may 2010"    → month + part         "Late May 2010"
  *   "21 july 2026"     → day                  "July 21, 2026"
  *   "may 21 2010 9pm"  → hour                 "May 21, 2010 at 21:00"
- *   "yesterday" / "last night" / "tonight" / "this morning"
+ *   "yesterday" / "tomorrow" / "last night" / "tonight" / "this morning"
+ *   "next friday" / "last friday" / "this friday"   → day
+ *   "3 days ago" / "in two weeks"                   → day
+ *   "last summer" / "last may" / "two years ago"    → season, month or year
  *
  * Deliberately STRICT: any unrecognized token fails the parse (null) rather
  * than guessing — a wrong date silently accepted is worse than a red ring.
  * English-only for now. Ambiguity conventions: "may 10" reads as May 10 of the
  * current year (day, not 2010); two-digit years/decades resolve to the most
- * recent past occurrence ("98" → 1998, "20s" → 2020s, "30s" → 1930s).
+ * recent past occurrence ("98" → 1998, "20s" → 2020s, "30s" → 1930s). "next friday" is
+ * the first Friday after today and "last friday" the one before; "this friday" is the one
+ * in the current Monday to Sunday week. A weekday alone ("friday") is ambiguous, so it fails.
  */
 
 import type { DatePart, FuzzyDateTime } from './types';
@@ -62,6 +67,43 @@ const SEASONS: Record<string, DatePart> = {
     winter: 'winter',
 };
 
+const WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+const WEEKDAY_SHORT: Record<string, number> = {
+    sun: 0,
+    mon: 1,
+    tue: 2,
+    tues: 2,
+    wed: 3,
+    thu: 4,
+    thur: 4,
+    thurs: 4,
+    fri: 5,
+    sat: 6,
+};
+const NUMBER_WORDS = 'a one two three four five six seven eight nine ten eleven twelve'.split(' ');
+const UNITS = ['day', 'week', 'month', 'year'] as const;
+type Unit = (typeof UNITS)[number];
+
+/** 0 = Sunday, or null when the word is not a weekday. */
+export function parseWeekday(word: string): number | null {
+    const index = WEEKDAYS.indexOf(word);
+    return index >= 0 ? index : (WEEKDAY_SHORT[word] ?? null);
+}
+
+/** "3" / "three" / "a" → a count. */
+function parseCount(token: string | undefined): number | null {
+    if (!token) return null;
+    if (/^\d{1,3}$/.test(token)) return parseInt(token, 10);
+    if (token === 'an') return 1;
+    const index = NUMBER_WORDS.indexOf(token);
+    return index < 0 ? null : Math.max(1, index);
+}
+
+/** "weeks" → 'week' */
+function parseUnit(token: string | undefined): Unit | null {
+    return UNITS.find((unit) => token === unit || token === `${unit}s`) ?? null;
+}
+
 const EML: DatePart[] = ['early', 'mid', 'late'];
 const DAY_PARTS: DatePart[] = ['morning', 'afternoon', 'evening', 'night'];
 const APPROX_WORDS = ['about', 'around', 'approx', 'approximately', 'roughly', 'circa', 'ca', 'ish'];
@@ -103,7 +145,7 @@ export function parseFuzzyInput(input: string, options: ParseFuzzyOptions = {}):
     let hour: number | null = null;
     let minute: number | null = null;
     let second: number | null = null;
-    let relative: 'today' | 'yesterday' | null = null;
+    let relative: { date: Date; resolution: 'day' | 'month' | 'year' } | null = null;
     const smallNumbers: number[] = [];
 
     const setPart = (p: DatePart) => {
@@ -112,8 +154,64 @@ export function parseFuzzyInput(input: string, options: ParseFuzzyOptions = {}):
         return true;
     };
 
+    const today = new Date(nowYear, now.getMonth(), now.getDate());
+    const daysFromNow = (days: number) => new Date(nowYear, now.getMonth(), now.getDate() + days);
+    /** Relative words own the date, so there can only be one of them. */
+    const setRelative = (date: Date, res: 'day' | 'month' | 'year' = 'day') => {
+        if (relative) return false;
+        relative = { date, resolution: res };
+        return true;
+    };
+    const fromNow = (count: number, unit: Unit) => {
+        if (unit === 'day' || unit === 'week') return setRelative(daysFromNow(count * (unit === 'week' ? 7 : 1)));
+        if (unit === 'month') return setRelative(new Date(nowYear, now.getMonth() + count, 1), 'month');
+        return setRelative(new Date(nowYear + count, 0, 1), 'year');
+    };
+    /** "last" / "this" / "next" with a weekday, a month, a season or a calendar unit. */
+    const pointed = (which: string, word: string): boolean => {
+        const sign = which === 'last' ? -1 : which === 'next' ? 1 : 0;
+        const weekday = parseWeekday(word);
+        if (weekday != null) {
+            const ahead = (weekday - today.getDay() + 7) % 7;
+            if (sign > 0) return setRelative(daysFromNow(ahead || 7));
+            if (sign < 0) return setRelative(daysFromNow(ahead - 7));
+            return setRelative(daysFromNow(((weekday + 6) % 7) - ((today.getDay() + 6) % 7)));
+        }
+        if (word === 'month' || word === 'year') return fromNow(sign, word);
+        if (word in MONTHS) {
+            const index = MONTHS[word];
+            const ago = now.getMonth() - index;
+            const inYear = sign < 0 ? (ago > 0 ? 0 : -1) : sign > 0 ? (ago < 0 ? 0 : 1) : 0;
+            return setRelative(new Date(nowYear + inYear, index, 1), 'month');
+        }
+        if (word in SEASONS) {
+            // The last one that is over, or the first one still to start
+            const season = SEASONS[word];
+            const at = Date.UTC(nowYear, now.getMonth(), now.getDate()) / 1000;
+            const of = (y: number) =>
+                createFuzzyDateTime(new Date(Date.UTC(y, 0, 1)), 'year', {
+                    part: season,
+                    hemisphere: options.hemisphere,
+                });
+            let y = nowYear;
+            if (sign < 0) while (of(y).latest >= at) y--;
+            if (sign > 0) while (of(y).earliest <= at) y++;
+            return setRelative(new Date(y, 0, 1), 'year') && setPart(season);
+        }
+        return false;
+    };
+
     for (let i = 0; i < tokens.length; i++) {
         let t = tokens[i];
+
+        // "3 days ago" / "a week ago" and "in two weeks"
+        const count = parseCount(t === 'in' ? tokens[i + 1] : t);
+        const unit = parseUnit(tokens[i + (t === 'in' ? 2 : 1)]);
+        if (count != null && unit && (t === 'in' || tokens[i + 2] === 'ago')) {
+            if (!fromNow(t === 'in' ? count : -count, unit)) return null;
+            i += 2;
+            continue;
+        }
 
         if (t === '~') {
             approximate = true;
@@ -131,28 +229,27 @@ export function parseFuzzyInput(input: string, options: ParseFuzzyOptions = {}):
         if (FILLER_WORDS.includes(t)) continue;
 
         // Relative words (the journaling hot path)
-        if (t === 'today') {
-            relative = 'today';
-            continue;
-        }
-        if (t === 'yesterday') {
-            relative = 'yesterday';
+        const shift = { yesterday: -1, today: 0, tomorrow: 1 }[t];
+        if (shift != null) {
+            if (!setRelative(daysFromNow(shift))) return null;
             continue;
         }
         if (t === 'tonight') {
-            relative = 'today';
-            if (!setPart('night')) return null;
+            if (!setRelative(today) || !setPart('night')) return null;
             continue;
         }
         if (t === 'last' && tokens[i + 1] === 'night') {
-            relative = 'yesterday';
-            if (!setPart('night')) return null;
+            if (!setRelative(daysFromNow(-1)) || !setPart('night')) return null;
             i++;
             continue;
         }
         if (t === 'this' && DAY_PARTS.includes(tokens[i + 1] as DatePart)) {
-            relative = 'today';
-            if (!setPart(tokens[i + 1] as DatePart)) return null;
+            if (!setRelative(today) || !setPart(tokens[i + 1] as DatePart)) return null;
+            i++;
+            continue;
+        }
+        if (t === 'last' || t === 'next' || t === 'this') {
+            if (!tokens[i + 1] || !pointed(t, tokens[i + 1])) return null;
             i++;
             continue;
         }
@@ -233,14 +330,14 @@ export function parseFuzzyInput(input: string, options: ParseFuzzyOptions = {}):
 
     let day: number | null = null;
 
-    if (relative) {
+    // Assigned inside setRelative, which the compiler cannot follow
+    const pointedAt = relative as { date: Date; resolution: 'day' | 'month' | 'year' } | null;
+    if (pointedAt) {
         // Relative words own the whole date — explicit date tokens contradict them
         if (decade != null || year != null || month != null || smallNumbers.length) return null;
-        const d = new Date(now.getTime());
-        if (relative === 'yesterday') d.setDate(d.getDate() - 1);
-        year = d.getFullYear();
-        month = d.getMonth();
-        day = d.getDate();
+        year = pointedAt.date.getFullYear();
+        if (pointedAt.resolution !== 'year') month = pointedAt.date.getMonth();
+        if (pointedAt.resolution === 'day') day = pointedAt.date.getDate();
     }
 
     if (decade != null) {

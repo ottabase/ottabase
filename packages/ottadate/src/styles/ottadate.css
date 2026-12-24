@@ -1,62 +1,97 @@
 /**
  * @ottabase/ottadate — Stylesheet
  *
- * Uses CSS custom properties that integrate with the monorepo theme system.
- * All variables fall back to sensible defaults for standalone usage.
- * Minimal, clean design inspired by modern design systems.
+ * Every colour, radius and duration comes from the theme's own CSS variables when the page has them (shadcn/tailwind
+ * tokens, stored as raw HSL channels), and from the fallbacks here when it does not. Override any --od-* variable on
+ * .ottadate or on anything around it.
  */
 
-/* ---------------------------------------------------------------------------
- * CSS Custom Properties — Theme integration
- * Maps to shadcn/tailwind theme tokens when available, falls back to defaults.
- * --------------------------------------------------------------------------- */
-
 .ottadate {
-    /* Colors — inherit from theme or use defaults.
-     * shadcn/tailwind stores CSS variables as raw HSL channels (e.g. "0 0% 100%"),
-     * so we wrap them in hsl() here. The fallback hex values are for standalone usage. */
-    --od-bg: hsl(var(--popover, var(--background, 0 0% 100%)));
-    --od-fg: hsl(var(--popover-foreground, var(--foreground, 240 10% 3.9%)));
-    --od-muted: hsl(var(--muted, 240 4.8% 95.9%));
-    --od-muted-fg: hsl(var(--muted-foreground, 240 3.8% 46.1%));
-    --od-primary: hsl(var(--primary, 240 5.9% 10%));
-    --od-primary-fg: hsl(var(--primary-foreground, 0 0% 98%));
-    --od-accent: hsl(var(--accent, 240 4.8% 95.9%));
-    --od-accent-fg: hsl(var(--accent-foreground, 240 5.9% 10%));
-    --od-border: hsl(var(--border, 240 5.9% 90%));
-    --od-ring: hsl(var(--ring, 240 5.9% 10%));
-    --od-destructive: hsl(var(--destructive, 0 84.2% 60.2%));
-    --od-input-bg: hsl(var(--input, 240 5.9% 90%));
+    /* Fallback channels, for a page with no theme */
+    --od-f-bg: 0 0% 100%;
+    --od-f-fg: 158 30% 7%;
+    --od-f-muted: 150 13% 93%;
+    --od-f-muted-fg: 154 8% 36%;
+    --od-f-primary: 157 82% 26%;
+    --od-f-primary-fg: 0 0% 100%;
+    --od-f-accent: 152 48% 91%;
+    --od-f-accent-fg: 158 80% 19%;
+    --od-f-border: 150 13% 87%;
+    --od-f-input: 152 10% 73%;
+    --od-f-ring: 156 72% 35%;
+    --od-f-destructive: 3 71% 41%;
 
-    /* Tint recipe — soft muted fills for resting/hover surfaces (matches bg-muted/40 & /70).
-     * Selected/active surfaces lift out of the tint onto --od-bg with a hairline --od-border ring. */
-    --od-tint: color-mix(in srgb, var(--od-muted) 40%, transparent);
-    --od-tint-hover: color-mix(in srgb, var(--od-muted) 70%, transparent);
+    --od-bg: hsl(var(--popover, var(--background, var(--od-f-bg))));
+    --od-field: hsl(var(--card, var(--background, var(--od-f-bg))));
+    --od-fg: hsl(var(--popover-foreground, var(--foreground, var(--od-f-fg))));
+    --od-muted: hsl(var(--muted, var(--od-f-muted)));
+    --od-muted-fg: hsl(var(--muted-foreground, var(--od-f-muted-fg)));
+    --od-faint-fg: hsl(var(--faint-foreground, var(--muted-foreground, var(--od-f-muted-fg))));
+    --od-primary: hsl(var(--primary, var(--od-f-primary)));
+    --od-primary-fg: hsl(var(--primary-foreground, var(--od-f-primary-fg)));
+    --od-accent: hsl(var(--accent, var(--od-f-accent)));
+    --od-accent-fg: hsl(var(--accent-foreground, var(--od-f-accent-fg)));
+    --od-border: hsl(var(--border, var(--od-f-border)));
+    --od-input: hsl(var(--input, var(--od-f-input)));
+    --od-ring: var(--focus-ring-color, hsl(var(--ring, var(--od-f-ring))));
+    --od-destructive: hsl(var(--destructive-text, var(--destructive, var(--od-f-destructive))));
 
-    /* Sizing & spacing — radii align to the --radius family (outer / inner / chip). */
-    --od-radius: var(--radius, 0.5rem);
-    --od-radius-inner: calc(var(--od-radius) - 0.125rem);
-    --od-radius-pill: 9999px;
-    --od-cell-size: 2.25rem;
-    --od-gap: 0.125rem;
-    --od-shadow-xs: var(--shadow-xs, 0 1px 2px 0 rgb(0 0 0 / 0.04));
+    /* The panel, then what sits in it, then what sits in that: nested corners step down */
+    --od-radius: var(--radius, 0.75rem);
+    --od-radius-control: calc(var(--od-radius) - 2px);
+    --od-radius-inner: calc(var(--od-radius) - 4px);
+    --od-cell: 2.25rem;
+    --od-pad: 0.75rem;
 
-    /* Typography */
-    --od-font: var(--font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif);
-    --od-font-size: 0.875rem;
-    --od-font-size-sm: 0.75rem;
-    --od-font-size-xs: 0.6875rem;
+    --od-font: var(--font-body, var(--font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif));
+    --od-fast: var(--duration-fast, 120ms) var(--ease, cubic-bezier(0.16, 1, 0.3, 1));
+    --od-normal: var(--duration-normal, 200ms) var(--ease, cubic-bezier(0.16, 1, 0.3, 1));
 
-    /* Transitions — use brandkit motion variables when available (canonical duration-normal). */
-    --od-transition: var(--duration-normal, 200ms) var(--ease, cubic-bezier(0.4, 0, 0.2, 1));
-    --od-transition-enter: var(--duration-normal, 200ms) var(--ease-enter, cubic-bezier(0, 0, 0.2, 1));
-    --od-transition-exit: var(--duration-normal, 200ms) var(--ease-exit, cubic-bezier(0.4, 0, 1, 1));
-
-    font-family: var(--od-font);
-    font-size: var(--od-font-size);
-    color: var(--od-fg);
-    line-height: 1.5;
+    position: relative;
     box-sizing: border-box;
+    font: 400 0.875rem/1.25rem var(--od-font);
+    font-variant-numeric: tabular-nums;
+    color: var(--od-fg);
+}
+
+.dark .ottadate,
+:root[class*='dark'] .ottadate {
+    --od-f-bg: 158 14% 9%;
+    --od-f-fg: 150 12% 93%;
+    --od-f-muted: 156 10% 15%;
+    --od-f-muted-fg: 150 7% 64%;
+    --od-f-primary: 152 60% 52%;
+    --od-f-primary-fg: 158 40% 6%;
+    --od-f-accent: 156 34% 16%;
+    --od-f-accent-fg: 152 55% 74%;
+    --od-f-border: 156 9% 18%;
+    --od-f-input: 154 8% 32%;
+    --od-f-ring: 152 60% 52%;
+    --od-f-destructive: 6 84% 72%;
+}
+
+@media (prefers-color-scheme: dark) {
+    .ottadate:not(.ottadate--light) {
+        --od-f-bg: 158 14% 9%;
+        --od-f-fg: 150 12% 93%;
+        --od-f-muted: 156 10% 15%;
+        --od-f-muted-fg: 150 7% 64%;
+        --od-f-primary: 152 60% 52%;
+        --od-f-primary-fg: 158 40% 6%;
+        --od-f-accent: 156 34% 16%;
+        --od-f-accent-fg: 152 55% 74%;
+        --od-f-border: 156 9% 18%;
+        --od-f-input: 154 8% 32%;
+        --od-f-ring: 152 60% 52%;
+        --od-f-destructive: 6 84% 72%;
+    }
+}
+
+/* A finger needs more room than a pointer */
+@media (pointer: coarse) {
+    .ottadate {
+        --od-cell: 2.625rem;
+    }
 }
 
 .ottadate *,
@@ -65,47 +100,89 @@
     box-sizing: border-box;
 }
 
-/* ---------------------------------------------------------------------------
- * Trigger input — the button/input that opens the picker
- * --------------------------------------------------------------------------- */
+.ottadate button,
+.ottadate input,
+.ottadate select {
+    margin: 0;
+    font: inherit;
+    font-variant-numeric: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+}
 
-.ottadate-trigger {
-    display: inline-flex;
+.ottadate button {
+    padding: 0;
+    border: 0;
+    background: none;
+    cursor: pointer;
+    user-select: none;
+    -webkit-tap-highlight-color: transparent;
+}
+
+.ottadate button:focus-visible {
+    outline: 2px solid var(--od-ring);
+    outline-offset: 2px;
+}
+
+.ottadate button:disabled {
+    cursor: default;
+}
+
+.ottadate svg {
+    display: block;
+}
+
+/* ── The field that opens the panel ──────────────────────────────────────── */
+
+.ottadate button.ottadate-trigger {
+    display: flex;
     align-items: center;
     gap: 0.5rem;
-    padding: 0.5rem 0.75rem;
-    min-height: 2.25rem;
-    background: var(--od-bg);
-    border: 1px solid var(--od-border);
-    border-radius: var(--od-radius);
-    cursor: pointer;
-    font-family: var(--od-font);
-    font-size: var(--od-font-size);
-    color: var(--od-fg);
-    box-shadow: var(--od-shadow-xs);
-    transition:
-        border-color var(--od-transition),
-        box-shadow var(--od-transition);
-    user-select: none;
-    white-space: nowrap;
-    outline: none;
     width: 100%;
+    height: 2.25rem;
+    padding: 0 2.25rem 0 0.75rem;
+    border: 1px solid var(--od-input);
+    border-radius: var(--od-radius-control);
+    background: var(--od-field);
+    box-shadow: var(--shadow-xs, 0 1px 2px rgb(12 22 18 / 0.07));
     text-align: left;
+    white-space: nowrap;
+    transition:
+        border-color var(--od-fast),
+        box-shadow var(--od-fast);
+}
+
+@media (pointer: coarse) {
+    .ottadate button.ottadate-trigger {
+        height: 2.75rem;
+    }
 }
 
 .ottadate-trigger:hover {
-    border-color: var(--od-ring);
+    border-color: var(--od-faint-fg);
 }
 
-.ottadate-trigger:focus-visible {
+.ottadate button.ottadate-trigger:focus-visible,
+.ottadate button.ottadate-trigger[aria-expanded='true'] {
+    outline: none;
     border-color: var(--od-ring);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--od-ring) 30%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--od-ring) 22%, transparent);
 }
 
-.ottadate-trigger[aria-disabled='true'] {
-    opacity: 0.5;
+.ottadate-trigger[aria-invalid='true'] {
+    border-color: var(--od-destructive);
+}
+
+.ottadate button.ottadate-trigger[aria-disabled='true'] {
+    border-color: var(--od-border);
+    background: var(--od-muted);
+    box-shadow: none;
+    color: var(--od-muted-fg);
     cursor: not-allowed;
-    pointer-events: none;
+}
+
+.ottadate-trigger[aria-disabled='true'] + .ottadate-trigger-clear {
+    display: none;
 }
 
 .ottadate-trigger-icon {
@@ -114,311 +191,520 @@
 }
 
 .ottadate-trigger-text {
-    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .ottadate-trigger-placeholder {
-    color: var(--od-muted-fg);
+    color: var(--od-faint-fg);
 }
 
-.ottadate-trigger-clear {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.25rem;
-    height: 1.25rem;
+.ottadate button.ottadate-trigger-clear {
+    position: absolute;
+    top: 50%;
+    right: 0.125rem;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
     border-radius: var(--od-radius-inner);
-    background: transparent;
-    border: none;
-    padding: 0;
-    cursor: pointer;
     color: var(--od-muted-fg);
-    transition:
-        color var(--od-transition),
-        background var(--od-transition);
+    transform: translateY(-50%);
+    transition: color var(--od-fast);
 }
 
-.ottadate-trigger-clear:hover {
+.ottadate button.ottadate-trigger-clear:hover {
     color: var(--od-fg);
-    background: var(--od-tint-hover);
 }
 
-/* ---------------------------------------------------------------------------
- * Popover — the floating panel containing the calendar
- * --------------------------------------------------------------------------- */
+.ottadate button.ottadate-trigger-clear:active svg {
+    transform: scale(0.85);
+}
+
+/* ── The panel ───────────────────────────────────────────────────────────── */
 
 .ottadate-popover {
-    position: absolute;
+    position: fixed;
+    inset: auto;
     z-index: 50;
-    margin-top: 0.25rem;
-    background: var(--od-bg);
+    width: max-content;
+    max-width: calc(100vw - 1rem);
+    margin: 0;
+    padding: var(--od-pad);
+    overflow: auto;
+    overscroll-behavior: contain;
     border: 1px solid var(--od-border);
     border-radius: var(--od-radius);
-    /* Floating UI keeps a drop shadow (the only surfaces that do). */
-    box-shadow: var(--shadow-md, 0 4px 6px -1px rgb(0 0 0 / 0.07), 0 2px 4px -2px rgb(0 0 0 / 0.07));
-    padding: 0.75rem;
-    animation: ottadate-fade-in var(--od-transition-enter);
+    background: var(--od-bg);
+    box-shadow: var(--shadow-lg, 0 6px 18px -6px rgb(12 22 18 / 0.12), 0 32px 64px -18px rgb(12 22 18 / 0.32));
+    color: var(--od-fg);
+    animation: ottadate-open var(--od-normal);
 }
 
-@keyframes ottadate-fade-in {
+.ottadate-popover[data-side='top'] {
+    --od-open-from: 6px;
+}
+
+@keyframes ottadate-open {
     from {
         opacity: 0;
-        transform: translateY(-4px);
-    }
-    to {
-        opacity: 1;
-        transform: translateY(0);
+        transform: translateY(var(--od-open-from, -6px));
     }
 }
 
-/* ---------------------------------------------------------------------------
- * Calendar header — month/year nav
- * --------------------------------------------------------------------------- */
+/* Inline, the panel is the page's own: no box of its own, no shadow, no opening */
+.ottadate--inline .ottadate-popover {
+    position: static;
+    width: auto;
+    max-width: fit-content;
+    padding: 0;
+    overflow: visible;
+    border: 0;
+    border-radius: 0;
+    background: none;
+    box-shadow: none;
+    animation: none;
+}
+
+.ottadate--disabled .ottadate-popover {
+    opacity: 0.55;
+    filter: grayscale(1);
+}
+
+/* ── Month: title, weekdays, six weeks of days ───────────────────────────── */
 
 .ottadate-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 0.5rem;
+    gap: 0.5rem;
+    height: 2rem;
+    margin-bottom: 0.25rem;
 }
 
-.ottadate-header-title {
-    font-weight: 600;
-    font-size: var(--od-font-size);
-    cursor: pointer;
-    padding: 0.25rem 0.5rem;
-    border-radius: var(--od-radius-inner);
-    transition: background var(--od-transition);
-}
-
-.ottadate-header-title:hover {
-    background: var(--od-tint-hover);
-}
-
-.ottadate-nav-btn {
+/* The title's first letter stands over the middle of the first column's mark */
+.ottadate .ottadate-header-title {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    width: 1.75rem;
-    height: 1.75rem;
-    border: none;
-    background: transparent;
-    cursor: pointer;
+    gap: 0.25rem;
+    height: 2rem;
+    padding: 0 0.625rem;
+    border-radius: var(--od-radius-inner);
+    font-weight: 600;
+}
+
+.ottadate button.ottadate-header-title {
+    transition: background-color var(--od-fast);
+}
+
+.ottadate button.ottadate-header-title:hover {
+    background: var(--od-muted);
+}
+
+.ottadate-header-caret {
+    color: var(--od-muted-fg);
+    transition: transform var(--od-normal);
+}
+
+.ottadate-header-title[aria-expanded='true'] .ottadate-header-caret {
+    transform: rotate(180deg);
+}
+
+.ottadate-header-nav {
+    display: flex;
+}
+
+.ottadate button.ottadate-nav-btn {
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
     border-radius: var(--od-radius-inner);
     color: var(--od-muted-fg);
     transition:
-        background var(--od-transition),
-        color var(--od-transition);
-    padding: 0;
+        background-color var(--od-fast),
+        color var(--od-fast);
 }
 
-.ottadate-nav-btn:hover {
-    background: var(--od-tint-hover);
+.ottadate button.ottadate-nav-btn:hover {
+    background: var(--od-muted);
     color: var(--od-fg);
 }
 
-/* ---------------------------------------------------------------------------
- * Calendar grid — weekday headers + day cells
- * --------------------------------------------------------------------------- */
+.ottadate-nav-btn svg {
+    transition: transform var(--od-fast);
+}
 
-.ottadate-weekdays {
+.ottadate-nav-btn--previous:active svg {
+    transform: translateX(-2px);
+}
+
+.ottadate-nav-btn--next:active svg {
+    transform: translateX(2px);
+}
+
+.ottadate-month {
+    width: calc(var(--od-cell) * 7);
+    max-width: 100%;
+}
+
+.ottadate-weekdays,
+.ottadate-days {
     display: grid;
-    grid-template-columns: repeat(7, var(--od-cell-size));
-    gap: var(--od-gap);
-    margin-bottom: 0.25rem;
-    width: fit-content;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
 .ottadate-weekday {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--od-cell-size);
-    height: var(--od-cell-size);
-    /* Micro-label recipe: xs / medium / uppercase / tracking-wide / muted. */
-    font-size: var(--od-font-size-xs);
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.025em;
+    display: grid;
+    place-items: center;
+    height: 1.75rem;
+    font-size: 0.75rem;
     color: var(--od-muted-fg);
     user-select: none;
 }
 
-.ottadate-days {
-    display: grid;
-    grid-template-columns: repeat(7, var(--od-cell-size));
-    gap: var(--od-gap);
-    width: fit-content;
-}
-
-/* Full-width day grid used inside FuzzyDateTimePicker (matches year/month grids) */
-.ottadate-days--fuzzy {
-    grid-template-columns: repeat(7, 1fr);
-    width: auto;
-}
-
-/* Day cells inside fuzzy grid adapt to fractional columns */
-.ottadate-days--fuzzy .ottadate-day {
-    width: auto;
-}
-
-.ottadate-day {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: var(--od-cell-size);
-    height: var(--od-cell-size);
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    border-radius: var(--od-radius-inner);
-    font-size: var(--od-font-size);
-    color: var(--od-fg);
-    transition:
-        background var(--od-transition),
-        color var(--od-transition);
-    padding: 0;
+/* The window the months slide through */
+.ottadate-days-view {
     position: relative;
+    overflow: hidden;
 }
 
-/* Resting day is a quiet hover-tint chip. */
-.ottadate-day:hover {
-    background: var(--od-tint-hover);
+.ottadate-days {
+    position: relative;
+    isolation: isolate;
 }
 
-.ottadate-day--outside {
-    color: var(--od-muted-fg);
-    opacity: 0.5;
-}
-
-/* Today reads as a hairline ring lifting the cell out of the grid (no dot). */
-.ottadate-day--today {
-    font-weight: 600;
-    box-shadow: inset 0 0 0 1px var(--od-border);
-}
-
-/* Selected day = filled primary (the true selected state). */
-.ottadate-day--selected {
-    background: var(--od-primary) !important;
-    color: var(--od-primary-fg) !important;
-    font-weight: 600;
-    box-shadow: none;
-}
-
-.ottadate-day--disabled {
-    opacity: 0.35;
-    cursor: not-allowed;
+.ottadate-days--leaving {
+    position: absolute;
+    inset: 0;
     pointer-events: none;
-    color: var(--od-muted-fg);
 }
 
-/* Range selection styles — endpoints filled primary (selected), span in a soft primary tint. */
-.ottadate-day--range-start {
-    background: var(--od-primary) !important;
-    color: var(--od-primary-fg) !important;
-    box-shadow: none;
-    border-radius: var(--od-radius-inner) 0 0 var(--od-radius-inner);
-}
-
-.ottadate-day--range-end {
-    background: var(--od-primary) !important;
-    color: var(--od-primary-fg) !important;
-    box-shadow: none;
-    border-radius: 0 var(--od-radius-inner) var(--od-radius-inner) 0;
-}
-
-.ottadate-day--range-middle {
-    background: color-mix(in srgb, var(--od-primary) 15%, transparent);
-    border-radius: 0;
-}
-
-.ottadate-day--range-start.ottadate-day--range-end {
+.ottadate button.ottadate-day {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    height: var(--od-cell);
     border-radius: var(--od-radius-inner);
 }
 
-/* Outside-month days in a range should be subtler */
-.ottadate-day--outside.ottadate-day--range-middle {
-    background: color-mix(in srgb, var(--od-primary) 8%, transparent);
+/* The mark sits behind the number, a hair smaller than its cell, and is what slides from one day to the next */
+.ottadate-day::before {
+    content: '';
+    position: absolute;
+    inset: 2px;
+    z-index: -1;
+    border-radius: var(--od-radius-inner);
+    transition: background-color var(--od-fast);
 }
 
-.ottadate-day--outside.ottadate-day--range-start,
-.ottadate-day--outside.ottadate-day--range-end {
-    opacity: 0.5;
+.ottadate-day:hover::before {
+    background: var(--od-muted);
 }
 
-/* ---------------------------------------------------------------------------
- * Month/Year grid (for picker mode switching)
- * --------------------------------------------------------------------------- */
+.ottadate-day:active::before {
+    background: var(--od-border);
+}
+
+.ottadate button.ottadate-day:focus-visible {
+    outline-offset: -2px;
+}
+
+.ottadate button.ottadate-day--outside {
+    color: var(--od-muted-fg);
+}
+
+.ottadate-day--hidden {
+    visibility: hidden;
+}
+
+.ottadate button.ottadate-day--today {
+    font-weight: 600;
+    color: var(--od-accent-fg);
+}
+
+.ottadate-day--today::before {
+    background: var(--od-accent);
+}
+
+.ottadate button.ottadate-day--disabled {
+    color: var(--od-faint-fg);
+    text-decoration: line-through;
+    text-decoration-color: var(--od-border);
+    cursor: not-allowed;
+}
+
+.ottadate-day--disabled:hover::before {
+    background: none;
+}
+
+.ottadate button.ottadate-day--selected,
+.ottadate button.ottadate-day--range-start,
+.ottadate button.ottadate-day--range-end {
+    font-weight: 600;
+    color: var(--od-primary-fg);
+}
+
+.ottadate-day--selected::before,
+.ottadate-day--range-start::before,
+.ottadate-day--range-end::before {
+    background: var(--od-primary);
+}
+
+/* ── The range: one band from its first day to its last ──────────────────── */
+
+/* As high as a day's mark and as round, a piece for each week: the marks at its ends lie exactly on its corners */
+.ottadate-line {
+    position: absolute;
+    top: calc(var(--od-week) * var(--od-cell) + 2px);
+    left: calc(var(--od-from, 0) * 100% + 2px);
+    display: none;
+    width: calc((var(--od-to, 0) - var(--od-from, 0)) * 100% - 4px);
+    height: calc(var(--od-cell) - 4px);
+    pointer-events: none;
+}
+
+.ottadate-line--on {
+    display: block;
+}
+
+/* Lighter while you choose, whole once it is chosen */
+.ottadate-line-ink {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--od-radius-inner);
+    background: var(--od-accent);
+    opacity: 0.6;
+    transition: opacity var(--od-normal);
+}
+
+.ottadate-line--done .ottadate-line-ink {
+    opacity: 1;
+}
+
+.ottadate button.ottadate-day--range-middle {
+    color: var(--od-accent-fg);
+}
+
+.ottadate-day--range-middle:hover::before {
+    background: color-mix(in srgb, var(--od-primary) 15%, transparent);
+}
+
+/* Today's own fill is the band's colour, so on the band it is a ring */
+.ottadate-day--today.ottadate-day--range-middle::before {
+    background: none;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--od-primary) 45%, transparent);
+}
+
+/* Still choosing: the far end follows the pointer, and is only outlined until it is pressed */
+.ottadate button.ottadate-day--range-loose {
+    color: var(--od-accent-fg);
+}
+
+.ottadate-day--range-loose::before,
+.ottadate-day--range-loose:hover::before {
+    background: var(--od-accent);
+    box-shadow: inset 0 0 0 2px var(--od-primary);
+}
+
+.ottadate-range-calendars {
+    position: relative;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem 1.5rem;
+}
+
+.ottadate-calendar {
+    flex: 1 1 calc(var(--od-cell) * 7);
+}
+
+.ottadate-calendar .ottadate-month {
+    width: auto;
+    min-width: calc(var(--od-cell) * 7);
+}
+
+/* Two neighbouring months turn together, so one pair of arrows does for both */
+.ottadate-range-calendars--joined .ottadate-calendar--right .ottadate-header-nav {
+    display: none;
+}
+
+.ottadate-range-calendars--joined .ottadate-calendar--left .ottadate-header-nav {
+    position: absolute;
+    top: 0;
+    right: 0;
+}
+
+/* Its last letter stands under the arrows, as the first of "Today" stands under the first weekday */
+.ottadate-range-count {
+    padding-inline: 0.625rem;
+    color: var(--od-muted-fg);
+    font-size: 0.8125rem;
+}
+
+.ottadate-range-panel {
+    display: flex;
+}
+
+.ottadate--presets .ottadate-popover {
+    padding: 0;
+}
+
+.ottadate-range-body {
+    flex: 1;
+    min-width: 0;
+    padding: var(--od-pad);
+}
+
+.ottadate-range-presets {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 1px;
+    min-width: 9.5rem;
+    padding: var(--od-pad) 0.5rem;
+    border-right: 1px solid var(--od-border);
+}
+
+.ottadate button.ottadate-range-preset {
+    height: 2rem;
+    padding: 0 0.625rem;
+    border-radius: var(--od-radius-inner);
+    color: var(--od-muted-fg);
+    text-align: left;
+    white-space: nowrap;
+    transition:
+        background-color var(--od-fast),
+        color var(--od-fast);
+}
+
+.ottadate button.ottadate-range-preset:hover {
+    background: var(--od-muted);
+    color: var(--od-fg);
+}
+
+.ottadate button.ottadate-range-preset--active {
+    background: var(--od-accent);
+    color: var(--od-accent-fg);
+    font-weight: 500;
+}
+
+.ottadate--range .ottadate-days--leaving .ottadate-line {
+    opacity: 0;
+}
+
+@media (max-width: 40rem) {
+    /* One month at a time in a panel; the line carries on when the month is turned */
+    .ottadate:not(.ottadate--inline) .ottadate-calendar--right {
+        display: none;
+    }
+
+    .ottadate:not(.ottadate--inline) .ottadate-calendar--left .ottadate-header-nav {
+        position: static;
+    }
+
+    .ottadate:not(.ottadate--inline) .ottadate-calendar .ottadate-month {
+        min-width: 0;
+        width: calc(var(--od-cell) * 7);
+    }
+
+    .ottadate-range-panel {
+        flex-direction: column;
+        max-width: calc(var(--od-cell) * 7 + var(--od-pad) * 2);
+    }
+
+    .ottadate-range-presets {
+        flex-direction: row;
+        overflow-x: auto;
+        padding: 0.5rem var(--od-pad);
+        border-right: 0;
+        border-bottom: 1px solid var(--od-border);
+        scrollbar-width: none;
+    }
+}
+
+/* ── Months and years ────────────────────────────────────────────────────── */
 
 .ottadate-months,
 .ottadate-years {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
+    align-content: start;
     gap: 0.25rem;
-    padding: 0.25rem 0;
+    width: calc(var(--od-cell) * 7);
+    max-width: 100%;
 }
 
-.ottadate-month-cell,
-.ottadate-year-cell {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0.5rem;
-    border: none;
-    background: transparent;
-    cursor: pointer;
+.ottadate-months {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.ottadate-years {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+/* As tall as the days they stand in for, so the arrows stay under the pointer */
+.ottadate-header + .ottadate-months,
+.ottadate-header + .ottadate-years {
+    height: calc(var(--od-cell) * 6 + 1.75rem);
+}
+
+.ottadate-header + .ottadate-months {
+    align-content: space-evenly;
+    gap: 0 0.25rem;
+}
+
+.ottadate-header + .ottadate-months .ottadate-month-cell {
+    height: 2.5rem;
+}
+
+.ottadate-header + .ottadate-years {
+    align-content: space-between;
+    gap: 0;
+}
+
+.ottadate button.ottadate-month-cell,
+.ottadate button.ottadate-year-cell {
+    min-height: 2rem;
     border-radius: var(--od-radius-inner);
-    font-size: var(--od-font-size);
-    color: var(--od-fg);
-    transition:
-        background var(--od-transition),
-        color var(--od-transition);
+    transition: background-color var(--od-fast);
 }
 
-.ottadate-month-cell:hover,
-.ottadate-year-cell:hover {
-    background: var(--od-tint-hover);
+.ottadate button.ottadate-month-cell:hover,
+.ottadate button.ottadate-year-cell:hover {
+    background: var(--od-muted);
 }
 
-.ottadate-month-cell--selected,
-.ottadate-year-cell--selected {
-    background: var(--od-primary) !important;
-    color: var(--od-primary-fg) !important;
+.ottadate button.ottadate-month-cell--current,
+.ottadate button.ottadate-year-cell--current {
+    background: var(--od-accent);
+    color: var(--od-accent-fg);
     font-weight: 600;
-    box-shadow: none;
 }
 
-/* Current month/year mirrors "today": a hairline ring, not just bold weight. */
-.ottadate-month-cell--current,
-.ottadate-year-cell--current {
+.ottadate button.ottadate-month-cell--selected,
+.ottadate button.ottadate-year-cell--selected {
+    background: var(--od-primary);
+    color: var(--od-primary-fg);
     font-weight: 600;
-    box-shadow: inset 0 0 0 1px var(--od-border);
 }
 
-/* ---------------------------------------------------------------------------
- * Time selector
- * --------------------------------------------------------------------------- */
+/* ── Time: type it, or drag along the day ────────────────────────────────── */
+
+.ottadate-time-container {
+    width: calc(var(--od-cell) * 7);
+    max-width: 100%;
+    margin-top: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--od-border);
+}
 
 .ottadate-time {
     display: flex;
     align-items: center;
-    gap: 0.25rem;
-    padding-top: 0.75rem;
-    margin-top: 0.75rem;
-    border-top: 1px solid var(--od-border);
-}
-
-.ottadate-time-label {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-    font-size: var(--od-font-size-sm);
-    color: var(--od-muted-fg);
-    margin-right: 0.375rem;
-    flex-shrink: 0;
+    justify-content: space-between;
+    gap: 0.5rem;
 }
 
 .ottadate-time-scroll {
@@ -427,777 +713,622 @@
     gap: 0.125rem;
 }
 
-.ottadate-time-input {
+.ottadate input.ottadate-time-input {
     width: 2.5rem;
-    text-align: center;
-    padding: 0.25rem;
-    border: 1px solid var(--od-border);
+    height: 2rem;
+    padding: 0;
+    border: 1px solid var(--od-input);
     border-radius: var(--od-radius-inner);
-    font-size: var(--od-font-size);
-    font-family: var(--od-font);
-    color: var(--od-fg);
-    background: var(--od-bg);
-    outline: none;
-    box-shadow: var(--od-shadow-xs);
-    transition:
-        border-color var(--od-transition),
-        box-shadow var(--od-transition);
-    -moz-appearance: textfield;
+    background: var(--od-field);
+    text-align: center;
+    transition: border-color var(--od-fast);
+    appearance: textfield;
 }
 
 .ottadate-time-input::-webkit-inner-spin-button,
 .ottadate-time-input::-webkit-outer-spin-button {
-    -webkit-appearance: none;
     margin: 0;
+    -webkit-appearance: none;
 }
 
-.ottadate-time-input:focus {
+.ottadate input.ottadate-time-input:hover:not(:disabled),
+.ottadate input.ottadate-fuzzy-entry:hover:not(:disabled) {
+    border-color: var(--od-faint-fg);
+}
+
+.ottadate input.ottadate-time-input:focus,
+.ottadate input.ottadate-fuzzy-entry:focus,
+.ottadate select.ottadate-compact-select:focus {
+    outline: none;
     border-color: var(--od-ring);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--od-ring) 30%, transparent);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--od-ring) 22%, transparent);
 }
 
-.ottadate-time-input:disabled {
-    opacity: 0.4;
+.ottadate input.ottadate-time-input:disabled {
+    border-color: var(--od-border);
+    background: none;
     cursor: not-allowed;
 }
 
-.ottadate-time-input::placeholder {
-    color: var(--od-muted-fg);
+.ottadate ::placeholder {
+    color: var(--od-faint-fg);
+    opacity: 1;
 }
 
 .ottadate-time-separator {
-    font-weight: 600;
     color: var(--od-muted-fg);
 }
 
-/* AM/PM toggle — a background chip with a hairline ring (the segment/chip pattern). */
-.ottadate-time-period {
-    padding: 0.25rem 0.5rem;
-    border: 1px solid var(--od-border);
-    border-radius: var(--od-radius-inner);
-    font-size: var(--od-font-size-sm);
-    cursor: pointer;
-    background: var(--od-bg);
-    color: var(--od-fg);
-    transition:
-        background var(--od-transition),
-        color var(--od-transition);
+.ottadate button.ottadate-time-period {
+    width: 2.5rem;
+    height: 2rem;
     margin-left: 0.25rem;
-}
-
-.ottadate-time-period:hover {
-    background: var(--od-tint-hover);
-}
-
-/* ---------------------------------------------------------------------------
- * Range trigger (dual inputs)
- * --------------------------------------------------------------------------- */
-
-.ottadate-range-trigger {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.5rem;
-    width: 100%;
-}
-
-.ottadate-range-separator {
-    color: var(--od-muted-fg);
-    font-size: var(--od-font-size-sm);
-    flex-shrink: 0;
-}
-
-/* ---------------------------------------------------------------------------
- * Range preset panel — sidebar + calendars + bottom footer
- * Activated when `presets` option is provided to DateRangePicker.
- * Layout mirrors the classic DateRange layout: left sidebar, right calendars, bottom actions.
- * --------------------------------------------------------------------------- */
-
-/* Wider popover for preset mode — larger floating surface, deeper shadow. */
-.ottadate-popover--wide {
-    padding: 0;
-    min-width: 44rem;
-    display: flex;
-    flex-direction: column;
-    box-shadow: var(--shadow-lg, 0 10px 15px -3px rgb(0 0 0 / 0.07), 0 4px 6px -4px rgb(0 0 0 / 0.07));
-}
-
-/* Main two-column layout: sidebar | calendars */
-.ottadate-range-panel {
-    display: flex;
-    flex: 1;
-}
-
-/* Left: preset sidebar list */
-.ottadate-range-presets {
-    display: flex;
-    flex-direction: column;
-    padding: 0.5rem 0;
-    border-right: 1px solid var(--od-border);
-    min-width: 9.5rem;
-    flex-shrink: 0;
-    overflow-y: auto;
-}
-
-/* Individual preset item — clean text button with left-border highlight */
-.ottadate-range-preset {
-    display: flex;
-    align-items: center;
-    width: 100%;
-    text-align: left;
-    padding: 0.5rem 0.875rem;
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    font-family: var(--od-font);
-    font-size: var(--od-font-size);
-    color: var(--od-fg);
-    border-left: 3px solid transparent;
-    transition:
-        background var(--od-transition),
-        border-color var(--od-transition),
-        color var(--od-transition);
-}
-
-.ottadate-range-preset:hover {
-    background: var(--od-tint-hover);
-}
-
-.ottadate-range-preset--active {
-    border-left-color: var(--od-primary);
-    color: var(--od-primary);
-    font-weight: 600;
-    background: color-mix(in srgb, var(--od-primary) 6%, transparent);
-}
-
-/* Preset label and › icon inside the first "Custom" preset */
-.ottadate-range-preset-label {
-    flex: 1;
-}
-
-.ottadate-range-preset-icon {
-    flex-shrink: 0;
-    font-weight: 700;
-    margin-left: 0.375rem;
-    opacity: 0.6;
-}
-
-/* Two-calendar row inside preset panel */
-.ottadate-range-calendars {
-    display: flex;
-    gap: 1rem;
-    flex: 1;
-    padding: 0.75rem;
-}
-
-/* Bottom footer: Cancel + Apply — mirrors classic footer placement */
-.ottadate-range-footer {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 0.5rem;
-    padding: 0.5rem 0.75rem;
-    border-top: 1px solid var(--od-border);
-}
-
-/* Cancel button — ghost style with border */
-.ottadate-range-cancel-btn {
-    padding: 0.375rem 0.875rem;
-    border: 1px solid var(--od-border);
-    border-radius: var(--od-radius);
-    background: var(--od-bg);
-    color: var(--od-fg);
-    font-family: var(--od-font);
-    font-size: var(--od-font-size);
-    cursor: pointer;
-    transition:
-        background var(--od-transition),
-        border-color var(--od-transition);
-}
-
-.ottadate-range-cancel-btn:hover {
-    background: var(--od-tint-hover);
-}
-
-/* Apply button — primary solid */
-.ottadate-range-apply-btn {
-    padding: 0.375rem 1.125rem;
-    border: none;
-    border-radius: var(--od-radius);
-    background: var(--od-primary);
-    color: var(--od-primary-fg);
-    font-family: var(--od-font);
-    font-size: var(--od-font-size);
+    border-radius: var(--od-radius-inner);
+    background: var(--od-muted);
+    font-size: 0.8125rem;
     font-weight: 500;
-    cursor: pointer;
+    transition: background-color var(--od-fast);
+}
+
+.ottadate button.ottadate-time-period:hover {
+    background: var(--od-border);
+}
+
+.ottadate-clock-toggle {
+    display: flex;
+    margin-right: -0.375rem;
+}
+
+.ottadate button.ottadate-clock-toggle-btn {
+    min-width: 2rem;
+    height: 2rem;
+    padding: 0 0.375rem;
+    border-radius: var(--od-radius-inner);
+    color: var(--od-muted-fg);
+    font-size: 0.75rem;
+    transition: color var(--od-fast);
+}
+
+.ottadate button.ottadate-clock-toggle-btn:hover {
+    color: var(--od-fg);
+}
+
+.ottadate button.ottadate-clock-toggle-btn--active {
+    color: var(--od-fg);
+    font-weight: 600;
+    text-decoration: underline;
+    text-decoration-color: var(--od-primary);
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.375rem;
+}
+
+.ottadate-timeline {
+    margin-top: 0.25rem;
+}
+
+/* The day as a line, inked up to the time, with a tick for every third hour */
+.ottadate input.ottadate-timeline-input {
+    --od-knob: 1rem;
+    --od-stop: calc(var(--od-knob) / 2 + (100% - var(--od-knob)) * var(--od-at, 0));
+    display: block;
+    width: 100%;
+    height: 2rem;
+    border: 0;
+    border-radius: var(--od-radius-inner);
+    background:
+        linear-gradient(var(--od-primary), var(--od-primary)) 0 50% / var(--od-stop) 2px no-repeat,
+        linear-gradient(var(--od-border), var(--od-border)) 0 50% / 100% 2px no-repeat,
+        repeating-linear-gradient(90deg, var(--od-input) 0 1px, transparent 1px calc((100% - var(--od-knob) - 1px) / 8))
+            calc(var(--od-knob) / 2) calc(50% + 7px) / calc(100% - var(--od-knob)) 4px no-repeat;
+    cursor: ew-resize;
+    appearance: none;
+}
+
+.ottadate-timeline-input::-webkit-slider-thumb {
+    width: var(--od-knob);
+    height: var(--od-knob);
+    border: 2px solid var(--od-primary);
+    border-radius: 50%;
+    background: var(--od-bg);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--od-ring) 22%, transparent);
+    -webkit-appearance: none;
     transition:
-        background var(--od-transition),
-        opacity var(--od-transition);
+        background-color var(--od-fast),
+        box-shadow var(--od-fast);
 }
 
-.ottadate-range-apply-btn:hover {
-    opacity: 0.9;
+.ottadate-timeline-input::-moz-range-thumb {
+    width: var(--od-knob);
+    height: var(--od-knob);
+    border: 2px solid var(--od-primary);
+    border-radius: 50%;
+    background: var(--od-bg);
 }
 
-.ottadate-range-apply-btn--disabled {
-    opacity: 0.4;
+.ottadate-timeline-input:hover::-webkit-slider-thumb {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--od-ring) 22%, transparent);
+}
+
+.ottadate-timeline-input:active::-webkit-slider-thumb {
+    background: var(--od-primary);
+}
+
+.ottadate input.ottadate-timeline-input:focus-visible {
+    outline: 2px solid var(--od-ring);
+    outline-offset: 0;
+}
+
+.ottadate input.ottadate-timeline-input:disabled {
+    opacity: 0.5;
     cursor: not-allowed;
-    pointer-events: none;
 }
 
-/* ---------------------------------------------------------------------------
- * Fuzzy Date Picker — progressive "fill in what you remember" drill-down.
- * The live sentence headline sits on top; year → month → day → time sections
- * appear one level at a time as the previous level is filled.
- * --------------------------------------------------------------------------- */
+.ottadate-timeline-marks {
+    display: flex;
+    justify-content: space-between;
+}
+
+.ottadate button.ottadate-timeline-mark {
+    min-width: 3rem;
+    height: 1.75rem;
+    border-radius: var(--od-radius-inner);
+    color: var(--od-muted-fg);
+    font-size: 0.75rem;
+    text-align: center;
+    transition: color var(--od-fast);
+}
+
+.ottadate button.ottadate-timeline-mark:first-child {
+    text-align: left;
+}
+
+.ottadate button.ottadate-timeline-mark:last-child {
+    text-align: right;
+}
+
+.ottadate button.ottadate-timeline-mark:hover {
+    color: var(--od-fg);
+    text-decoration: underline;
+    text-underline-offset: 0.25rem;
+}
+
+/* ── Fuzzy: what you remember, and where that is ─────────────────────────── */
 
 .ottadate-fuzzy {
     display: flex;
     flex-direction: column;
-    gap: 0.625rem;
+    gap: 1rem;
+    width: 19rem;
+    max-width: 100%;
+}
+
+.ottadate--inline .ottadate-popover:has(> .ottadate-fuzzy) {
+    max-width: none;
+}
+
+.ottadate--inline .ottadate-fuzzy {
+    width: 100%;
+    min-width: 0;
+}
+
+.ottadate input.ottadate-fuzzy-entry {
+    width: 100%;
+    height: 2.25rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--od-input);
+    border-radius: var(--od-radius-inner);
+    background: var(--od-field);
+    transition:
+        border-color var(--od-fast),
+        box-shadow var(--od-fast);
+}
+
+.ottadate input.ottadate-fuzzy-entry--invalid,
+.ottadate input.ottadate-fuzzy-entry--invalid:focus {
+    border-color: var(--od-destructive);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--od-destructive) 18%, transparent);
+}
+
+.ottadate-fuzzy-headline-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.5rem;
+}
+
+.ottadate-fuzzy-headline {
+    min-width: 0;
+    padding-top: 0.1875rem;
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.625rem;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+}
+
+.ottadate-fuzzy-headline--empty {
+    color: var(--od-muted-fg);
+}
+
+.ottadate-fuzzy-covers {
+    min-height: 1.25rem;
+    color: var(--od-muted-fg);
+    font-size: 0.8125rem;
+    text-wrap: pretty;
+}
+
+.ottadate-fuzzy-covers--wrong {
+    color: var(--od-destructive);
+}
+
+.ottadate-fuzzy-line {
+    margin-top: 0.75rem;
+}
+
+/* The year, or the decade, with a tick at each month or year */
+.ottadate-fuzzy-line-track {
+    position: relative;
+    height: 0.625rem;
+    background:
+        linear-gradient(var(--od-border), var(--od-border)) 0 0 / 100% 2px no-repeat,
+        repeating-linear-gradient(
+                90deg,
+                var(--od-input) 0 1px,
+                transparent 1px calc((100% - 1px) / var(--od-ticks, 12))
+            )
+            0 100% / 100% 0.375rem no-repeat;
+}
+
+.ottadate-fuzzy-line-ink,
+.ottadate-fuzzy-line-soft {
+    position: absolute;
+    top: -1px;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--od-primary);
+}
+
+/* Roughly: the edges are not sure of themselves */
+.ottadate-fuzzy-line-soft {
+    top: 0;
+    height: 2px;
+    border-radius: 0;
+    background: repeating-linear-gradient(90deg, var(--od-primary) 0 3px, transparent 3px 6px);
+}
+
+.ottadate-fuzzy-line-ends {
+    display: flex;
+    justify-content: space-between;
+    margin-top: 0.125rem;
+    color: var(--od-muted-fg);
+    font-size: 0.75rem;
+    line-height: 1rem;
+}
+
+.ottadate button.ottadate-fuzzy-approx-toggle,
+.ottadate button.ottadate-part-chip {
+    flex-shrink: 0;
+    height: 2rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--od-border);
+    border-radius: 9999px;
+    color: var(--od-fg);
+    font-size: 0.8125rem;
+    white-space: nowrap;
+    transition:
+        background-color var(--od-fast),
+        border-color var(--od-fast),
+        color var(--od-fast);
+}
+
+.ottadate button.ottadate-fuzzy-approx-toggle:hover,
+.ottadate button.ottadate-part-chip:hover {
+    border-color: var(--od-faint-fg);
+}
+
+.ottadate button.ottadate-fuzzy-approx-toggle {
+    border-style: dashed;
+    border-color: var(--od-input);
+    color: var(--od-muted-fg);
+}
+
+.ottadate button.ottadate-fuzzy-approx-toggle--active,
+.ottadate button.ottadate-compact-approx-chip.ottadate-part-chip--active {
+    border-style: dashed;
+    border-color: var(--od-primary);
+    background: var(--od-accent);
+    color: var(--od-accent-fg);
+    font-weight: 500;
+}
+
+.ottadate button.ottadate-part-chip--active {
+    border-color: var(--od-primary);
+    background: var(--od-primary);
+    color: var(--od-primary-fg);
+}
+
+.ottadate-fuzzy-parts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+}
+
+.ottadate-fuzzy-break {
+    flex-basis: 100%;
+    margin-top: -0.375rem;
 }
 
 .ottadate-fuzzy-section {
     display: flex;
     flex-direction: column;
-    gap: 0.375rem;
+    gap: 0.5rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--od-border);
 }
 
-/* Type-to-parse field — "early 90s" / "summer 98" / "21 jul 2010" straight in. */
-.ottadate-fuzzy-entry {
-    width: 100%;
-    padding: 0.4375rem 0.625rem;
-    border: 1px solid var(--od-border);
-    border-radius: var(--od-radius-inner);
-    font-size: var(--od-font-size);
-    font-family: var(--od-font);
-    color: var(--od-fg);
-    background: var(--od-bg);
-    outline: none;
-    box-shadow: var(--od-shadow-xs);
-    transition:
-        border-color var(--od-transition),
-        box-shadow var(--od-transition);
+.ottadate-fuzzy-section--timed .ottadate-fuzzy-parts {
+    display: none;
 }
 
-.ottadate-fuzzy-entry::placeholder {
-    color: var(--od-muted-fg);
-    opacity: 0.8;
+.ottadate-fuzzy-label {
+    font-size: 0.8125rem;
+    font-weight: 500;
 }
 
-.ottadate-fuzzy-entry:focus {
-    border-color: var(--od-ring);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--od-ring) 30%, transparent);
-}
-
-/* Unparseable or out-of-bounds entry — a red ring, never a silent guess. */
-.ottadate-fuzzy-entry--invalid {
-    border-color: var(--od-destructive);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--od-destructive) 25%, transparent);
-}
-
-/* Headline row: the live sentence + the "~ Roughly" toggle. */
-.ottadate-fuzzy-headline-row {
-    display: flex;
-    align-items: stretch;
-    gap: 0.375rem;
-}
-
-/* Live sentence headline — the result, promoted to the top as a quiet well. */
-.ottadate-fuzzy-headline {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    min-height: 2.5rem;
-    padding: 0.5rem 0.75rem;
-    background: var(--od-tint);
-    border-radius: var(--od-radius-inner);
-    font-size: 0.9375rem;
-    font-weight: 600;
-    line-height: 1.35;
-}
-
-.ottadate-fuzzy-headline--empty {
-    color: var(--od-muted-fg);
-    font-weight: 400;
-}
-
-/* "~ Roughly" toggle — marks the whole selection as approximate (soft boundary). */
-.ottadate-fuzzy-approx-toggle {
-    flex-shrink: 0;
-    align-self: center;
-    padding: 0.3125rem 0.625rem;
-    border: 1px solid var(--od-border);
-    border-radius: var(--od-radius-pill);
-    background: var(--od-bg);
-    color: var(--od-muted-fg);
-    font-size: var(--od-font-size-sm);
-    font-family: var(--od-font);
-    cursor: pointer;
-    white-space: nowrap;
-    transition:
-        background var(--od-transition),
-        color var(--od-transition),
-        border-color var(--od-transition);
-}
-
-.ottadate-fuzzy-approx-toggle:hover:not(.ottadate-fuzzy-approx-toggle--active) {
-    background: var(--od-tint-hover);
-    color: var(--od-fg);
-}
-
-.ottadate-fuzzy-approx-toggle--active {
-    background: var(--od-primary);
-    color: var(--od-primary-fg);
-    border-color: var(--od-primary);
-}
-
-/* Part chips (Early / Mid / Late, seasons, day-parts) — the coarse terminal
-   answers to "when in X?". Pill with a hairline ring; active = filled primary. */
-.ottadate-fuzzy-parts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.25rem;
-}
-
-.ottadate-part-chip {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.25rem 0.625rem;
-    border: 1px solid var(--od-border);
-    border-radius: var(--od-radius-pill);
-    font-size: var(--od-font-size-sm);
-    font-family: var(--od-font);
-    cursor: pointer;
-    background: var(--od-bg);
-    color: var(--od-muted-fg);
-    transition:
-        background var(--od-transition),
-        color var(--od-transition),
-        border-color var(--od-transition);
-    user-select: none;
-}
-
-.ottadate-part-chip:hover:not(.ottadate-part-chip--active) {
-    background: var(--od-tint-hover);
-    color: var(--od-fg);
-}
-
-.ottadate-part-chip--active {
-    background: var(--od-primary);
-    color: var(--od-primary-fg);
-    border-color: var(--od-primary);
-}
-
-/* Year/decade is a single field here (not a range to browse), so it's a compact
-   stepper — the year value is directly editable (type "1994" instead of clicking
-   30 times); the decade value is stepped in 10-year jumps. */
 .ottadate-fuzzy-year-stepper {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 0.5rem;
+    margin: -0.25rem 0 -0.25rem;
 }
 
-/* Read-only stepper value (the decade display, e.g. "1990s") */
-.ottadate-fuzzy-stepper-value {
-    flex: 1;
-    text-align: center;
-    font-size: var(--od-font-size);
-    font-weight: 600;
-    color: var(--od-fg);
-}
-
-.ottadate-fuzzy-year-input {
-    flex: 1;
-    min-width: 0;
-    text-align: center;
-    padding: 0.25rem;
-    border: none;
-    background: transparent;
-    outline: none;
+.ottadate-fuzzy-stepper-value,
+.ottadate input.ottadate-fuzzy-year-input {
+    width: 5rem;
+    height: 2rem;
+    padding: 0;
+    border: 0;
     border-radius: var(--od-radius-inner);
-    font-family: var(--od-font);
-    font-size: var(--od-font-size);
+    background: none;
     font-weight: 600;
-    color: var(--od-fg);
-    transition:
-        background var(--od-transition),
-        box-shadow var(--od-transition);
-    -moz-appearance: textfield;
+    line-height: 2rem;
+    text-align: center;
 }
 
-.ottadate-fuzzy-year-input::-webkit-inner-spin-button,
-.ottadate-fuzzy-year-input::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
+.ottadate input.ottadate-fuzzy-year-input {
+    cursor: text;
+    transition: background-color var(--od-fast);
 }
 
-.ottadate-fuzzy-year-input:hover {
-    background: var(--od-tint);
+.ottadate input.ottadate-fuzzy-year-input:hover,
+.ottadate input.ottadate-fuzzy-year-input:focus {
+    background: var(--od-muted);
 }
 
-.ottadate-fuzzy-year-input:focus {
-    background: var(--od-tint);
-    box-shadow: inset 0 0 0 1px var(--od-border);
+.ottadate input.ottadate-fuzzy-year-input:focus {
+    outline: 2px solid var(--od-ring);
+    outline-offset: -2px;
 }
 
-/* Tighter month grid scoped to the fuzzy picker only — DatePicker's own month/year
-   switcher keeps 3 columns, since that's a deliberate wide-range browse view. */
-.ottadate-fuzzy-section .ottadate-months {
-    grid-template-columns: repeat(6, 1fr);
+.ottadate-fuzzy .ottadate-months {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 0.125rem;
+    width: auto;
 }
 
-.ottadate-fuzzy-section .ottadate-month-cell {
-    padding: 0.375rem 0.25rem;
-    font-size: var(--od-font-size-sm);
+.ottadate-fuzzy .ottadate-months--years {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
-/* Section label row: micro-label left, teaching hint right. */
-.ottadate-fuzzy-label-row {
-    display: flex;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.5rem;
+.ottadate-fuzzy .ottadate-day {
+    --od-cell: 2.125rem;
 }
 
-.ottadate-fuzzy-label {
-    /* Micro-label recipe: xs / medium / uppercase / tracking-wide / muted. */
-    font-size: var(--od-font-size-xs);
-    font-weight: 500;
-    color: var(--od-muted-fg);
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
-}
-
-/* Hint ("if you remember" / "tap again to clear") — quiet, lowercase. */
-.ottadate-fuzzy-hint {
-    font-size: var(--od-font-size-xs);
-    color: var(--od-muted-fg);
-    opacity: 0.8;
-}
-
-/* Cascading time inputs (blank = "don't remember"). */
 .ottadate-fuzzy-time {
     display: flex;
     align-items: center;
     gap: 0.125rem;
 }
 
-.ottadate-fuzzy-divider {
-    height: 1px;
-    background: var(--od-border);
-    margin: 0.25rem 0;
+.ottadate-fuzzy-hint {
+    margin-left: 0.5rem;
+    color: var(--od-muted-fg);
+    font-size: 0.75rem;
 }
 
-/* ---------------------------------------------------------------------------
- * Footer (Today / Clear buttons)
- * --------------------------------------------------------------------------- */
+/* ── Fuzzy as a sentence of selects ──────────────────────────────────────── */
+
+.ottadate-compact-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    max-width: 24rem;
+}
+
+.ottadate--inline.ottadate--compact .ottadate-popover {
+    max-width: none;
+}
+
+.ottadate-compact-answer {
+    display: flex;
+    flex-direction: column;
+}
+
+.ottadate-compact-desc {
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.625rem;
+    letter-spacing: -0.015em;
+    text-wrap: balance;
+}
+
+.ottadate-compact-desc--empty {
+    color: var(--od-muted-fg);
+}
+
+.ottadate-compact-covers {
+    min-height: 1.25rem;
+    color: var(--od-muted-fg);
+    font-size: 0.8125rem;
+}
+
+.ottadate-compact-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.375rem;
+}
+
+.ottadate-compact-time {
+    gap: 0.125rem;
+}
+
+.ottadate-compact-select-wrapper {
+    position: relative;
+    display: inline-flex;
+}
+
+.ottadate select.ottadate-compact-select {
+    height: 2rem;
+    padding: 0 1.75rem 0 0.625rem;
+    border: 1px solid var(--od-input);
+    border-radius: var(--od-radius-inner);
+    background: var(--od-field);
+    cursor: pointer;
+    transition:
+        border-color var(--od-fast),
+        box-shadow var(--od-fast);
+    appearance: none;
+    field-sizing: content;
+}
+
+.ottadate select.ottadate-compact-select--any {
+    color: var(--od-muted-fg);
+}
+
+.ottadate select.ottadate-compact-select:hover:not(:disabled) {
+    border-color: var(--od-faint-fg);
+}
+
+.ottadate select.ottadate-compact-select:disabled {
+    background: var(--od-muted);
+    color: var(--od-muted-fg);
+    cursor: not-allowed;
+}
+
+.ottadate-compact-select option {
+    background: var(--od-bg);
+    color: var(--od-fg);
+}
+
+.ottadate-compact-select-chevron {
+    position: absolute;
+    top: 50%;
+    right: 0.5rem;
+    color: var(--od-muted-fg);
+    transform: translateY(-50%);
+    pointer-events: none;
+}
+
+/* ── The row under everything ────────────────────────────────────────────── */
 
 .ottadate-footer {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding-top: 0.5rem;
-    margin-top: 0.5rem;
-    border-top: 1px solid var(--od-border);
     gap: 0.5rem;
+    margin-top: 0.75rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--od-border);
 }
 
-/* Groups related footer actions (e.g. Today + Clear) on one side of the footer. */
 .ottadate-footer-group {
     display: flex;
     align-items: center;
     gap: 0.25rem;
 }
 
-.ottadate-footer-btn {
-    padding: 0.25rem 0.625rem;
-    border: none;
-    background: transparent;
-    cursor: pointer;
+/* The words line up with the numbers above them, not the buttons' edges */
+.ottadate .ottadate-footer > .ottadate-footer-btn:first-child,
+.ottadate .ottadate-footer > .ottadate-footer-group:first-child > .ottadate-footer-btn:first-child {
+    margin-left: 0;
+}
+
+.ottadate button.ottadate-footer-btn {
+    height: 2rem;
+    padding: 0 0.625rem;
     border-radius: var(--od-radius-inner);
-    font-size: var(--od-font-size-sm);
-    font-family: var(--od-font);
     color: var(--od-muted-fg);
-    transition:
-        background var(--od-transition),
-        color var(--od-transition);
-}
-
-.ottadate-footer-btn:hover {
-    background: var(--od-tint-hover);
-    color: var(--od-fg);
-}
-
-.ottadate-footer-btn--primary {
-    color: var(--od-primary);
+    font-size: 0.8125rem;
     font-weight: 500;
+    transition:
+        background-color var(--od-fast),
+        color var(--od-fast);
 }
 
-.ottadate-footer-btn--primary:hover {
-    background: var(--od-tint-hover);
+.ottadate button.ottadate-footer-btn:hover {
+    background: var(--od-muted);
+    color: var(--od-fg);
+}
+
+.ottadate button.ottadate-footer-btn--primary {
     color: var(--od-primary);
 }
 
-/* ---------------------------------------------------------------------------
- * Inline mode
- * --------------------------------------------------------------------------- */
-
-.ottadate--inline .ottadate-popover {
-    position: static;
-    box-shadow: none;
-    border: 1px solid var(--od-border);
-    animation: none;
-    margin-top: 0;
-    max-width: fit-content;
-}
-
-/* ---------------------------------------------------------------------------
- * 12h/24h clock toggle
- * --------------------------------------------------------------------------- */
-
-/* 12h/24h segment toggle — a muted-tint track; the active button lifts out
-   onto --od-bg with a hairline ring (the canonical segment pattern). */
-.ottadate-clock-toggle {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.125rem;
-    padding: 0.125rem;
-    background: var(--od-tint);
-    border-radius: var(--od-radius-pill);
-    margin-left: auto;
-    flex-shrink: 0;
-}
-
-.ottadate-clock-toggle-btn {
-    padding: 0.125rem 0.5rem;
-    border: none;
-    background: transparent;
-    cursor: pointer;
-    border-radius: var(--od-radius-pill);
-    font-size: var(--od-font-size-xs);
-    font-family: var(--od-font);
+.ottadate button.ottadate-footer-btn:disabled {
+    background: none;
     color: var(--od-muted-fg);
-    transition:
-        background var(--od-transition),
-        color var(--od-transition),
-        box-shadow var(--od-transition);
-    line-height: 1.5;
+    cursor: not-allowed;
+    opacity: 0.55;
 }
 
-.ottadate-clock-toggle-btn:hover:not(.ottadate-clock-toggle-btn--active) {
-    color: var(--od-fg);
-}
-
-.ottadate-clock-toggle-btn--active {
-    background: var(--od-bg);
-    color: var(--od-fg);
-    box-shadow: inset 0 0 0 1px var(--od-border);
-}
-
-/* ---------------------------------------------------------------------------
- * Fuzzy compact mode — tighter spacing for inline fuzzy pickers
- * --------------------------------------------------------------------------- */
-
-.ottadate--inline .ottadate-fuzzy {
-    gap: 0.5rem;
-}
-
-.ottadate--inline .ottadate-fuzzy-section {
-    gap: 0.25rem;
-}
-
-.ottadate--inline .ottadate-years,
-.ottadate--inline .ottadate-months {
-    gap: 0.125rem;
-}
-
-.ottadate--inline .ottadate-year-cell,
-.ottadate--inline .ottadate-month-cell {
-    padding: 0.25rem 0.375rem;
-    font-size: var(--od-font-size-sm);
-}
-
-.ottadate--inline .ottadate-weekday {
-    width: 1.75rem;
-    height: 1.75rem;
-    font-size: var(--od-font-size-sm);
-}
-
-.ottadate--inline .ottadate-weekdays {
-    grid-template-columns: repeat(7, 1.75rem) !important;
-}
-
-.ottadate--inline .ottadate-day {
-    width: 1.75rem;
-    height: 1.75rem;
-    font-size: var(--od-font-size-sm);
-}
-
-.ottadate--inline .ottadate-days {
-    grid-template-columns: repeat(7, 1.75rem) !important;
-}
-
-/* Fuzzy day grid stays full-width even when inline */
-.ottadate--inline .ottadate-days--fuzzy {
-    grid-template-columns: repeat(7, 1fr) !important;
-    width: auto;
-}
-
-.ottadate--inline .ottadate-days--fuzzy .ottadate-day {
-    width: auto;
-    height: 1.75rem;
-    font-size: var(--od-font-size-sm);
-}
-
-.ottadate--inline .ottadate-fuzzy-divider {
-    margin: 0.125rem 0;
-}
-
-.ottadate--inline .ottadate-fuzzy-headline {
-    min-height: 2.125rem;
-    padding: 0.375rem 0.625rem;
-    font-size: var(--od-font-size);
-}
-
-/* ---------------------------------------------------------------------------
- * Compact fuzzy mode — native <select> based layout
- * --------------------------------------------------------------------------- */
-
-.ottadate-compact-wrapper {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-}
-
-/* Wraps every compact <select> so a themed chevron can be absolutely positioned over it
-   (native `appearance: auto` OS chevrons are what made this mode look dated). */
-.ottadate-compact-select-wrapper {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-}
-
-/* Part select ("Sometime" / Early / Summer / Night…) — first word of the sentence */
-.ottadate-compact-part {
-    min-width: 6.25rem;
-}
-
-/* Decade select (decade mode) — leads the sentence and pages the year select */
-.ottadate-compact-decade {
-    width: 5.25rem;
-}
-
-/* "~" approximate chip in the compact sentence row */
-.ottadate-compact-approx-chip {
-    padding: 0.25rem 0.5rem;
-    font-weight: 600;
-}
-
-/* Live preview of the stored label */
-.ottadate-compact-desc {
-    font-size: var(--od-font-size-sm);
-    color: var(--od-muted-fg);
-    font-style: italic;
-}
-
-.ottadate-compact-row {
-    display: flex;
-    align-items: center;
-    gap: 0.375rem;
-    flex-wrap: wrap;
-}
-
-.ottadate-compact-select {
-    width: 100%;
-    padding: 0.3125rem 1.75rem 0.3125rem 0.5rem;
-    border: 1px solid var(--od-border);
+.ottadate button.ottadate-footer-btn--done,
+.ottadate button.ottadate-range-apply-btn {
+    height: 2rem;
+    padding: 0 0.875rem;
     border-radius: var(--od-radius-inner);
-    font-size: var(--od-font-size);
-    font-family: var(--od-font);
-    color: var(--od-fg);
-    background: var(--od-bg);
-    outline: none;
-    cursor: pointer;
-    box-shadow: var(--od-shadow-xs);
-    transition:
-        border-color var(--od-transition),
-        box-shadow var(--od-transition);
-    appearance: none;
+    background: var(--od-primary);
+    color: var(--od-primary-fg);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    transition: background-color var(--od-fast);
 }
 
-.ottadate-compact-select:focus {
-    border-color: var(--od-ring);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--od-ring) 30%, transparent);
+.ottadate button.ottadate-footer-btn--done:hover,
+.ottadate button.ottadate-range-apply-btn:hover {
+    background: hsl(var(--primary-hover, var(--primary, var(--od-f-primary))));
+    color: var(--od-primary-fg);
 }
 
-.ottadate-compact-select:disabled {
-    opacity: 0.5;
+.ottadate button.ottadate-range-apply-btn--disabled {
+    background: var(--od-muted);
+    color: var(--od-muted-fg);
     cursor: not-allowed;
 }
 
-.ottadate-compact-select-chevron {
-    position: absolute;
-    right: 0.5rem;
-    top: 50%;
-    display: flex;
-    transform: translateY(-50%);
+.ottadate button.ottadate-range-apply-btn--disabled:hover {
+    background: var(--od-muted);
     color: var(--od-muted-fg);
-    opacity: 0.7;
-    pointer-events: none;
 }
 
-.ottadate-compact-select-chevron svg {
-    width: 0.875rem;
-    height: 0.875rem;
+.ottadate button.ottadate-range-cancel-btn {
+    height: 2rem;
+    padding: 0 0.875rem;
+    border-radius: var(--od-radius-inner);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    transition: background-color var(--od-fast);
 }
 
-.ottadate-compact-year {
-    min-width: 5.5rem;
+.ottadate button.ottadate-range-cancel-btn:hover {
+    background: var(--od-muted);
 }
 
-.ottadate-compact-month {
-    flex: 1;
-    min-width: 6.5rem;
-}
-
-.ottadate-compact-day {
-    width: 4.75rem;
-}
-
-/* ---------------------------------------------------------------------------
- * Dark mode support (auto-detected via prefers-color-scheme
- * and .dark class on parent)
- * --------------------------------------------------------------------------- */
-
-.dark .ottadate,
-:root[class*='dark'] .ottadate {
-    --od-bg: hsl(var(--popover, var(--background, 240 10% 3.9%)));
-    --od-fg: hsl(var(--popover-foreground, var(--foreground, 0 0% 98%)));
-    --od-muted: hsl(var(--muted, 240 3.7% 15.9%));
-    --od-muted-fg: hsl(var(--muted-foreground, 240 5% 64.9%));
-    --od-primary: hsl(var(--primary, 0 0% 98%));
-    --od-primary-fg: hsl(var(--primary-foreground, 240 5.9% 10%));
-    --od-accent: hsl(var(--accent, 240 3.7% 15.9%));
-    --od-accent-fg: hsl(var(--accent-foreground, 0 0% 98%));
-    --od-border: hsl(var(--border, 240 3.7% 15.9%));
-    --od-ring: hsl(var(--ring, 240 4.9% 83.9%));
-    --od-input-bg: hsl(var(--input, 240 3.7% 15.9%));
-}
-
-@media (prefers-color-scheme: dark) {
-    .ottadate:not(.ottadate--light) {
-        --od-bg: hsl(var(--popover, var(--background, 240 10% 3.9%)));
-        --od-fg: hsl(var(--popover-foreground, var(--foreground, 0 0% 98%)));
-        --od-muted: hsl(var(--muted, 240 3.7% 15.9%));
-        --od-muted-fg: hsl(var(--muted-foreground, 240 5% 64.9%));
-        --od-primary: hsl(var(--primary, 0 0% 98%));
-        --od-primary-fg: hsl(var(--primary-foreground, 240 5.9% 10%));
-        --od-accent: hsl(var(--accent, 240 3.7% 15.9%));
-        --od-accent-fg: hsl(var(--accent-foreground, 0 0% 98%));
-        --od-border: hsl(var(--border, 240 3.7% 15.9%));
-        --od-ring: hsl(var(--ring, 240 4.9% 83.9%));
-        --od-input-bg: hsl(var(--input, 240 3.7% 15.9%));
+@media (prefers-reduced-motion: reduce) {
+    .ottadate *,
+    .ottadate *::before,
+    .ottadate-popover {
+        animation: none !important;
+        transition: none !important;
     }
 }
