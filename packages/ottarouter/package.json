@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/ottarouter",
     "version": "0.0.1",
-    "description": "The simplest opinionated router for Cloudflare Workers. Zero dependencies, deterministic precedence (static > param > wildcard), middleware, sub-router mounting, and clean fall-through.",
+    "description": "The Worker's router.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

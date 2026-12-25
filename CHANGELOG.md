@@ -35,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   production's. Event names may hold a dot.
 - **`PremiumGate` opens for members.** Only administrators could read `/api/premium`, so a paid feature stayed closed
   for everybody else. Who holds a license and until when is for platform administrators only.
+- **A PDF is printed on the paper its page names**: `pageSize: 'a4'` was laid out for A4 and printed on Letter.
 - **`ChoiceTiles`** takes `manual`: the arrow keys move, a click or Space chooses. For a theme that goes live at once.
 - **`NumberInput`** takes `fixedDecimals`, so a price reads 2.40 and not 2.4.
 - **`@ottabase/ui`: new pieces**: `Verdict` (the answer a status page is opened for), `SetupSteps` (a feature that is

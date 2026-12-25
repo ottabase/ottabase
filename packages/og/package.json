@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/og",
     "version": "0.1.0",
-    "description": "Social images (Open Graph, Twitter cards) rendered from an HTML card through Browser Rendering, cached in R2, served from a signed URL",
+    "description": "The picture a shared link shows.",
     "ottabase": {
         "key": "og",
         "factory": "createOgPackage"

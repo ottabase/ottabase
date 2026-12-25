@@ -77,12 +77,18 @@ export function createOgPackage<Env = unknown>(options: OgPackageOptions<Env>): 
             const browser = Boolean(options.getBrowserBinding(env));
             const bucket = Boolean(options.getBucket?.(env));
             const signed = Boolean(options.secret(env)) || options.open === true;
+            const missing = [
+                !browser && 'No Browser Rendering binding, so nothing can be drawn.',
+                !signed && 'No signing secret, so no image address can be made.',
+            ].filter(Boolean);
             return {
                 name: 'og:render',
                 ok: browser && signed,
-                detail: `${browser ? 'Browser Rendering bound' : 'no Browser Rendering binding'}; ${
-                    bucket ? 'images cached in R2' : 'no bucket, every request renders'
-                }; ${options.open ? 'open URLs' : signed ? 'signed URLs' : 'no signing secret'}`,
+                detail:
+                    missing.join(' ') ||
+                    `Drawn by Browser Rendering, ${bucket ? 'kept in R2' : 'drawn again for every request (no bucket)'}, ${
+                        options.open ? 'from any address' : 'from signed addresses only'
+                    }.`,
             };
         },
     });

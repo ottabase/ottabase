@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/screenshot",
     "version": "0.1.0",
-    "description": "Automated screenshots over the Chrome DevTools Protocol: png, jpeg or webp with quality, an optimization pass, a Node runner for scripts and a Browser Rendering route for Workers",
+    "description": "Pictures of pages, from a script or a route.",
     "ottabase": {
         "key": "screenshot",
         "factory": "createScreenshotPackage"

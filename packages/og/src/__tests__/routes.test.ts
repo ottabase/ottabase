@@ -83,11 +83,11 @@ describe('GET /api/og/image', () => {
         expect(pkg.health!({ browser, secret: 's' })).toMatchObject({ ok: true });
         expect(pkg.health!({ browser })).toMatchObject({
             ok: false,
-            detail: expect.stringContaining('no signing secret'),
+            detail: expect.stringContaining('No signing secret'),
         });
         expect(pkg.health!({ secret: 's' })).toMatchObject({
             ok: false,
-            detail: expect.stringContaining('no Browser'),
+            detail: expect.stringContaining('No Browser Rendering'),
         });
     });
 });

@@ -1,214 +1,134 @@
 # @ottabase/cf
 
-Framework-agnostic Cloudflare bindings wrapper for TypeScript applications.
+Typed clients for Cloudflare's own services: D1, KV, R2, rate limits, Turnstile, Workers AI, AI Search, Vectorize and
+more. Use it when you need a binding directly and no other package does the job.
 
-## Features
+Most of the time one does. [Cloudflare features](../../docs/cloudflare-features.md) says which: models for records,
+[`@ottabase/queue`](../queue/README.md) for jobs, [`@ottabase/ottaupload`](../ottaupload/README.md) for files.
 
-Type-safe wrappers for all major Cloudflare Worker bindings:
-
-- **D1**: Raw SQLite database with query builder
-- **KV**: Key-value storage
-- **R2**: Object storage
-- **Hyperdrive**: Database connection pooling
-- **Queues**: Message queue processing
-- **Secrets**: Environment variables and secrets management
-- **Rate Limiting**: Request throttling and protection
-- **Vectorize**: Similarity search over embeddings, namespaced per tenant
-- **AI Search**: Managed hybrid search and cited answers over uploaded documents, prefix-scoped, with an idempotent sync
-- **Workers AI**: `run()` any model, plus `embed()` and `generateText()`
-- **Browser Rendering**: PDF, screenshot, Markdown, links and structured extraction without puppeteer
-- **Workflows**: start, inspect and steer durable runs
-- **Durable Object alarms**: many named timers over the one alarm
-- **Turnstile**: the server check for Cloudflare's bot check on public forms
-
-## Installation
+## Install
 
 ```bash
-pnpm add @ottabase/cf
+pnpm --filter ./apps/my-app add "@ottabase/cf@workspace:*"
 ```
 
-## Usage
+otta-web already has it. The bindings are set up in `wrangler.jsonc`; see
+[Set up Cloudflare](../../docs/CLOUDFLARE_CONFIGURATION_GUIDE.md).
 
-> **Note:** For database access in Ottabase apps, use `@ottabase/db/drizzle-d1` with `@ottabase/ottaorm` (the standard
-> path). The raw D1 client and other helpers in this package are for direct Cloudflare binding access when OttaORM is
-> not being used.
+## Quick example
 
-### D1 Raw SQL
-
-```typescript
-import { createD1Client } from '@ottabase/cf/d1';
-
-const db = createD1Client({ database: env.OBCF_D1 });
-
-// Query with type safety
-const result = await db.query<User>('SELECT * FROM users WHERE id = ?', [userId]);
-
-if (result.success) {
-    console.log(result.data); // User[]
-}
-
-// Execute statements
-await db.execute('INSERT INTO users (name, email) VALUES (?, ?)', ['John', 'john@example.com']);
-
-// Batch operations
-await db.batch([
-    { sql: 'INSERT INTO users (name) VALUES (?)', params: ['Alice'] },
-    { sql: 'INSERT INTO users (name) VALUES (?)', params: ['Bob'] },
-]);
-```
-
-### KV Storage
+Give a client its binding. It returns `{ success: true, data }` or `{ success: false, error }` and does not throw:
 
 ```typescript
 import { createKVClient } from '@ottabase/cf/kv';
 
-const kv = createKVClient({ namespace: env.MY_KV });
+const kv = createKVClient({ namespace: env.OBCF_KV });
+await kv.putJSON('greeting', { text: 'Hello' }, { expirationTtl: 3600 });
 
-// Store JSON data
-await kv.putJSON('user:123', { name: 'John', email: 'john@example.com' });
-
-// Retrieve JSON data
-const result = await kv.getJSON<User>('user:123');
-
-// With expiration (TTL in seconds)
-await kv.putJSON('session:abc', sessionData, { expirationTtl: 3600 });
+const found = await kv.getJSON<{ text: string }>('greeting');
+if (!found.success) throw found.error;
+console.log(found.data?.text);
 ```
 
-### R2 Storage
+`kv-cache`, `cache-keys`, `turnstile` and `durable-alarms` are helpers, not clients: they return the value itself.
+
+## Cache a value
+
+```typescript
+import { userKey } from '@ottabase/cf/cache-keys';
+import { invalidateCache, withCache } from '@ottabase/cf/kv-cache';
+
+const key = userKey('cache', userId, 'profile');
+const profile = await withCache(env.OBCF_KV, key, 300, () => loadProfile(userId));
+await invalidateCache(env.OBCF_KV, key);
+```
+
+`withCache` reads the key, or calls your function and keeps its answer for that many seconds.
+`invalidateCacheByPrefix(kv, prefix)` removes every key that starts the same.
+
+Always build keys with the helpers, so that one organization's value never answers for another's:
+
+| Helper                                       | Key                           |
+| -------------------------------------------- | ----------------------------- |
+| `globalKey('system', 'maintenance')`         | `system:maintenance`          |
+| `orgKey('brand', orgId, 'kit')`              | `brand:org:<orgId>:kit`       |
+| `userKey('cache', userId, 'profile')`        | `cache:usr:<userId>:profile`  |
+| `appKey('config', appId, 'settings')`        | `config:app:<appId>:settings` |
+| `versionedOrgKey('rbac', orgId, 2, 'perms')` | `rbac:org:<orgId>:v2:perms`   |
+
+`orgAppKey`, `orgUserKey`, `appUserKey` and `orgAppUserKey` combine them. [Cache keys](../../docs/CACHE_KEYS.md)
+explains when to use which.
+
+## Store a file
 
 ```typescript
 import { createR2Client } from '@ottabase/cf/r2';
 
-const r2 = createR2Client({ bucket: env.MY_BUCKET });
+const files = createR2Client({ bucket: env.OBCF_R2_PRIVATE });
+await files.put('reports/may.pdf', pdf, { httpMetadata: { contentType: 'application/pdf' } });
 
-// Upload file
-await r2.put('files/document.pdf', fileBuffer, {
-    httpMetadata: {
-        contentType: 'application/pdf',
-    },
-});
-
-// Download file
-const result = await r2.get('files/document.pdf');
-if (result.success && result.data) {
-    const content = await result.data.arrayBuffer();
-}
-
-// List objects
-const { data } = await r2.list({ prefix: 'files/' });
+const file = await files.get('reports/may.pdf');
+const listed = await files.list({ prefix: 'reports/' });
+if (listed.success) console.log(listed.data.objects.length, listed.data.truncated);
 ```
 
-### Rate Limiting
+Files that people upload go through [`@ottabase/ottaupload`](../ottaupload/README.md), which checks what they are and
+who may read them.
+
+## Limit how often something runs
 
 ```typescript
 import { createRateLimitingClient } from '@ottabase/cf/rate-limiting';
 
-const limiter = createRateLimitingClient({ rateLimiter: env.RATE_LIMITER });
-
-// Check rate limit
-const result = await limiter.limit({ key: `user:${userId}` });
-
-if (!result.data.success) {
+const limiter = createRateLimitingClient({ rateLimiter: env.OBCF_RATE_LIMITER });
+const asked = await limiter.limit({ key: `invite:${userId}` });
+if (asked.success && !asked.data.success) {
     return new Response('Too many requests', { status: 429 });
 }
 ```
 
-### Turnstile
+There are two answers here: `asked.success` says that Cloudflare replied, `asked.data.success` that the request is
+allowed. The limit itself is in `wrangler.jsonc`.
 
-The server side of Cloudflare's bot check for forms a stranger can submit. The page renders the widget with
-`useTurnstile(action)` from `@ottabase/ui/turnstile`, which sends its token in the `X-Turnstile-Token` header
-(`TURNSTILE_HEADER`); the route checks it before doing any work:
+## Check that a person sent the form
+
+The browser part is `useTurnstile(action)` from `@ottabase/ui/turnstile`, which sends a token in the `X-Turnstile-Token`
+header. The route checks it before it does any work:
 
 ```typescript
 import { requireHuman } from '@ottabase/cf/turnstile';
 
-// Rate limit first: it is cheap and keeps a flood away from Cloudflare's siteverify.
 const denied = await requireHuman(request, {
-    secret: env.TURNSTILE_SECRET_KEY, // unset: every request passes, so tests and local runs need nothing
-    action: 'register', // the widget's action: a token made for another form is refused
-    unreachable: 'refuse', // or 'allow' (logged) where another gate still holds, like password sign-in
+    secret: env.TURNSTILE_SECRET_KEY,
+    action: 'register',
+    unreachable: 'refuse',
 });
-if (denied) return denied; // 403 TURNSTILE_FAILED, or 503 TURNSTILE_UNAVAILABLE
+if (denied) return denied;
 ```
 
-It checks that the token is genuine, unused (tokens work once and expire after five minutes), made for that action and
-made on the request's hostname (pass `hostname` when the form lives on another one). `verifyTurnstile` returns the
-verdict instead of a response (`missing`, `invalid`, `spent`, `action`, `hostname` or `unavailable`).
-`TURNSTILE_TEST_KEYS` holds Cloudflare's test site keys, secrets and dummy token; test secrets skip the action and
-hostname comparison, since their answers carry sample values. In otta-web, `worker/lib/turnstile.ts` binds this to the
-app's env (`guardPublicForm` = the rate limit, then this) and turns checks on only when both `TURNSTILE_SITE_KEY` and
-`TURNSTILE_SECRET_KEY` are set.
+- Put your rate limit first. It costs less.
+- `action` must be the one the form uses. A token made for another form, for another host, or used before is refused
+  with 403 `TURNSTILE_FAILED`.
+- `unreachable` is what happens when Cloudflare does not answer: `refuse` gives 503, `allow` lets the request through
+  and logs it.
+- Without a secret every request passes, so tests and local runs need nothing.
+- A form on another host than the route needs `hostname`.
 
-### Cache Keys (Multi-Tenant KV Scoping)
+In otta-web, call `guardPublicForm` from `worker/lib/turnstile.ts`: it is the rate limit and this check in one.
+`verifyTurnstile` returns the reason instead of a response, and `TURNSTILE_TEST_KEYS` holds Cloudflare's test keys.
 
-Type-safe, namespaced cache key builder for Cloudflare KV. Prevents cross-tenant collisions with consistent
-`namespace:scope:id` formatting. All scope markers are 3-letter: `org`, `app`, `usr`.
+## AI Search
 
-```typescript
-import { orgKey, userKey, orgAppUserKey } from '@ottabase/cf/cache-keys';
-
-orgKey('brand', 'acme', 'brandkit'); // brand:org:acme:brandkit
-userKey('session', 'user-123', 'active'); // session:usr:user-123:active
-orgAppUserKey('rbac', 'acme', 'web', 'user-123', 'perms'); // rbac:org:acme:app:web:usr:user-123:perms
-```
-
-| Helper            | Key Pattern                            | Use case                |
-| ----------------- | -------------------------------------- | ----------------------- |
-| `globalKey`       | `ns:segments`                          | System-wide data        |
-| `orgKey`          | `ns:org:{orgId}:segments`              | Tenant data             |
-| `userKey`         | `ns:usr:{userId}:segments`             | User data               |
-| `appKey`          | `ns:app:{appId}:segments`              | App configuration       |
-| `orgAppKey`       | `ns:org:{orgId}:app:{appId}:segments`  | Tenant + app            |
-| `orgUserKey`      | `ns:org:{orgId}:usr:{userId}:segments` | User within tenant      |
-| `appUserKey`      | `ns:app:{appId}:usr:{userId}:segments` | User within app         |
-| `orgAppUserKey`   | `ns:org:…:app:…:usr:…:segments`        | User in tenant's app    |
-| `versionedOrgKey` | `ns:org:{orgId}:v{N}:segments`         | O(1) cache invalidation |
-
-See [docs/CACHE_KEYS.md](../../docs/CACHE_KEYS.md) for full documentation.
-
-### KV Read-Through Cache
-
-`withCache` wraps an async fetcher with KV-backed caching — returns cached data on hit, calls the fetcher on miss:
-
-```typescript
-import { withCache, invalidateCache, invalidateCacheByPrefix } from '@ottabase/cf/kv-cache';
-import { userKey } from '@ottabase/cf/cache-keys';
-
-const profile = await withCache(env.OBCF_KV, userKey('auth', userId, 'profile'), 300, async () => {
-    return db.query.users.findFirst({ where: eq(users.id, userId) });
-});
-
-// Invalidate single key or by prefix
-await invalidateCache(env.OBCF_KV, key);
-await invalidateCacheByPrefix(env.OBCF_KV, 'rbac:');
-```
-
-### Vectorize
-
-```typescript
-import { createVectorizeClient } from '@ottabase/cf/vectorize';
-
-const vectors = createVectorizeClient({ index: env.OBCF_VECTORIZE, namespace: orgId }); // one index, every tenant
-await vectors.upsert([{ id: 'doc_1', values: embedding, metadata: { title: 'Pricing' } }]);
-const hits = await vectors.query(queryEmbedding, { topK: 5, returnMetadata: 'all' }); // never another tenant's rows
-```
-
-### AI Search
-
-Managed hybrid search (vectors plus keywords) and cited answers. Upload documents and AI Search chunks, embeds and
-indexes them; `search()` returns chunks and `ask()` has a model answer from them. Bind a **namespace**
-(`ai_search_namespaces`): the single-instance binding cannot write items. Nothing runs locally, so keep a fallback for
-when the binding is absent.
+Upload documents, and Cloudflare splits and indexes them. You then search them by meaning and by word, or get an answer
+written from them. Bind a namespace; the binding for a single instance cannot upload.
 
 ```jsonc
-// wrangler.jsonc: wrangler creates the namespace on deploy if it is missing
-"ai_search_namespaces": [{ "binding": "DOCS_SEARCH", "namespace": "my-app-docs" }]
+{ "ai_search_namespaces": [{ "binding": "DOCS_SEARCH", "namespace": "my-app-docs" }] }
 ```
 
 ```typescript
 import { createAiSearchClient, openAiSearchInstance } from '@ottabase/cf/ai-search';
 
-// Get the instance, or create it on first use (hybrid index, filterable `kind`, and the `hash` sync keeps).
 const opened = await openAiSearchInstance(env.DOCS_SEARCH, {
     id: 'docs',
     index_method: { vector: true, keyword: true },
@@ -218,126 +138,172 @@ const opened = await openAiSearchInstance(env.DOCS_SEARCH, {
     ],
 });
 if (!opened.success) throw opened.error;
-const search = createAiSearchClient({ instance: opened.data });
 
-// Make the index hold exactly these documents: changed ones upload, gone ones delete, unchanged ones cost nothing.
-const report = await search.sync([{ name: 'guides/queues.md', content: markdown, metadata: { kind: 'guide' } }]);
+const docs = createAiSearchClient({ instance: opened.data });
+await docs.sync([{ name: 'guides/queues.md', content: markdown, metadata: { kind: 'guide' } }]);
 
-// Per request, `namespace.get(id)` is free: no network call until a method runs.
-const docs = createAiSearchClient({ instance: env.DOCS_SEARCH.get('docs') });
 const hits = await docs.search('how do retries work', { limit: 5, filters: { kind: 'guide' } });
-const answer = await docs.ask('How do I retry a failed message?', { system: 'Answer only from the context.' });
-
-// A scoped client stamps its prefix on writes and forces a folder filter on reads: it cannot see outside it.
-const articles = docs.scoped('articles/');
+const answer = await docs.ask('How do I retry a failed message?');
 ```
 
-- `upsert`, `remove`, `list` and `sync` write and read items; an upload of an existing name replaces it.
-- `sync` refuses an empty list (it would empty the scope) unless `{ allowEmpty: true }`, skips items still indexing, and
-  stops at the first failed write so the next run resumes. Ingestion is billed by the token, so never re-upload
-  unchanged documents: `sync` is how.
-- `ask` generates with `DEFAULT_ANSWER_MODEL` (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`), billed to Workers AI. For a
-  tenant's corpus, retrieve with `search` and generate through `@ottabase/ottaai` so the tenant's key pays.
-- Scopes fail closed: `search` drops any chunk from outside the client's prefix, and `ask` refuses the whole answer
-  (`AI_SEARCH_SCOPE_LEAK`), because the model has already read it.
-- Queries are metered (1,000 a month included per account): search on submit, not on every keystroke.
+- `openAiSearchInstance` makes the instance the first time. After that, `env.DOCS_SEARCH.get('docs')` is enough.
+- `sync` makes the index hold exactly these documents. It uploads what changed and deletes what is gone. Declare the
+  `hash` field, because that is how it knows. Cloudflare charges for what you upload, so do not send everything again
+  with `upsert`.
+- An empty list is refused unless you pass `{ allowEmpty: true }`. After a failed upload it stops, and the next run goes
+  on from there.
+- `docs.scoped('articles/')` sees only names that start with that. Give each customer one.
+- `ask` uses `DEFAULT_ANSWER_MODEL` on your Workers AI account. To have a customer's own key pay, `search` first and
+  send the result through [`@ottabase/ottaai`](../ottaai/README.md).
 
-### Workers AI
+Run a search when someone submits it, not on every key. Keep another way to search for an environment without the
+binding: nothing of this runs on your machine.
+
+## Workers AI
 
 ```typescript
 import { createAiClient } from '@ottabase/cf/ai';
 
-const ai = createAiClient({ ai: env.OBCF_AI, gateway: { id: 'my-gateway' } });
-const embeddings = await ai.embed(['first chunk', 'second chunk']); // number[][] in input order
-const answer = await ai.generateText('Summarise this ticket', { system: 'Be brief.' });
-const raw = await ai.run('@cf/openai/whisper', { audio: bytes }); // anything else
+const ai = createAiClient({ ai: env.OBCF_AI });
+const vectors = await ai.embed(['first text', 'second text']);
+const summary = await ai.generateText('Summarise this ticket', { system: 'Be brief.' });
+const speech = await ai.run('@cf/openai/whisper', { audio });
 ```
 
-For provider routing, customer keys and spend tracking use `@ottabase/ottaai`; this is the raw binding.
+For several providers, customers' own keys and a record of what was spent, use
+[`@ottabase/ottaai`](../ottaai/README.md).
 
-`decide()` asks a decision model (Cloudflare's Clef 2 by default) up to 64 questions about one piece of content and
-returns a probability per answer. It moderates, routes, tags and scores; it never writes text.
+### Ask a yes or no question
+
+`decide` puts up to 64 questions about one text to a model that answers with probabilities and never writes text. Use it
+to moderate, sort and score.
 
 ```typescript
 import { createAiClient } from '@ottabase/cf/ai';
 
 const ai = createAiClient({ ai: env.OBCF_AI });
 const decided = await ai.decide(
-    { ticket: 'Checkout has been failing for every customer for the last hour.' }, // state: text or any JSON
+    { ticket: 'Checkout fails for every customer.' },
     {
         urgent: { type: 'noul', instructions: 'Does this need a person within the hour?' },
         team: {
             type: 'choice',
             instructions: 'Which team should take it?',
-            criteria: { billing: 'Charges and invoices', technical: 'Bugs and outages', sales: 'Plans and quotes' },
+            criteria: { billing: 'Charges and invoices', technical: 'Bugs and outages' },
         },
-        severity: {
-            type: 'score',
-            instructions: 'How bad is it?',
-            criteria: ['No impact', 'Minor', 'Major', 'Critical'],
-        },
+        severity: { type: 'score', instructions: 'How bad is it?', criteria: ['None', 'Minor', 'Major'] },
     },
 );
+
 if (decided.success) {
     const { urgent, team } = decided.data.answers;
-    const needsAPerson = urgent.type === 'noul' && urgent.noul > 0.8; // probability of yes
-    const routeTo = team.type === 'choice' ? team.choice : 'technical'; // the likeliest option
-    console.log({ needsAPerson, routeTo });
+    if (urgent.type === 'noul' && urgent.noul > 0.8) console.log('Call someone');
+    if (team.type === 'choice') console.log(team.choice);
 }
 ```
 
-- The content goes in `state`, never in a question's `instructions`: instructions are yours, state is the stranger's.
-- Answers are probabilities. Where to cut "yes" is your decision; test it on your own data before it gates anything.
-- Images (`{ images }`, up to 32, PNG/JPEG/WebP as `data:` URLs) are read too. No audio or video.
-- It is billed to the Cloudflare account of the binding, so bound how often a stranger can trigger it.
-- Not a chat model: do not set it as an `@ottabase/ottaai` task model.
+- What a stranger wrote goes in the first argument, never in `instructions`.
+- You decide where "yes" begins. Try it on your own data first.
+- `{ images }` adds up to 32 pictures.
 
-### Browser Rendering
+## Vectorize
+
+Search by meaning over vectors you make yourself. One index serves every organization, and the namespace keeps them
+apart:
+
+```typescript
+import { createVectorizeClient } from '@ottabase/cf/vectorize';
+
+const vectors = createVectorizeClient({ index: env.OBCF_VECTORIZE, namespace: organizationId });
+await vectors.upsert([{ id: 'doc_1', values: embedding, metadata: { title: 'Pricing' } }]);
+const hits = await vectors.query(question, { topK: 5, returnMetadata: 'all' });
+```
+
+## Read a page or make a PDF
 
 ```typescript
 import { createBrowserClient } from '@ottabase/cf/browser';
 
 const browser = createBrowserClient({ browser: env.OBCF_BROWSER });
-const pdf = await browser.pdf({ html: invoiceHtml }, { pdfOptions: { format: 'a4', printBackground: true } });
-const md = await browser.markdown({ url: 'https://example.com/docs' }); // what you feed a model
-const data = await browser.json({ url }, { prompt: 'Extract the product name and price' });
+const text = await browser.markdown({ url: 'https://example.com' });
+const pdf = await browser.pdf({ html: '<h1>Invoice</h1>' }, { pdfOptions: { format: 'a4' } });
 ```
 
-Quick actions only; for a scripted session use `@cloudflare/puppeteer` against the same binding.
+`screenshot`, `content`, `links`, `scrape` and `json` work the same way. For pictures of your own pages use
+[`@ottabase/screenshot`](../screenshot/README.md), and for documents [`@ottabase/cf-pdf`](../cf-pdf/README.md).
 
-### Workflows
+When strangers can choose the address, check it first with `assertPublicHttpsUrl(address)` from
+`@ottabase/utils/outbound-url`. It throws for anything but a public `https` address.
+
+## Start a workflow
 
 ```typescript
 import { createWorkflowsClient } from '@ottabase/cf/workflows';
 
-const onboarding = createWorkflowsClient<{ userId: string }>({ workflow: env.ONBOARDING });
-await onboarding.start({ userId }, { id: `onboarding-${userId}` }); // the id makes it idempotent
-await onboarding.status(id);
+const onboarding = createWorkflowsClient<{ userId: string }>({ workflow: env.OBCF_ONBOARDING });
+const id = `onboarding-${userId}`;
+await onboarding.start({ userId }, { id });
 await onboarding.sendEvent(id, 'email.verified');
+const status = await onboarding.status(id);
 ```
 
-### Durable Object alarms
+With an `id`, starting twice starts it once. `pause`, `resume`, `restart` and `terminate` take the same id.
+
+## Set several alarms in a Durable Object
+
+A Durable Object has one alarm. `AlarmQueue` keeps as many as you like in it:
 
 ```typescript
+import { DurableObject } from 'cloudflare:workers';
 import { AlarmQueue } from '@ottabase/cf/durable-alarms';
 
-class Ticket extends DurableObject {
-    private alarms = new AlarmQueue<{ kind: 'sla' | 'reminder' }>(this.ctx.storage);
+export class Ticket extends DurableObject {
+    private alarms = new AlarmQueue<{ kind: string }>(this.ctx.storage);
+
     async open() {
-        await this.alarms.schedule('sla', Date.now() + 4 * 3_600_000, { kind: 'sla' });
-        await this.alarms.schedule('reminder', Date.now() + 86_400_000, { kind: 'reminder' });
+        await this.alarms.schedule('reply', Date.now() + 4 * 3_600_000, { kind: 'reply' });
     }
+
     async alarm() {
-        for (const due of await this.alarms.due()) await this.handle(due); // re-armed for the rest
+        for (const due of await this.alarms.due()) console.log(due.id, due.payload);
     }
 }
 ```
 
-## Complete Documentation
+`due()` removes what it returns and sets the alarm for the rest.
 
-For setup instructions, configuration, and Next.js integration, see the
-[Cloudflare Features Documentation](../../docs/cloudflare-features.md).
+## Reference
 
-## License
+### Entry points
 
-MIT
+| Import                        | Holds                                                               |
+| ----------------------------- | ------------------------------------------------------------------- |
+| `@ottabase/cf`                | All of the clients and helpers, except the Turnstile check          |
+| `@ottabase/cf/d1`             | `createD1Client`: `query`, `queryFirst`, `execute`, `batch`         |
+| `@ottabase/cf/kv`             | `createKVClient`: `getJSON`, `putJSON`, `getText`, `list`, `delete` |
+| `@ottabase/cf/kv-cache`       | `withCache`, `invalidateCache`, `invalidateCacheByPrefix`           |
+| `@ottabase/cf/cache-keys`     | The key helpers, `CacheKeyBuilder`, `parseKey`                      |
+| `@ottabase/cf/r2`             | `createR2Client`: `put`, `get`, `head`, `list`, `delete`, multipart |
+| `@ottabase/cf/hyperdrive`     | `createHyperdriveClient`, for a PostgreSQL or MySQL database        |
+| `@ottabase/cf/queues`         | `createQueuesClient`, `processQueueBatch`                           |
+| `@ottabase/cf/secrets`        | `createSecretsClient`: `get`, `getRequired`, `getWithDefault`       |
+| `@ottabase/cf/rate-limiting`  | `createRateLimitingClient`: `limit`, `check`                        |
+| `@ottabase/cf/turnstile`      | `requireHuman`, `verifyTurnstile`, `TURNSTILE_HEADER`               |
+| `@ottabase/cf/vectorize`      | `createVectorizeClient`                                             |
+| `@ottabase/cf/ai-search`      | `createAiSearchClient`, `openAiSearchInstance`                      |
+| `@ottabase/cf/ai`             | `createAiClient`: `run`, `embed`, `generateText`, `decide`          |
+| `@ottabase/cf/browser`        | `createBrowserClient`                                               |
+| `@ottabase/cf/workflows`      | `createWorkflowsClient`                                             |
+| `@ottabase/cf/durable-alarms` | `AlarmQueue`                                                        |
+
+Most clients have `getRaw()`, which gives you the binding.
+
+## Limits
+
+- `createD1Client` runs SQL as you write it. It knows nothing about organizations, so use a
+  [model](../ottaorm/README.md) in an app.
+- A KV value can be seen elsewhere up to a minute after it changed. A key is at most 512 bytes, and the key helpers
+  throw above that.
+- An AI Search name is at most 128 characters, a scope at most 60 bytes, and a document has at most five fields of its
+  own.
+- `ask` refuses an answer when a passage from outside the scope reached the model (`AI_SEARCH_SCOPE_LEAK`).

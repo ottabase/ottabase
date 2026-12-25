@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/cf",
     "version": "1.0.0",
-    "description": "Framework-agnostic Cloudflare bindings wrapper for D1, KV, R2, Images, Hyperdrive, Queues, Secret Store, Rate Limiting, Vectorize, AI Search, Workers AI, Browser Rendering, Workflows, Durable Object alarms and Turnstile",
+    "description": "Typed clients for D1, KV, R2, Queues, Workers AI and the rest.",
     "keywords": [
         "cloudflare",
         "workers",

@@ -209,6 +209,8 @@ export async function generatePdf(
         await waitForFonts(page, resolved.fontTimeoutMs);
 
         const pdf = await page.pdf({
+            // The page the client builds says its own size (`@page { size: a4 }`); `format` is for one that does not
+            preferCSSPageSize: true,
             format: resolved.format,
             printBackground: resolved.printBackground,
             margin: resolved.margin,

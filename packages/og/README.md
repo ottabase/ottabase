@@ -1,89 +1,114 @@
 # @ottabase/og
 
-Social images for any page: the 1200 by 630 card that X, LinkedIn, Slack and iMessage show when a link is shared. The
-card is an HTML page drawn by Cloudflare Browser Rendering, kept in R2 so each card costs one browser session, and
-served from a URL the app signs, so the public route renders what the app asked for and nothing else.
+Draws the picture that X, LinkedIn, Slack and iMessage show for a link to your app: 1200 by 630 pixels, with a title and
+your brand. Reach for it when pages without a picture of their own should look good when somebody shares them.
 
-Headless: no React, no admin page. The template is a function from a card to HTML; the default one is here, and Ottabase
-Pro's og-studio edits one visually. otta-web uses it for every blog post without a hero image.
-
-## The card
-
-```ts
-{
-    title: 'Why we moved to D1',       // required, up to 200 characters
-    subtitle: 'Four months, no regrets', // up to 300
-    eyebrow: 'Engineering',            // the small line above the title
-    siteName: 'Acme', domain: 'acme.dev',
-    author: 'Sam', date: 'Oct 2026',
-    accent: '#16a34a', background: '#0b1220', theme: 'dark',
-    imageUrl: 'https://…/hero.jpg',    // drawn behind the text, shaded
-    logoUrl: 'https://…/logo.svg',     // in the footer
-}
-```
-
-Every field is bounded (`CARD_LIMITS`), colors must be `#rrggbb`, images must be http(s). Fields the route fills from
-its `defaults` (site name, domain, colors, logo) can be left out of a URL, which keeps the URL short and lets the brand
-change without every emitted URL changing with it.
+otta-web uses it for blog posts without a hero image. The pictures of a landing site are made in
+[its editor](../ottalanding/README.md#make-the-picture-for-shared-links).
 
 ## Install
 
-```ts
-// ottabase/packages/og.ts
-import { createOgPackage } from '@ottabase/og';
+```bash
+pnpm otta add og my-app
+```
+
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/og.ts` and the line in
+the package list. otta-web already has it, and no preset does. It has no tables.
+
+It draws with Cloudflare's Browser Rendering, so the Worker needs the binding `OBCF_BROWSER`. otta-web has it.
+
+## Quick example
+
+Where you write the head of a page:
+
+```typescript
+import { ogImageUrl } from '@ottabase/og';
+
+const { origin } = new URL(request.url);
+const image = await ogImageUrl(
+    origin,
+    { title: 'Why we moved to D1', eyebrow: 'Blog', author: 'Ada' },
+    env.AUTH_SECRET,
+);
+const tags = `<meta property="og:image" content="${image}">
+<meta name="twitter:card" content="summary_large_image">`;
+```
+
+The address is signed, so nobody can have your app draw something else. The first visit draws the picture and keeps it
+in R2. Later ones read it from there.
+
+## Say what is on it
+
+| Field                  | Holds                                         | Up to          |
+| ---------------------- | --------------------------------------------- | -------------- |
+| `title`                | The title. Required                           | 200 characters |
+| `subtitle`             | A line below                                  | 300 characters |
+| `eyebrow`              | A small line above, such as "Blog"            | 60 characters  |
+| `author`, `date`       | At the foot. Write the date as it should look |                |
+| `siteName`, `domain`   | Whose it is                                   |                |
+| `logoUrl`              | A logo at the foot                            |                |
+| `imageUrl`             | A picture behind the text, darkened           |                |
+| `accent`, `background` | Colours, as `#rrggbb`                         |                |
+| `theme`                | `light` or `dark`                             |                |
+
+What every card has in common belongs into `defaults` of the composition. otta-web takes the name, the logo and the
+colour from the [brand kit](../brand-engine/README.md) there. Then a new logo needs no new addresses.
+
+The card is made to be read at 300 pixels wide, as a chat shows it. When a title is long, `eyebrow` and `subtitle` are
+left out, and `domain` gives way to `author` and `date`.
+
+## Make a look of your own
+
+```typescript
+import { createOgPackage, escapeHtml, type OgTemplate } from '@ottabase/og';
+
+const template: OgTemplate = (card) => `<!doctype html>
+<body style="width:1200px;height:630px;margin:0">
+    <h1>${escapeHtml(card.title)}</h1>
+</body>`;
 
 export const ogPackage = createOgPackage<CloudflareEnv>({
     getBrowserBinding: (env) => env.OBCF_BROWSER,
     getBucket: (env) => env.OBCF_R2,
     secret: (env) => env.AUTH_SECRET,
-    defaults: (env, request) => ({ siteName: 'Acme', domain: new URL(request.url).host, accent: '#16a34a' }),
+    template,
+    version: 'acme-1',
 });
 ```
 
-Then, wherever the app writes a page's `<head>`:
+Change `version` whenever you change the template, or the old pictures stay. Pass everything through `escapeHtml`.
 
-```ts
-import { ogImageUrl } from '@ottabase/og';
+To keep the look and change the font, use `createOgTemplate({ fontCss, fontFamily })` as the template.
 
-const image = await ogImageUrl(origin, { title, subtitle: excerpt, eyebrow: 'Blog', author }, env.AUTH_SECRET);
-// <meta property="og:image" content={image}>  <meta name="twitter:card" content="summary_large_image">
-```
+Look at a card as HTML under `/api/og/preview`, with the rest of the address as in `/api/og/image`.
 
-Options: `template` and `version` (another look; the version is part of the cache key, so name a new one when the
-template changes), `templates` (a source that picks a template per request, as og-studio does; a package can also
-`registerOgTemplateSource()` without the app wiring it), `prefix` (`og/` in the bucket), `open` (serve unsigned URLs:
-local development, or an app that accepts the cost), `maxAge` (one day), `basePath` (`/api/og`).
+## Reference
 
-Without Browser Rendering the routes answer 503 and the health line says so. Without a bucket every request renders.
+### Options of `createOgPackage`
 
-## Routes
+| Option                | Meaning                                                                                | Default      |
+| --------------------- | -------------------------------------------------------------------------------------- | ------------ |
+| `getBrowserBinding`   | The browser                                                                            | Required     |
+| `secret`              | Signs the addresses                                                                    | Required     |
+| `getBucket`           | Where pictures are kept. Without it, each visit draws                                  | None         |
+| `defaults`            | Fields for every card                                                                  | None         |
+| `template`, `version` | Another look                                                                           | The built-in |
+| `templates`           | Picks a template for each request. A package can do it with `registerOgTemplateSource` | None         |
+| `prefix`              | Where in the bucket                                                                    | `og/`        |
+| `maxAge`              | How many seconds a browser may keep it                                                 | One day      |
+| `open`                | Draws without a signature. For your own machine only                                   | `false`      |
+| `basePath`            | Where the routes are                                                                   | `/api/og`    |
 
-| Route                               | Who    | Does                                                                       |
-| ----------------------------------- | ------ | -------------------------------------------------------------------------- |
-| `GET /api/og/image?title=…&sig=…`   | anyone | the PNG, `Cache-Control: public, max-age=86400`; 403 without the signature |
-| `GET /api/og/preview?title=…&sig=…` | anyone | the same card as HTML, to look at the template                             |
+### Routes
 
-The signature is HMAC-SHA256 of the card's canonical query string under the secret. 400 for a bad card, 503 when
-rendering is not configured, 502 when the browser failed.
+| Route                 | Does                                                                         |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `GET /api/og/image`   | The picture. 403 without a good signature, 400 for a field that is not right |
+| `GET /api/og/preview` | The same as HTML. Scripts in it do not run                                   |
 
-The preview is served on the app's own origin and its template may come from an editor (OG Studio), so it answers with
-`content-security-policy: sandbox allow-same-origin`: no script in it runs, while its own fonts and images still load.
+Both answer 503 when the browser or the secret is missing, and `/image` 502 when drawing failed.
 
-## Your own template
+## Limits
 
-```ts
-import { createOgPackage, escapeHtml, type OgTemplate } from '@ottabase/og';
-
-const template: OgTemplate = (card) => `<!doctype html><body style="width:1200px;height:630px">
-    <h1>${escapeHtml(card.title)}</h1></body>`;
-
-createOgPackage({ …, template, version: 'acme-2' });
-```
-
-`createOgTemplate({ fontCss, fontFamily })` is the default look with a web font. The default template escapes every
-field and only draws http(s) images.
-
-## Tests
-
-`pnpm --filter @ottabase/og test`: the card's bounds, the canonical form and ids, the signatures, the template's
-escaping, the renderer's cache, and the routes with a fake browser.
+- Each new card costs one session of Browser Rendering.
+- A new secret makes all earlier addresses invalid. Pages that are drawn again get new ones.

@@ -1,47 +1,26 @@
 # @ottabase/screenshot
 
-Automated screenshots of an Ottabase app. One runner drives a headless Chrome over the Chrome DevTools Protocol: a local
-Chrome from a Node script, or Cloudflare Browser Rendering from a Worker. Choose png, jpg or webp and the quality. An
-optimization pass then re-encodes the image and keeps the result only if it is smaller.
+Takes pictures of your own app's pages, from a script on your computer or from the Worker, as PNG, JPEG or WebP. Reach
+for it for pictures in your docs and store listings that you can make again after every change.
 
-The package is source-exported: there is no build, and Node runs `./node` from source through its built-in type
-stripping (Node 24+).
+To make a picture of data rather than of a page, use [`@ottabase/og`](../og/README.md). For PDFs, use
+[`@ottabase/cf-pdf`](../cf-pdf/README.md).
 
-| Import                      | Runtime | Purpose                                                                |
-| --------------------------- | ------- | ---------------------------------------------------------------------- |
-| `@ottabase/screenshot`      | Any     | `normalizeShot`, `captureShot`, optimizers, the route and the manifest |
-| `@ottabase/screenshot/node` | Node    | `runShots`, `openBrowser`, `sharpOptimizer`                            |
+## Install
 
-## A shot
-
-```ts
-{
-    path: '/blog',            // same-origin path, never a URL
-    format: 'webp',           // png (default) | jpg | jpeg | webp
-    quality: 80,              // 1–100; jpeg/webp encoder quality, png palette quality under sharp
-    width: 1280, height: 800, // CSS viewport (320–1920 × 240–1920)
-    scale: 1.5,               // device pixel ratio 1–2: 1280×800 @1.5 = 1920×1200
-    theme: 'dark',            // prefers-color-scheme + the `ottabase.theme` localStorage key
-    waitFor: 'Latest posts',  // text that proves the page has its data
-    ignoreSpinners: false,    // true skips the spinner wait, for a page that shows one on purpose
-    steps: [{ click: 'Open menu' }, { scrollTo: 'Pricing' }, { type: 'hello' }, { key: '/' }, { wait: 500 }],
-    selector: 'section',      // capture this element's region instead of the viewport
-    selectorText: 'Pricing',  // the first match whose text starts with this (optional)
-    padding: 16,              // CSS px of page kept around it (0 to 200)
-    aspect: 16 / 9,           // width ÷ height: the region grows or shrinks down from the element's top
-    optimize: true,           // run the optimization pass (default)
-}
+```bash
+pnpm otta add screenshot my-app
 ```
 
-Before the shot the runner waits for the page to load, for `waitFor`, for fonts, for on-screen images, and for spinners
-(`.animate-spin`, `[aria-busy]`) to clear. Motion is reduced. Steps match text exactly: a control's first line, its
-`aria-label`, its `title` or a field's `placeholder` (so `click` can focus the field `type` fills), with the last match
-winning, so an open dialog beats the nav. The runner hides devtools and toasts, makes the caret transparent, and blurs
-focus unless a step typed into a field.
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/screenshot.ts` and the
+line in the package list. otta-web already has it. It has no tables. Scripts do not need this step: they import the
+package and nothing else.
 
-## From a script (automation)
+## Quick example
 
-```js
+With the app running, save this as a script of the app and start it with Node:
+
+```javascript
 import { runShots } from '@ottabase/screenshot/node';
 
 const results = await runShots({
@@ -52,79 +31,133 @@ const results = await runShots({
         { name: 'home', path: '/' },
         { name: 'blog-dark', path: '/blog', theme: 'dark' },
     ],
-    chromePath: process.env.CHROME_PATH, // optional: else Playwright's cached Chromium, else a system Chrome
+});
+console.log(results.filter((result) => result.error));
+```
+
+It writes `docs/images/home.webp` and `blog-dark.webp`. A shot that fails has an `error`, and the others go on.
+
+otta-web's own script, `pnpm --filter ./apps/otta-web gen:screenshots`, is a longer example. It finds Chrome by itself;
+if not, give it `chromePath`.
+
+## Wait for the right moment
+
+A shot waits until the page, its fonts and its pictures are loaded and no spinner is left. When the data comes later,
+name a text that is there only then:
+
+```javascript
+import { runShots } from '@ottabase/screenshot/node';
+
+await runShots({
+    origin: 'http://127.0.0.1:3003',
+    outDir: 'docs/images',
+    shots: [
+        {
+            name: 'new-post',
+            path: '/blog',
+            waitFor: 'Latest posts',
+            steps: [{ click: 'Search' }, { type: 'hello' }, { wait: 500 }],
+        },
+        { name: 'pricing', path: '/', selector: 'section', selectorText: 'Pricing', padding: 16 },
+    ],
 });
 ```
 
-Each shot is written to `<outDir>/<name>.<png|jpg|webp>`. A failed shot comes back with its `error` and does not stop
-the run.
+A step finds a thing by its words: the first line of a button, its label or title, or the hint in a field. The words
+must be the same. If several fit, the last one on the page is taken.
 
-Committing the shots? Rendering noise changes the bytes on every run. Pass `sizeTolerance: 0.005` and an existing file
-within ±0.5% of the new shot's size is left untouched (its result says `kept: true`), so git only sees the pages that
-changed. Size is a proxy: a one-word change can hide inside it, so give your script a `--force` that omits the option
-and overwrites everything. otta-web's `pnpm gen:screenshots [filter]` is a working example
-(`apps/otta-web/scripts/gen-screenshots.mjs`).
+With `selector` you get one element instead of the window.
 
-The Node optimizer is `sharpOptimizer`, and `sharp` is an optional peer dependency:
+## Keep unchanged pictures out of git
 
-| Format | Pass                                        | Typical saving on UI |
-| ------ | ------------------------------------------- | -------------------- |
-| png    | 256-colour dithered palette, zlib effort 10 | 60–75%               |
-| jpeg   | mozjpeg at the same quality                 | ~20%                 |
-| webp   | effort 6, smart subsampling                 | 2–5%                 |
+Every run gives slightly different files. With `sizeTolerance: 0.005`, a file whose size is within half a percent stays
+as it was, and its result has `kept`. A tiny change can slip through, so have a way to run without it.
 
-Pass `optimizer: null` to keep Chrome's bytes, or your own `(bytes, { format, quality }) => Uint8Array`.
+## Sign in first
 
-For custom flows such as signing in first, compose the parts yourself: `openBrowser()` gives you a CDP `send`, and you
-call `captureShot(send, { origin, shot: normalizeShot(input) })` between your own steps. Its `close()` stops Chrome and
-removes the temporary profile a second later, retrying while Windows still holds it; a folder it cannot remove is left
-for the OS, never thrown, so closing cannot end the process that took the shots.
+Take over the browser yourself:
 
-## From a Worker (the route)
+```javascript
+import { captureShot, normalizeShot } from '@ottabase/screenshot';
+import { openBrowser } from '@ottabase/screenshot/node';
 
-```ts
-// apps/<app>/ottabase/packages/screenshot.ts — then list `screenshotPackage` in ottabase/packages.ts
-import { createScreenshotPackage, imagesOptimizer, type ScreenshotPuppeteer } from '@ottabase/screenshot';
-
-export const screenshotPackage = createScreenshotPackage<CloudflareEnv>({
-    resolveCaller: resolvePackageCaller, // a verified session or null (401)
-    rateLimit: (request, env, caller) => enforceRateLimit(request, env, `screenshot:${caller.userId}`),
-    getBrowserBinding: (env) => env.OBCF_BROWSER,
-    loadPuppeteer: async () => (await import('@cloudflare/puppeteer')).default as unknown as ScreenshotPuppeteer,
-    getOptimizer: (env) => (env.OBCF_IMAGES ? imagesOptimizer(env.OBCF_IMAGES) : null),
-});
+const { send, close } = await openBrowser();
+try {
+    const bytes = await captureShot(send, {
+        origin: 'http://127.0.0.1:3003',
+        shot: normalizeShot({ path: '/admin', steps: [{ click: 'Email' }, { type: 'me@example.com' }] }),
+    });
+    console.log(bytes.length);
+} finally {
+    close();
+}
 ```
 
-`POST /api/screenshot/capture` takes a shot as JSON and returns
-`{ data: { format, mimeType, dataUrl, originalBytes, bytes, optimization, width, height, scale } }`. The `optimization`
-field is one of these values:
+`send` takes any command of the Chrome DevTools Protocol, so you can set a cookie between two shots.
 
-- `applied`: the optimizer made the file smaller.
-- `no-gain`: the optimizer ran, but Chrome's encoding was smaller.
-- `skipped`: the shot set `optimize: false`.
-- `unavailable`: no optimizer is bound, or the optimizer failed.
+## Take one from the Worker
 
-| Status | When                                                                     |
-| ------ | ------------------------------------------------------------------------ |
-| 401    | No session                                                               |
-| 400    | Invalid shot (a URL instead of a path, an unknown format, out of limits) |
-| 503    | No Browser Rendering binding                                             |
-| 422    | `CAPTURE_TIMEOUT` / `CAPTURE_STEP_FAILED`: the page never got there      |
-| 502    | Anything else; the cause is logged redacted, never returned              |
+```bash
+curl -X POST https://app.example.com/api/screenshot/capture \
+  -H "Content-Type: application/json" -H "Cookie: …" \
+  -d '{"path":"/pricing","format":"webp","width":1280,"height":800}'
+```
 
-**Security.** The route accepts a path, never a URL. The origin is the request's own: the route cannot be aimed at
-another site. There is one exception, for local dev. When the Worker is on loopback, it follows the browser's loopback
-`Origin`, because the Vite proxy rewrites `Host` to the Worker port. A deployed Worker never matches this branch. The
-browser session is signed out: pages behind auth come out as the login page. Every call opens a billed Browser Rendering
-session, so keep the rate limit.
+The answer has the picture as `data.dataUrl`, with `width`, `height` and `bytes`. Each call opens a browser at
+Cloudflare that you pay for, so otta-web limits how often one person may ask.
 
-**Edge optimization.** The edge pass uses the Cloudflare Images binding, which Wrangler runs through sharp in local dev.
-It re-encodes jpeg and webp, but png output stays lossless, so the large palette savings happen only in Node.
-Transformations count against Cloudflare Images (5,000 a month on the free tier). Leave out `getOptimizer` and shots are
-served as Chrome encodes them.
+The browser there is not signed in. A page that needs it shows the sign-in page.
+
+## Reference
+
+### Entry points
+
+| Import                      | Holds                                                                        |
+| --------------------------- | ---------------------------------------------------------------------------- |
+| `@ottabase/screenshot`      | `createScreenshotPackage`, `captureShot`, `normalizeShot`, `imagesOptimizer` |
+| `@ottabase/screenshot/node` | `runShots`, `openBrowser`, `sharpOptimizer`, `findChrome`. Node 24 or later  |
+
+### A shot
+
+| Field                      | Meaning                                                                        | Default                |
+| -------------------------- | ------------------------------------------------------------------------------ | ---------------------- |
+| `path`                     | A page of the app, such as `/blog`. Never a full address                       | Required               |
+| `format`, `quality`        | `png`, `jpeg` or `webp`, and 1 to 100                                          | `png` at 90, others 80 |
+| `width`, `height`          | The window: 320 to 1920, and 240 to 1920                                       | 1280, 800              |
+| `scale`                    | 1 to 2. At 1.5 the picture is 1920 wide                                        | 1                      |
+| `theme`                    | `light` or `dark`                                                              | `light`                |
+| `waitFor`                  | A text to wait for                                                             | None                   |
+| `ignoreSpinners`           | Does not wait for spinners                                                     | `false`                |
+| `steps`                    | `click`, `scrollTo`, `type`, `key`, `wait`. 12 at most, a wait up to 5 seconds | None                   |
+| `selector`, `selectorText` | One element, and the words it starts with                                      | The window             |
+| `padding`, `aspect`        | Room around it, up to 200, and its width divided by its height                 | 0, its own             |
+| `optimize`                 | Makes the file smaller afterwards, if that helps                               | `true`                 |
+
+`runShots` also takes `css`, `timeoutMs`, `chromePath`, `optimizer` and `themeStorageKey`. The smaller files come from
+`sharp`, which you have to install; without it you get the files as Chrome makes them.
+
+### Options of `createScreenshotPackage`
+
+| Option                               | Meaning                                                       |
+| ------------------------------------ | ------------------------------------------------------------- |
+| `resolveCaller`                      | Who is asking. Without a session the answer is 401            |
+| `rateLimit`                          | Return a response to refuse                                   |
+| `getBrowserBinding`, `loadPuppeteer` | The browser at Cloudflare                                     |
+| `getOptimizer`                       | `imagesOptimizer(env.OBCF_IMAGES)`, to make the files smaller |
+
+### Routes
+
+| Answer of `POST /api/screenshot/capture` | When                                                                   |
+| ---------------------------------------- | ---------------------------------------------------------------------- |
+| 400                                      | The shot is not right, for example an address instead of a path        |
+| 401                                      | Nobody is signed in                                                    |
+| 422                                      | The page did not get there: `CAPTURE_TIMEOUT` or `CAPTURE_STEP_FAILED` |
+| 502                                      | Something else went wrong. The log says what                           |
+| 503                                      | There is no browser binding                                            |
+
+`data.optimization` says what became of the smaller file: `applied`, `no-gain`, `skipped` or `unavailable`.
 
 ## Limits
 
-Viewport 320–1920 × 240–1920 at scale 1–2. At most 12 steps of up to 200 characters each, and waits of up to 5 s. Each
-wait times out after 30 s (Node: 60 s, route: 20 s). A shot is the viewport, or with `selector` one element's region
-(which may run past the viewport); full-page capture is not supported.
+- No picture of a whole long page. Take the window, or one element.
+- In the Worker a PNG hardly gets smaller. Ask for WebP.
