@@ -174,8 +174,8 @@ export class QueueProcessor<E = unknown> {
      * Dispatch chained jobs after successful processing
      */
     private async dispatchChainedJobs(chainedJobs: ChainedJob[], env: E, parentPriority?: JobPriority): Promise<void> {
-        const queue = this.options.chainQueue;
-        const priorityQueues = this.options.chainPriorityQueues;
+        const queue = this.options.chainQueue?.(env);
+        const priorityQueues = this.options.chainPriorityQueues?.(env);
 
         if (!queue && !priorityQueues) {
             console.warn('[Queue] Job has chained jobs but no chainQueue configured, skipping chain dispatch');
@@ -211,9 +211,10 @@ export class QueueProcessor<E = unknown> {
                     },
                 };
 
-                await adapter.send(job, {
+                const sent = await adapter.send(job, {
                     delaySeconds: chainedJob.delay,
                 });
+                if (!sent.success) throw sent.error;
 
                 console.log(`[Queue] Dispatched chained job: ${chainedJob.type}`);
             } catch (error) {

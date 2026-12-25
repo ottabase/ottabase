@@ -1,229 +1,323 @@
 # @ottabase/kernel
 
-The Ottabase package contract. One manifest declares everything a package contributes to an app; one registry wires all
-of it in. Free and paid packages share the contract. A paid one adds licensing on top with `@ottabase/premium`.
+The contract between a package and an app. A package describes everything it adds in one manifest, and the app installs
+it with one line. Read this when you write a package, or when you want to know what installing one does.
 
-Before the kernel, adding a package meant editing four app files (`ottabase.config.ts`, `config.migrations.ts`,
-`config.routes.ts`, `db-utils.ts`) plus the cron and queue registries, the admin nav and the client router, and a
-missing edit failed silently. Now a package is one entry in one list, and every clash throws at boot with both package
-names in the message.
+A paid package uses the same contract and adds licensing with [`@ottabase/premium`](../premium/README.md).
 
 ## Install
 
-```bash
-pnpm add @ottabase/kernel
+Apps made from the `web` and `worker` templates have it. A package that exports a manifest lists it as a dependency:
+
+```json
+{ "dependencies": { "@ottabase/kernel": "workspace:*" } }
 ```
 
-## A manifest
+## Quick example
+
+A package with a table, a model and an API:
+
+```typescript
+// packages/notes/src/manifest.ts
+import { definePackage } from '@ottabase/kernel';
+import { Router } from '@ottabase/ottarouter';
+import { Note, notesTable } from './Note';
+import { listNotes } from './routes';
+
+export function createNotesPackage<Env>() {
+    return definePackage<Env>({
+        key: 'notes',
+        name: 'Notes',
+        version: '1.0.0',
+        tables: { notesTable },
+        models: [Note],
+        routes: {
+            basePath: '/api/notes',
+            build: () => new Router<Env>().get('/', listNotes),
+        },
+    });
+}
+```
+
+The app lists it:
+
+```typescript
+// apps/my-app/ottabase/packages.ts
+import { createNotesPackage } from '@ottabase/notes';
+import { appPackage } from './packages/app';
+import { corePackage } from './packages/core';
+import { definePackageList } from './registry';
+
+definePackageList(() => [corePackage, appPackage, createNotesPackage<CloudflareEnv>()]);
+```
+
+That is the whole job. The migrations create the table, the ORM knows the model, and the route answers at `/api/notes`.
+
+## Install packages in an app
+
+Five names come back in every manual:
+
+| Name                   | Where                             | What it is                                       |
+| ---------------------- | --------------------------------- | ------------------------------------------------ |
+| **Manifest**           | In the package                    | What the package adds, made with `definePackage` |
+| **Package descriptor** | `ottabase` in the package.json    | What `otta add` needs to know                    |
+| **Composition**        | `ottabase/packages/<key>.ts`      | Your app's options for the package               |
+| **Package list**       | `ottabase/packages.ts`            | The manifests this app has installed             |
+| **Client entry**       | `src/ottabase/config/packages.ts` | The pages the package adds to the browser        |
+
+[`pnpm otta add <package> my-app`](../cli/README.md#add-a-package-to-an-app) writes the last three, adds the dependency
+and exports the tables for drizzle-kit. By hand, `ottabase/__tests__/packages-registration.test.ts` fails until all of
+them agree.
+
+Then create what the package stores: open Admin > Infrastructure > Migrations and choose **Run the migrations**, or call
+the route behind it.
+
+```bash
+curl -X POST http://localhost:3004/api/ottaorm/init
+```
+
+It creates the tables, adds the scheduled tasks and runs `onInstall` or `onUpgrade`. Outside local development it needs
+`MIGRATION_SECRET`; [Deploy to Workers](../../docs/CLOUDFLARE_DEPLOY.md) has the command.
+
+To remove a package, take its line out, or run `otta strip`. Its routes and pages go. Its tables stay.
+
+Code that a manifest imports (a route handler, a library file) reads the registry from `ottabase/registry.ts`, never
+from `ottabase/packages.ts`. The list imports the handlers, so the other way round is a cycle.
+
+## Let the app fill in the rest
+
+Some parts belong to the app: handlers that need its session, an extra scheduled task, a different description. Take
+them as `PackageExtras` and spread them over your own half.
+
+```typescript
+import { definePackage, type PackageExtras } from '@ottabase/kernel';
+
+export function createNotesPackage<Env>(extras: PackageExtras<Env> = {}) {
+    return definePackage<Env>({ key: 'notes', name: 'Notes', version: '1.0.0', ...extras });
+}
+```
+
+`PackageExtras` allows `routes`, `cron`, `queue`, `events`, `nav`, `env`, `health` and `lifecycle`.
+
+## Add pages
+
+A manifest carries server code, so it cannot be imported in the browser. A package that draws pages also has a client
+entry:
+
+```typescript
+// apps/my-app/src/ottabase/config/packages.ts
+import { definePackageClient } from '@ottabase/kernel/client';
+import { StickyNote } from 'lucide-react';
+
+export const CLIENT_PACKAGES = [
+    definePackageClient({
+        key: 'notes',
+        adminPages: [
+            {
+                path: '/admin/content/notes',
+                title: 'Notes',
+                description: 'What people wrote down',
+                icon: StickyNote,
+                group: 'content',
+                scope: 'org',
+                load: () => import('@/pages/admin/content/NotesAdminPage'),
+                exportName: 'NotesAdminPage',
+            },
+        ],
+        routes: [
+            {
+                path: '/notes',
+                load: () => import('@/pages/NotesPage'),
+                exportName: 'NotesPage',
+                menu: { title: 'Notes', icon: StickyNote },
+            },
+        ],
+    }),
+];
+```
+
+- `adminPages` need a path under `/admin/`. `scope` is `platform` (the default: platform admins only) or `org`.
+- `group` is one of `customers`, `observe`, `content`, `growth`, `infrastructure`, `access`, `security` or `appearance`.
+  A page in any other group is listed under Infrastructure, with a line in the console.
+- `routes` are the other pages. `access` is `protected` (the default: signed in) or `public`. `menu` links the page from
+  the account menu.
+
+Every admin page also needs an entry in the manifest's `nav`, with the same address.
+
+### Show a message after a redirect
+
+A redirect carries a code, never the text. Declare the codes in the client entry:
+
+```typescript
+import { definePackageClient } from '@ottabase/kernel/client';
+
+definePackageClient({ key: 'billing', notices: { 'checkout-complete': { type: 'success', message: 'Paid.' } } });
+```
+
+The server adds the code to the address with `withNotice(url, 'billing.checkout-complete')` from `@ottabase/utils/url`,
+and the app shows the message. A page that shows its own message sets `inline: true` and calls
+`claimNotice((code) => code.startsWith('billing.'))`. Do not read `location.search`: the app takes the code out of the
+address before a page that loads late has drawn.
+
+## Store files
+
+Declare each kind of file once, then write it through the app's files service
+([`@ottabase/ottaupload`](../ottaupload/README.md)), which your package takes as an option.
 
 ```typescript
 import { definePackage } from '@ottabase/kernel';
-import { Router } from '@ottabase/ottarouter';
 
-export const notesPackage = definePackage<CloudflareEnv>({
-    key: 'notes',
-    name: 'Notes',
-    version: '1.0.0',
-
-    tables: { notesTable }, // keys must end in `Table`, or auto-init skips them
-    migrations: [],
-    models: [Note],
-    policies: [notesPolicy],
-
-    routes: {
-        basePath: '/api/notes',
-        build: () => new Router<CloudflareEnv>().get('/', listNotes),
-        before: requireSession, // middleware for the whole subtree
-    },
-    cron: {
-        'notes:purge': { description: 'Delete trashed notes', handler: purgeNotes, schedule: '0 3 * * *' },
-    },
-    queue: { 'notes:index': indexNote },
-    events: [{ event: 'user.deleted', handler: forgetUser, via: 'queue' }],
-
-    nav: [
-        {
-            title: 'Notes',
-            description: 'Manage notes',
-            href: '/admin/content/notes',
-            icon: 'StickyNote',
-            group: 'content',
-        },
-    ],
-    env: { required: ['OBCF_D1'], optional: ['NOTES_WEBHOOK'] },
-    health: async (env) => ({ name: 'd1', ok: Boolean(env.OBCF_D1) }),
-    lifecycle: { onInstall: seedDefaults },
-});
-```
-
-| Field             | What the app does with it                                                          |
-| ----------------- | ---------------------------------------------------------------------------------- |
-| `tables`          | Merged into auto-init and the drizzle schema                                       |
-| `migrations`      | Appended after the tables                                                          |
-| `suppressIndexes` | Index names auto-init must not create                                              |
-| `models`          | Registered with OttaORM at boot                                                    |
-| `policies`        | RLS policies registered after `initRLS()`                                          |
-| `files`           | File purposes the app's files service stores (see below)                           |
-| `routes`          | Mounted on the API router, with an optional `when` gate and `before` middleware    |
-| `cron`            | Registered with the scheduler; `schedule` seeds a `scheduled_tasks` row on install |
-| `queue`           | Registered with the queue handler registry                                         |
-| `events`          | Subscribed on the app's `@ottabase/events` bus                                     |
-| `nav`             | Admin sidebar and overview cards                                                   |
-| `env`             | Required keys are checked by the health report                                     |
-| `health`          | Probed by `/api/health`                                                            |
-| `lifecycle`       | `onInstall` / `onUpgrade` run from the init route, versions recorded in KV         |
-| `errors`          | `report(incident)` receives every unhandled error the host hands to the registry   |
-| `auth`            | `secondFactorRequiredFrom(env, input)`: when this person must have two-factor on   |
-
-`registry.report(incident)` fans an incident out to every `errors` reporter and never rejects. A request boundary passes
-`waitUntil` and does not wait; a scheduled task or queue batch has no `waitUntil` and must `await` it, or the reports
-die with the handler.
-
-`registry.secondFactorRequiredFrom(env, { userId, organizationId, signInMethod })` asks every `auth` contributor and
-returns the earliest date, or null. It is asked when a session snapshot is built, about the session's ACTIVE
-organization (so one organization's policy never confines someone working in another), and on a request that names an
-organization other than the active one (its member roster, its audit rows, its blog), about that organization, once per
-organization and in parallel: keep a contributor to one or two reads. `signInMethod` is how the session signed in
-(`password`, `oauth:google`, `sso:<connectionId>`...), or null for a caller with no session cookie. The host passes it
-to `@ottabase/auth` as `secondFactorRequiredFrom`; a contributor that throws makes the call throw, so the sign-in fails
-closed rather than skipping a policy. When a rule changes for a whole organization, call
-`bumpOrganizationVersion(organizationId, env)` from `@ottabase/auth/backend` once: every live session in that
-organization re-reads its snapshot on its next request.
-
-Cron handler names and queue job types are app-wide. Namespace them (`notes:purge`); the registry throws on a clash.
-
-### File purposes
-
-A package that stores files declares each kind once, and writes through the app's files service (`@ottabase/ottaupload`,
-which it takes as an option, like the event bus):
-
-```typescript
 definePackage({
     key: 'helpdesk',
     name: 'Helpdesk',
     version: '1.0.0',
     files: [
         {
-            purpose: 'ticket-attachment', // part of every key: <appId>/ticket-attachment/<id>.<ext>
+            purpose: 'ticket-attachment',
             label: 'Ticket attachments',
-            audience: 'members', // public | members | owner
-            types: ['image/*', 'application/pdf', 'text/plain'], // sniffed types, never the browser's label
+            audience: 'members',
+            types: ['image/*', 'application/pdf', 'text/plain'],
             maxBytes: 10 * 1024 * 1024,
-            variants: ['thumb'], // optional WebP renditions: thumb 160, card 640, full 1600 px
         },
     ],
 });
 ```
 
-`svg: true` accepts SVG and belongs only on purposes trusted admins write; `server: true` keeps a purpose out of the
-generic `POST /api/files` (the package's own guarded route writes it). Purpose names are app-wide; the registry throws
-on a clash, and `registry.files()` hands the list to the files service.
+| Field      | Meaning                                                                                  |
+| ---------- | ---------------------------------------------------------------------------------------- |
+| `purpose`  | Part of every key: `<appId>/ticket-attachment/<id>.<ext>`. Unique in the app             |
+| `audience` | `public` (anyone), `members` (the organization) or `owner` (who uploaded it, and admins) |
+| `types`    | The types found by reading the file. The name and the browser's label never count        |
+| `variants` | WebP copies, with the Images binding: `thumb` 160 px, `card` 640 px, `full` 1600 px wide |
+| `svg`      | Accepts SVG. Only for files that trusted admins write                                    |
+| `server`   | Only your own route may write it; `POST /api/files` refuses                              |
 
-## The registry
-
-```typescript
-import { createPackageRegistry, mountPackages, runHealth } from '@ottabase/kernel';
-
-export const packages = createPackageRegistry<CloudflareEnv>({ packages: [notesPackage, blogPackage] });
-
-packages.tables(); // → auto-init
-packages.models(); // → registerModels()
-packages.cron(); // → scheduler.registerHandlers()
-mountPackages(apiRouter, { packages }); // → routes
-await runHealth(packages, env); // → { ok, checks: [{ package, name, ok }] }
-```
-
-`createPackageRegistry` collects eagerly and throws at boot on a duplicate package key, table export name, cron handler
-name, queue job type or file purpose. Everything else is a plain getter that returns a copy.
-
-### Env declarations and readiness
-
-A manifest's `env` lists the vars, secrets and bindings it reads. A plain string means a secret var; an object adds a
-description, the kind and whether a masked preview may be shown:
+## Say which settings you need
 
 ```typescript
-env: {
-    required: [
-        { key: 'OBCF_D1', kind: 'binding', description: 'The D1 database.' },
-        { key: 'AUTH_SECRET', kind: 'secret', description: 'Signs session cookies.' },
-    ],
-    optional: [{ key: 'AUTH_URL', secret: false, description: 'Public origin used in redirects.' }],
-},
-```
+import { definePackage } from '@ottabase/kernel';
 
-`registry.env()` still gives the deduped key lists; `registry.envDeclarations()` keeps the package behind each key.
-`runReadiness(registry, env, { probeTimeoutMs })` is the admin "System readiness" report: every declared key with `set`
-(a binding must also look right: D1 has `prepare`, KV `get`, R2 `head`, a queue `send`), a masked `preview` only for
-`secret: false` vars (first and last two characters, cut in the middle past 48), every health probe under a timeout, and
-summary counts. No secret character ever reaches the report.
-
-## Premium packages
-
-A manifest with `premium: true` (which `definePremiumPackage` sets) is collected like any other, but `mountPackages`
-leaves its routes alone and `applyPackageLifecycle` leaves its hooks alone: `@ottabase/premium` mounts them behind the
-license gate and runs the license-aware lifecycle. A package's routes receive a `PackageHost` with the app registry and,
-for premium packages, the premium registry (`premiumRegistryOf(host)`).
-
-## The client half
-
-A server manifest carries session resolution and route factories, which have no place in a browser bundle. A package
-that renders pages also ships a client descriptor from `@ottabase/kernel/client`:
-
-```typescript
-import { definePackageClient } from '@ottabase/kernel/client';
-import { NotebookPen, StickyNote } from 'lucide-react';
-
-export const notesClient = definePackageClient({
+definePackage<CloudflareEnv>({
     key: 'notes',
-    adminPages: [
-        {
-            path: '/admin/content/notes',
-            title: 'Notes',
-            description: 'Manage notes',
-            icon: StickyNote,
-            group: 'content',
-            scope: 'org',
-            load: () => import('./react/NotesAdminPage'),
-            exportName: 'NotesAdminPage',
-        },
-    ],
-    routes: [
-        {
-            path: '/notes',
-            load: () => import('./react/MyNotesPage'),
-            exportName: 'MyNotesPage',
-            menu: { title: 'Notes', icon: NotebookPen },
-        },
-    ],
+    name: 'Notes',
+    version: '1.0.0',
+    env: {
+        required: [{ key: 'OBCF_D1', kind: 'binding', description: 'The D1 database.' }],
+        optional: [
+            { key: 'NOTES_SECRET', kind: 'secret', description: 'Signs shared links.' },
+            { key: 'NOTES_URL', secret: false, description: 'Public address of a shared note.' },
+        ],
+    },
+    health: (env) => ({ name: 'd1', ok: Boolean(env.OBCF_D1) }),
 });
 ```
 
-`adminPages` join the admin nav under their `group`. otta-web's groups, in sidebar order: `customers` (billing, support,
-privacy requests), `observe` (readiness, alerts, monitoring), `content`, `growth`, `infrastructure`, `access`,
-`security`, `appearance`; an empty group is not shown. A group the app's nav does not have is logged and the page is
-listed under Infrastructure. `routes` are the package's other pages: `access` is `protected` (a signed-in page, the
-default) or `public`, and `menu` puts a link in the signed-in account menu. `notices` declares the URL notices the
-package may redirect with (`{ 'checkout-complete': { type: 'success', message: 'Paid.' } }`); `packageNotices(clients)`
-namespaces them as `payport.checkout-complete` for the app's registry, and a server builds the link with
-`withNotice(url, code)` from `@ottabase/utils/url`. A page that shows its notice itself (an error on its own sign-in
-page) calls `claimNotice((code) => code.startsWith('sso.'))`: the app's root handler strips the code from the URL on
-arrival and parks it (`parkNotice`), which on a cold load happens before a lazily loaded page renders, so reading
-`location.search` would miss it. A code only the package's own page shows needs no registration.
+Admin > Observe > System readiness lists every setting with the package that asked for it, whether it is set, and the
+answer of each health check. A value is shown, masked, only when you say `secret: false`. A plain string in the list
+means a secret. A D1, KV, R2 or queue binding of the wrong kind counts as not set.
 
-`readDeploymentVersion(env.OBCF_VERSION)` reads Cloudflare's version metadata binding into `{ id, tag, createdAt }`
-(null when unbound, as in tests). Readiness and the Fleet report use it. The app lists client descriptors next to the
-server manifests and derives everything from them: `installedPackages(clients)` gives the browser the same
-`{ [key]: true }` map `registry.installed()` gives the Worker, `packageAdminPages` and `packageRoutes` give the router
-and the menus their pages (two packages routing one path throw), and a parity test keeps the two lists honest.
+`health` returns one check or a list. A check that throws, or takes longer than three seconds there, counts as failed.
 
-## Lifecycle
+## Run code when it is installed or upgraded
 
 ```typescript
-import { applyPackageLifecycle, createKvInstallStore } from '@ottabase/kernel';
+import { definePackage } from '@ottabase/kernel';
 
-await applyPackageLifecycle({ registry: packages, env, store: createKvInstallStore(env.OBCF_KV) });
+definePackage({
+    key: 'notes',
+    name: 'Notes',
+    version: '1.1.0',
+    lifecycle: {
+        onInstall: async ({ env }) => {},
+        onUpgrade: async ({ env, previousVersion, version }) => {},
+    },
+});
 ```
 
-Run it from the init route after the tables exist. First sight of a key runs `onInstall`; a version change runs
-`onUpgrade`; the version is recorded either way. Hooks are best-effort: one that throws is logged, the transition is
-still recorded, and the app keeps booting. Anything that must succeed belongs in a migration.
+The first run of the migrations with a new key calls `onInstall`. A changed `version` calls `onUpgrade`. A hook that
+throws is logged and not tried again, because the version is recorded either way. Anything that must succeed belongs in
+a migration. Without KV the record is lost, so `onInstall` runs each time.
+
+## Hear about errors
+
+`errors: { report(incident) }` receives every error the app could not handle: a request, a scheduled task or a queue
+job. [`@ottabase/alerts`](../alerts/README.md) works this way.
+
+When your own code catches such an error, hand it on with `packages.report({ error, env, source })`. Pass `waitUntil` in
+a request. In a scheduled task or a queue job there is none, so `await` it, or the report ends with the handler.
+
+## Require two-factor sign-in
+
+`auth.secondFactorRequiredFrom(env, { userId, organizationId, signInMethod })` returns the time, in milliseconds, from
+which this person must have two-factor sign-in on, or `null`. The earliest answer of all packages counts. If yours
+throws, the sign-in fails.
+
+- It is asked about the organization the person works in, and about any other one a request names. Keep it to one or two
+  reads.
+- `signInMethod` is `password`, `oauth:google`, `sso:<id>` and so on. It is `null` for an API key or an agent: give your
+  strictest answer then.
+- After a change for a whole organization, call `bumpOrganizationVersion(organizationId, env)` from
+  `@ottabase/auth/backend` once. Every open session asks again on its next request.
+
+## Reference
+
+### Entry points
+
+| Import                    | Holds                                                             |
+| ------------------------- | ----------------------------------------------------------------- |
+| `@ottabase/kernel`        | `definePackage`, the registry, mounting, health, lifecycle, types |
+| `@ottabase/kernel/client` | `definePackageClient` and what the router and the menus read      |
+
+### The manifest
+
+`key`, `name` and `version` are required. A key is lower case letters, digits and hyphens, 2 to 49 characters.
+
+| Field             | What the app does with it                                                         |
+| ----------------- | --------------------------------------------------------------------------------- |
+| `tables`          | Creates them. Every name must end in `Table`                                      |
+| `migrations`      | Runs them after the tables                                                        |
+| `suppressIndexes` | Does not create the indexes named here                                            |
+| `models`          | Registers them with [OttaORM](../ottaorm/README.md)                               |
+| `policies`        | Registers these row-level security rules                                          |
+| `files`           | Lets the files service store these kinds                                          |
+| `routes`          | Mounts what `build(host)` returns. `before` runs first, `when` can hide it        |
+| `cron`            | Registers the handlers; `schedule` also adds the task ([cron](../cron/README.md)) |
+| `queue`           | Registers the job handlers ([queue](../queue/README.md))                          |
+| `events`          | Subscribes them on the app's bus ([events](../events/README.md))                  |
+| `nav`             | Describes the admin pages                                                         |
+| `env`, `health`   | Shows them on the readiness page                                                  |
+| `lifecycle`       | Calls `onInstall` and `onUpgrade`                                                 |
+| `errors`          | Reports unhandled errors to it                                                    |
+| `auth`            | Asks it who needs two-factor sign-in                                              |
+| `premium`         | Set by `definePremiumPackage`: routes and lifecycle wait for the license          |
+
+Names of scheduled handlers, queue jobs and file purposes are shared by the whole app. Put your key in front:
+`notes:purge`.
+
+### The registry
+
+otta-web builds it in `ottabase/registry.ts` with `createPackageRegistry({ packages })`. You need these functions when
+you put together an app of your own:
+
+| Function                                              | What it does                                               |
+| ----------------------------------------------------- | ---------------------------------------------------------- |
+| `packages.has(key)`, `.get(key)`, `.keys()`           | What is installed                                          |
+| `packages.tables()`, `.models()`, `.cron()` and so on | Everything of one kind, one method for each field          |
+| `mountPackages(router, { packages })`                 | Mounts the routes of every free package                    |
+| `applyPackageLifecycle({ registry, env, store })`     | Runs the hooks; `createKvInstallStore(kv)` is the store    |
+| `runHealth(packages, env)`                            | Required settings and health checks                        |
+| `runReadiness(packages, env, { probeTimeoutMs })`     | The readiness page: every setting, every check, the counts |
+| `readDeploymentVersion(env.OBCF_VERSION)`             | `{ id, tag, createdAt }` of the running build, or `null`   |
+
+In the browser, `installedPackages`, `packageAdminPages`, `packageRoutes` and `packageNotices` read the client entries.
+
+## Limits
+
+- `definePackage` refuses a bad key, a table name without `Table`, a scheduled handler without a description, and a path
+  without a leading slash.
+- The app does not start when two packages share a key, a table name, a scheduled handler, a queue job, a file purpose
+  or a page address, or answer the same request. The message names the clash. The addresses of admin pages are not
+  compared.
+- There is no switch to turn a package off while the app runs. Take its line out and deploy.
+- Nothing runs when you take a package out. Only [premium packages](../premium/README.md) have an `onUninstall`, for
+  your own code to call.

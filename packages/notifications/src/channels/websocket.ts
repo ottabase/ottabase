@@ -2,15 +2,26 @@
 // @ottabase/notifications - WebSocket/Realtime Channel
 // ============================================================
 
-import type { RealtimeBroadcaster } from '@ottabase/cf-realtime/server';
 import type { Notification, NotificationChannelHandler, SendResult } from '../types';
+
+/**
+ * What the channel needs to send: `RealtimeBroadcaster` from `@ottabase/cf-realtime/server`, or anything shaped like it.
+ * Named here so that importing the channels does not bring the Worker's types along.
+ */
+export interface NotificationBroadcaster {
+    broadcast(message: {
+        channels: string[];
+        event: string;
+        data: unknown;
+    }): Promise<{ success: boolean; error?: string }>;
+}
 
 /**
  * WebSocket channel configuration
  */
 export interface WebSocketChannelConfig {
     /** Realtime broadcaster instance */
-    broadcaster: RealtimeBroadcaster;
+    broadcaster: NotificationBroadcaster;
     /** Default channel prefix */
     channelPrefix?: string;
 }
@@ -50,6 +61,7 @@ export class WebSocketChannel implements NotificationChannelHandler {
                 title: payload.title,
                 message: payload.message,
                 category: payload.category,
+                priority: notification.options?.priority,
                 actionUrl: payload.actionUrl,
                 actionText: payload.actionText,
                 metadata: payload.metadata,
@@ -57,11 +69,12 @@ export class WebSocketChannel implements NotificationChannelHandler {
             };
 
             // Broadcast to user's channel
-            await this.config.broadcaster.broadcast({
+            const sent = await this.config.broadcaster.broadcast({
                 channels: [channel],
                 event: 'notification',
                 data: message,
             });
+            if (!sent.success) return { success: false, error: sent.error ?? 'The live message was not sent' };
 
             return {
                 success: true,

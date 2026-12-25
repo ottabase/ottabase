@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/notifications",
     "version": "1.0.0",
-    "description": "Minimalistic notifications engine for Ottabase - multi-channel user notifications, system alerts, and real-time updates",
+    "description": "Messages to your users, by mail or live.",
     "type": "module",
     "main": "dist/index.js",
     "module": "dist/index.mjs",

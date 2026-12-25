@@ -389,6 +389,28 @@ describe('Queue Package', () => {
             const normalBatchCall = mockNormalQueue.sendBatch.mock.calls[0][0];
             expect(normalBatchCall).toHaveLength(1);
         });
+
+        it('sends a batch job whose priority has no queue where dispatch() sends it', async () => {
+            const queue = () => ({ send: vi.fn(), sendBatch: vi.fn().mockResolvedValue(undefined) });
+            const [high, normal] = [queue(), queue()];
+            const jobs = [
+                { type: 'later', payload: {}, options: { priority: 'low' as const } },
+                { type: 'now', payload: {}, options: { priority: 'high' as const } },
+                { type: 'soon', payload: {} },
+            ];
+            const sent = (target: ReturnType<typeof queue>) =>
+                target.sendBatch.mock.calls.map(([messages]) => messages.map((m: any) => m.body.type));
+
+            const two = createDispatcher({ priorityQueues: { high, normal } as any });
+            expect(await two.dispatchBatch(jobs)).toEqual({ success: true, data: { count: 3, dispatched: 3 } });
+            expect(sent(high)).toEqual([['now']]);
+            expect(sent(normal)).toEqual([['soon', 'later']]);
+
+            const only = queue();
+            const one = createDispatcher({ priorityQueues: { low: only } as any });
+            expect(await one.dispatchBatch(jobs)).toEqual({ success: true, data: { count: 3, dispatched: 3 } });
+            expect(sent(only)).toEqual([['now', 'soon', 'later']]);
+        });
     });
 
     describe('Job Chaining', () => {
@@ -401,7 +423,7 @@ describe('Queue Package', () => {
                 sendBatch: vi.fn(),
             };
             const processor = createProcessor(registry, {
-                chainQueue: mockChainQueue as any,
+                chainQueue: () => mockChainQueue as any,
             });
 
             const mockMessage = {
@@ -442,7 +464,7 @@ describe('Queue Package', () => {
                 normal: { send: vi.fn().mockResolvedValue(undefined), sendBatch: vi.fn() },
                 low: { send: vi.fn().mockResolvedValue(undefined), sendBatch: vi.fn() },
             };
-            const processor = createProcessor(registry, { chainPriorityQueues: queues as any });
+            const processor = createProcessor(registry, { chainPriorityQueues: () => queues as any });
 
             const mockMessage = {
                 body: {
@@ -474,7 +496,7 @@ describe('Queue Package', () => {
 
             const mockChainQueue = { send: vi.fn(), sendBatch: vi.fn() };
             const processor = createProcessor(registry, {
-                chainQueue: mockChainQueue as any,
+                chainQueue: () => mockChainQueue as any,
             });
 
             const mockMessage = {
@@ -494,6 +516,26 @@ describe('Queue Package', () => {
             await processor.process({ messages: [mockMessage], queue: 'test' } as any, {});
 
             expect(mockChainQueue.send).not.toHaveBeenCalled();
+        });
+
+        it('takes the queue from the env of the batch, and says when it refuses a job', async () => {
+            const env = { JOBS: { send: vi.fn().mockRejectedValue(new Error('Queue is full')), sendBatch: vi.fn() } };
+            const registry = createRegistry<typeof env>().register('main-job', vi.fn());
+            const processor = createProcessor(registry, { chainQueue: (e) => e.JOBS as any });
+            const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+            const message = {
+                body: { type: 'main-job', payload: {}, meta: { chain: [{ type: 'follow-up', payload: {} }] } },
+                ack: vi.fn(),
+                retry: vi.fn(),
+                attempts: 1,
+            };
+
+            await processor.process({ messages: [message], queue: 'test' } as any, env);
+
+            expect(env.JOBS.send.mock.calls[0][0].type).toBe('follow-up');
+            expect(consoleError.mock.calls[0]?.[0]).toContain('Failed to dispatch chained job follow-up');
+            expect(message.ack).toHaveBeenCalled();
+            consoleError.mockRestore();
         });
 
         it('should warn if chained jobs exist but no chainQueue configured', async () => {

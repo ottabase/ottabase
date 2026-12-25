@@ -3,15 +3,9 @@
 // ============================================================
 
 import type { NotificationManager } from './manager';
-import type { Notification, NotificationChannel } from './types';
+import type { Notification, NotificationChannel, NotificationJob, NotificationQueue } from './types';
 
-/**
- * Notification job payload
- */
-export interface NotificationJob {
-    notification: Notification;
-    channels: NotificationChannel[];
-}
+export type { NotificationJob };
 
 /**
  * Create a notification queue handler
@@ -29,26 +23,28 @@ export interface NotificationJob {
  */
 export function createNotificationQueueHandler(manager: NotificationManager) {
     return async (job: { payload: NotificationJob }) => {
-        const { notification, channels } = job.payload;
-
-        // Use public method to send via channels
-        try {
-            const results = await manager.sendViaChannels(notification, channels);
-            // Check if any sends failed
-            const hasFailures = results.some((r) => !r.success);
-            if (hasFailures) {
-                // Throw to trigger queue retry
-                throw new Error('Failed to send notification via one or more channels');
-            }
-        } catch (error) {
-            console.error('Error in notification queue handler:', error);
-            throw error; // Propagate to allow queue retry
-        }
+        const { notification, channel } = job.payload;
+        const [result] = await manager.sendViaChannels(notification, [channel]);
+        // Thrown so that the queue runs this job again
+        if (!result?.success) throw new Error(`Notification not sent over ${channel}: ${result?.error}`);
     };
 }
 
+/** The queue refused some channels. The others are on their way: a retry should name only `channels`. */
+export class NotificationDispatchError extends Error {
+    readonly channels: NotificationChannel[];
+
+    constructor(refused: { channel: NotificationChannel; error: Error }[]) {
+        const channels = refused.map(({ channel }) => channel);
+        super(`The queue refused ${channels.join(', ')}: ${refused[0].error.message}`, { cause: refused[0].error });
+        this.name = 'NotificationDispatchError';
+        this.channels = channels;
+    }
+}
+
 /**
- * Dispatch a notification to the queue
+ * Dispatch a notification to the queue, as one job for each channel. Every channel is tried; when the queue refuses
+ * some, it throws a `NotificationDispatchError` that names them.
  *
  * @example
  * ```typescript
@@ -67,12 +63,15 @@ export function createNotificationQueueHandler(manager: NotificationManager) {
  * ```
  */
 export async function dispatchNotification(
-    dispatcher: any,
-    job: NotificationJob,
-    options?: {
-        priority?: 'low' | 'normal' | 'high' | 'urgent';
-        delay?: number;
-    },
+    dispatcher: NotificationQueue,
+    job: { notification: Notification; channels: NotificationChannel[] },
+    options?: Parameters<NotificationQueue['dispatch']>[2],
 ): Promise<void> {
-    await dispatcher.dispatch('notifications', job, options);
+    const refused: { channel: NotificationChannel; error: Error }[] = [];
+    for (const channel of job.channels) {
+        const result = await dispatcher.dispatch('notifications', { notification: job.notification, channel }, options);
+        if (!result.success) refused.push({ channel, error: result.error });
+    }
+    if (refused.length === 0) return;
+    throw new NotificationDispatchError(refused);
 }

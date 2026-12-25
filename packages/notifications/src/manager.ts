@@ -9,6 +9,7 @@ import type {
     NotificationManagerConfig,
     NotificationOptions,
     NotificationPayload,
+    NotificationQueue,
     NotificationRecipient,
     SendResult,
 } from './types';
@@ -40,7 +41,7 @@ import type {
 export class NotificationManager {
     private channels = new Map<NotificationChannel, NotificationChannelHandler>();
     private config: NotificationManagerConfig;
-    private queue?: any; // Queue dispatcher
+    private queue?: NotificationQueue;
 
     constructor(config: NotificationManagerConfig = {}) {
         this.config = {
@@ -61,7 +62,7 @@ export class NotificationManager {
     /**
      * Set the queue dispatcher for async notifications
      */
-    setQueue(queue: any): void {
+    setQueue(queue: NotificationQueue): void {
         this.queue = queue;
     }
 
@@ -140,7 +141,7 @@ export class NotificationManager {
     }
 
     /**
-     * Send notification asynchronously via queue
+     * Send notification asynchronously via queue: one job for each channel, so a retry of one does not repeat another
      */
     private async sendAsync(notification: Notification, channels: NotificationChannel[]): Promise<SendResult[]> {
         if (!this.queue) {
@@ -152,31 +153,17 @@ export class NotificationManager {
             ];
         }
 
-        try {
-            // Dispatch to queue with correct API
-            await this.queue.dispatch(this.config.queueName!, {
-                notification,
-                channels,
-            });
-
-            return [
-                {
-                    success: true,
-                    messageId: notification.id,
-                    metadata: {
-                        async: true,
-                        channels,
-                    },
-                },
-            ];
-        } catch (error) {
-            return [
-                {
-                    success: false,
-                    error: error instanceof Error ? error.message : 'Unknown error',
-                },
-            ];
+        const results: SendResult[] = [];
+        for (const channel of channels) {
+            try {
+                const queued = await this.queue.dispatch(this.config.queueName!, { notification, channel });
+                if (!queued.success) throw queued.error;
+                results.push({ success: true, messageId: notification.id, metadata: { async: true, channel } });
+            } catch (error) {
+                results.push({ success: false, error: error instanceof Error ? error.message : 'Unknown error' });
+            }
         }
+        return results;
     }
 
     /**

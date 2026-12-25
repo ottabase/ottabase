@@ -38,12 +38,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ottaorm`**: `collectTableSchemas` finds real tables, relations leave out soft-deleted rows.
 - **`@ottabase/utils`**: time zones under today's names (`Asia/Kolkata`), old ones still understood; `generateUUID()`
   gives a UUID; currencies use their own decimals.
+- **`@ottabase/queue`**: chained jobs run (`chainQueue` and `chainPriorityQueues` are functions of `env`), and a batch
+  no longer drops jobs whose priority has no queue of its own.
+- **`@ottabase/notifications`**: `dispatchNotification` tries every channel and then throws a
+  `NotificationDispatchError` with the ones the queue refused. One job per channel, so a retry sends only on the channel
+  that failed. Mails no longer print raw metadata.
+- **`@ottabase/cf-realtime`**: a message sent with `persistForOffline` arrives once. It has an id now, so the page
+  confirms it and the room drops its copy, and whoever sent a message is not sent it back.
 - **`@ottabase/i18n`**: `interface AppWords` types an app's own words.
+- **Removed, because nothing could call them**: `RBACCache.invalidateUser`, `LifecycleHooks.onUninstall` for free
+  packages.
 - **The browser logger sends nothing** unless `VITE_LOG_ENDPOINT` is set. It posted to `/api/logs`, which does not
   exist.
 - **Links to the next and previous page keep the search, filter and order**, and a page size over the limit gives the
   limit instead of the default.
 - **`toUTC` leaves text that names its own zone alone** (`2026-01-15T14:30:00Z`).
+- **`RealtimeClient.disconnect()` stays disconnected.** The closing socket's own event used to start a reconnect, and
+  two calls to `connect()` opened two sockets.
 - **`errorPresentation: 'inline'`** reports a query's error without a second notice, for components that show it
   themselves.
 - **`relativeTime(date)`** in `@ottabase/utils/timezone`: "3 hours ago" in the person's locale. It replaces four private

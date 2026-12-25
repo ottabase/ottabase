@@ -196,6 +196,7 @@ describe('NotificationManager', () => {
             const mockQueue = {
                 async dispatch(queueName: string, payload: any, options?: any) {
                     dispatchedJobs.push({ queueName, payload, options });
+                    return { success: true as const };
                 },
             };
 
@@ -221,7 +222,52 @@ describe('NotificationManager', () => {
             expect(dispatchedJobs).toHaveLength(1);
             expect(dispatchedJobs[0].queueName).toBe('notifications');
             expect(dispatchedJobs[0].payload.notification).toBeDefined();
-            expect(dispatchedJobs[0].payload.channels).toEqual(['email']);
+            expect(dispatchedJobs[0].payload.channel).toBe('email');
+        });
+
+        it('says which channel the queue refused, and queues each on its own', async () => {
+            const dispatch = vi.fn(async (_type: string, job: { channel: string }) =>
+                job.channel === 'email'
+                    ? { success: false as const, error: new Error('Queue is full') }
+                    : { success: true as const },
+            );
+            manager.setQueue({ dispatch });
+
+            const results = await manager.notify({
+                recipient: { userId: '123', email: 'user@test.com' },
+                payload: { title: 'T', message: 'M' },
+                options: { async: true, channels: ['email', 'websocket'] },
+            });
+
+            expect(results).toEqual([
+                { success: false, error: 'Queue is full' },
+                expect.objectContaining({ success: true, metadata: { async: true, channel: 'websocket' } }),
+            ]);
+            expect(dispatch.mock.calls.map(([, job]) => job.channel)).toEqual(['email', 'websocket']);
+        });
+
+        it('sends again only on the channel that failed', async () => {
+            const { createNotificationQueueHandler } = await import('../queue');
+            const jobs: any[] = [];
+            manager.setQueue({
+                dispatch: async (_type: string, payload: any) => {
+                    jobs.push({ payload });
+                    return { success: true as const };
+                },
+            });
+            await manager.notify({
+                recipient: { userId: '123', email: 'user@test.com' },
+                payload: { title: 'T', message: 'M' },
+                options: { async: true, channels: ['email', 'websocket'] },
+            });
+
+            // The queue: every job runs, and one that throws runs once more
+            const live = vi.spyOn(wsChannel, 'send').mockResolvedValueOnce({ success: false, error: 'Room is down' });
+            const handler = createNotificationQueueHandler(manager);
+            for (const job of jobs) await handler(job).catch(() => handler(job));
+
+            expect(live).toHaveBeenCalledTimes(2);
+            expect(emailChannel.sentNotifications).toHaveLength(1);
         });
 
         it('should return error when async is enabled but queue is not configured', async () => {
@@ -269,14 +315,14 @@ describe('NotificationManager', () => {
                         status: 'pending' as const,
                         createdAt: new Date(),
                     },
-                    channels: ['email' as const, 'websocket' as const],
+                    channel: 'email' as const,
                 },
             };
 
             await handler(job);
 
             expect(emailChannel.sentNotifications).toHaveLength(1);
-            expect(wsChannel.sentNotifications).toHaveLength(1);
+            expect(wsChannel.sentNotifications).toHaveLength(0);
             expect(emailChannel.sentNotifications[0].payload.title).toBe('Queue Test');
         });
 
@@ -285,7 +331,7 @@ describe('NotificationManager', () => {
 
             // Create a failing channel
             const failingChannel = {
-                name: 'failing' as const,
+                name: 'websocket' as const,
                 async send(): Promise<SendResult> {
                     return {
                         success: false,
@@ -319,18 +365,38 @@ describe('NotificationManager', () => {
                         status: 'pending' as const,
                         createdAt: new Date(),
                     },
-                    channels: ['failing' as const],
+                    channel: 'websocket' as const,
                 },
             };
 
-            // Suppress console.error for this test only (expected error)
-            const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
-            try {
-                // Should throw to allow queue retry
-                await expect(handler(job)).rejects.toThrow('Failed to send notification');
-            } finally {
-                spy.mockRestore();
-            }
+            // Should throw to allow queue retry
+            await expect(handler(job)).rejects.toThrow('Intentional failure');
+        });
+
+        it('dispatchNotification queues one job for each channel, and throws when the queue refuses', async () => {
+            const { dispatchNotification } = await import('../queue');
+            const notification = { recipient: { userId: '1' }, payload: { title: 'T', message: 'M' } };
+            const dispatch = vi.fn().mockResolvedValue({ success: true });
+            await dispatchNotification({ dispatch }, { notification, channels: ['email', 'websocket'] }, { delay: 60 });
+            expect(dispatch.mock.calls).toEqual([
+                ['notifications', { notification, channel: 'email' }, { delay: 60 }],
+                ['notifications', { notification, channel: 'websocket' }, { delay: 60 }],
+            ]);
+
+            dispatch.mockResolvedValue({ success: false, error: new Error('Queue is full') });
+            await expect(dispatchNotification({ dispatch }, { notification, channels: ['email'] })).rejects.toThrow(
+                'Queue is full',
+            );
+
+            // One refused: the other still goes, and the error says which to try again
+            dispatch.mockClear();
+            dispatch.mockImplementation(async (_type: string, job: { channel: string }) =>
+                job.channel === 'email' ? { success: false, error: new Error('Queue is full') } : { success: true },
+            );
+            await expect(
+                dispatchNotification({ dispatch }, { notification, channels: ['email', 'websocket'] }),
+            ).rejects.toMatchObject({ name: 'NotificationDispatchError', channels: ['email'] });
+            expect(dispatch).toHaveBeenCalledTimes(2);
         });
     });
 });

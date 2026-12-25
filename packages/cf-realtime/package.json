@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/cf-realtime",
     "version": "1.0.0",
-    "description": "A Pusher alternative for real-time pub/sub using Cloudflare Actors and Durable Objects",
+    "description": "Channels over WebSockets.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

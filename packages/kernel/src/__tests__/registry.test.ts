@@ -299,6 +299,11 @@ describe('runHealth', () => {
 });
 
 describe('applyPackageLifecycle', () => {
+    it('offers no hook for taking a package out, which nothing could call', () => {
+        // @ts-expect-error the type refuses it, so that nobody waits for it to run
+        pkg({ key: 'notes', lifecycle: { onUninstall: () => {} } });
+    });
+
     it('installs once, upgrades on a version change, records versions, swallows hook errors, skips premium', async () => {
         const onInstall = vi.fn();
         const onUpgrade = vi.fn(() => {

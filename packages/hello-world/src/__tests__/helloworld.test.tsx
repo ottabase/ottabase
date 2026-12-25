@@ -1,44 +1,33 @@
-import { render, screen } from '@testing-library/react';
+import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
-import * as helloWorld from '../index';
+import DefaultExport, { HelloBox } from '../index';
 
-// Example component from hello-world package
-const HelloWorld = () => <div>Hello World!</div>;
+const box = (container: HTMLElement) => container.querySelector<HTMLElement>('[data-slot="hello-box"]')!;
 
-describe('Hello World Component', () => {
-    describe('Basic Rendering', () => {
-        it('should render hello world message', () => {
-            render(<HelloWorld />);
-            expect(screen.getByText('Hello World!')).toBeTruthy();
-        });
-
-        it('should be a simple React component', () => {
-            const { container } = render(<HelloWorld />);
-            expect(container.querySelector('div')).toBeTruthy();
-        });
+describe('HelloBox', () => {
+    it('greets the world until it is told a name', () => {
+        const { container, rerender } = render(<HelloBox />);
+        expect(box(container).textContent).toBe('Hello, World');
+        rerender(<HelloBox name="Ada" />);
+        expect(box(container).textContent).toBe('Hello, Ada');
     });
 
-    describe('Component Exports', () => {
-        it('should export HelloWorld component', () => {
-            expect(helloWorld).toBeDefined();
-        });
-
-        it('should be a valid React component', () => {
-            render(<HelloWorld />);
-            expect(screen.getByText('Hello World!')).toBeTruthy();
-        });
+    it('takes its colours from the app and names none of its own', () => {
+        const { container } = render(<HelloBox />);
+        const written = container.innerHTML;
+        expect(written).toContain('var(--card');
+        expect(written).toContain('var(--primary');
+        expect(written).not.toMatch(/#[0-9a-f]{3,8}\b/i);
     });
 
-    describe('Template Usage', () => {
-        it('should serve as example template', () => {
-            render(<HelloWorld />);
-            const text = screen.getByText('Hello World!');
-            expect(text).toBeTruthy();
-        });
+    it('puts your classes and styles on the box, and yours win', () => {
+        const { container } = render(<HelloBox className="mine" style={{ padding: '2px' }} />);
+        expect(box(container).className).toBe('mine');
+        expect(box(container).style.padding).toBe('2px');
+        expect(box(container).style.display).toBe('inline-block');
+    });
 
-        it('should demonstrate React basics', () => {
-            const { container } = render(<HelloWorld />);
-            expect(container.firstChild).toBeTruthy();
-        });
+    it('is the default export as well', () => {
+        expect(DefaultExport).toBe(HelloBox);
     });
 });

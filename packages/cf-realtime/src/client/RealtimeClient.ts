@@ -26,6 +26,8 @@ export class RealtimeClient {
     private pingTimer: ReturnType<typeof setInterval> | null = null;
     private stateHandlers: Set<ConnectionStateHandler> = new Set();
     private errorHandlers: Set<ErrorHandler> = new Set();
+    /** Ids of kept messages already handed on: the room repeats one when its confirmation got lost with the line. */
+    private handled: Set<string> = new Set();
 
     constructor(config: ClientConfig) {
         this.config = {
@@ -43,8 +45,9 @@ export class RealtimeClient {
      * Connect to the realtime server
      */
     async connect(): Promise<void> {
-        if (this.ws && this.state === ConnectionState.CONNECTED) {
-            this.log('Already connected');
+        // One socket at a time: a second call while the first is still opening would leave two
+        if (this.ws) {
+            this.log('Already connected or connecting');
             return;
         }
 
@@ -54,9 +57,14 @@ export class RealtimeClient {
             const url = new URL(this.config.url);
             url.searchParams.set('clientId', this.config.clientId);
 
-            this.ws = new WebSocket(url.toString());
+            const socket = new WebSocket(url.toString());
+            this.ws = socket;
+            // Events of a socket that `disconnect()` let go, or that a newer one replaced, no longer count: its
+            // `close` arrives later and used to start a reconnect nobody asked for
+            const current = () => this.ws === socket;
 
-            this.ws.addEventListener('open', () => {
+            socket.addEventListener('open', () => {
+                if (!current()) return;
                 this.log('Connected to server');
                 this.setState(ConnectionState.CONNECTED);
                 this.reconnectAttempts = 0;
@@ -68,11 +76,13 @@ export class RealtimeClient {
                 }
             });
 
-            this.ws.addEventListener('message', (event: MessageEvent) => {
-                this.handleMessage(event.data as string);
+            socket.addEventListener('message', (event: MessageEvent) => {
+                if (current()) this.handleMessage(event.data as string);
             });
 
-            this.ws.addEventListener('close', () => {
+            socket.addEventListener('close', () => {
+                if (!current()) return;
+                this.ws = null;
                 this.log('Disconnected from server');
                 this.setState(ConnectionState.DISCONNECTED);
                 this.stopPing();
@@ -84,11 +94,13 @@ export class RealtimeClient {
                 }
             });
 
-            this.ws.addEventListener('error', () => {
+            socket.addEventListener('error', () => {
+                if (!current()) return;
                 this.log('WebSocket error');
                 this.emitError(new Error('WebSocket error'));
             });
         } catch (error) {
+            this.ws = null;
             this.log('Connection error:', error);
             this.setState(ConnectionState.FAILED);
             this.emitError(error instanceof Error ? error : new Error(String(error)));
@@ -107,10 +119,9 @@ export class RealtimeClient {
 
         this.stopPing();
 
-        if (this.ws) {
-            this.ws.close();
-            this.ws = null;
-        }
+        const socket = this.ws;
+        this.ws = null;
+        socket?.close();
 
         this.setState(ConnectionState.DISCONNECTED);
     }
@@ -275,12 +286,14 @@ export class RealtimeClient {
         }
 
         // Call all handlers for this channel
-        for (const handler of handlers) {
-            try {
-                handler(message.event, message.data, message.metadata);
-            } catch (error) {
-                this.log('Error in message handler:', error);
-                this.emitError(error instanceof Error ? error : new Error(String(error)));
+        if (!this.isRepeated(message)) {
+            for (const handler of handlers) {
+                try {
+                    handler(message.event, message.data, message.metadata);
+                } catch (error) {
+                    this.log('Error in message handler:', error);
+                    this.emitError(error instanceof Error ? error : new Error(String(error)));
+                }
             }
         }
 
@@ -288,6 +301,18 @@ export class RealtimeClient {
         if (message.requiresAck && message.id) {
             this.sendAck(message.id, message.channel);
         }
+    }
+
+    /**
+     * Whether a kept message was handed on before
+     */
+    private isRepeated(message: ChannelMessage): boolean {
+        if (!message.requiresAck || !message.id) return false;
+        if (this.handled.has(message.id)) return true;
+        this.handled.add(message.id);
+        // A room keeps 100 for a person by default, so the oldest of these is long confirmed
+        if (this.handled.size > 1000) this.handled.delete(this.handled.values().next().value!);
+        return false;
     }
 
     /**

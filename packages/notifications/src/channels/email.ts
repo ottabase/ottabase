@@ -3,6 +3,7 @@
 // ============================================================
 
 import type { Mailer } from '@ottabase/email';
+import { renderEmail } from '@ottabase/email/render';
 import { sanitizeUrl } from '@ottabase/utils/sanitize';
 import type { Notification, NotificationChannelHandler, SendResult } from '../types';
 
@@ -16,7 +17,16 @@ export interface EmailChannelConfig {
     from: string;
     /** Default reply-to address */
     replyTo?: string;
+    /** The name at the top of the mail: your app's. */
+    brandName?: string;
 }
+
+// Template source, filled from variables: what a notification says is written out escaped, never
+// read as template or as HTML.
+const MAIL = {
+    header: '{{title}}',
+    body: '<p>{{message}}</p>{{#if actionUrl}}<p><a href="{{actionUrl}}">{{actionText}}</a></p>{{/if}}',
+};
 
 /**
  * Email notification channel handler
@@ -56,40 +66,20 @@ export class EmailChannel implements NotificationChannelHandler {
             const from = this.config.from;
             const replyTo = this.config.replyTo;
 
-            // Helper to escape HTML
-            const escapeHtml = (text: string) => {
-                return text
-                    .replace(/&/g, '&amp;')
-                    .replace(/</g, '&lt;')
-                    .replace(/>/g, '&gt;')
-                    .replace(/"/g, '&quot;')
-                    .replace(/'/g, '&#039;');
-            };
-
-            // Build email content with escaped values
-            let html = `
-        <h2>${escapeHtml(payload.title)}</h2>
-        <p>${escapeHtml(payload.message)}</p>
-      `;
-
-            if (payload.actionUrl && payload.actionText) {
-                // sanitizeUrl blocks javascript: and protocol-relative (//evil.com) links
-                const url = sanitizeUrl(payload.actionUrl);
-                if (url !== '#') {
-                    html += `
-          <p>
-            <a href="${escapeHtml(url)}" style="display: inline-block; padding: 10px 20px; background-color: #007bff; color: white; text-decoration: none; border-radius: 5px;">
-              ${escapeHtml(payload.actionText)}
-            </a>
-          </p>
-        `;
-                }
-            }
-
-            // Add metadata if present
-            if (payload.metadata) {
-                html += `<hr><small>Metadata: ${escapeHtml(JSON.stringify(payload.metadata))}</small>`;
-            }
+            // sanitizeUrl blocks javascript: and protocol-relative (//evil.com) links
+            const actionUrl = payload.actionUrl && payload.actionText ? sanitizeUrl(payload.actionUrl) : '#';
+            const { html, text } = renderEmail({
+                template: 'default',
+                subject: '{{title}}',
+                content: MAIL,
+                variables: {
+                    title: payload.title,
+                    message: payload.message,
+                    actionUrl: actionUrl === '#' ? '' : actionUrl,
+                    actionText: payload.actionText, // Only a name of its own: undefined would go over the app's
+                    ...(this.config.brandName && { brandName: this.config.brandName }),
+                },
+            });
 
             const result = await this.config.mailer.send({
                 to: notification.recipient.email,
@@ -97,7 +87,7 @@ export class EmailChannel implements NotificationChannelHandler {
                 replyTo,
                 subject: payload.title,
                 html,
-                text: payload.message,
+                text,
             });
 
             if (result.success) {

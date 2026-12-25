@@ -158,10 +158,10 @@ export interface ProcessorOptions<E = unknown> {
     onBeforeProcess?: (job: QueuedJob, env?: E) => Promise<void> | void;
     /** Called after successfully processing each job */
     onAfterProcess?: (job: QueuedJob, env?: E) => Promise<void> | void;
-    /** Queue for dispatching chained jobs (required for job chaining) */
-    chainQueue?: Queue;
-    /** Priority queues for chained jobs */
-    chainPriorityQueues?: PriorityQueues;
+    /** The queue chained jobs go to, from the env of the batch (required for job chaining) */
+    chainQueue?: (env: E) => Queue | undefined;
+    /** Priority queues for chained jobs, from the env of the batch */
+    chainPriorityQueues?: (env: E) => PriorityQueues;
 }
 
 // Re-export Cloudflare types for convenience

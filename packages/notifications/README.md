@@ -1,314 +1,205 @@
 # @ottabase/notifications
 
-Minimalistic notifications engine for Ottabase - multi-channel user notifications and real-time updates.
+Sends one message to one of your users by mail, on the open page, or both. Use it for "your report is ready" or
+"somebody replied".
 
-> For alerts to the people running the app (Slack, PagerDuty, an ops inbox, with cooldowns, digests and retries), use
-> `@ottabase/alerts`, which every Ottabase package raises into. This package is for notifying your users.
+Two neighbours do other jobs: [`@ottabase/alerts`](../alerts/README.md) tells the people who run the app that something
+broke, and [`@ottabase/email`](../email/README.md) sends a mail with a design of its own.
 
-## Features
+## Install
 
-- **Email Notifications** - Via `@ottabase/email` with multiple provider support
-- **Real-time WebSocket** - Via `@ottabase/cf-realtime` for instant updates
-- **Async Processing** - Queue-based delivery via `@ottabase/queue`
-- **User Preferences** - Customizable notification settings per user
-- **Persistence** - OttaORM models for notification storage
-- **Priority Levels** - Low, normal, high, urgent
-- **Tracking** - Status tracking (pending, sent, failed, read)
-
-## Installation
+otta-web already has the package, but no route in it sends anything yet. In another app:
 
 ```bash
-pnpm add @ottabase/notifications
+pnpm --filter ./apps/my-app add "@ottabase/notifications@workspace:*"
 ```
 
-## Quick Start
+You need the tables only if you [keep a list](#keep-a-list-of-notifications).
+
+## Quick example
+
+Make a manager with the ways you want to use. This one mails through the app's own mail settings and reaches open pages
+through [`@ottabase/cf-realtime`](../cf-realtime/README.md):
 
 ```typescript
-import { NotificationManager, createEmailChannel, createWebSocketChannel } from '@ottabase/notifications';
-import { createResendMailer } from '@ottabase/email/providers/resend';
 import { RealtimeBroadcaster } from '@ottabase/cf-realtime/server';
+import { NotificationManager } from '@ottabase/notifications';
+import { createEmailChannel, createWebSocketChannel } from '@ottabase/notifications/channels';
+import { resolveAppMailer } from '../lib/email-provider';
 
-// Create channels
-const emailChannel = createEmailChannel({
-    mailer: createResendMailer({ apiKey: env.RESEND_API_KEY }),
-    from: 'noreply@example.com',
-});
+export async function notifications(env: CloudflareEnv, userId: string) {
+    const manager = new NotificationManager({ defaultChannels: ['email', 'websocket'] });
 
-const wsChannel = createWebSocketChannel({
-    broadcaster: new RealtimeBroadcaster(env),
-});
+    const { mailer, from } = await resolveAppMailer(env);
+    if (mailer && from) manager.registerChannel(createEmailChannel({ mailer, from, brandName: 'My app' }));
 
-// Create manager
-const manager = new NotificationManager({
-    defaultChannels: ['email', 'websocket'],
-});
+    const broadcaster = new RealtimeBroadcaster(env.OBCF_REALTIME, `user:${userId}`);
+    manager.registerChannel(createWebSocketChannel({ broadcaster }));
+    return manager;
+}
+```
 
-// Register channels
-manager.registerChannel(emailChannel);
-manager.registerChannel(wsChannel);
+Then send:
 
-// Send notification
-await manager.notify({
-    recipient: {
-        userId: '123',
-        email: 'user@example.com',
-    },
+```typescript
+const manager = await notifications(env, userId);
+const results = await manager.notify({
+    recipient: { userId, email: 'person@example.com' },
     payload: {
-        title: 'Welcome to Ottabase!',
-        message: 'Thanks for signing up. Get started by exploring our features.',
-        actionUrl: 'https://example.com/dashboard',
-        actionText: 'Go to Dashboard',
-        category: 'welcome',
-    },
-    options: {
-        priority: 'high',
+        title: 'Your report is ready',
+        message: 'It covers all of May.',
+        actionUrl: 'https://app.example.com/reports/may',
+        actionText: 'Open the report',
+        category: 'reports',
     },
 });
 ```
 
-## Channels
+You get one result for each channel, `{ success, messageId, error }`. `notify` does not throw.
 
-### Email Channel
+## Choose the channels
 
-```typescript
-import { createEmailChannel } from '@ottabase/notifications/channels';
-import { createResendMailer } from '@ottabase/email/providers/resend';
+The first of these that is set counts: `options.channels`, then `recipient.channels`, then the manager's
+`defaultChannels`. If you set none, it is `email`.
 
-const emailChannel = createEmailChannel({
-    mailer: createResendMailer({ apiKey: env.RESEND_API_KEY }),
-    from: 'noreply@example.com',
-    replyTo: 'support@example.com',
-});
+### Respect what people chose
 
-manager.registerChannel(emailChannel);
-```
-
-### WebSocket Channel
-
-```typescript
-import { createWebSocketChannel } from '@ottabase/notifications/channels';
-import { RealtimeBroadcaster } from '@ottabase/cf-realtime/server';
-
-const wsChannel = createWebSocketChannel({
-    broadcaster: new RealtimeBroadcaster(env),
-    channelPrefix: 'notification', // Default
-});
-
-manager.registerChannel(wsChannel);
-```
-
-## Async Processing with Queue
-
-```typescript
-import { Dispatcher } from '@ottabase/queue/job';
-import { createNotificationQueueHandler } from '@ottabase/notifications';
-
-// Setup queue dispatcher
-const dispatcher = new Dispatcher({
-    queue: env.NOTIFICATION_QUEUE,
-});
-
-manager.setQueue(dispatcher);
-
-// Send async notification
-await manager.notify({
-    recipient: { userId: '123', email: 'user@example.com' },
-    payload: {
-        title: 'Report Ready',
-        message: 'Your monthly report is ready to download',
-    },
-    options: {
-        async: true, // Will be queued
-        priority: 'low',
-    },
-});
-```
-
-### Queue Handler Setup
-
-```typescript
-import { createRegistry, createProcessor } from '@ottabase/queue/processor';
-import { createNotificationQueueHandler } from '@ottabase/notifications';
-
-const registry = createRegistry();
-registry.register('notifications', createNotificationQueueHandler(manager));
-
-const processor = createProcessor(registry);
-
-// In your queue consumer
-export default {
-    async queue(batch, env) {
-        await processor.process(batch);
-    },
-};
-```
-
-## User Preferences
+The manager does not look at anybody's preferences. Ask for them, and pass what is left:
 
 ```typescript
 import { NotificationPreference } from '@ottabase/notifications/models';
 
-// Get or create preferences
-const prefs = await NotificationPreference.getOrCreate('user-123');
-
-// Update preferences
-await prefs.update({
-    enableEmail: false,
-    enableWebSocket: true,
-});
-
-// Set category preferences
-await prefs.setCategoryPreference('marketing', false);
-await prefs.setCategoryPreference('security', true);
-
-// Get enabled channels
-const channels = prefs.getEnabledChannels(); // ['websocket']
-
-// Check category
-const enabled = prefs.isCategoryEnabled('security'); // true
+const wishes = await NotificationPreference.getOrCreate(userId);
+if (wishes.isCategoryEnabled('reports')) {
+    const channels = wishes.getEnabledChannels() as Array<'email' | 'websocket'>;
+    await manager.notify({ recipient: { userId, email, channels }, payload });
+}
 ```
 
-## Models
+`setCategoryPreference('reports', false)` turns a category off for that person. A category nobody touched is on.
 
-### Notification Model
+## Show it on the page
+
+The live channel sends the event `notification` on the channel `notification:user:<userId>`. In the browser:
+
+```typescript
+import { RealtimeClient } from '@ottabase/cf-realtime/client';
+
+const client = new RealtimeClient({ url: 'wss://app.example.com/api/live' });
+client.subscribe(`notification:user:${userId}`, (event, data) => {
+    console.log(data.title, data.message, data.actionUrl);
+});
+await client.connect();
+```
+
+Both sides must use the same room. The one above is a room for each person.
+
+## Send it in the background
+
+Give the manager a dispatcher, and register the handler with your other [queue](../queue/README.md) jobs:
+
+```typescript
+import { definePackage } from '@ottabase/kernel';
+import { createNotificationQueueHandler, type NotificationJob } from '@ottabase/notifications';
+import type { JobHandler } from '@ottabase/queue';
+
+const send: JobHandler<NotificationJob, CloudflareEnv> = async (job, { env }) => {
+    const manager = await notifications(env, job.payload.notification.recipient.userId);
+    await createNotificationQueueHandler(manager)(job);
+};
+
+export const appPackage = definePackage<CloudflareEnv>({
+    key: 'app',
+    name: 'My app',
+    version: '1.0.0',
+    queue: { notifications: send },
+});
+```
+
+```typescript
+import { createDispatcher } from '@ottabase/queue';
+
+manager.setQueue(createDispatcher({ queue: env.OBCF_QUEUE }));
+await manager.notify({ recipient, payload, options: { async: true } });
+```
+
+Each channel is a job of its own, so when one fails, only that one is sent again.
+
+## Keep a list of notifications
+
+`notify` stores nothing. For an inbox, add the two tables and the models to your app's [manifest](../kernel/README.md),
+export the tables from `ottabase/db/schema.ts`, and
+[run the migrations](../kernel/README.md#install-packages-in-an-app):
+
+```typescript
+import { definePackage } from '@ottabase/kernel';
+import {
+    NotificationModel,
+    NotificationPreference,
+    notificationPreferencesTable,
+    notificationsTable,
+} from '@ottabase/notifications/models';
+
+export const appPackage = definePackage<CloudflareEnv>({
+    key: 'app',
+    name: 'My app',
+    version: '1.0.0',
+    tables: { notificationsTable, notificationPreferencesTable },
+    models: [NotificationModel, NotificationPreference],
+});
+```
+
+Then write a row beside each message, and read them back:
 
 ```typescript
 import { NotificationModel } from '@ottabase/notifications/models';
 
-// Find user's notifications
-const notifications = await NotificationModel.find({ userId: '123' });
-
-// Get unread notifications
-const unread = await NotificationModel.getUnread('123');
-
-// Get by category
-const security = await NotificationModel.getByCategory('123', 'security');
-
-// Mark as read
-await notification.markAsRead();
-
-// Check status
-if (notification.isRead()) {
-    console.log('Already read');
-}
-
-if (notification.isExpired()) {
-    console.log('Notification expired');
-}
-```
-
-## Priority Levels
-
-- `low` - Non-urgent notifications (marketing, updates)
-- `normal` - Standard notifications (default)
-- `high` - Important notifications (security alerts)
-- `urgent` - Critical notifications (system failures)
-
-## Status Tracking
-
-- `pending` - Notification created, not yet sent
-- `sent` - Successfully delivered
-- `failed` - Delivery failed
-- `read` - User has read the notification
-
-## Advanced Usage
-
-### Multiple Channels
-
-```typescript
-await manager.notify({
-    recipient: {
-        userId: '123',
-        email: 'user@example.com',
-        channels: ['email', 'websocket'], // Override default
-    },
-    payload: {
-        title: 'Security Alert',
-        message: 'New login from unknown device',
-        category: 'security',
-    },
-    options: {
-        priority: 'urgent',
-    },
+const saved = await NotificationModel.create({
+    userId,
+    title: 'Your report is ready',
+    message: 'It covers all of May.',
+    channels: JSON.stringify(['email']),
 });
+await saved.markAsSent();
+
+const unread = await NotificationModel.getUnread(userId);
+await unread[0]?.markAsRead();
 ```
 
-### Custom Metadata
+`getByCategory(userId, category)`, `markAsFailed(error)`, `isRead()` and `isExpired()` are there as well. To read them
+through the generic API, add a [policy](../../docs/RBAC_MULTI_TENANT_GUIDE.md#row-level-security) that shows people only
+their own.
 
-```typescript
-await manager.notify({
-    recipient: { userId: '123', email: 'user@example.com' },
-    payload: {
-        title: 'Order Shipped',
-        message: 'Your order #12345 has been shipped',
-        metadata: {
-            orderId: '12345',
-            trackingNumber: 'ABC123',
-            carrier: 'UPS',
-        },
-    },
-});
-```
+## Reference
 
-## Integration with Cloudflare Workers
+### Entry points
 
-```typescript
-import { NotificationManager } from '@ottabase/notifications';
+| Import                             | Holds                                                |
+| ---------------------------------- | ---------------------------------------------------- |
+| `@ottabase/notifications`          | Everything                                           |
+| `@ottabase/notifications/manager`  | `NotificationManager`, safe to import in the browser |
+| `@ottabase/notifications/channels` | `createEmailChannel`, `createWebSocketChannel`       |
+| `@ottabase/notifications/models`   | The models and the tables                            |
 
-export interface Env {
-    NOTIFICATION_QUEUE: Queue;
-    RESEND_API_KEY: string;
-}
+### Options
 
-export default {
-    async fetch(request: Request, env: Env) {
-        const manager = new NotificationManager({
-            defaultChannels: ['email'],
-        });
+| Function                 | Takes                                                                               |
+| ------------------------ | ----------------------------------------------------------------------------------- |
+| `NotificationManager`    | `defaultChannels`, `defaultPriority`, `queueName` (the job's type, `notifications`) |
+| `createEmailChannel`     | `mailer`, `from`, `replyTo`, `brandName` (the name at the top of the mail)          |
+| `createWebSocketChannel` | `broadcaster`, `channelPrefix` (`notification`)                                     |
 
-        // Setup channels...
+Another way to send, such as push, is an object with `name`, `send(notification)` and `isAvailable()`.
 
-        await manager.notify({
-            recipient: { userId: '123', email: 'user@example.com' },
-            payload: {
-                title: 'Hello from Worker',
-                message: 'This notification was sent from a Cloudflare Worker',
-            },
-        });
+### Tables
 
-        return new Response('Notification sent!');
-    },
-};
-```
+`notifications` and `notification_preferences`.
 
-## TypeScript Support
+## Limits
 
-Full TypeScript support with type definitions:
-
-```typescript
-import type {
-    Notification,
-    NotificationChannel,
-    NotificationPayload,
-    NotificationRecipient,
-    NotificationOptions,
-    SendResult,
-} from '@ottabase/notifications';
-```
-
-## Database Schema
-
-The package includes Drizzle schemas for SQLite:
-
-- `notifications` - Stores all notifications
-- `notification_preferences` - User notification preferences
-
-To use with your database, import and include in your Drizzle schema:
-
-```typescript
-import { notificationsTable, notificationPreferencesTable } from '@ottabase/notifications/models';
-```
-
-## License
-
-MIT
+- `priority` (`low`, `normal`, `high`, `urgent`) travels with the message for the page to use. It does not send anything
+  sooner.
+- `metadata` travels with a live message. A mail does not show it.
+- A live message reports success when it was handed over, also when nobody was listening.
+- With `async`, success means that the queue took the job.
+- `scheduledAt` and `expiresAt` are columns for your own use. Nothing sends or deletes by them.

@@ -108,6 +108,25 @@ export interface SendResult {
 }
 
 /**
+ * What a background send needs: `createDispatcher()` from `@ottabase/queue`, or anything shaped like it.
+ */
+export interface NotificationQueue {
+    dispatch(
+        type: string,
+        payload: NotificationJob,
+        options?: { priority?: 'high' | 'normal' | 'low'; delay?: number },
+    ): Promise<{ success: true } | { success: false; error: Error }>;
+}
+
+/**
+ * A notification on its way over one channel. One job for each, so a retry repeats only what failed.
+ */
+export interface NotificationJob {
+    notification: Notification;
+    channel: NotificationChannel;
+}
+
+/**
  * Notification manager configuration
  */
 export interface NotificationManagerConfig {

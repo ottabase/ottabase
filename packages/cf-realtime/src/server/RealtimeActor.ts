@@ -148,8 +148,7 @@ export class RealtimeActor extends Actor<RealtimeEnv> {
             this.handleDisconnect(clientId);
         });
 
-        // Send any queued offline messages
-        await this.deliverOfflineMessages(clientId);
+        // Kept messages wait for the client to subscribe to their channel again: sent here as well, each came twice.
 
         // Send connection acknowledgment
         this.sendToClient(clientId, {
@@ -273,7 +272,7 @@ export class RealtimeActor extends Actor<RealtimeEnv> {
 
         // If message requires acknowledgment and persistence, store for offline clients
         if (message.requiresAck && this.config.enablePersistence) {
-            await this.storeOfflineMessage(message);
+            await this.storeOfflineMessage(message, { except: senderId });
         }
     }
 
@@ -307,6 +306,8 @@ export class RealtimeActor extends Actor<RealtimeEnv> {
 
             for (const channel of broadcast.channels) {
                 const message: ChannelMessage = {
+                    // The kept copy carries the same id: a page confirms it, and knows a repeat when it sees one
+                    id: this.generateMessageId(),
                     type: MessageType.MESSAGE,
                     channel,
                     event: broadcast.event,
@@ -325,7 +326,7 @@ export class RealtimeActor extends Actor<RealtimeEnv> {
 
                 // Store for offline clients if persistence is enabled
                 if (broadcast.persistForOffline && this.config.enablePersistence) {
-                    await this.storeOfflineMessage(message, broadcast.ttl);
+                    await this.storeOfflineMessage(message, { ttlSeconds: broadcast.ttl });
                 }
             }
 
@@ -414,7 +415,10 @@ export class RealtimeActor extends Actor<RealtimeEnv> {
     /**
      * Store offline message for later delivery
      */
-    private async storeOfflineMessage(message: ChannelMessage, ttlSeconds?: number) {
+    private async storeOfflineMessage(
+        message: ChannelMessage,
+        { ttlSeconds, except }: { ttlSeconds?: number; /** Who sent it, and needs no copy */ except?: string } = {},
+    ) {
         const ttl = ttlSeconds ?? this.config.offlineMessageTTL ?? DEFAULT_SERVER_CONFIG.offlineMessageTTL;
         const offlineMsg: OfflineMessage = {
             id: message.id || this.generateMessageId(),
@@ -431,7 +435,7 @@ export class RealtimeActor extends Actor<RealtimeEnv> {
         const allClients = Array.from(this.clientInfo.keys());
         for (const clientId of allClients) {
             const client = this.clientInfo.get(clientId);
-            if (client?.channels.has(message.channel)) {
+            if (clientId !== except && client?.channels.has(message.channel)) {
                 const messages = this.offlineMessages.get(clientId) || [];
                 messages.push(offlineMsg);
 
@@ -449,29 +453,6 @@ export class RealtimeActor extends Actor<RealtimeEnv> {
         // Nothing else schedules the first sweep, so arm it whenever a message is queued.
         if (this.offlineMessages.size > 0 && (await this.actorState.storage.getAlarm()) === null) {
             await this.actorState.storage.setAlarm(Date.now() + CLEANUP_INTERVAL_MS);
-        }
-    }
-
-    /**
-     * Deliver all offline messages to a client
-     */
-    private async deliverOfflineMessages(clientId: string) {
-        const messages = this.offlineMessages.get(clientId);
-        if (!messages || messages.length === 0) return;
-
-        for (const msg of messages) {
-            const channelMessage: ChannelMessage = {
-                type: MessageType.MESSAGE,
-                channel: msg.channel,
-                event: msg.event,
-                data: msg.data,
-                metadata: { ...msg.metadata, offline: true, queuedAt: msg.createdAt },
-                timestamp: Date.now(),
-                id: msg.id,
-                requiresAck: true,
-            };
-
-            this.sendToClient(clientId, channelMessage);
         }
     }
 

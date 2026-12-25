@@ -12,7 +12,7 @@
  * @example
  * ```typescript
  * import { createScheduler, createTaskRepository } from "@ottabase/cron";
- * import { AuditLog, ScheduledTask } from "@ottabase/ottaorm/models";
+ * import { AuditLog } from "@ottabase/ottaorm/models";
  * import { createD1Driver } from "@ottabase/db/drizzle-d1";
  *
  * const scheduler = createScheduler<Env>()
@@ -20,12 +20,13 @@
  *     await AuditLog.pruneOlderThan(payload?.olderThanDays ?? 90, "my-app");
  *   });
  *
- * // In your worker's scheduled handler:
+ * // In your worker's scheduled handler. `myTasks` passes your appId to the methods of `ScheduledTask`, which
+ * // does not fit here itself: `repository()` in apps/otta-worker/worker/cron.ts is the one to copy.
  * export default {
  *   async scheduled(event, env, ctx) {
  *     if (event.cron === "* * * * *") {
  *       const driver = createD1Driver(env.OBCF_D1);
- *       const repository = createTaskRepository(ScheduledTask, driver);
+ *       const repository = createTaskRepository(myTasks, driver);
  *       await scheduler.tick(env, repository);
  *     }
  *   }

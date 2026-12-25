@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/queue",
     "version": "1.0.0",
-    "description": "Minimal queue system for Cloudflare Workers - Laravel-inspired job dispatching",
+    "description": "Background jobs with retries and priorities.",
     "keywords": [
         "queue",
         "jobs",

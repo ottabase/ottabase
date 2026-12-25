@@ -186,6 +186,8 @@ export interface LifecycleContext<Env = unknown> {
  * swallowed, because a package's bookkeeping must never take the app down. Anything that
  * MUST succeed belongs in a migration.
  *
+ * There is no hook for taking a package out: its line is gone from the list by then, so nothing is left to call one.
+ *
  * Declared as methods on purpose: method parameters are bivariant, so a package framework
  * that passes a richer context (premium passes license claims) still satisfies this type.
  */
@@ -194,8 +196,6 @@ export interface LifecycleHooks<Env = unknown> {
     onInstall?(ctx: LifecycleContext<Env>): Awaitable<void>;
     /** Manifest version differs from the recorded one. Migrate package-owned KV/state here. */
     onUpgrade?(ctx: LifecycleContext<Env>): Awaitable<void>;
-    /** Explicit offboarding for a controlled uninstall deployment. Never a runtime admin action. */
-    onUninstall?(ctx: LifecycleContext<Env>): Awaitable<void>;
 }
 
 /**

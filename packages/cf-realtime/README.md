@@ -1,492 +1,177 @@
 # @ottabase/cf-realtime
 
-A **Pusher alternative** for real-time pub/sub using **Cloudflare Actors** (Durable Objects). Build scalable, real-time
-applications with WebSocket support, offline message queuing, and TypeScript-first API.
+Pushes messages from your Worker to open pages, and between them, over WebSockets and a Durable Object. Use it for a
+live counter, a chat, or a page that should change when somebody else does something.
 
-## Features
+To tell a person something that must reach them, use [`@ottabase/notifications`](../notifications/README.md).
 
-- **Real-time WebSocket connections** with auto-reconnect
-- **Channel-based pub/sub** (subscribe to `org-1201`, `user-22`, `system`, etc.)
-- **Offline message queuing** — messages are delivered when clients reconnect
-- **TypeScript-first** with full type safety
-- **Powered by Cloudflare Durable Objects** for global scale
-- **Pusher-like API** for easy migration
-- **Server-side broadcasting** to all online subscribers
-- **Built-in stats and monitoring**
+## Install
 
-## Installation
+otta-web already has it: the Durable Object is exported from `cloudflare-worker.ts` and bound as `OBCF_REALTIME`.
+Another app needs the package, the export and the binding:
 
 ```bash
-pnpm add @ottabase/cf-realtime
+pnpm --filter ./apps/my-app add "@ottabase/cf-realtime@workspace:*"
 ```
-
-## Quick Start
-
-### 1. Server Setup (Cloudflare Worker)
-
-Export `RealtimeActor` from your worker entry point so Cloudflare registers the Durable Object class:
 
 ```typescript
-// cloudflare-worker.ts
-import { RealtimeBroadcaster } from '@ottabase/cf-realtime/server';
-
-// Re-export the Durable Object class (required by Cloudflare)
+// apps/my-app/cloudflare-worker.ts
 export { RealtimeActor } from '@ottabase/cf-realtime/server';
-
-interface CloudflareEnv {
-    OBCF_REALTIME: DurableObjectNamespace;
-    API_KEYS: KVNamespace;
-}
-
-export default {
-    async fetch(request: Request, env: CloudflareEnv): Promise<Response> {
-        const url = new URL(request.url);
-
-        // WebSocket upgrade — forward to the Durable Object
-        if (url.pathname === '/realtime' && request.headers.get('Upgrade') === 'websocket') {
-            const id = env.OBCF_REALTIME.idFromName('global');
-            const stub = env.OBCF_REALTIME.get(id);
-            return stub.fetch(request);
-        }
-
-        // Broadcast endpoint — requires authentication + channel-level authorization
-        if (url.pathname === '/api/broadcast' && request.method === 'POST') {
-            const publisher = await validatePublisher(request, env);
-            if (!publisher) {
-                return new Response('Unauthorized', { status: 401 });
-            }
-
-            const body = await request.json<any>();
-            const channels = Array.isArray(body.channels) ? body.channels : [];
-            if (channels.length === 0) {
-                return new Response('channels array is required', { status: 400 });
-            }
-
-            const event = typeof body.event === 'string' ? body.event.trim() : '';
-            if (!event) {
-                return new Response('event is required', { status: 400 });
-            }
-
-            const allowedChannels = new Set(publisher.allowedChannels);
-
-            // Enforce per-channel publish permissions derived from the caller's session/API key
-            if (channels.some((channel) => !allowedChannels.has(channel))) {
-                return new Response('Forbidden', { status: 403 });
-            }
-
-            const broadcaster = new RealtimeBroadcaster(env.OBCF_REALTIME);
-
-            const result = await broadcaster.broadcast({
-                channels,
-                event,
-                data: body.data,
-                persistForOffline: body.persistForOffline ?? false,
-            });
-
-            return Response.json(result);
-        }
-
-        return new Response('Not Found', { status: 404 });
-    },
-};
-
-type Publisher = { allowedChannels: string[] };
-
-// Validate an API key/session and return which channels the caller may publish to
-async function validatePublisher(request: Request, env: CloudflareEnv): Promise<Publisher | null> {
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader) return null;
-
-    const trimmed = authHeader.trim();
-    const [scheme, ...rest] = trimmed.split(/\s+/);
-    if (!scheme || scheme.toLowerCase() !== 'bearer') return null;
-
-    const token = rest.join(' ');
-    if (!token) return null;
-
-    // Example: look up an API key that encodes allowed channels (KV/DB/custom auth)
-    // Return null to reject callers without publish permissions.
-    const apiKey = await env.API_KEYS?.get<Publisher>(token, 'json');
-    return apiKey ?? null;
-}
 ```
 
-### 2. Wrangler Configuration
-
 ```jsonc
-// wrangler.jsonc
 {
     "durable_objects": {
         "bindings": [{ "name": "OBCF_REALTIME", "class_name": "RealtimeActor" }],
     },
-    "kv_namespaces": [{ "binding": "API_KEYS", "id": "your-api-keys-kv" }],
     "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RealtimeActor"] }],
 }
 ```
 
-Provision a KV namespace for publisher API keys (each value should include `allowedChannels`):
+## Quick example
 
-```bash
-wrangler kv namespace create API_KEYS
-wrangler kv key put --binding=API_KEYS "server-1" '{"allowedChannels":["org-1201","system"]}'
-```
-
-Then call the broadcast endpoint from your backend with the API key:
+People connect to a **room**, which is one Durable Object, and subscribe to **channels** in it. This route gives each
+organization its own room:
 
 ```typescript
-await fetch('https://your-worker.workers.dev/api/broadcast', {
-    method: 'POST',
-    headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${process.env.REALTIME_PUBLISH_KEY}`,
-    },
-    body: JSON.stringify({ channels: ['org-1201'], event: 'update', data: {} }),
-});
+import { getRequestContext } from '@ottabase/rbac/request-context';
+import { errorResponse } from '@ottabase/utils/http-errors';
+import { getAuthOptions } from '../lib/auth-utils';
+
+export async function handleLive(request: Request, env: CloudflareEnv) {
+    const caller = await getRequestContext(request, env, { getAuthOptions, appId: 'my-app' });
+    if (!caller.organizationId) return errorResponse('Forbidden', 403);
+
+    const room = env.OBCF_REALTIME.idFromName(`org:${caller.organizationId}`);
+    return env.OBCF_REALTIME.get(room).fetch(request);
+}
 ```
 
-> **Never expose `/api/broadcast` without authentication and channel-level authorization.** Anyone who can reach the
-> endpoint could inject arbitrary events into any channel unless you enforce publish scopes.
-
-### 3. Client Usage (Browser/Node.js)
+The page connects and listens:
 
 ```typescript
-import { RealtimeClient } from '@ottabase/cf-realtime';
+import { RealtimeClient } from '@ottabase/cf-realtime/client';
 
-// Create client
-const client = new RealtimeClient({
-    url: 'wss://your-worker.workers.dev/realtime',
-    clientId: 'user-123', // Optional, auto-generated if not provided
-    autoReconnect: true,
-    debug: true,
-});
-
-// Connect
+const client = new RealtimeClient({ url: 'wss://app.example.com/api/live' });
+client.subscribe('orders', (event, data) => console.log(event, data));
 await client.connect();
-
-// Subscribe to channels
-const unsubscribe = client.subscribe('org-1201', (event, data, metadata) => {
-    console.log(`Received ${event}:`, data, metadata);
-
-    if (event === 'user-joined') {
-        console.log(`User ${data.userId} joined!`);
-    }
-});
-
-// Subscribe to multiple channels
-client.subscribe('user-22', (event, data) => {
-    console.log('User-specific message:', data);
-});
-
-client.subscribe('system', (event, data, metadata) => {
-    // Handle system updates
-    if (metadata?.offline) {
-        // This message was queued while we were offline
-        console.log('Received offline message:', data);
-    }
-});
-
-// Listen to connection state
-client.onStateChange((state) => {
-    console.log('Connection state:', state);
-    // states: connecting, connected, disconnected, reconnecting, failed
-});
-
-// Handle errors
-client.onError((error) => {
-    console.error('Realtime error:', error);
-});
-
-// Unsubscribe
-unsubscribe();
-
-// Or unsubscribe from all channels
-client.unsubscribeAll();
-
-// Disconnect
-client.disconnect();
 ```
 
-## Server-Side Broadcasting
-
-Send messages to channels from your backend:
+And any code in the Worker sends:
 
 ```typescript
 import { RealtimeBroadcaster } from '@ottabase/cf-realtime/server';
 
-// In your Cloudflare Worker
-const broadcaster = new RealtimeBroadcaster(env.OBCF_REALTIME);
+const room = new RealtimeBroadcaster(env.OBCF_REALTIME, `org:${organizationId}`);
+await room.send('orders', 'paid', { orderId: '1042' });
+```
 
-// Broadcast to specific channels
-await broadcaster.broadcast({
-    channels: ['org-1201', 'org-users-all'],
-    event: 'notification',
-    data: {
-        title: 'New Feature Released!',
-        message: 'Check out our new dashboard',
-    },
-    persistForOffline: true, // Queue for offline users
-    ttl: 3600, // Optional: offline copies expire after 1h (default: ServerConfig.offlineMessageTTL)
-    metadata: {
-        priority: 'high',
-    },
+## Decide who may listen
+
+> [!WARNING]
+>
+> The room does not check anybody. Whoever gets into it can subscribe to every channel there, and send to them too.
+
+So the check belongs in your route, before `fetch`, and the room is the border:
+
+- Give each group that may share everything its own room: one for an organization, one for a person.
+- Do not use one room for the whole app. That is what `RealtimeBroadcaster` does when you leave the name out (`global`).
+- If a page may only listen and never send, do not trust messages from it. Have pages post to a route, and send from
+  there.
+- Set `clientId` in your route when it matters who is who. The page sends it as `?clientId=`, and can write anything.
+
+## Use it in a page
+
+`connect()` starts it, and it comes back by itself after a broken connection, with its channels. `disconnect()` ends it
+for good.
+
+```typescript
+import { RealtimeClient } from '@ottabase/cf-realtime/client';
+
+const client = new RealtimeClient({ url: 'wss://app.example.com/api/live' });
+const stop = client.subscribe('orders', (event, data, metadata) => {});
+client.onStateChange((state) => console.log(state));
+client.onError((error) => console.error(error.message));
+
+await client.connect();
+stop();
+client.disconnect();
+```
+
+The state is `connecting`, `connected`, `disconnected`, `reconnecting` or `failed`. `connect()` returns before the
+connection is open, so watch the state.
+
+## Send to several channels
+
+```typescript
+import { RealtimeBroadcaster } from '@ottabase/cf-realtime/server';
+
+const room = new RealtimeBroadcaster(env.OBCF_REALTIME, `org:${organizationId}`);
+const sent = await room.broadcast({
+    channels: ['orders', 'dashboard'],
+    event: 'refunded',
+    data: { orderId: '1042' },
+    metadata: { by: userId },
 });
-
-// Send to a single channel (shorthand)
-await broadcaster.send('user-22', 'message', { text: 'Hello!' }, { persistForOffline: true });
-
-// Get stats
-const stats = await broadcaster.getStats();
-console.log(stats);
-// {
-//   totalConnections: 150,
-//   channels: [
-//     { channel: "org-1201", subscriberCount: 45 },
-//     { channel: "user-22", subscriberCount: 1 },
-//   ],
-//   offlineMessagesQueued: 23
-// }
-
-// Health check
-const health = await broadcaster.health();
-console.log(health); // { status: "ok", connections: 150 }
+if (!sent.success) console.warn(sent.error);
 ```
 
-## Channel Patterns
+`send(channel, event, data, options)` is the same for one channel. `getStats()` gives the connections and the
+subscribers of each channel, `health()` a short answer. None of them throws.
 
-Use channels to organize your real-time data:
+### Repeat a message after a lost connection
 
-```typescript
-// Organization-level
-client.subscribe('org-1201', handler);
+With `persistForOffline: true`, the room keeps a copy for each person who is subscribed at that moment, until their page
+confirms it. The client does that by itself. If the connection broke first and they come back with the same `clientId`,
+they get the copy, with `metadata.offline` set to `true`. A copy lasts a day, or `ttl` seconds.
 
-// User-specific
-client.subscribe('user-22', handler);
+This does not reach somebody who was not connected when you sent it. Save what must arrive in a table, and have the page
+load it when it opens.
 
-// Group/Team
-client.subscribe('group-50', handler);
+## Reference
 
-// All users in an org
-client.subscribe('org-users-all', handler);
+### Entry points
 
-// System-wide broadcasts
-client.subscribe('system', handler);
+| Import                         | Holds                                                           |
+| ------------------------------ | --------------------------------------------------------------- |
+| `@ottabase/cf-realtime`        | The client and all types                                        |
+| `@ottabase/cf-realtime/client` | The client                                                      |
+| `@ottabase/cf-realtime/server` | `RealtimeActor`, `RealtimeBroadcaster`, `DEFAULT_SERVER_CONFIG` |
 
-// Custom patterns
-client.subscribe('notifications:user:123', handler);
-client.subscribe('chat:room:456', handler);
-```
+### Options of the client
 
-## Offline Message Queuing
+| Option                 | Meaning                                           | Default      |
+| ---------------------- | ------------------------------------------------- | ------------ |
+| `url`                  | Your route, starting with `wss://`                | Required     |
+| `clientId`             | A name for this connection                        | A random one |
+| `autoReconnect`        | Connect again after a break                       | `true`       |
+| `reconnectInterval`    | Milliseconds before the first try. It grows after | 3000         |
+| `maxReconnectAttempts` | Tries before the state is `failed`                | 10           |
+| `pingInterval`         | Milliseconds between two signs of life            | 30000        |
+| `debug`                | Writes what happens to the console                | `false`      |
 
-Messages can be queued for offline clients and delivered when they reconnect:
+### Options of the room
 
-```typescript
-// Server-side: Send message with offline persistence
-await broadcaster.send(
-    'user-22',
-    'system-update',
-    {
-        action: 'update-profile',
-        data: { theme: 'dark' },
-    },
-    {
-        persistForOffline: true,
-        ttl: 86400, // Offline copy expires after 24 hours
-    },
-);
-
-// Client-side: Handle offline messages
-client.subscribe('system-update', (event, data, metadata) => {
-    if (metadata?.offline) {
-        // This message was queued while we were offline
-        console.log('Processing queued action:', data.action);
-
-        // Perform the action
-        if (data.action === 'update-profile') {
-            updateUserProfile(data.data);
-        }
-    }
-});
-```
-
-## API Reference
-
-### Client API
-
-#### `RealtimeClient`
-
-```typescript
-constructor(config: ClientConfig)
-
-connect(): Promise<void>
-disconnect(): void
-
-subscribe(channel: string, handler: MessageHandler): () => void
-unsubscribe(channel: string, handler?: MessageHandler): void
-unsubscribeAll(): void
-
-onStateChange(handler: ConnectionStateHandler): () => void
-onError(handler: ErrorHandler): () => void
-
-getState(): ConnectionState
-getClientId(): string
-```
-
-### Server API
-
-#### `RealtimeBroadcaster`
-
-```typescript
-constructor(actorNamespace: DurableObjectNamespace, actorId?: string)
-
-broadcast(options: BroadcastOptions): Promise<{ success: boolean; error?: string }>
-send(channel: string, event: string, data: any, options?: {...}): Promise<{...}>
-
-getStats(): Promise<any>
-health(): Promise<{ status: string; connections: number }>
-```
-
-## Configuration
-
-### Client Configuration
-
-```typescript
-interface ClientConfig {
-    url: string; // WebSocket URL
-    clientId?: string; // Client identifier (auto-generated if not provided)
-    autoReconnect?: boolean; // Auto-reconnect on disconnect (default: true)
-    reconnectInterval?: number; // Initial reconnect delay in ms (default: 3000)
-    maxReconnectAttempts?: number; // Max reconnect attempts (default: 10)
-    pingInterval?: number; // Ping interval in ms (default: 30000)
-    debug?: boolean; // Enable debug logging (default: false)
-}
-```
-
-### Server Configuration
-
-```typescript
-interface ServerConfig {
-    maxConnectionsPerChannel?: number; // Max connections per channel (default: 1000)
-    offlineMessageTTL?: number; // Default TTL for offline messages in seconds (default: 86400)
-    maxOfflineMessages?: number; // Max messages to queue per client (default: 100)
-    enablePersistence?: boolean; // Enable offline message persistence (default: true)
-}
-```
-
-The actor uses `DEFAULT_SERVER_CONFIG`. To change it, subclass and export your class as the Durable Object:
+Make a class of your own and export that instead:
 
 ```typescript
 import { DEFAULT_SERVER_CONFIG, RealtimeActor } from '@ottabase/cf-realtime/server';
 
-export class MyRealtimeActor extends RealtimeActor {
+export class MyRoom extends RealtimeActor {
     protected config = { ...DEFAULT_SERVER_CONFIG, maxConnectionsPerChannel: 50 };
 }
 ```
 
-A subscribe beyond `maxConnectionsPerChannel` gets an `error` message. Queuing an offline message arms an hourly cleanup
-alarm, which re-arms itself only while queued messages remain.
+| Option                     | Meaning                                             | Default |
+| -------------------------- | --------------------------------------------------- | ------- |
+| `maxConnectionsPerChannel` | Subscribers a channel takes. The next gets an error | 1000    |
+| `maxOfflineMessages`       | Copies kept for one person                          | 100     |
+| `offlineMessageTTL`        | Seconds a copy lasts                                | 86400   |
+| `enablePersistence`        | Keep copies at all                                  | `true`  |
 
-## Examples
+## Limits
 
-### Real-time Chat
-
-```typescript
-// Client
-const client = new RealtimeClient({
-    url: 'wss://your-worker.workers.dev/realtime',
-    clientId: currentUserId,
-});
-
-await client.connect();
-
-client.subscribe(`chat:room:${roomId}`, (event, data) => {
-    if (event === 'message') {
-        displayMessage(data);
-    }
-
-    if (event === 'user-typing') {
-        showTypingIndicator(data.userId);
-    }
-});
-
-// Server - Broadcasting new message
-await broadcaster.send(`chat:room:${roomId}`, 'message', {
-    userId: senderId,
-    text: messageText,
-    timestamp: Date.now(),
-});
-```
-
-### Live Notifications
-
-```typescript
-// Subscribe to user-specific notifications
-client.subscribe(`notifications:user:${userId}`, (event, data, metadata) => {
-    showNotification(data.title, data.message);
-
-    // Handle offline notifications
-    if (metadata?.offline) {
-        // Was queued while offline - mark as read
-        markAsRead(data.id);
-    }
-});
-
-// Server - Send notification
-await broadcaster.send(
-    `notifications:user:${userId}`,
-    'notification',
-    {
-        id: notificationId,
-        title: 'New Comment',
-        message: 'Someone commented on your post',
-    },
-    { persistForOffline: true },
-);
-```
-
-### Collaborative Editing
-
-```typescript
-// Subscribe to document changes
-client.subscribe(`document:${docId}`, (event, data) => {
-    if (event === 'update') {
-        applyOperationalTransform(data.operations);
-    }
-
-    if (event === 'cursor-move') {
-        updateRemoteCursor(data.userId, data.position);
-    }
-});
-
-// Server - Broadcast document changes
-await broadcaster.send(`document:${docId}`, 'update', {
-    operations: [
-        /* OT operations */
-    ],
-    userId: editorId,
-    version: docVersion,
-});
-```
-
-## Migration from Pusher
-
-cf-realtime provides a Pusher-like API, making migration straightforward:
-
-| Pusher                                   | cf-realtime                              |
-| ---------------------------------------- | ---------------------------------------- |
-| `pusher.subscribe(channel, callback)`    | `client.subscribe(channel, callback)`    |
-| `pusher.unsubscribe(channel)`            | `client.unsubscribe(channel)`            |
-| `pusher.trigger(channel, event, data)`   | `broadcaster.send(channel, event, data)` |
-| `pusher.connection.bind('state_change')` | `client.onStateChange(handler)`          |
-
-## Performance
-
-- **WebSocket Hibernation**: Cloudflare Durable Objects support WebSocket hibernation, reducing costs for idle
-  connections
-- **Global Distribution**: Durable Objects are automatically distributed globally
-- **Auto-scaling**: Scales automatically with your traffic
-- **Low Latency**: Messages delivered in milliseconds
-
-## License
-
-MIT
+- Two connections with the same `clientId` in one room replace each other. Use one for each tab.
+- A room is one Durable Object, in one place, and it stays in memory while somebody is connected. Many small rooms work
+  better than a big one.
+- Messages are not stored. Who subscribes later does not see earlier ones.

@@ -1,379 +1,183 @@
 # @ottabase/cron
 
-Minimal cron handler for Cloudflare Workers scheduled events.
+Runs work on a schedule: clean up every night, send a digest every Monday. Each task is a row in the database, so an
+admin can pause it, change its time or run it now without a deploy.
 
-Two modes:
+For work that starts because somebody did something, use [`@ottabase/queue`](../queue/README.md).
 
-1. **Static Handler** - Code-defined cron jobs (simple, no DB)
-2. **DB Scheduler** - Laravel-style scheduler with tasks in database
+## Install
 
-> **Note:** All schedules are evaluated in **UTC timezone**. Cloudflare Workers run in UTC, so cron expressions like
-> `0 9 * * *` will trigger at 9:00 AM UTC.
+Apps made from the `web` and `worker` templates have it, and `wrangler.jsonc` already wakes the Worker once a minute:
 
-## Installation
-
-```bash
-pnpm add @ottabase/cron
+```jsonc
+{ "triggers": { "crons": ["* * * * *"] } }
 ```
 
-## Static Handler (Code-Defined Jobs)
+To use it in a package of your own, add `"@ottabase/cron": "workspace:*"` to its dependencies.
 
-For simple scheduled tasks defined in code:
+## Quick example
+
+Add the handler to a [manifest](../kernel/README.md), your app's own (`ottabase/packages/app.ts`) or a package's:
+
+```typescript
+import { definePackage } from '@ottabase/kernel';
+import { VerificationToken } from '@ottabase/ottaorm/models';
+
+export const appPackage = definePackage<CloudflareEnv>({
+    key: 'app',
+    name: 'My app',
+    version: '1.0.0',
+    cron: {
+        'app:expired-links': {
+            description: 'Delete sign-in links that have expired.',
+            schedule: '0 3 * * *',
+            handler: async () => {
+                await VerificationToken.deleteExpired();
+            },
+        },
+    },
+});
+```
+
+[Run the migrations](../kernel/README.md#install-packages-in-an-app) once. The task is now in Admin > Infrastructure >
+Scheduled tasks and runs every night at 03:00 UTC.
+
+- `schedule` is the first schedule only. Later it belongs to the admin: a task that was paused or moved stays that way.
+- Leave `schedule` out and nothing runs until an admin creates a task for the handler.
+- `payload` is the first task's payload, an object.
+
+## Write a handler
+
+A handler gets `{ env, payload, taskId, taskName, schedule }`. An admin can edit the payload, so check it.
+
+```typescript
+import type { TaskHandler } from '@ottabase/cron';
+import { dispatch } from '@ottabase/queue';
+
+export const sendReports: TaskHandler<CloudflareEnv, { team?: string }> = async ({ env, payload }) => {
+    if (!payload?.team) throw new Error('payload.team is missing');
+    const sent = await dispatch(env.OBCF_QUEUE, 'generate-report', { team: payload.team });
+    if (!sent.success) throw sent.error;
+};
+```
+
+- **Failing.** Throw. The error is saved on the task, the admin sees it, [an alert](../alerts/README.md) goes out if
+  that package is installed, and the task runs again at its next time. It is not retried sooner. For retries, dispatch a
+  queue job as above.
+- **Running twice.** Two Workers never start the same run. A run that takes more than five minutes counts as lost and
+  may start again, so write handlers that can repeat without harm.
+
+## Create a task from code
+
+```typescript
+import { ScheduledTask } from '@ottabase/ottaorm/models';
+
+await ScheduledTask.createRegistered(
+    {
+        appId: 'my-app',
+        name: 'monday-report',
+        schedule: '0 9 * * 1',
+        task: 'app:send-reports',
+        payload: JSON.stringify({ team: 'sales' }),
+    },
+    ['app:send-reports'],
+);
+```
+
+The second argument lists the handlers that exist. A wrong schedule, a payload that is not JSON or an unknown handler
+throws a `ValidationError`. To find tasks, use `ScheduledTask.findByName(appId, name)`, `.active(appId)` and
+`.due(appId)`. `task.toggle()` pauses or resumes one. Leave the status, the counters and the run times to the scheduler.
+
+## Use one trigger for each job
+
+An app without a database can tie a function to a Cron Trigger. Nothing is stored, and there is no admin page.
 
 ```typescript
 import { createCronHandler } from '@ottabase/cron';
 
-const cron = createCronHandler<Env>()
-    .on('0 0 * * *', async ({ env }) => {
-        // Daily at midnight
-        await cleanupSessions(env.OBCF_D1);
-    })
-    .on('0 * * * *', async ({ env }) => {
-        // Every hour
-        await sendHourlyDigest(env);
-    })
-    .on('*/5 * * * *', async ({ env }) => {
-        // Every 5 minutes - heavy work? Use queue
-        const { dispatch } = await import('@ottabase/queue');
-        await dispatch(env.QUEUE, 'heavy-task', {});
-    });
+const cron = createCronHandler<CloudflareEnv>({
+    onError: (error, { cron }) => console.error(`${cron} failed: ${error.message}`),
+})
+    .on('0 0 * * *', async ({ env }) => {})
+    .on('0 * * * *', async ({ env, scheduledTime }) => {});
 
-export default {
-    scheduled: cron.handler,
-};
+export default { scheduled: cron.handler };
 ```
 
-### With Hooks
+Each expression must also be in `triggers.crons`, written the same way: the match is on the text. Without `onError`, a
+failing job fails the whole event. `onBeforeJob` and `onAfterJob` run around each job.
+
+## Put the scheduler together yourself
+
+otta-web and otta-worker have done this. Read on if you build an app from nothing; `apps/otta-worker/worker/cron.ts` is
+the shorter one to copy.
+
+`createScheduler({ enqueue })` holds the handlers. `tick(env, repository)` runs what is due, and your Worker's
+`scheduled` calls it. `createTaskRepository(model, driver)` reads and locks the tasks. Its `model` is a small object
+that passes your `appId` to `ScheduledTask`, not `ScheduledTask` itself.
+
+### One invocation for each run
+
+Without `enqueue`, all due tasks share one invocation and its limits (1,000 database queries, one share of CPU time).
+With it, the tick sends one queue message for each task:
 
 ```typescript
-const cron = createCronHandler<Env>({
-    onBeforeJob: async (ctx) => console.log(`Starting: ${ctx.cron}`),
-    onAfterJob: async (ctx) => console.log(`Completed: ${ctx.cron}`),
-    onError: async (err, ctx) => console.error(`Failed: ${err.message}`),
+import { CRON_JOB_TYPE, createScheduler } from '@ottabase/cron';
+import { dispatchBatch } from '@ottabase/queue';
+
+export const scheduler = createScheduler<CloudflareEnv>({
+    enqueue: async (env, runs) => {
+        if (!env.OBCF_QUEUE) return false;
+        const messages = runs.map((payload) => ({ type: CRON_JOB_TYPE, payload }));
+        const sent = await dispatchBatch(env.OBCF_QUEUE, messages);
+        if (!sent.success) throw sent.error;
+        return true;
+    },
 });
 ```
 
-## DB Scheduler (Laravel-Style)
+Return `false` to run the tasks here. If it throws, the tasks stay due for the next minute. The queue's handler for
+`CRON_JOB_TYPE` calls `scheduler.runQueued(job.payload, env, repository)`. Set the consumer's `max_batch_size` to `1`,
+or several runs share an invocation again.
 
-For dynamic tasks managed via database:
+## Reference
 
-### Prerequisites: Database Setup
+### Schedules
 
-The DB scheduler requires the `scheduled_tasks` table. Register the `ScheduledTask` model in your app's `registerModels`
-array, then create the table through the OttaORM init endpoint:
+Five fields: minute, hour, day of the month, month, day of the week (0 is Sunday). `*`, lists, ranges and steps work.
+When both day fields are set, either one is enough, as in standard cron.
 
-```bash
-curl -X POST http://localhost:3004/api/ottaorm/init
-```
+| Export                        | What it gives                                                                      |
+| ----------------------------- | ---------------------------------------------------------------------------------- |
+| `getNextRun(schedule, after)` | The next time, as a `Date`. Throws when there is none within eight years           |
+| `matchesCron(schedule, date)` | Whether this minute matches                                                        |
+| `parseCron(schedule)`         | The numbers in each field. Throws when the schedule is wrong                       |
+| `CronPresets`                 | `HOURLY`, `DAILY`, `DAILY_AT_9AM`, `WEEKLY`, `MONTHLY`, `EVERY_5_MINUTES` and more |
 
-Or create the table manually with this schema:
+### The scheduler
 
-```sql
-CREATE TABLE scheduled_tasks (
-  id TEXT PRIMARY KEY,
-  name TEXT NOT NULL,
-  description TEXT,
-  schedule TEXT NOT NULL,
-  task_type TEXT NOT NULL DEFAULT 'handler',
-  task TEXT NOT NULL,
-  payload TEXT,
-  is_active INTEGER NOT NULL DEFAULT 1,
-  timezone TEXT DEFAULT 'UTC',
-  last_run_at INTEGER,
-  next_run_at INTEGER,
-  last_status TEXT,
-  last_error TEXT,
-  run_count INTEGER NOT NULL DEFAULT 0,
-  fail_count INTEGER NOT NULL DEFAULT 0,
-  app_id TEXT,
-  created_at INTEGER NOT NULL,
-  updated_at INTEGER NOT NULL
-);
-CREATE INDEX scheduled_tasks_due_idx
-  ON scheduled_tasks (is_active, next_run_at, id);
-```
+| Method                              | Returns                                                                            |
+| ----------------------------------- | ---------------------------------------------------------------------------------- |
+| `handler(name, fn, description)`    | The scheduler. `registerHandlers({ name: { handler, description } })` adds several |
+| `getHandlers()`, `hasHandler(name)` | What is registered                                                                 |
+| `tick(env, repository)`             | `{ executed, failed, skipped, queued }`                                            |
+| `runTask(id, env, repository)`      | `{ taskId, status, error? }`, whatever the schedule says                           |
+| `runQueued(run, env, repository)`   | The same, for one queue message                                                    |
 
-### 1. Setup the Scheduler
+A `status` is `completed`, `failed`, `queued`, `not_found`, `locked` (not due any more, or running elsewhere) or
+`superseded` (a newer run took over).
 
-```typescript
-import { createScheduler, createTaskRepository, type TaskHandlerDefinitions } from '@ottabase/cron';
-import { ScheduledTask } from '@ottabase/ottaorm/models';
-import { createD1Driver } from '@ottabase/db/drizzle-d1';
+Options of `createScheduler`: `enqueue`, `onBeforeTask`, `onAfterTask`, `onError` and `logger`. `createTaskRepository`
+takes `{ lockTimeoutMs }` as its third argument, five minutes unless you say otherwise.
 
-interface CronPayloads extends Record<string, unknown> {
-    'queue:send-digest': { userId: string };
-}
+### Tables
 
-const handlers = {
-    'queue:send-digest': {
-        description: 'Dispatch the daily digest job.',
-        handler: async ({ env, payload }) => {
-            await env.QUEUE.send({ type: 'send-digest', payload });
-        },
-    },
-} satisfies TaskHandlerDefinitions<Env, CronPayloads>;
+`scheduled_tasks`, a core table of [`@ottabase/ottaorm`](../ottaorm/README.md).
 
-// Keep this registry in one app-owned module. The Worker entrypoint and admin
-// handler list should both import this exact scheduler instance.
-const scheduler = createScheduler<Env>().registerHandlers<CronPayloads>(handlers);
+## Limits
 
-export default {
-    async scheduled(controller: ScheduledController, env: Env, _ctx: ExecutionContext) {
-        // Run tick every minute to check for due tasks
-        if (controller.cron === '* * * * *') {
-            const driver = createD1Driver(env.OBCF_D1);
-            const repository = createTaskRepository(ScheduledTask, driver);
-            await scheduler.tick(env, repository);
-        }
-    },
-};
-```
-
-The `createTaskRepository` requires a database driver for atomic locking - this ensures only one worker executes a task
-even when multiple workers are triggered simultaneously.
-
-Without a queue (below), `tick()` runs due tasks one after another and resolves with final counts once they have all
-settled: `{ executed, failed, skipped, queued }`. `failed` includes a task whose bookkeeping (lock, reload, status
-write) threw; the remaining due tasks still run. `skipped` covers lost locks and superseded executions. Only a failure
-to list due tasks (or to enqueue them) rejects the tick.
-
-#### Each run in its own invocation (queue)
-
-Inline, every due task shares the one scheduled invocation: its 1000 D1 queries, its CPU time and its wall time. A
-package that sizes its batches for a whole invocation cannot count on that when several tasks fall due at the top of the
-hour. Give the scheduler an `enqueue` option and `tick()` only selects the due tasks and sends one `CRON_JOB_TYPE`
-(`cron:run`) message per task (`{ queued: n }`); the queue consumer runs each with `runQueued()` in an invocation of its
-own. `enqueue` resolves `false` when there is no queue (local tests, an app without the binding) and the tick runs
-inline as above.
-
-```typescript
-import { CRON_JOB_TYPE, createScheduler, createTaskRepository, type CronJobPayload } from '@ottabase/cron';
-import { createD1Driver } from '@ottabase/db/drizzle-d1';
-import { ScheduledTask } from '@ottabase/ottaorm/models';
-import { createRegistry, dispatchBatch, type JobHandler } from '@ottabase/queue';
-
-const scheduler = createScheduler<Env>({
-    enqueue: async (env, runs) => {
-        if (!env.QUEUE) return false; // no queue bound: run inline
-        const sent = await dispatchBatch(
-            env.QUEUE,
-            runs.map((payload) => ({ type: CRON_JOB_TYPE, payload })),
-        );
-        if (!sent.success) throw sent.error; // rejects the tick; the rows stay due for the next one
-        return true;
-    },
-}).registerHandlers<CronPayloads>(handlers);
-
-// The consumer half, registered on the app's queue registry
-const runQueued: JobHandler<CronJobPayload, Env> = async (job, ctx) => {
-    const driver = createD1Driver(ctx.env.OBCF_D1);
-    await scheduler.runQueued(job.payload, ctx.env, createTaskRepository(ScheduledTask, driver));
-};
-const registry = createRegistry<Env>().register(CRON_JOB_TYPE, runQueued);
-```
-
-The lock is the same in both modes, so nothing about a run changes: it is never run twice for the same due time, a
-crashed run's lock lapses after `lockTimeoutMs` (5 minutes), and a failure is recorded on its row and reaches `onError`.
-`runQueued()` acquires the lock first; a delivery that finds the task done, no longer due or running elsewhere comes
-back `locked`, so a duplicate delivery is a no-op. A task failure resolves (it is recorded, the queue must not retry
-it); only a bookkeeping error rejects, so the queue retries the message.
-
-A queue consumer invocation processes a whole batch, so set the consumer's `max_batch_size` to `1` or the runs of one
-batch share an invocation again.
-
-`runTask(taskId)` (a manual "run now") takes the same path: with a queue it returns `queued` and the run executes in its
-own invocation. A manual run ignores the schedule and the active flag; the message carries when it was requested, and
-the lock admits it only while no run has started since, so a redelivered request is a no-op as well.
-
-### 2. Add Tasks to Database
-
-```typescript
-import { ScheduledTask } from '@ottabase/ottaorm/models';
-
-// Create a scheduled task
-await ScheduledTask.createRegistered(
-    {
-        name: 'daily-digest',
-        description: 'Dispatch the daily digest',
-        schedule: '0 0 * * *', // Daily at midnight
-        taskType: 'handler',
-        task: 'queue:send-digest',
-        payload: JSON.stringify({ userId: 'user-123' }),
-        isActive: true,
-    },
-    scheduler.getHandlers().map((handler) => handler.name),
-);
-
-// Create with payload
-await ScheduledTask.createRegistered(
-    {
-        name: 'user-digest',
-        schedule: '0 9 * * *', // Daily at 9am
-        taskType: 'handler',
-        task: 'queue:send-digest',
-        payload: JSON.stringify({ userId: 'user-123' }),
-    },
-    scheduler.getHandlers().map((handler) => handler.name),
-);
-```
-
-The model rejects invalid cron expressions, non-UTC timezones, non-handler task types, unknown registered handlers, and
-malformed JSON payloads. It initializes `nextRunAt` during creation, so an active row becomes eligible without a second
-setup write.
-
-### 3. Configure wrangler.jsonc
-
-```jsonc
-{
-    "triggers": {
-        "crons": ["* * * * *"], // Every-minute database scheduler tick
-    },
-}
-```
-
-### 4. Pushing to Queue from Scheduled Tasks
-
-Handlers can dispatch jobs to `@ottabase/queue` for heavy/retriable work:
-
-```typescript
-import { createScheduler } from '@ottabase/cron';
-import { AuditLog } from '@ottabase/ottaorm/models';
-import { dispatch } from '@ottabase/queue';
-
-const scheduler = createScheduler<Env>()
-    // Light work: run directly
-    .handler('audit:prune', async ({ payload }) => {
-        await AuditLog.pruneOlderThan(payload?.olderThanDays ?? 90, 'my-app');
-    })
-    // Heavy work: push to queue for async processing with retries
-    .handler('process:reports', async ({ env, payload }) => {
-        // Dispatch to queue - will be processed by queue consumer with retries
-        await dispatch(env.QUEUE, 'generate-report', {
-            reportId: payload.reportId,
-            userId: payload.userId,
-        });
-    })
-    // Batch work: fan out to multiple queue jobs
-    .handler('daily:notifications', async ({ env }) => {
-        const users = await getActiveUsers(env.OBCF_D1);
-        for (const user of users) {
-            await dispatch(env.QUEUE, 'send-notification', { userId: user.id });
-        }
-    });
-```
-
-This pattern keeps cron handlers fast (just dispatch) while leveraging queue for:
-
-- Automatic retries on failure
-- Parallel processing
-- Rate limiting
-- Dead letter queue for failed jobs
-
-## Cron Parser Utilities
-
-```typescript
-import { parseCron, matchesCron, getNextRun, CronPresets } from '@ottabase/cron';
-
-// Parse expression
-const parsed = parseCron('0 9 * * 1-5');
-// { minutes: [0], hours: [9], days: [1-31], months: [1-12], weekdays: [1,2,3,4,5] }
-
-// Check if date matches
-matchesCron('0 9 * * *', new Date(Date.now())); // true/false
-
-// Get next occurrence
-const next = getNextRun('0 0 * * *'); // Next midnight
-
-// Use presets
-CronPresets.DAILY; // "0 0 * * *"
-CronPresets.HOURLY; // "0 * * * *"
-CronPresets.EVERY_5_MINUTES; // "*/5 * * * *"
-CronPresets.WEEKDAYS_9AM; // "0 9 * * 1-5"
-```
-
-## ScheduledTask Model
-
-The `@ottabase/ottaorm` package includes a `ScheduledTask` model:
-
-```typescript
-import { ScheduledTask } from '@ottabase/ottaorm/models';
-
-// Query helpers
-const active = await ScheduledTask.active();
-const due = await ScheduledTask.due();
-const task = await ScheduledTask.findByName('daily-cleanup');
-
-// Definition helper
-await task.toggle(); // Toggle active status
-```
-
-Execution status is owned by the scheduler repository. It uses the model's atomic lock/complete/fail transitions with
-the exact start timestamp as a fencing token (`acquireExecutionLock` takes `requestedAt`: `null` for a scheduled run,
-which must be active and due, or a manual run's request time, which must have no run since); application code should not
-write `lastStatus`, counters, or run timestamps directly. Handlers must still be idempotent because reclaiming a Worker
-that exceeded the lock timeout cannot undo side effects that Worker already performed.
-
-### Schema
-
-| Column      | Type      | Description                                                           |
-| ----------- | --------- | --------------------------------------------------------------------- |
-| id          | text      | Primary key (UUID)                                                    |
-| name        | text      | Task name                                                             |
-| description | text      | Optional description                                                  |
-| schedule    | text      | Cron expression                                                       |
-| taskType    | text      | `handler` (the only executable type)                                  |
-| task        | text      | Name from the application-owned handler registry                      |
-| payload     | text      | JSON payload                                                          |
-| isActive    | boolean   | Whether task is active                                                |
-| timezone    | text      | Reserved for future use (currently ignored, all schedules run in UTC) |
-| lastRunAt   | timestamp | Last execution time                                                   |
-| nextRunAt   | timestamp | Next scheduled run                                                    |
-| lastStatus  | text      | "success", "failed", "running"                                        |
-| lastError   | text      | Last error message                                                    |
-| runCount    | integer   | Total runs                                                            |
-| failCount   | integer   | Failed runs                                                           |
-
-## API Reference
-
-### createCronHandler<Env>(options?)
-
-Create a static cron handler.
-
-### createScheduler<Env>(options?)
-
-Create a DB-driven scheduler. Options: `onBeforeTask`, `onAfterTask`, `onError`, `logger`, and `enqueue(env, runs)` to
-give every run its own invocation.
-
-| Method                       | What it does                                                                                    |
-| ---------------------------- | ----------------------------------------------------------------------------------------------- |
-| `tick(env, repository)`      | Run (or, with `enqueue`, queue) every due task. `{ executed, failed, skipped, queued }`         |
-| `runTask(taskId, env, repo)` | Manual run now, whatever the schedule: `completed`, `failed`, `locked`, `not_found` or `queued` |
-| `runQueued(run, env, repo)`  | The `CRON_JOB_TYPE` consumer: execute one queued `CronJobPayload` here                          |
-
-### CronContext
-
-```typescript
-interface CronContext<E> {
-    env: E; // Worker environment
-    controller: ScheduledController;
-    ctx: ExecutionContext;
-    cron: string; // Cron expression
-    scheduledTime: Date;
-}
-```
-
-### SchedulerContext
-
-```typescript
-interface SchedulerContext<E, P> {
-    env: E;
-    taskId: string;
-    taskName: string;
-    schedule: string;
-    payload: P | null;
-}
-```
-
-## License
-
-MIT
+- All times are UTC. A task cannot have a time zone.
+- The smallest step is one minute.
+- One tick takes at most 100 tasks. The others wait for the next minute.
+- Names of days and months (`MON`, `JAN`), `7` for Sunday, and `@daily` are not understood.
+- A task that is turned off while it is due does not run. A task whose schedule can no longer be read is turned off.

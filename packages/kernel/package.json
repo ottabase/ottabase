@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/kernel",
     "version": "0.1.0",
-    "description": "The Ottabase package contract: one manifest declares a package's tables, models, policies, routes, cron, queue, events, nav, env and health, and one registry wires all of them into the app",
+    "description": "The contract every package follows.",
     "type": "module",
     "exports": {
         ".": {

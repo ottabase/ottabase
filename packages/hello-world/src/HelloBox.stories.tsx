@@ -4,12 +4,8 @@ import { HelloBox } from './HelloBox';
 const meta: Meta<typeof HelloBox> = {
     title: 'HelloBox',
     component: HelloBox,
-    parameters: {
-        layout: 'centered',
-    },
-    args: {
-        name: 'World',
-    },
+    parameters: { layout: 'centered' },
+    args: { name: 'World' },
     tags: ['autodocs'],
 };
 
@@ -19,19 +15,27 @@ type Story = StoryObj<typeof HelloBox>;
 
 export const Default: Story = {};
 
-export const CustomName: Story = {
-    args: {
-        name: 'Ottabase',
-    },
+export const SomebodyElse: Story = {
+    name: 'Somebody else',
+    args: { name: 'Ada' },
 };
 
-export const WithCustomStyle: Story = {
+export const LongName: Story = {
+    name: 'A long name on a narrow page',
+    args: { name: 'Maximiliana Featherstonehaugh-Cholmondeley' },
+    decorators: [
+        (Story) => (
+            <div style={{ width: '15rem' }}>
+                <Story />
+            </div>
+        ),
+    ],
+};
+
+export const YourOwnStyle: Story = {
+    name: 'Your own style',
     args: {
-        name: 'Storybook',
-        style: {
-            backgroundColor: '#0d1117',
-            color: '#f0f6fc',
-            borderColor: '#58a6ff',
-        },
+        name: 'Ada',
+        style: { backgroundColor: 'hsl(var(--accent))', borderColor: 'hsl(var(--accent-line))' },
     },
 };

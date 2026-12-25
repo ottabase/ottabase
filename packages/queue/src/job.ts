@@ -193,19 +193,11 @@ export class Dispatcher {
         jobs: Array<{ type: string; payload: T; options?: DispatchOptions }>,
     ): Promise<QueueResult<{ count: number; dispatched: number }>> {
         // Group jobs by priority and filter duplicates
-        const jobsByPriority: Record<JobPriority, Array<{ body: QueuedJob; options?: { delaySeconds?: number } }>> = {
-            high: [],
-            normal: [],
-            low: [],
-        };
-
-        let skipped = 0;
+        type Batch = Array<{ body: QueuedJob; options?: { delaySeconds?: number } }>;
+        const jobsByPriority: Record<JobPriority, Batch> = { high: [], normal: [], low: [] };
 
         for (const j of jobs) {
-            if (await this.isDuplicate(j.type, j.options)) {
-                skipped++;
-                continue;
-            }
+            if (await this.isDuplicate(j.type, j.options)) continue;
 
             const priority = j.options?.priority ?? this.defaultPriority;
             jobsByPriority[priority].push({
@@ -214,34 +206,16 @@ export class Dispatcher {
             });
         }
 
-        // If using single adapter, send all together
-        if (this.adapter) {
-            const allJobs = [...jobsByPriority.high, ...jobsByPriority.normal, ...jobsByPriority.low];
-
-            if (allJobs.length === 0) {
-                return { success: true, data: { count: jobs.length, dispatched: 0 } };
-            }
-
-            const result = await this.adapter.sendBatch(allJobs);
-            if (!result.success) {
-                return { success: false, error: result.error };
-            }
-
-            return {
-                success: true,
-                data: { count: jobs.length, dispatched: allJobs.length },
-            };
+        // One batch for each queue, urgent jobs first. Priorities without a queue of their own share one, as in dispatch()
+        const batches = new Map<QueueAdapter, Batch>();
+        for (const priority of ['high', 'normal', 'low'] as JobPriority[]) {
+            if (jobsByPriority[priority].length === 0) continue;
+            const adapter = this.getAdapterForPriority(priority);
+            batches.set(adapter, [...(batches.get(adapter) ?? []), ...jobsByPriority[priority]]);
         }
 
-        // Send to respective priority queues
         let dispatched = 0;
-        for (const priority of ['high', 'normal', 'low'] as JobPriority[]) {
-            const batch = jobsByPriority[priority];
-            if (batch.length === 0) continue;
-
-            const adapter = this.priorityAdapters?.[priority];
-            if (!adapter) continue;
-
+        for (const [adapter, batch] of batches) {
             const result = await adapter.sendBatch(batch);
             if (!result.success) {
                 return { success: false, error: result.error };
