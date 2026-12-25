@@ -178,20 +178,15 @@ export async function handleCloudflareQueue(context: ApiRouteContext): Promise<R
             return errorResponse('Failed to list messages', 500);
         }
 
-        const messages: any[] = [];
-        for (const key of listResult.data.keys.slice(0, 20)) {
-            const result = await kv.get(key.name);
-            if (result.success && result.data) {
-                try {
-                    const message = JSON.parse(result.data as string);
-                    messages.push({ key: key.name, ...message });
-                } catch {
-                    // ignore
-                }
-            }
-        }
-
-        messages.sort((a, b) => Number(b.sentAt) - Number(a.sentAt));
+        // The names hold the time and come in order, so the last twenty are the newest
+        const newest = listResult.data.keys.slice(-20).reverse();
+        const read = await Promise.all(
+            newest.map(async (key) => {
+                const result = await kv.get<Record<string, unknown>>(key.name);
+                return result.success && result.data ? { key: key.name, ...result.data } : null;
+            }),
+        );
+        const messages = read.filter((message) => message !== null);
 
         return jsonResponse({ messages });
     }

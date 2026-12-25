@@ -35,6 +35,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   tasks. One table names the requests (`apps/otta-web/worker/lib/audit-trail.ts`), so a package needs no audit code of
   its own. Rows keep a few safe fields and the names of the rest, never a body. Things no organization owns go on the
   platform's trail.
+- **The queues page lists the jobs the app can run.** It showed five names written into the route; it now reads the
+  package registry, so events, scheduled tasks and jobs of installed packages are there too
+  (`apps/otta-web/ottabase/queue/job-kinds.ts` holds the words).
 - **Security: the Amazon SES webhook needs its secret.** Without `EMAIL_SES_WEBHOOK_SECRET`, `POST /api/email/hooks/ses`
   accepted anybody: it could mark any address as dead and make the Worker open any address. It now answers 503, and a
   subscription is confirmed on Amazon's own hosts only.

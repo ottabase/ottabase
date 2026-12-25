@@ -13,6 +13,7 @@ import {
     retryAllDLQJobs,
     retryDLQJob,
 } from '../../ottabase/queue';
+import { queueJobKinds } from '../../ottabase/queue/job-kinds';
 import { requireAdminAccess } from '../lib/admin-guard';
 import type { ApiRouteContext } from './router';
 
@@ -34,18 +35,10 @@ export async function handleAdminQueuesOverview(context: AdminQueuesContext): Pr
         }
     }
 
-    const registeredHandlers = [
-        { type: 'send-email', description: 'Send email notifications' },
-        { type: 'process-order', description: 'Process order transactions' },
-        { type: 'generate-report', description: 'Generate reports asynchronously' },
-        { type: 'sync-data', description: 'Synchronize data between systems' },
-        { type: 'batch-task', description: 'Generic batch processing task' },
-    ];
-
     return jsonResponse({
         stats,
         pendingCount,
-        registeredHandlers,
+        registeredHandlers: queueJobKinds(),
         queueBinding: env.OBCF_QUEUE ? 'configured' : 'not configured',
     });
 }

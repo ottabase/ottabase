@@ -446,6 +446,8 @@ export function createAppQueueHandler() {
     const jobStartTimes = new Map<string, number>();
 
     return createQueueHandler(createAppQueueRegistry(), {
+        // Jobs sent with `then` go back to the same queue
+        chainQueue: (env) => env.OBCF_QUEUE,
         onBeforeProcess: async (job: QueuedJob) => {
             const jobId = job.meta?.id || 'unknown';
             jobStartTimes.set(jobId, Date.now());

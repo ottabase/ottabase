@@ -1,928 +1,650 @@
-import { useState } from 'react';
-import { Link } from '@tanstack/react-router';
-import { useQuery } from '@tanstack/react-query';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { RelativeTime } from '@/components/RelativeTime';
+import { api, getErrorMessage } from '@/lib/api';
 import { useApiMutation } from '@ottabase/ottaorm/client';
 import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
+    Alert,
+    AlertDescription,
+    AlertTitle,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
     ConfirmDialog,
+    CountBadge,
+    DataList,
+    DataListItem,
+    DataListLabel,
+    DataListValue,
+    Empty,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    PageHeader,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetFooter,
+    SheetHeader,
+    SheetTitle,
+    SkeletonRows,
+    Stat,
+    StatGroup,
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+    Tabs,
+    TabsContent,
+    TabsList,
+    TabsTrigger,
+    TickLine,
+    toast,
+    Verdict,
 } from '@ottabase/ui';
 import { JsonEditor, type JsonValue } from '@ottabase/ui/json-editor';
-import { api, isApiError } from '@/lib/api';
+import { useQuery } from '@tanstack/react-query';
+import { Layers, RefreshCw, RotateCcw, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { some } from '../words';
 import {
-    ArrowLeft,
-    RefreshCw,
-    Clock,
-    CheckCircle,
-    XCircle,
-    Activity,
-    Layers,
-    RotateCcw,
-    AlertTriangle,
-    Play,
-    Trash2,
-} from 'lucide-react';
+    duration,
+    jobTypes,
+    queueVerdict,
+    SCHEDULED_RUN_TYPE,
+    successRate,
+    type DeadJob,
+    type ProcessedJob,
+    type QueueOverview,
+} from './queue-jobs';
 
-interface QueueStats {
-    totalDispatched: number;
-    totalProcessed: number;
-    totalFailed: number;
-    totalDLQ: number;
-    byJobType: Record<string, { dispatched: number; processed: number; failed: number }>;
-    lastUpdated: number;
-}
+type View = 'types' | 'done' | 'failed' | 'dead';
+type Asking = { what: 'retry-all' | 'delete-all' | 'reset' } | { what: 'delete'; job: DeadJob };
 
-interface QueueOverview {
-    stats: QueueStats;
-    pendingCount: number;
-    registeredHandlers: Array<{ type: string; description: string }>;
-    queueBinding: string;
-}
+/** The page says what did not load, where it would be: no toast repeats it. */
+const SAID_HERE = { meta: { errorPresentation: 'inline' } };
 
-interface ProcessedJob {
-    id: string;
-    type: string;
-    status: 'completed' | 'failed';
-    processedAt: number;
-    duration?: number;
-    error?: string;
-    attempts: number;
-}
-
-interface PendingJob {
-    key: string;
-    action?: string;
-    userId?: string;
-    data?: unknown;
-    sentAt: number;
-    type: 'single' | 'batch';
-}
-
-interface DLQJob {
-    id: string;
-    type: string;
-    payload: unknown;
-    error: string;
-    failedAt: number;
-    attempts: number;
-}
-
-interface PaginatedDLQResult {
-    jobs: DLQJob[];
-    cursor?: string;
-    hasMore: boolean;
-}
-
-type TabType = 'overview' | 'pending' | 'processed' | 'failed' | 'dlq';
-
-const MICRO_LABEL = 'text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground';
-
-/** The queue job a scheduled task runs as (`CRON_JOB_TYPE` in `@ottabase/cron`, a Worker-side package). */
-const SCHEDULED_RUN_TYPE = 'cron:run';
-const STATUS_CHIP =
-    'inline-flex items-center gap-1.5 rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border';
-
+/**
+ * /admin/infrastructure/queues: is background work getting done, and what gave up. Jobs that gave up come first, with
+ * what to do about them; the numbers above the list are also the way into it.
+ */
 export function AdminQueuePage() {
-    const [activeTab, setActiveTab] = useState<TabType>('overview');
-    const [isResetting, setIsResetting] = useState(false);
-    const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
-    const [deletingJobId, setDeletingJobId] = useState<string | null>(null);
-    const [isRetryingAll, setIsRetryingAll] = useState(false);
-    const [isPurgingDLQ, setIsPurgingDLQ] = useState(false);
-    const [resetStatsDialog, setResetStatsDialog] = useState(false);
-    const [deleteJobDialog, setDeleteJobDialog] = useState<string | null>(null);
-    const [retryAllDialog, setRetryAllDialog] = useState(false);
-    const [purgeDLQDialog, setPurgeDLQDialog] = useState(false);
-    const [alertDialog, setAlertDialog] = useState<{
-        open: boolean;
-        title: string;
-        message: string;
-    }>({ open: false, title: '', message: '' });
-    // Fetch queue overview
+    const [view, setView] = useState<View>('types');
+    const [openJob, setOpenJob] = useState<DeadJob | ProcessedJob | null>(null);
+    const [asking, setAsking] = useState<Asking | null>(null);
+
     const {
         data: overview,
-        isLoading: loadingOverview,
-        refetch: refetchOverview,
+        isLoading,
+        isFetching,
+        error,
+        refetch,
     } = useQuery({
         queryKey: ['admin', 'queues', 'overview'],
         queryFn: () => api<QueueOverview>('/api/admin/queues'),
-        refetchInterval: 10000, // Refresh every 10 seconds
+        refetchInterval: 10_000,
+        ...SAID_HERE,
     });
-
-    // Fetch pending jobs
-    const { data: pendingData, isLoading: loadingPending } = useQuery({
-        queryKey: ['admin', 'queues', 'pending'],
-        queryFn: () => api<{ jobs: PendingJob[] }>('/api/admin/queues/pending'),
-        enabled: activeTab === 'pending',
-    });
-
-    // Fetch processed jobs
-    const { data: processedData, isLoading: loadingProcessed } = useQuery({
+    const done = useQuery({
         queryKey: ['admin', 'queues', 'processed'],
         queryFn: () => api<{ jobs: ProcessedJob[] }>('/api/admin/queues/processed'),
-        enabled: activeTab === 'processed',
+        enabled: view === 'done',
+        ...SAID_HERE,
     });
-
-    // Fetch failed jobs
-    const { data: failedData, isLoading: loadingFailed } = useQuery({
+    const failed = useQuery({
         queryKey: ['admin', 'queues', 'failed'],
         queryFn: () => api<{ jobs: ProcessedJob[] }>('/api/admin/queues/failed'),
-        enabled: activeTab === 'failed',
+        enabled: view === 'failed',
+        ...SAID_HERE,
     });
-
-    // Fetch DLQ jobs
-    const {
-        data: dlqData,
-        isLoading: loadingDLQ,
-        refetch: refetchDLQ,
-    } = useQuery({
+    const dead = useQuery({
         queryKey: ['admin', 'queues', 'dlq'],
-        queryFn: () => api<PaginatedDLQResult>('/api/admin/queues/dlq?limit=100'),
-        enabled: activeTab === 'dlq',
+        queryFn: () => api<{ jobs: DeadJob[]; hasMore: boolean }>('/api/admin/queues/dlq?limit=100'),
+        enabled: view === 'dead',
+        ...SAID_HERE,
     });
 
-    const resetStatsMutation = useApiMutation({
-        endpoint: '/api/admin/queues/reset-stats',
-        method: 'POST',
-        invalidateKeys: [['admin', 'queues']],
-        mutationOptions: {
-            onSuccess: () => {
-                setIsResetting(false);
-                setResetStatsDialog(false);
-            },
-            onError: (err) => {
-                setIsResetting(false);
-                setResetStatsDialog(false);
-                setAlertDialog({
-                    open: true,
-                    title: 'Error',
-                    message: isApiError(err) ? err.message : 'Failed to reset stats',
-                });
-            },
+    const invalidateKeys = [['admin', 'queues']];
+    const settle = (text: string) => ({
+        onSuccess: () => {
+            toast.success(text);
+            setAsking(null);
+            setOpenJob(null);
+        },
+        onError: (err: unknown) => {
+            toast.error('That did not work', { description: getErrorMessage(err) });
+            setAsking(null);
         },
     });
-
-    const retryJobMutation = useApiMutation<unknown, string>({
+    const retryOne = useApiMutation<unknown, string>({
         endpoint: (jobId) => `/api/admin/queues/dlq/${jobId}/retry`,
         method: 'POST',
-        invalidateKeys: [['admin', 'queues']],
-        mutationOptions: {
-            onSuccess: () => setRetryingJobId(null),
-            onError: (err) => {
-                setRetryingJobId(null);
-                setAlertDialog({
-                    open: true,
-                    title: 'Error',
-                    message: isApiError(err) ? err.message : 'Failed to retry job',
-                });
-            },
-        },
+        invalidateKeys,
+        mutationOptions: settle('Sent again'),
     });
-
-    const deleteJobMutation = useApiMutation<unknown, string>({
+    const deleteOne = useApiMutation<unknown, string>({
         endpoint: (jobId) => `/api/admin/queues/dlq/${jobId}`,
         method: 'DELETE',
-        invalidateKeys: [['admin', 'queues']],
-        mutationOptions: {
-            onSuccess: () => {
-                setDeletingJobId(null);
-                setDeleteJobDialog(null);
-            },
-            onError: (err) => {
-                setDeletingJobId(null);
-                setDeleteJobDialog(null);
-                setAlertDialog({
-                    open: true,
-                    title: 'Error',
-                    message: isApiError(err) ? err.message : 'Failed to delete job',
-                });
-            },
-        },
+        invalidateKeys,
+        mutationOptions: settle('Job deleted'),
     });
-
-    const retryAllMutation = useApiMutation<{ success: number; failed: number }>({
+    const retryAll = useApiMutation<{ success: number; failed: number }>({
         endpoint: '/api/admin/queues/dlq/retry-all',
         method: 'POST',
-        invalidateKeys: [['admin', 'queues']],
+        invalidateKeys,
         mutationOptions: {
+            ...settle(''),
             onSuccess: (result) => {
-                setIsRetryingAll(false);
-                setRetryAllDialog(false);
-                setAlertDialog({
-                    open: true,
-                    title: 'Success',
-                    message: `Retried ${result.success} jobs. ${result.failed} failed.`,
-                });
-            },
-            onError: (err) => {
-                setIsRetryingAll(false);
-                setRetryAllDialog(false);
-                setAlertDialog({
-                    open: true,
-                    title: 'Error',
-                    message: isApiError(err) ? err.message : 'Failed to retry jobs',
-                });
+                setAsking(null);
+                const text = `${some(result.success, 'job')} sent again`;
+                if (result.failed > 0) toast.warning(text, { description: `${result.failed} could not be sent.` });
+                else toast.success(text);
             },
         },
     });
-
-    const purgeDLQMutation = useApiMutation<{ deleted: number }>({
+    const deleteAll = useApiMutation<{ deleted: number }>({
         endpoint: '/api/admin/queues/dlq',
         method: 'DELETE',
-        invalidateKeys: [['admin', 'queues']],
+        invalidateKeys,
         mutationOptions: {
+            ...settle(''),
             onSuccess: (result) => {
-                setIsPurgingDLQ(false);
-                setPurgeDLQDialog(false);
-                setAlertDialog({ open: true, title: 'Success', message: `Deleted ${result.deleted} jobs from DLQ.` });
-            },
-            onError: (err) => {
-                setIsPurgingDLQ(false);
-                setPurgeDLQDialog(false);
-                setAlertDialog({
-                    open: true,
-                    title: 'Error',
-                    message: isApiError(err) ? err.message : 'Failed to purge DLQ',
-                });
+                setAsking(null);
+                toast.success(`${some(result.deleted, 'job')} deleted`);
             },
         },
     });
-
-    const handleResetStats = () => setResetStatsDialog(true);
-    const handleConfirmResetStats = () => {
-        setIsResetting(true);
-        resetStatsMutation.mutate({});
-    };
-
-    const handleRetryJob = (jobId: string) => {
-        setRetryingJobId(jobId);
-        retryJobMutation.mutate(jobId);
-    };
-    const handleDeleteJob = (jobId: string) => setDeleteJobDialog(jobId);
-    const handleConfirmDeleteJob = () => {
-        if (!deleteJobDialog) return;
-        setDeletingJobId(deleteJobDialog);
-        deleteJobMutation.mutate(deleteJobDialog);
-    };
-
-    const handleRetryAll = () => setRetryAllDialog(true);
-    const handleConfirmRetryAll = () => {
-        setIsRetryingAll(true);
-        retryAllMutation.mutate({});
-    };
-
-    const handlePurgeDLQ = () => setPurgeDLQDialog(true);
-    const handleConfirmPurgeDLQ = () => {
-        setIsPurgingDLQ(true);
-        purgeDLQMutation.mutate({});
-    };
+    const resetStats = useApiMutation({
+        endpoint: '/api/admin/queues/reset-stats',
+        method: 'POST',
+        invalidateKeys,
+        mutationOptions: settle('Counting from zero'),
+    });
 
     const stats = overview?.stats;
-    const successRate =
-        stats && stats.totalProcessed > 0
-            ? ((stats.totalProcessed / (stats.totalProcessed + stats.totalFailed)) * 100).toFixed(1)
-            : '0';
+    const deadCount = stats?.totalDLQ ?? 0;
+    const bound = overview?.queueBinding === 'configured';
+    const rate = stats ? successRate({ processed: stats.totalProcessed, failed: stats.totalFailed }) : null;
+    const busy = [retryAll, deleteAll, deleteOne, resetStats].some((mutation) => mutation.isPending);
+
+    const confirm = () => {
+        if (!asking) return;
+        if (asking.what === 'retry-all') retryAll.mutate({});
+        else if (asking.what === 'delete-all') deleteAll.mutate({});
+        else if (asking.what === 'reset') resetStats.mutate({});
+        else if ('job' in asking) deleteOne.mutate(asking.job.id);
+    };
 
     return (
-        <div className="space-y-8">
-            <div className="space-y-4">
-                <Button asChild variant="ghost" size="sm" className="-ml-2 w-fit gap-1.5 text-muted-foreground">
-                    <Link to="/admin">
-                        <ArrowLeft className="h-4 w-4" />
-                        Back to Admin
-                    </Link>
-                </Button>
-
-                <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                    <div className="space-y-1.5">
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">Queue Management</h1>
-                        <p className="max-w-3xl text-muted-foreground">Monitor and manage background job queues</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="gap-1.5 text-muted-foreground"
-                            onClick={() => refetchOverview()}
-                            disabled={loadingOverview}
-                        >
-                            <RefreshCw className={`h-4 w-4 ${loadingOverview ? 'animate-spin' : ''}`} />
-                            Refresh
-                        </Button>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="gap-1.5 text-muted-foreground"
-                            onClick={handleResetStats}
-                            disabled={isResetting}
-                        >
-                            <RotateCcw className={`h-4 w-4 ${isResetting ? 'animate-spin' : ''}`} />
-                            Reset Stats
-                        </Button>
-                    </div>
-                </div>
-            </div>
-
-            {/* Status Banner */}
-            <Card>
-                <CardContent className="flex items-center gap-3 py-3">
-                    {overview?.queueBinding === 'configured' ? (
-                        <>
-                            <CheckCircle className="h-5 w-5 text-success" />
-                            <span className="text-sm">Queue binding is configured and operational</span>
-                        </>
-                    ) : (
-                        <>
-                            <Clock className="h-5 w-5 text-warning" />
-                            <span className="text-sm">Queue binding not configured - jobs will not be processed</span>
-                        </>
-                    )}
-                </CardContent>
-            </Card>
-
-            {/* Stats Cards */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-                <Card>
-                    <CardHeader className="pb-2">
-                        <CardDescription className={MICRO_LABEL}>Total Dispatched</CardDescription>
-                        <CardTitle className="text-2xl font-semibold">{stats?.totalDispatched ?? 0}</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <p className="text-xs text-muted-foreground">Jobs sent to queue</p>
-                    </CardContent>
-                </Card>
-
-                <Card>
-                    <CardHeader className="pb-2">
-                        <CardDescription className={MICRO_LABEL}>Processed</CardDescription>
-                        <CardTitle className="text-2xl font-semibold text-success">
-                            {stats?.totalProcessed ?? 0}
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <p className="text-xs text-muted-foreground">Successfully completed</p>
-                    </CardContent>
-                </Card>
-
-                <Card>
-                    <CardHeader className="pb-2">
-                        <CardDescription className={MICRO_LABEL}>Failed</CardDescription>
-                        <CardTitle className="text-2xl font-semibold text-destructive">
-                            {stats?.totalFailed ?? 0}
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <p className="text-xs text-muted-foreground">Failed after retries</p>
-                    </CardContent>
-                </Card>
-
-                <Card>
-                    <CardHeader className="pb-2">
-                        <CardDescription className={MICRO_LABEL}>Dead Letter Queue</CardDescription>
-                        <CardTitle className="text-2xl font-semibold text-warning">{stats?.totalDLQ ?? 0}</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <p className="text-xs text-muted-foreground">Awaiting manual retry</p>
-                    </CardContent>
-                </Card>
-
-                <Card>
-                    <CardHeader className="pb-2">
-                        <CardDescription className={MICRO_LABEL}>Success Rate</CardDescription>
-                        <CardTitle className="text-2xl font-semibold">{successRate}%</CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <p className="text-xs text-muted-foreground">Completion rate</p>
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* Tabs */}
-            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-muted/40 p-1">
-                {[
-                    { id: 'overview' as const, label: 'Overview', icon: Activity },
-                    {
-                        id: 'pending' as const,
-                        label: 'Pending',
-                        icon: Clock,
-                        count: overview?.pendingCount,
-                    },
-                    { id: 'processed' as const, label: 'Processed', icon: CheckCircle },
-                    {
-                        id: 'failed' as const,
-                        label: 'Failed',
-                        icon: XCircle,
-                        count: stats?.totalFailed,
-                    },
-                    {
-                        id: 'dlq' as const,
-                        label: 'Dead Letter',
-                        icon: AlertTriangle,
-                        count: stats?.totalDLQ,
-                    },
-                ].map((tab) => (
-                    <button
-                        key={tab.id}
-                        onClick={() => setActiveTab(tab.id)}
-                        className={`flex items-center gap-2 rounded-md px-3 py-1.5 text-sm outline-hidden transition-colors duration-normal focus-visible:ring-2 focus-visible:ring-ring ${
-                            activeTab === tab.id
-                                ? 'bg-background font-medium text-foreground ring-1 ring-border'
-                                : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                    >
-                        <tab.icon className="h-4 w-4" />
-                        {tab.label}
-                        {tab.count !== undefined && tab.count > 0 && (
-                            <span className="rounded-full bg-muted px-2 py-0.5 text-xs">{tab.count}</span>
-                        )}
-                    </button>
-                ))}
-            </div>
-
-            {/* Tab Content */}
-            <div className="space-y-4">
-                {activeTab === 'overview' && (
+        <div className="flex flex-col gap-8">
+            <PageHeader
+                title="Queues"
+                description="Work the app does after it has answered: mail, webhooks, reports. A job that fails is tried again, then set aside here."
+                actions={
                     <>
-                        {/* Registered Handlers */}
-                        <Card>
-                            <CardHeader>
-                                <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                                    <Layers className="h-4 w-4 text-muted-foreground" />
-                                    Registered Job Handlers
-                                </CardTitle>
-                                <CardDescription>Job types that can be processed</CardDescription>
-                            </CardHeader>
-                            <CardContent>
-                                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                                    {overview?.registeredHandlers.map((handler) => {
-                                        const typeStats = stats?.byJobType[handler.type];
-                                        return (
-                                            <div
-                                                key={handler.type}
-                                                className="rounded-lg bg-background p-3 ring-1 ring-border"
-                                            >
-                                                <p className="font-mono text-sm font-medium">{handler.type}</p>
-                                                <p className="mb-2 text-xs text-muted-foreground">
-                                                    {handler.description}
-                                                </p>
-                                                {typeStats && (
-                                                    <div className="flex gap-3 text-xs">
-                                                        <span className="text-success">
-                                                            {typeStats.processed} processed
-                                                        </span>
-                                                        {typeStats.failed > 0 && (
-                                                            <span className="text-destructive">
-                                                                {typeStats.failed} failed
-                                                            </span>
-                                                        )}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
-                                </div>
-                            </CardContent>
-                        </Card>
-
-                        {/* Stats by Job Type */}
-                        {stats && Object.keys(stats.byJobType).length > 0 && (
-                            <Card>
-                                <CardHeader>
-                                    <CardTitle className="text-[0.9375rem] font-semibold">Stats by Job Type</CardTitle>
-                                    <CardDescription>Breakdown of jobs by type</CardDescription>
-                                </CardHeader>
-                                <CardContent>
-                                    <div className="overflow-x-auto rounded-lg bg-background ring-1 ring-border">
-                                        <table className="min-w-full divide-y divide-border/60 text-sm">
-                                            <thead className="bg-muted/40">
-                                                <tr className="text-left">
-                                                    <th className={`px-4 py-3 ${MICRO_LABEL}`}>Job Type</th>
-                                                    <th className={`px-4 py-3 text-right ${MICRO_LABEL}`}>Processed</th>
-                                                    <th className={`px-4 py-3 text-right ${MICRO_LABEL}`}>Failed</th>
-                                                    <th className={`px-4 py-3 text-right ${MICRO_LABEL}`}>
-                                                        Success Rate
-                                                    </th>
-                                                </tr>
-                                            </thead>
-                                            <tbody className="divide-y divide-border/60">
-                                                {Object.entries(stats.byJobType).map(([type, typeStats]) => {
-                                                    // A scheduled run is counted on its task (Admin › Cron), failed or not, and not
-                                                    // here: only a job that could not run at all is, so a rate would mislead.
-                                                    const scheduled = type === SCHEDULED_RUN_TYPE;
-                                                    const total = typeStats.processed + typeStats.failed;
-                                                    const rate =
-                                                        total > 0
-                                                            ? ((typeStats.processed / total) * 100).toFixed(1)
-                                                            : '0';
-                                                    return (
-                                                        <tr
-                                                            key={type}
-                                                            className="transition-colors duration-normal hover:bg-muted/40"
-                                                        >
-                                                            <td className="px-4 py-3 font-mono">
-                                                                {type}
-                                                                {scheduled && (
-                                                                    <span className="ml-2 font-sans text-xs text-muted-foreground">
-                                                                        scheduled tasks: results are in Cron, only a job
-                                                                        that could not run is counted here
-                                                                    </span>
-                                                                )}
-                                                            </td>
-                                                            <td className="px-4 py-3 text-right text-success">
-                                                                {scheduled ? 'n/a' : typeStats.processed}
-                                                            </td>
-                                                            <td className="px-4 py-3 text-right text-destructive">
-                                                                {typeStats.failed}
-                                                            </td>
-                                                            <td className="px-4 py-3 text-right">
-                                                                {scheduled ? 'n/a' : `${rate}%`}
-                                                            </td>
-                                                        </tr>
-                                                    );
-                                                })}
-                                            </tbody>
-                                        </table>
-                                    </div>
-                                </CardContent>
-                            </Card>
-                        )}
-
-                        {stats?.lastUpdated && (
-                            <p className={MICRO_LABEL}>Last updated: {new Date(stats.lastUpdated).toLocaleString()}</p>
-                        )}
+                        <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Refresh"
+                            loading={isFetching && !isLoading}
+                            onClick={() => void refetch()}
+                        >
+                            <RefreshCw className="draw-line" />
+                        </Button>
+                        <Button
+                            variant="outline"
+                            disabled={!stats || stats.totalDispatched + stats.totalProcessed + stats.totalFailed === 0}
+                            onClick={() => setAsking({ what: 'reset' })}
+                        >
+                            <RotateCcw className="draw-line" />
+                            Reset the counts
+                        </Button>
                     </>
-                )}
+                }
+            />
 
-                {activeTab === 'pending' && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Pending Jobs</CardTitle>
-                            <CardDescription>Jobs waiting to be processed</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            {loadingPending ? (
-                                <div className="space-y-3" aria-busy="true">
-                                    <span className="sr-only">Loading pending jobs…</span>
-                                    <div className="h-16 animate-pulse rounded-lg bg-background/60" />
-                                </div>
-                            ) : (overview?.pendingCount ?? 0) > 0 ? (
-                                <div className="space-y-3">
-                                    <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                                        <p className="text-sm">
-                                            <strong>{overview?.pendingCount} job(s)</strong> waiting in queue
-                                        </p>
-                                        <p className="mt-1 text-xs text-muted-foreground">
-                                            Cloudflare Queues don't provide an API to inspect pending messages. Job
-                                            details are only available after processing.
-                                        </p>
-                                    </div>
-                                </div>
+            {error ? (
+                <ApiErrorDisplay what="The queue" error={error} onRetry={() => refetch()} />
+            ) : isLoading || !overview || !stats ? (
+                <SkeletonRows label="Loading the queue" rows={5} />
+            ) : (
+                <>
+                    <Verdict
+                        {...queueVerdict(bound, deadCount)}
+                        description={
+                            !bound ? (
+                                <>
+                                    Add the <code className="font-mono text-[0.875em]">OBCF_QUEUE</code> binding to{' '}
+                                    <code className="font-mono text-[0.875em]">wrangler.jsonc</code> and deploy.
+                                </>
+                            ) : deadCount > 0 ? (
+                                'Fix what stopped them, then send them again. They are kept for 7 days.'
                             ) : (
-                                <p className="py-6 text-center text-sm text-muted-foreground">
-                                    No pending jobs in queue
-                                </p>
-                            )}
-                        </CardContent>
-                    </Card>
-                )}
+                                'What was asked for got done, or is still being tried.'
+                            )
+                        }
+                        actions={
+                            deadCount > 0 &&
+                            view !== 'dead' && (
+                                <Button variant="outline" onClick={() => setView('dead')}>
+                                    Look at them
+                                </Button>
+                            )
+                        }
+                    />
+                    <StatGroup>
+                        <Stat label="Waiting" value={overview.pendingCount} foot="Not listed by Cloudflare until run" />
+                        <Stat
+                            label="Done"
+                            value={stats.totalProcessed.toLocaleString()}
+                            foot={rate ? `${rate} of those that ended` : 'Nothing has ended yet'}
+                            pressed={view === 'done'}
+                            onClick={() => setView('done')}
+                        />
+                        <Stat
+                            label="Failed"
+                            value={stats.totalFailed.toLocaleString()}
+                            foot="After every try"
+                            tone={stats.totalFailed > 0 ? 'red' : undefined}
+                            pressed={view === 'failed'}
+                            onClick={() => setView('failed')}
+                        />
+                        <Stat
+                            label="Set aside"
+                            value={deadCount}
+                            foot="Yours to retry, for 7 days"
+                            tone={deadCount > 0 ? 'red' : undefined}
+                            pressed={view === 'dead'}
+                            onClick={() => setView('dead')}
+                        />
+                    </StatGroup>
 
-                {activeTab === 'processed' && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Processed Jobs</CardTitle>
-                            <CardDescription>Recently completed jobs (last 24 hours)</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            {loadingProcessed ? (
-                                <div className="space-y-3" aria-busy="true">
-                                    <span className="sr-only">Loading processed jobs…</span>
-                                    {Array.from({ length: 3 }, (_, index) => (
-                                        <div key={index} className="h-16 animate-pulse rounded-lg bg-background/60" />
-                                    ))}
-                                </div>
-                            ) : processedData?.jobs.length === 0 ? (
-                                <p className="py-6 text-center text-sm text-muted-foreground">
-                                    No processed jobs in history
-                                </p>
-                            ) : (
-                                <div className="space-y-2">
-                                    {processedData?.jobs
-                                        .filter((j) => j.status === 'completed')
-                                        .map((job) => (
-                                            <div
-                                                key={job.id}
-                                                className="rounded-lg bg-background p-3 ring-1 ring-border"
-                                            >
-                                                <div className="flex items-start justify-between gap-2">
-                                                    <div className="min-w-0 flex-1">
-                                                        <div className="mb-1 flex items-center gap-2">
-                                                            <CheckCircle className="h-4 w-4 text-success" />
-                                                            <span className="font-mono text-sm font-medium">
-                                                                {job.type}
-                                                            </span>
-                                                            <span className={STATUS_CHIP}>
-                                                                <span
-                                                                    className="h-1.5 w-1.5 rounded-full bg-success"
-                                                                    aria-hidden="true"
-                                                                />
-                                                                completed
-                                                            </span>
-                                                        </div>
-                                                        <p className="text-xs text-muted-foreground">
-                                                            ID: {job.id} | Attempts: {job.attempts}
-                                                            {job.duration && ` | Duration: ${job.duration}ms`}
-                                                        </p>
-                                                    </div>
-                                                    <span className={MICRO_LABEL}>
-                                                        {new Date(job.processedAt).toLocaleString()}
-                                                    </span>
-                                                </div>
-                                            </div>
-                                        ))}
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
-                )}
+                    <Tabs value={view} onValueChange={(value) => setView(value as View)}>
+                        <TabsList>
+                            <TabsTrigger value="types">Kinds of job</TabsTrigger>
+                            <TabsTrigger value="done">Done</TabsTrigger>
+                            <TabsTrigger value="failed">
+                                Failed {stats.totalFailed > 0 && <CountBadge>{stats.totalFailed}</CountBadge>}
+                            </TabsTrigger>
+                            <TabsTrigger value="dead">
+                                Set aside {deadCount > 0 && <CountBadge brand>{deadCount}</CountBadge>}
+                            </TabsTrigger>
+                        </TabsList>
 
-                {activeTab === 'failed' && (
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Failed Jobs</CardTitle>
-                            <CardDescription>Jobs that failed after all retry attempts</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            {loadingFailed ? (
-                                <div className="space-y-3" aria-busy="true">
-                                    <span className="sr-only">Loading failed jobs…</span>
-                                    {Array.from({ length: 3 }, (_, index) => (
-                                        <div key={index} className="h-16 animate-pulse rounded-lg bg-background/60" />
-                                    ))}
-                                </div>
-                            ) : failedData?.jobs.length === 0 ? (
-                                <p className="py-6 text-center text-sm text-muted-foreground">No failed jobs</p>
-                            ) : (
-                                <div className="space-y-2">
-                                    {failedData?.jobs.map((job) => (
-                                        <div key={job.id} className="rounded-lg bg-background p-3 ring-1 ring-border">
-                                            <div className="flex items-start justify-between gap-2">
-                                                <div className="min-w-0 flex-1">
-                                                    <div className="mb-1 flex items-center gap-2">
-                                                        <XCircle className="h-4 w-4 text-destructive" />
-                                                        <span className="font-mono text-sm font-medium">
-                                                            {job.type}
-                                                        </span>
-                                                        <span className={STATUS_CHIP}>
-                                                            <span
-                                                                className="h-1.5 w-1.5 rounded-full bg-destructive"
-                                                                aria-hidden="true"
-                                                            />
-                                                            failed
-                                                        </span>
-                                                    </div>
-                                                    <p className="text-xs text-muted-foreground">
-                                                        ID: {job.id} | Attempts: {job.attempts}
-                                                    </p>
-                                                    {job.error && (
-                                                        <p className="mt-2 rounded-lg border border-destructive/40 bg-destructive/10 p-2 font-mono text-xs text-destructive">
-                                                            Error: {job.error}
-                                                        </p>
-                                                    )}
-                                                </div>
-                                                <span className={MICRO_LABEL}>
-                                                    {new Date(job.processedAt).toLocaleString()}
-                                                </span>
-                                            </div>
-                                        </div>
-                                    ))}
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
-                )}
+                        <TabsContent value="types">
+                            <TypesTable overview={overview} />
+                        </TabsContent>
 
-                {activeTab === 'dlq' && (
-                    <Card>
-                        <CardHeader>
-                            <div className="flex items-center justify-between">
-                                <div>
-                                    <CardTitle className="text-[0.9375rem] font-semibold">Dead Letter Queue</CardTitle>
-                                    <CardDescription>
-                                        Jobs that failed permanently and can be retried manually
-                                    </CardDescription>
-                                </div>
-                                {(dlqData?.jobs.length ?? 0) > 0 && (
+                        <TabsContent value="done">
+                            <JobsTable
+                                loading={done.isLoading}
+                                error={done.error}
+                                onRetry={() => void done.refetch()}
+                                jobs={done.data?.jobs.filter((job) => job.status === 'completed') ?? []}
+                                empty="Nothing finished in the last 24 hours"
+                                hint="Jobs show up here for a day after they are done."
+                                onOpen={setOpenJob}
+                            />
+                        </TabsContent>
+
+                        <TabsContent value="failed">
+                            <JobsTable
+                                loading={failed.isLoading}
+                                error={failed.error}
+                                onRetry={() => void failed.refetch()}
+                                jobs={failed.data?.jobs ?? []}
+                                empty="No job has failed"
+                                hint="A job counts as failed once every try is used up."
+                                good
+                                onOpen={setOpenJob}
+                            />
+                        </TabsContent>
+
+                        <TabsContent value="dead" className="flex flex-col gap-3">
+                            {(dead.data?.jobs.length ?? 0) > 0 && (
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                    <p className="text-sm text-muted-foreground">
+                                        Kept for 7 days, then gone.
+                                        {dead.data?.hasMore && ' These are the newest 100.'}
+                                    </p>
                                     <div className="flex gap-2">
                                         <Button
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={handleRetryAll}
-                                            disabled={isRetryingAll}
-                                            className="gap-1.5"
+                                            variant="danger"
+                                            onClick={() => setAsking({ what: 'delete-all' })}
+                                            disabled={busy}
                                         >
-                                            <Play className={`h-4 w-4 ${isRetryingAll ? 'animate-pulse' : ''}`} />
-                                            Retry All
+                                            <Trash2 className="draw-line" />
+                                            Delete all
                                         </Button>
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            onClick={handlePurgeDLQ}
-                                            disabled={isPurgingDLQ}
-                                            className="gap-1.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                        >
-                                            <Trash2 className={`h-4 w-4 ${isPurgingDLQ ? 'animate-pulse' : ''}`} />
-                                            Purge All
+                                        <Button onClick={() => setAsking({ what: 'retry-all' })} disabled={busy}>
+                                            <RotateCcw className="draw-line" />
+                                            Send all again
                                         </Button>
                                     </div>
-                                )}
-                            </div>
-                        </CardHeader>
-                        <CardContent>
-                            {loadingDLQ ? (
-                                <div className="space-y-3" aria-busy="true">
-                                    <span className="sr-only">Loading dead letter queue…</span>
-                                    {Array.from({ length: 3 }, (_, index) => (
-                                        <div key={index} className="h-16 animate-pulse rounded-lg bg-background/60" />
-                                    ))}
-                                </div>
-                            ) : dlqData?.jobs.length === 0 ? (
-                                <p className="py-6 text-center text-sm text-muted-foreground">
-                                    No jobs in Dead Letter Queue - all jobs are processing successfully!
-                                </p>
-                            ) : (
-                                <div className="space-y-3">
-                                    <div className="rounded-lg bg-background p-3 ring-1 ring-border">
-                                        <p className="text-sm text-muted-foreground">
-                                            <strong className="text-warning">{dlqData?.jobs.length} job(s)</strong> in
-                                            Dead Letter Queue. These jobs failed after exhausting all retries and are
-                                            stored for 7 days.
-                                        </p>
-                                    </div>
-                                    <div className="space-y-2">
-                                        {dlqData?.jobs.map((job) => (
-                                            <div
-                                                key={job.id}
-                                                className="rounded-lg bg-background p-3 ring-1 ring-border"
-                                            >
-                                                <div className="flex items-start justify-between gap-2">
-                                                    <div className="min-w-0 flex-1">
-                                                        <div className="mb-1 flex items-center gap-2">
-                                                            <AlertTriangle className="h-4 w-4 text-warning" />
-                                                            <span className="font-mono text-sm font-medium">
-                                                                {job.type}
-                                                            </span>
-                                                            <span className={STATUS_CHIP}>
-                                                                <span
-                                                                    className="h-1.5 w-1.5 rounded-full bg-warning"
-                                                                    aria-hidden="true"
-                                                                />
-                                                                {job.attempts} attempts
-                                                            </span>
-                                                        </div>
-                                                        <p className="text-xs text-muted-foreground">ID: {job.id}</p>
-                                                        <p className="mt-2 rounded-lg border border-destructive/40 bg-destructive/10 p-2 font-mono text-xs text-destructive">
-                                                            Error: {job.error}
-                                                        </p>
-                                                        <details className="mt-2">
-                                                            <summary className="cursor-pointer text-xs text-muted-foreground transition-colors duration-normal hover:text-foreground">
-                                                                View Payload
-                                                            </summary>
-                                                            <JsonEditor
-                                                                readOnly
-                                                                value={(job.payload ?? null) as JsonValue}
-                                                                rootLabel="payload"
-                                                                className="mt-1 max-h-72 overflow-auto"
-                                                            />
-                                                        </details>
-                                                    </div>
-                                                    <div className="flex flex-col items-end gap-2">
-                                                        <span className={MICRO_LABEL}>
-                                                            {new Date(job.failedAt).toLocaleString()}
-                                                        </span>
-                                                        <div className="flex gap-1">
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="sm"
-                                                                onClick={() => handleRetryJob(job.id)}
-                                                                disabled={retryingJobId === job.id}
-                                                                className="h-7 px-2 text-muted-foreground hover:text-foreground"
-                                                            >
-                                                                <Play
-                                                                    className={`h-3 w-3 ${retryingJobId === job.id ? 'animate-pulse' : ''}`}
-                                                                />
-                                                            </Button>
-                                                            <Button
-                                                                variant="ghost"
-                                                                size="sm"
-                                                                onClick={() => handleDeleteJob(job.id)}
-                                                                disabled={deletingJobId === job.id}
-                                                                className="h-7 px-2 text-muted-foreground hover:text-destructive"
-                                                            >
-                                                                <Trash2
-                                                                    className={`h-3 w-3 ${deletingJobId === job.id ? 'animate-pulse' : ''}`}
-                                                                />
-                                                            </Button>
-                                                        </div>
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                    {dlqData?.hasMore && (
-                                        <p className="text-center text-xs text-muted-foreground">
-                                            More jobs available. Showing first 100.
-                                        </p>
-                                    )}
                                 </div>
                             )}
-                        </CardContent>
-                    </Card>
-                )}
-            </div>
+                            <JobsTable
+                                loading={dead.isLoading}
+                                error={dead.error}
+                                onRetry={() => void dead.refetch()}
+                                jobs={dead.data?.jobs ?? []}
+                                empty="Nothing is set aside"
+                                hint="Every job got done, or is still being tried."
+                                good
+                                onOpen={setOpenJob}
+                                actions={(job) => (
+                                    <Button
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        aria-label={`Send ${job.type} again`}
+                                        loading={retryOne.isPending && retryOne.variables === job.id}
+                                        onClick={() => retryOne.mutate(job.id)}
+                                    >
+                                        <RotateCcw className="draw-line" />
+                                    </Button>
+                                )}
+                            />
+                        </TabsContent>
+                    </Tabs>
+                </>
+            )}
 
-            {/* Reset Stats Confirmation Dialog */}
+            <Sheet open={openJob !== null} onOpenChange={(next) => !next && setOpenJob(null)}>
+                <SheetContent>
+                    {openJob && (
+                        <JobDetails
+                            job={openJob}
+                            retrying={retryOne.isPending}
+                            onRetry={() => retryOne.mutate(openJob.id)}
+                            onDelete={() => 'payload' in openJob && setAsking({ what: 'delete', job: openJob })}
+                        />
+                    )}
+                </SheetContent>
+            </Sheet>
+
             <ConfirmDialog
-                open={resetStatsDialog}
-                onOpenChange={setResetStatsDialog}
-                title="Reset Queue Statistics?"
-                description="This will reset all queue statistics. This action cannot be undone."
-                tone="destructive"
+                open={asking !== null}
+                onOpenChange={(next) => !next && setAsking(null)}
+                {...(asking?.what === 'retry-all'
+                    ? {
+                          title: `Send ${some(deadCount, 'job')} again?`,
+                          description:
+                              'Each one runs from the start. If the cause is still there, they come back here.',
+                          primaryActionText: 'Send all again',
+                      }
+                    : asking?.what === 'delete-all'
+                      ? {
+                            title: 'Delete every job set aside?',
+                            description:
+                                'Their work is never done, and what they carried is lost. This cannot be undone.',
+                            primaryActionText: 'Delete all',
+                            tone: 'destructive' as const,
+                        }
+                      : asking?.what === 'reset'
+                        ? {
+                              title: 'Reset the counts?',
+                              description:
+                                  'The numbers on this page start from zero. Jobs are not touched. This cannot be undone.',
+                              primaryActionText: 'Reset',
+                              tone: 'destructive' as const,
+                          }
+                        : {
+                              title: 'Delete this job?',
+                              description:
+                                  'Its work is never done, and what it carried is lost. This cannot be undone.',
+                              primaryActionText: 'Delete',
+                              tone: 'destructive' as const,
+                          })}
                 secondaryActionText="Cancel"
-                primaryActionText={isResetting ? 'Resetting...' : 'Reset Stats'}
-                onConfirm={handleConfirmResetStats}
-                confirmProps={{ disabled: isResetting }}
-                cancelProps={{ disabled: isResetting }}
+                onConfirm={confirm}
+                confirmProps={{ disabled: busy }}
+                cancelProps={{ disabled: busy }}
             />
-
-            {/* Delete Job Confirmation Dialog */}
-            <ConfirmDialog
-                open={deleteJobDialog !== null}
-                onOpenChange={(open) => !open && setDeleteJobDialog(null)}
-                title="Remove Job from Dead Letter Queue?"
-                description="This job will be permanently deleted from the queue. This action cannot be undone."
-                tone="destructive"
-                secondaryActionText="Cancel"
-                primaryActionText={deletingJobId !== null ? 'Deleting...' : 'Delete'}
-                onConfirm={handleConfirmDeleteJob}
-                confirmProps={{ disabled: deletingJobId !== null }}
-                cancelProps={{ disabled: deletingJobId !== null }}
-            />
-
-            {/* Retry All Confirmation Dialog */}
-            <ConfirmDialog
-                open={retryAllDialog}
-                onOpenChange={setRetryAllDialog}
-                title="Retry All Dead Letter Queue Jobs?"
-                description="This will retry all jobs currently in the Dead Letter Queue."
-                secondaryActionText="Cancel"
-                primaryActionText={isRetryingAll ? 'Retrying...' : 'Retry All'}
-                onConfirm={handleConfirmRetryAll}
-                confirmProps={{ disabled: isRetryingAll }}
-                cancelProps={{ disabled: isRetryingAll }}
-            />
-
-            {/* Purge DLQ Confirmation Dialog */}
-            <ConfirmDialog
-                open={purgeDLQDialog}
-                onOpenChange={setPurgeDLQDialog}
-                title="Permanently Delete All DLQ Jobs?"
-                description="This will permanently delete ALL jobs from the Dead Letter Queue. This action cannot be undone."
-                tone="destructive"
-                secondaryActionText="Cancel"
-                primaryActionText={isPurgingDLQ ? 'Purging...' : 'Delete All'}
-                onConfirm={handleConfirmPurgeDLQ}
-                confirmProps={{ disabled: isPurgingDLQ }}
-                cancelProps={{ disabled: isPurgingDLQ }}
-            />
-
-            {/* Alert/Info Dialog */}
-            <AlertDialog
-                open={alertDialog.open}
-                onOpenChange={(open) => !open && setAlertDialog({ ...alertDialog, open: false })}
-            >
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>{alertDialog.title}</AlertDialogTitle>
-                        <AlertDialogDescription>{alertDialog.message}</AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogAction onClick={() => setAlertDialog({ ...alertDialog, open: false })}>
-                            OK
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
         </div>
+    );
+}
+
+/** What the app can run, and how each kind has gone. */
+function TypesTable({ overview }: { overview: QueueOverview }) {
+    const rows = jobTypes(overview);
+    if (rows.length === 0) {
+        return (
+            <Empty>
+                <EmptyIcon>
+                    <Layers />
+                </EmptyIcon>
+                <EmptyTitle>The app handles no jobs yet</EmptyTitle>
+                <EmptyDescription>
+                    A package registers its own, and yours go in the app's queue handlers.
+                </EmptyDescription>
+            </Empty>
+        );
+    }
+    return (
+        <div className="overflow-hidden rounded-xl border">
+            <Table>
+                <TableHeader>
+                    <TableRow>
+                        <TableHead>Kind</TableHead>
+                        <TableHead className="max-sm:hidden">How it goes</TableHead>
+                        <TableHead className="text-right">Done</TableHead>
+                        <TableHead className="text-right">Failed</TableHead>
+                    </TableRow>
+                </TableHeader>
+                <TableBody>
+                    {rows.map((row) => {
+                        // A scheduled run is counted on its task, failed or not, so a rate here would mislead
+                        const scheduled = row.type === SCHEDULED_RUN_TYPE;
+                        const ended = row.processed + row.failed;
+                        const bad = ended ? Math.max(row.failed ? 1 : 0, Math.round((row.failed / ended) * 20)) : 0;
+                        return (
+                            <TableRow key={row.type}>
+                                <TableCell className="whitespace-normal py-3">
+                                    <code className="block font-mono text-[0.8125rem] font-medium">{row.type}</code>
+                                    {row.description && (
+                                        <span className="text-[0.8125rem] text-muted-foreground">
+                                            {row.description}
+                                        </span>
+                                    )}
+                                </TableCell>
+                                <TableCell className="max-sm:hidden">
+                                    {scheduled || ended === 0 ? (
+                                        <span className="text-muted-foreground">
+                                            {scheduled ? 'Counted elsewhere' : 'Not run yet'}
+                                        </span>
+                                    ) : (
+                                        <span className="flex items-center gap-3">
+                                            {/* Twenty ticks for all that ended, the failed ones red */}
+                                            <TickLine
+                                                label={`${successRate(row)} done`}
+                                                ticks={Array.from({ length: 20 }, (_, index) => ({
+                                                    id: String(index),
+                                                    tone: index >= 20 - bad ? 'bad' : 'ink',
+                                                }))}
+                                            />
+                                            <span className="tabular-nums text-muted-foreground">
+                                                {successRate(row)}
+                                            </span>
+                                        </span>
+                                    )}
+                                </TableCell>
+                                <TableCell className="text-right">
+                                    {scheduled ? '' : row.processed.toLocaleString()}
+                                </TableCell>
+                                <TableCell
+                                    className={row.failed > 0 ? 'text-right text-destructive-text' : 'text-right'}
+                                >
+                                    {row.failed.toLocaleString()}
+                                </TableCell>
+                            </TableRow>
+                        );
+                    })}
+                </TableBody>
+            </Table>
+        </div>
+    );
+}
+
+const endedAt = (job: DeadJob | ProcessedJob) => ('failedAt' in job ? job.failedAt : job.processedAt);
+
+function JobsTable<J extends DeadJob | ProcessedJob>({
+    loading,
+    error,
+    jobs,
+    empty,
+    hint,
+    good,
+    onOpen,
+    onRetry,
+    actions,
+}: {
+    loading: boolean;
+    error: unknown;
+    onRetry: () => void;
+    jobs: J[];
+    empty: string;
+    hint: string;
+    /** An empty list is good news. */
+    good?: boolean;
+    onOpen: (job: J) => void;
+    actions?: (job: J) => React.ReactNode;
+}) {
+    if (error) return <ApiErrorDisplay what="The jobs" error={error} onRetry={onRetry} />;
+    if (loading) return <SkeletonRows label="Loading jobs" rows={4} />;
+    if (jobs.length === 0) {
+        return (
+            <Empty tone={good ? 'green' : undefined}>
+                <EmptyIcon>
+                    <Layers />
+                </EmptyIcon>
+                <EmptyTitle>{empty}</EmptyTitle>
+                <EmptyDescription>{hint}</EmptyDescription>
+            </Empty>
+        );
+    }
+    return (
+        <div className="overflow-hidden rounded-xl border">
+            <Table>
+                <TableHeader>
+                    <TableRow>
+                        <TableHead>Job</TableHead>
+                        <TableHead className="max-lg:hidden">What it said</TableHead>
+                        <TableHead className="text-right max-sm:hidden">Tries</TableHead>
+                        <TableHead>When</TableHead>
+                        {actions && (
+                            <TableHead>
+                                <span className="sr-only">Actions</span>
+                            </TableHead>
+                        )}
+                    </TableRow>
+                </TableHeader>
+                <TableBody>
+                    {jobs.map((job) => (
+                        <TableRow key={job.id} interactive onClick={() => onOpen(job)}>
+                            <TableCell className="py-2.5">
+                                <button
+                                    type="button"
+                                    className="block rounded-sm font-mono text-[0.8125rem] font-medium"
+                                    onClick={(event) => {
+                                        event.stopPropagation();
+                                        onOpen(job);
+                                    }}
+                                >
+                                    {job.type}
+                                </button>
+                                <span className="font-mono text-xs text-muted-foreground">{job.id.slice(0, 12)}</span>
+                            </TableCell>
+                            <TableCell className="max-w-[24rem] max-lg:hidden">
+                                {job.error ? (
+                                    <span className="block truncate text-destructive-text">{job.error}</span>
+                                ) : (
+                                    <span className="text-muted-foreground">
+                                        {'duration' in job && job.duration
+                                            ? `Done in ${duration(job.duration)}`
+                                            : 'Done'}
+                                    </span>
+                                )}
+                            </TableCell>
+                            <TableCell className="text-right max-sm:hidden">{job.attempts}</TableCell>
+                            <TableCell className="text-muted-foreground">
+                                <RelativeTime value={endedAt(job)} />
+                            </TableCell>
+                            {actions && (
+                                <TableCell className="w-px" onClick={(event) => event.stopPropagation()}>
+                                    {actions(job)}
+                                </TableCell>
+                            )}
+                        </TableRow>
+                    ))}
+                </TableBody>
+            </Table>
+        </div>
+    );
+}
+
+function JobDetails({
+    job,
+    retrying,
+    onRetry,
+    onDelete,
+}: {
+    job: DeadJob | ProcessedJob;
+    retrying: boolean;
+    onRetry: () => void;
+    onDelete: () => void;
+}) {
+    const isDead = 'payload' in job;
+    return (
+        <>
+            <SheetHeader>
+                <SheetTitle className="break-words font-mono">{job.type}</SheetTitle>
+                <SheetDescription>
+                    {job.error ? 'Gave up' : 'Done'} <RelativeTime value={endedAt(job)} />
+                </SheetDescription>
+            </SheetHeader>
+            {job.error && (
+                <Alert variant="destructive">
+                    <AlertTitle>What it said</AlertTitle>
+                    <AlertDescription>
+                        <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">
+                            {job.error}
+                        </pre>
+                    </AlertDescription>
+                </Alert>
+            )}
+            <DataList>
+                <DataListItem>
+                    <DataListLabel>Job ID</DataListLabel>
+                    <DataListValue className="break-all font-mono text-[0.8125rem]">{job.id}</DataListValue>
+                </DataListItem>
+                <DataListItem>
+                    <DataListLabel>Tries</DataListLabel>
+                    <DataListValue className="tabular-nums">{job.attempts}</DataListValue>
+                </DataListItem>
+                {'duration' in job && job.duration !== undefined && (
+                    <DataListItem>
+                        <DataListLabel>Took</DataListLabel>
+                        <DataListValue>{duration(job.duration)}</DataListValue>
+                    </DataListItem>
+                )}
+            </DataList>
+            {isDead && (
+                <div className="flex flex-col gap-2">
+                    <h3 className="text-sm font-semibold">What it carries</h3>
+                    <JsonEditor readOnly value={(job.payload ?? null) as JsonValue} rootLabel="payload" />
+                </div>
+            )}
+            {isDead && (
+                <SheetFooter>
+                    <Button variant="danger" className="sm:mr-auto" onClick={onDelete}>
+                        <Trash2 className="draw-line" />
+                        Delete
+                    </Button>
+                    <Button loading={retrying} onClick={onRetry}>
+                        <RotateCcw className="draw-line" />
+                        Send again
+                    </Button>
+                </SheetFooter>
+            )}
+        </>
     );
 }
