@@ -30,24 +30,28 @@ export function useVaultBackups() {
         queryKey: ['list'],
         endpoint: `${VAULT_BASE_PATH}/backups?limit=100`,
         select: (response) => response.data,
-        queryOptions: { staleTime: 15_000 },
+        // The panel says what failed, where it failed: no second notice in the corner
+        queryOptions: { staleTime: 15_000, meta: { errorPresentation: 'inline' } },
     });
 
     const create = useApiMutation<Envelope<BackupManifest>, { label?: string }>({
         endpoint: `${VAULT_BASE_PATH}/backups`,
         invalidateEntities,
+        mutationOptions: { meta: { errorPresentation: 'inline' } },
     });
 
     // The route refuses a restore unless the body names the backup it replaces the live rows with.
     const restore = useApiMutation<Envelope<RestoreResult>, { id: string; confirm: string; tables?: string[] }>({
         endpoint: ({ id }) => `${VAULT_BASE_PATH}/backups/${encodeURIComponent(id)}/restore`,
         invalidateEntities,
+        mutationOptions: { meta: { errorPresentation: 'inline' } },
     });
 
     const remove = useApiMutation<Envelope<{ id: string; removed: boolean }>, string>({
         endpoint: (id) => `${VAULT_BASE_PATH}/backups/${encodeURIComponent(id)}`,
         method: 'DELETE',
         invalidateEntities,
+        mutationOptions: { meta: { errorPresentation: 'inline' } },
     });
 
     return { ...query, backups: query.data ?? [], create, restore, remove };

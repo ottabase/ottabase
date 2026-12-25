@@ -250,9 +250,40 @@ describe('control-plane API', () => {
         const requireViewer = vi.fn(() => new Response('nope', { status: 401 }));
         app.mount(
             '/api/premium',
-            createPremiumAdminRouter(registry, { requireAdmin: () => null, requireViewer: requireViewer as never }),
+            createPremiumAdminRouter(registry, {
+                requireAdmin: () => new Response('nope', { status: 403 }),
+                requireViewer: requireViewer as never,
+            }),
         );
 
         expect((await app.handle(get('/api/premium/packages'), {}))?.status).toBe(401);
+    });
+
+    it('tells a viewer what is on, and only an admin about the license', async () => {
+        const registry = makeRegistry();
+        const read = async (admin: boolean, path: string) => {
+            const app = new Router<Env>();
+            const requireAdmin = () => (admin ? null : new Response('nope', { status: 403 }));
+            app.mount('/api/premium', createPremiumAdminRouter(registry, { requireAdmin, requireViewer: () => null }));
+            const body = (await (await app.handle(get(path), {}))!.json()) as { data: any };
+            return Array.isArray(body.data) ? body.data[0] : body.data;
+        };
+        await registry.activate({}, 'webhooks', license);
+
+        const admin = await read(true, '/api/premium/packages');
+        expect(admin).toMatchObject({ enabled: true, licenseSource: 'store' });
+        expect(admin.licensee).toBeTruthy();
+
+        for (const path of ['/api/premium/packages', '/api/premium/packages/webhooks']) {
+            const viewer = await read(false, path);
+            expect(viewer).toEqual({
+                ...admin,
+                licensee: null,
+                licenseSource: null,
+                expiresAt: null,
+                installedVersion: null,
+                installedAt: null,
+            });
+        }
     });
 });

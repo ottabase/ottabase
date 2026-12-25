@@ -51,8 +51,16 @@ function meterName(value: unknown): string | Response {
         : errorResponse('A meter name is required', 400, { code: 'VALIDATION_ERROR' });
 }
 
+/** Who a caller may read for: themselves, then the balances their whole organization shares. */
+function readableBy(who: MeterCaller): Array<{ subject: Subject; organizationWide: boolean }> {
+    const own = { subject: who, organizationWide: !who.userId };
+    if (!who.organizationId || !who.userId) return [own];
+    return [own, { subject: { ...who, userId: null }, organizationWide: true }];
+}
+
 /**
- * `GET /me` (all balances) and `GET /me/:meter` (one, with recent usage) for the caller;
+ * `GET /me` (all balances) and `GET /me/:meter` (one, with recent usage) for the caller, both also for what their
+ * organization shares (`organizationWide`, without its usage);
  * `POST /grant`, `POST /top-up`, `POST /reset`, `GET /balances` for platform admins.
  */
 export function createMeterRouter<Env>(options: MeterRouterOptions<Env>): Router<Env> {
@@ -67,7 +75,12 @@ export function createMeterRouter<Env>(options: MeterRouterOptions<Env>): Router
     router.get('/me', async (c) => {
         const who = await caller(c.req, c.env);
         if (who instanceof Response) return who;
-        return jsonResponse({ data: await options.meter.balances(c.env, who) });
+        const lists = await Promise.all(
+            readableBy(who).map(async ({ subject, organizationWide }) =>
+                (await options.meter.balances(c.env, subject)).map((balance) => ({ ...balance, organizationWide })),
+            ),
+        );
+        return jsonResponse({ data: lists.flat() });
     });
 
     router.get('/me/:meter', async (c) => {
@@ -75,10 +88,15 @@ export function createMeterRouter<Env>(options: MeterRouterOptions<Env>): Router
         if (who instanceof Response) return who;
         const name = meterName(c.params.meter);
         if (name instanceof Response) return name;
-        const balance = await options.meter.balance(c.env, who, name);
-        if (!balance) return errorResponse('No balance for this meter', 404, { code: 'NOT_FOUND' });
-        const usage = await options.meter.usage(c.env, who, name, 50);
-        return jsonResponse({ data: { ...balance, usage } });
+        for (const { subject, organizationWide } of readableBy(who)) {
+            const balance = await options.meter.balance(c.env, subject, name);
+            if (!balance) continue;
+            // The entries of a shared balance tell what colleagues did: those stay with the platform administrators
+            if (organizationWide) return jsonResponse({ data: { ...balance, organizationWide } });
+            const usage = await options.meter.usage(c.env, subject, name, 50);
+            return jsonResponse({ data: { ...balance, organizationWide, usage } });
+        }
+        return errorResponse('No balance for this meter', 404, { code: 'NOT_FOUND' });
     });
 
     router.get('/balances', async (c) => {

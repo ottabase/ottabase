@@ -1,93 +1,131 @@
 # @ottabase/meter
 
-Usage credits for Ottabase apps: atomic D1 decrements per tenant and meter, period resets, top-ups, a usage ledger and a
-402 guard.
+Gives each customer a number of credits and takes them away as they use something, such as calls to an AI model, exports
+or minutes of video. Reach for it when use costs you money and you want to stop at a limit.
 
-"How do I charge for AI usage?" is the question every AI-era SaaS founder asks. The answer is a balance per (tenant,
-meter) and ONE conditional `UPDATE` that either takes the credits or does not; D1 says which. No read-then-write, so two
-requests racing for the last credit cannot both win. The Cloudflare rate limiter bounds burst; this bounds spend.
+For yes-or-no features and simple ceilings, use [`@ottabase/flags`](../flags/README.md).
 
 ## Install
 
 ```bash
-pnpm add @ottabase/meter
+pnpm otta add meter my-app
 ```
 
-## Set up
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/meter.ts` and the line
+in the package list. Then [run the migrations](../kernel/README.md#install-packages-in-an-app) to create its tables.
+otta-web and the `saas` preset already have it.
+
+## Quick example
+
+Ask before the work, and take after it:
 
 ```typescript
-// apps/otta-web/ottabase/packages/meter.ts
-import { createD1Driver } from '@ottabase/db/drizzle-d1';
-import { createMeter, createMeterPackage } from '@ottabase/meter';
+import { errorResponse } from '@ottabase/utils/http-errors';
+import { resolvePackageCaller } from '../../ottabase/packages/caller';
+import { meter } from '../../ottabase/packages/meter';
 
-export const meter = createMeter<CloudflareEnv>({
-    driver: (env) => createD1Driver(env.OBCF_D1),
-    upgradeHref: '/billing',
-});
+const caller = await resolvePackageCaller(request, env);
+if (!caller) return errorResponse('Sign in first', 401);
 
-export const meterPackage = createMeterPackage<CloudflareEnv>({
-    meter,
-    resolveCaller,
-    appId: (env) => getOttabaseConfig(env).appId,
-});
+const denied = await meter.requireCredits(env, caller, 'ai.tokens', 500);
+if (denied) return denied;
+
+const { text, tokens } = await askTheModel();
+await meter.consume(env, caller, 'ai.tokens', tokens);
+return Response.json({ text });
 ```
 
-List `meterPackage` in `ottabase/packages.ts`. That installs `meter_balances` and `meter_usage`, their models and
-policies, the routes under `/api/meter`, and a daily `meter:prune-usage` task.
+`requireCredits` only looks. It gives a 402 to send back when there is not enough, with a link to `/billing`.
 
-## Charge for something
+`consume` takes the credits in one step, so two requests cannot both have the last one. A **meter** is any name you
+choose.
+
+## Give credits
+
+Nobody has any until you give them. Do it when somebody signs up or pays:
 
 ```typescript
-// Check first when the work is expensive to start; consume after it is done.
-const denied = await meter.requireCredits(env, subject, 'ai.tokens', estimate);
-if (denied) return denied; // 402 CREDITS_EXHAUSTED, X-Remaining-Credits header
+import { meter } from '../../ottabase/packages/meter';
 
-const result = await runTheModel();
-const taken = await meter.consume(env, subject, 'ai.tokens', result.usage.totalTokens, { ref: requestId });
-if (!taken.ok) return meter.deniedResponse('ai.tokens', taken); // someone else took the last credits meanwhile
+const customer = { appId: 'my-app', organizationId, userId };
+const nextMonth = Date.now() + 30 * 86_400_000;
+
+await meter.grant(env, customer, 'ai.tokens', { credits: 100_000, periodEnd: nextMonth });
+await meter.topUp(env, customer, 'ai.tokens', 50_000);
+await meter.reset(env, customer, 'ai.tokens', { periodEnd: nextMonth });
 ```
 
-Or consume first, when the work is cheap to refuse: `consume()` then `refund()` on failure.
+| Function | When                                                                                                   |
+| -------- | ------------------------------------------------------------------------------------------------------ |
+| `grant`  | A plan begins or changes. Sets the credits, and what is used goes back to zero. `null` means no limit  |
+| `topUp`  | Somebody buys more                                                                                     |
+| `reset`  | A new month begins. What is used goes back to zero, and the credits to `resetCredits`, or as they were |
 
-## Allowances
+Give all three ids the same way each time. Credits for `{ organizationId, userId: null }` belong to the whole
+organization, and are not found when you ask for one of its members.
+
+## Take them first when the work is cheap to refuse
 
 ```typescript
-await meter.grant(env, subject, 'ai.tokens', { credits: 100_000, periodEnd: nextMonth, resetCredits: 100_000 });
-await meter.topUp(env, subject, 'ai.tokens', 50_000); // a purchase
-await meter.reset(env, subject, 'ai.tokens', { periodEnd: monthAfter }); // a renewal: used → 0, credits → resetCredits
-await meter.grant(env, subject, 'exports', { credits: null }); // unlimited
+import { meter } from '../../ottabase/packages/meter';
+
+const customer = { appId: 'my-app', organizationId, userId };
+const taken = await meter.consume(env, customer, 'exports', 1, { ref: 'invoice-1042' });
+if (!taken.ok) return meter.deniedResponse('exports', taken);
+
+try {
+    await makeTheExport();
+} catch (error) {
+    await meter.refund(env, customer, 'exports', 1);
+    throw error;
+}
 ```
 
-`grant` is an upsert and resets `used`; call it when a plan starts or changes. A billing package calls `reset` on every
-renewal webhook. Undeclared meters have no balance, which `consume` reports as `NO_BALANCE`.
+`taken.reason` says why not: `INSUFFICIENT`, `PERIOD_ENDED` when the month is over and nobody called `reset`, or
+`NO_BALANCE` when they never had any. The `ref` is kept with the entry in the ledger.
 
-## Results
+## Reference
 
-| `consume()` returns       | Meaning                                             |
-| ------------------------- | --------------------------------------------------- |
-| `{ ok: true, remaining }` | Taken; `remaining` is null for an unlimited balance |
-| `reason: 'INSUFFICIENT'`  | The amount does not fit; nothing changed            |
-| `reason: 'PERIOD_ENDED'`  | The period is over and nobody reset it              |
-| `reason: 'NO_BALANCE'`    | No row for this subject and meter                   |
+### Entry points
 
-## Routes
+| Import                   | Holds                                          |
+| ------------------------ | ---------------------------------------------- |
+| `@ottabase/meter`        | `createMeter`, `createMeterPackage`, the types |
+| `@ottabase/meter/schema` | The tables                                     |
 
-| Method | Path         | Who            | Returns                                           |
-| ------ | ------------ | -------------- | ------------------------------------------------- |
-| `GET`  | `/me`        | signed in      | the caller's balances                             |
-| `GET`  | `/me/:meter` | signed in      | one balance with its recent usage                 |
-| `GET`  | `/balances`  | platform admin | a subject's balances (`organizationId`, `userId`) |
-| `POST` | `/grant`     | platform admin | set an allowance (upsert)                         |
-| `POST` | `/top-up`    | platform admin | add credits to a limited balance                  |
-| `POST` | `/reset`     | platform admin | start a new period                                |
+### Options
 
-## Design notes
+| Option               | Of                   | Meaning                           | Default                 |
+| -------------------- | -------------------- | --------------------------------- | ----------------------- |
+| `driver`             | `createMeter`        | The database                      | The app's               |
+| `upgradeHref`        | `createMeter`        | Where the 402 sends people        | None                    |
+| `meter`              | `createMeterPackage` | The one from above                | Required                |
+| `resolveCaller`      | `createMeterPackage` | Who is asking, from the session   | Required                |
+| `appId`              | `createMeterPackage` | Whose ledger to trim              | Required                |
+| `usageRetentionDays` | `createMeterPackage` | How long the ledger is kept       | 90                      |
+| `requireAdmin`       | `createMeterPackage` | Who may give credits over the API | Platform administrators |
 
-- **Scopes are strings, not NULLs.** A personal balance stores `organizationId = ''`, an org-wide one `userId = ''`,
-  because SQLite treats every NULL as distinct in a unique index.
-- **The ledger is best effort.** The balance has already moved when the usage row is written; a ledger hiccup is logged,
-  never surfaced as a failed request.
-- **The model is for the admin page.** `MeterBalance` and `MeterUsage` make the tables visible to the Database admin and
-  the generic CRUD allowlist; the money path is raw SQL on purpose.
-- ponytail: one D1 statement is atomic per row; for a global, strongly consistent counter across regions, front the
-  meter with a Durable Object (one per tenant, serializing count-then-write) and call `consume` from it.
+### Tables
+
+`meter_balances` has one row for each customer and meter. `meter_usage` is the ledger, one row for each time.
+
+### Routes
+
+Under `/api/meter`:
+
+| Route                                   | For                     | Does                                                                          |
+| --------------------------------------- | ----------------------- | ----------------------------------------------------------------------------- |
+| `GET /me`                               | Anybody signed in       | Their credits, and those their organization shares (`organizationWide: true`) |
+| `GET /me/:meter`                        | Anybody signed in       | One meter, with their last 50 entries. A shared one comes without entries     |
+| `GET /balances?organizationId=&userId=` | Platform administrators | A customer's credits                                                          |
+| `POST /grant`, `/top-up`, `/reset`      | Platform administrators | As above, with `organizationId`, `userId`, `meter`                            |
+
+### Scheduled tasks
+
+`meter:prune-usage`, daily at 03:41, trims the ledger.
+
+## Limits
+
+- Amounts are whole numbers. Count in the smallest unit.
+- When a ledger row cannot be written, the credits are taken all the same, and the log says so.
+- Nothing resets by itself at the end of a period. Your billing code does it.

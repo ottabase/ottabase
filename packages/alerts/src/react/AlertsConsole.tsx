@@ -3,472 +3,96 @@
 // ============================================================
 // @ottabase/alerts/react: the console
 // ============================================================
-// TAILWIND SETUP CHECKLIST (this fails with NO ERROR): a consuming app must add
-//     @source '../../../../packages/alerts/src';
-// to its stylesheet, or these components render structurally correct and completely
-// unstyled. otta-web's globals.css already has it.
+// TAILWIND SETUP CHECKLIST (this fails with NO ERROR): a consuming app's stylesheet must
+// scan this package with `@source`, or these components render structurally correct and
+// completely unstyled. otta-web's globals.css scans every package.
 //
 // Three parts: the last day at a glance, the channels (add, change, test, switch off), and
-// the feed (every alert, where it went, and a retry for what failed). Targets are never
-// shown back: a change leaves a secret field blank to keep what is stored.
+// the feed (every alert, where it went, and a retry for what failed).
 // ============================================================
 
 import {
+    Alert,
+    AlertDescription,
+    AlertTitle,
     Button,
+    cn,
+    ConfirmDialog,
+    CopyButton,
     DataList,
     DataListItem,
     DataListLabel,
     DataListValue,
-    Input,
-    Label,
-    LiveDot,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    LoadFailed,
     NativeSelect,
     NativeSelectOption,
-    NumberInput,
-    ShowMore,
+    PageSection,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetHeader,
+    SheetTitle,
+    SkeletonRows,
     Stat,
+    StatGroup,
     StatusChip,
     Switch,
-    Tag,
     type Tone,
 } from '@ottabase/ui';
-import {
-    BellRing,
-    ExternalLink,
-    Hash,
-    KeyRound,
-    Mail,
-    MessageSquare,
-    Pencil,
-    Plus,
-    RotateCcw,
-    Send,
-    Siren,
-    Trash2,
-    Webhook,
-    Zap,
-    type LucideIcon,
-} from 'lucide-react';
-import { useState, type FormEvent, type ReactNode } from 'react';
-import type {
-    AlertView,
-    ChannelInput,
-    ChannelMode,
-    ChannelType,
-    ChannelView,
-    DeliveryStatus,
-    DeliveryView,
-    Severity,
-} from '../types';
-import { useAlertActions, useAlertChannels, useAlertFeed, useAlertsSummary, type ChannelTypeInfo } from './hooks';
+import { sanitizeUrl } from '@ottabase/utils/sanitize';
+import { formatDateForUser, relativeTime } from '@ottabase/utils/timezone';
+import { BellRing, Check, KeyRound, Pencil, Plus, RotateCcw, Trash2, X, Zap } from 'lucide-react';
+import { useState } from 'react';
+import type { AlertView, ChannelView, DeliveryStatus, Severity } from '../types';
+import { ChannelForm, TYPE_ICON } from './ChannelForm';
+import { useAlertActions, useAlertChannels, useAlertFeed, useAlertsSummary } from './hooks';
+import { channelHealth, channelTakes, reasonOf, whereItWent } from './words';
 
-/** "3h ago" for a timestamp. */
-export function ago(at: number, now = Date.now()): string {
-    const seconds = Math.max(0, Math.round((now - at) / 1000));
-    if (seconds < 60) return `${seconds}s ago`;
-    const minutes = Math.round(seconds / 60);
-    if (minutes < 60) return `${minutes}m ago`;
-    const hours = Math.round(minutes / 60);
-    if (hours < 48) return `${hours}h ago`;
-    return `${Math.round(hours / 24)}d ago`;
-}
+const When = ({ at, className }: { at: number; className?: string }) => (
+    <time
+        dateTime={new Date(at).toISOString()}
+        title={formatDateForUser(at, 'long') ?? undefined}
+        className={className}
+    >
+        {relativeTime(at)}
+    </time>
+);
 
-const TYPE_ICON: Record<ChannelType, LucideIcon> = {
-    email: Mail,
-    slack: Hash,
-    discord: MessageSquare,
-    telegram: Send,
-    pagerduty: Siren,
-    webhook: Webhook,
+const SEVERITY_TONE: Record<Severity, Tone> = { info: 'neutral', warning: 'amber', critical: 'red' };
+const SEVERITY_WORD: Record<Severity, string> = { info: 'Info', warning: 'Warning', critical: 'Critical' };
+const SEVERITY_INK: Record<Severity, string> = {
+    info: 'bg-faint-foreground',
+    warning: 'bg-warning',
+    critical: 'bg-destructive',
 };
-
-const TYPE_HELP: Record<ChannelType, string> = {
-    email: 'Sent through the app mailer. Up to ten addresses.',
-    slack: 'Slack → Apps → Incoming Webhooks → Add to a channel, then paste the URL.',
-    discord: 'Channel settings → Integrations → Webhooks → New webhook → Copy URL.',
-    telegram: 'Create a bot with @BotFather, add it to the chat, and use the chat id (-100… for groups).',
-    pagerduty: 'A service → Integrations → Events API v2. Pages at once; never capped or batched.',
-    webhook: 'A JSON POST signed with X-Ottabase-Signature, the same scheme as @ottabase/webhooks.',
-};
-
-const SEVERITY_TONE: Record<Severity, Tone> = { info: 'blue', warning: 'amber', critical: 'red' };
-const DELIVERY_TONE: Record<DeliveryStatus, Tone> = {
+const DELIVERY_TONE: Partial<Record<DeliveryStatus, Tone>> = {
     pending: 'neutral',
     sending: 'neutral',
-    sent: 'green',
-    digested: 'green',
     failed: 'amber',
     dead: 'red',
-    held: 'smoke',
-    digest: 'smoke',
+    held: 'neutral',
+    digest: 'neutral',
 };
 const DELIVERY_WORD: Record<DeliveryStatus, string> = {
-    pending: 'sending',
-    sending: 'sending',
-    sent: 'sent',
-    digested: 'in a summary',
-    failed: 'retrying',
-    dead: 'failed',
-    held: 'held (hourly limit)',
-    digest: 'in the next digest',
+    pending: 'Sending',
+    sending: 'Sending',
+    sent: 'Sent',
+    digested: 'Sent in a summary',
+    failed: 'Trying again',
+    dead: 'Not sent',
+    held: 'Over the hourly limit, waiting',
+    digest: 'Waiting for the daily summary',
 };
-
-const fieldClass = 'space-y-1.5';
-const hint = (text: ReactNode) => <p className="text-xs text-muted-foreground">{text}</p>;
-
-function channelHealth(channel: ChannelView): { tone: 'green' | 'amber' | 'red' | 'smoke'; label: string } {
-    if (!channel.enabled) return { tone: 'smoke', label: 'Off' };
-    if (!channel.readable) return { tone: 'red', label: 'Target unreadable: enter it again' };
-    if (channel.fromEnv && channel.lastError) return { tone: 'red', label: channel.lastError };
-    if (channel.failures >= 3) return { tone: 'red', label: `Failing: ${channel.lastError ?? 'see the feed'}` };
-    if (channel.failures > 0) return { tone: 'amber', label: `Last send failed: ${channel.lastError ?? ''}` };
-    return { tone: 'green', label: channel.lastSentAt ? `Last sent ${ago(channel.lastSentAt)}` : 'Nothing sent yet' };
-}
-
-// ── The channel form ─────────────────────────────────────────
-
-interface Draft {
-    name: string;
-    type: ChannelType;
-    minSeverity: Severity;
-    sources: string;
-    mode: ChannelMode;
-    digestHour: number | null;
-    maxPerHour: number | null;
-    to: string;
-    url: string;
-    botToken: string;
-    chatId: string;
-    routingKey: string;
-    signingSecret: string;
-    rotateSigningSecret: boolean;
-}
-
-const blank = (type: ChannelType = 'slack'): Draft => ({
-    name: '',
-    type,
-    minSeverity: type === 'pagerduty' ? 'critical' : 'info',
-    sources: '',
-    mode: 'immediate',
-    digestHour: 8,
-    maxPerHour: 30,
-    to: '',
-    url: '',
-    botToken: '',
-    chatId: '',
-    routingKey: '',
-    signingSecret: '',
-    rotateSigningSecret: false,
-});
-
-const draftOf = (channel: ChannelView): Draft => ({
-    ...blank(channel.type),
-    name: channel.name,
-    minSeverity: channel.minSeverity,
-    sources: (channel.sources ?? []).join(', '),
-    mode: channel.mode,
-    digestHour: channel.digestHour,
-    maxPerHour: channel.maxPerHour,
-    to: (channel.config.to ?? []).join(', '),
-    chatId: channel.config.chatId ?? '',
-});
-
-/** The input to send: only the target fields the type has, and on a change only the secrets typed in. */
-function inputOf(draft: Draft, editing: boolean): ChannelInput {
-    const secret = (value: string) => (value.trim() ? value.trim() : editing ? undefined : '');
-    const input: ChannelInput = {
-        name: draft.name,
-        minSeverity: draft.minSeverity,
-        sources: draft.sources.trim() ? draft.sources.split(',') : null,
-        mode: draft.mode,
-        digestHour: draft.digestHour ?? 0,
-        maxPerHour: draft.maxPerHour ?? 0,
-        ...(editing ? {} : { type: draft.type }),
-    };
-    switch (draft.type) {
-        case 'email':
-            return { ...input, to: draft.to };
-        case 'slack':
-        case 'discord':
-            return { ...input, url: secret(draft.url) };
-        case 'telegram':
-            return { ...input, botToken: secret(draft.botToken), chatId: draft.chatId };
-        case 'pagerduty':
-            return { ...input, routingKey: secret(draft.routingKey) };
-        case 'webhook':
-            return {
-                ...input,
-                url: secret(draft.url),
-                signingSecret: draft.signingSecret.trim() || undefined,
-                ...(draft.rotateSigningSecret ? { rotateSigningSecret: true } : {}),
-            };
-    }
-}
-
-function ChannelForm({
-    types,
-    sources,
-    editing,
-    onDone,
-}: {
-    types: ChannelTypeInfo[];
-    sources: string[];
-    editing: ChannelView | null;
-    onDone: (revealedSecret: string | null) => void;
-}) {
-    const [draft, setDraft] = useState<Draft>(() => (editing ? draftOf(editing) : blank()));
-    const { create, update } = useAlertActions();
-    const saving = create.isPending || update.isPending;
-    const error = (create.error ?? update.error)?.message ?? null;
-    const set = <K extends keyof Draft>(key: K, value: Draft[K]) =>
-        setDraft((current) => ({ ...current, [key]: value }));
-    const batches = types.find((info) => info.type === draft.type)?.batches ?? true;
-    const keep = editing ? `Leave blank to keep ${editing.hint ?? 'the stored value'}` : undefined;
-
-    const submit = async (event: FormEvent) => {
-        event.preventDefault();
-        const input = inputOf(draft, !!editing);
-        const saved = editing
-            ? await update.mutateAsync({ id: editing.id, ...input }).catch(() => null)
-            : await create.mutateAsync(input).catch(() => null);
-        if (saved) onDone(saved.data.signingSecret ?? null);
-    };
-
-    const addSource = (source: string) => {
-        const list = draft.sources
-            .split(',')
-            .map((entry) => entry.trim())
-            .filter(Boolean);
-        if (!list.includes(source)) set('sources', [...list, source].join(', '));
-    };
-
-    return (
-        <form onSubmit={submit} className="space-y-4 rounded-lg bg-muted/40 p-4 ring-1 ring-border">
-            <div className="grid gap-4 md:grid-cols-2">
-                <div className={fieldClass}>
-                    <Label htmlFor="alert-channel-type">Type</Label>
-                    <NativeSelect
-                        id="alert-channel-type"
-                        wrapperClassName="w-full"
-                        value={draft.type}
-                        disabled={!!editing}
-                        onChange={(event) =>
-                            setDraft({ ...blank(event.target.value as ChannelType), name: draft.name })
-                        }
-                    >
-                        {types.map((info) => (
-                            <NativeSelectOption key={info.type} value={info.type}>
-                                {info.label}
-                            </NativeSelectOption>
-                        ))}
-                    </NativeSelect>
-                </div>
-                <div className={fieldClass}>
-                    <Label htmlFor="alert-channel-name">Name</Label>
-                    <Input
-                        id="alert-channel-name"
-                        value={draft.name}
-                        placeholder="#ops, On-call, Founders"
-                        onChange={(event) => set('name', event.target.value)}
-                        required
-                    />
-                </div>
-            </div>
-            {hint(TYPE_HELP[draft.type])}
-
-            <div className="grid gap-4 md:grid-cols-2">
-                {draft.type === 'email' ? (
-                    <div className={`${fieldClass} md:col-span-2`}>
-                        <Label htmlFor="alert-channel-to">Recipients</Label>
-                        <Input
-                            id="alert-channel-to"
-                            value={draft.to}
-                            placeholder="ops@example.com, cto@example.com"
-                            onChange={(event) => set('to', event.target.value)}
-                        />
-                    </div>
-                ) : null}
-                {draft.type === 'slack' || draft.type === 'discord' || draft.type === 'webhook' ? (
-                    <div className={`${fieldClass} md:col-span-2`}>
-                        <Label htmlFor="alert-channel-url">{draft.type === 'webhook' ? 'URL' : 'Webhook URL'}</Label>
-                        <Input
-                            id="alert-channel-url"
-                            type="url"
-                            autoComplete="off"
-                            value={draft.url}
-                            placeholder={
-                                keep ??
-                                (draft.type === 'slack'
-                                    ? 'https://hooks.slack.com/services/…'
-                                    : draft.type === 'discord'
-                                      ? 'https://discord.com/api/webhooks/…'
-                                      : 'https://example.com/alerts')
-                            }
-                            onChange={(event) => set('url', event.target.value)}
-                        />
-                    </div>
-                ) : null}
-                {draft.type === 'telegram' ? (
-                    <>
-                        <div className={fieldClass}>
-                            <Label htmlFor="alert-channel-token">Bot token</Label>
-                            <Input
-                                id="alert-channel-token"
-                                autoComplete="off"
-                                value={draft.botToken}
-                                placeholder={keep ?? '123456789:AA…'}
-                                onChange={(event) => set('botToken', event.target.value)}
-                            />
-                        </div>
-                        <div className={fieldClass}>
-                            <Label htmlFor="alert-channel-chat">Chat id</Label>
-                            <Input
-                                id="alert-channel-chat"
-                                value={draft.chatId}
-                                placeholder="-1001234567890 or @channel"
-                                onChange={(event) => set('chatId', event.target.value)}
-                            />
-                        </div>
-                    </>
-                ) : null}
-                {draft.type === 'pagerduty' ? (
-                    <div className={`${fieldClass} md:col-span-2`}>
-                        <Label htmlFor="alert-channel-key">Integration key</Label>
-                        <Input
-                            id="alert-channel-key"
-                            autoComplete="off"
-                            value={draft.routingKey}
-                            placeholder={keep ?? 'Events API v2 integration key'}
-                            onChange={(event) => set('routingKey', event.target.value)}
-                        />
-                    </div>
-                ) : null}
-                {draft.type === 'webhook' ? (
-                    <div className={`${fieldClass} md:col-span-2`}>
-                        <Label htmlFor="alert-channel-signing">Signing secret</Label>
-                        <Input
-                            id="alert-channel-signing"
-                            autoComplete="off"
-                            value={draft.signingSecret}
-                            placeholder={
-                                editing ? 'Leave blank to keep the current one' : 'Leave blank to generate one'
-                            }
-                            onChange={(event) => set('signingSecret', event.target.value)}
-                        />
-                        {editing ? (
-                            <label className="flex items-center gap-2 text-xs text-muted-foreground">
-                                <input
-                                    type="checkbox"
-                                    checked={draft.rotateSigningSecret}
-                                    onChange={(event) => set('rotateSigningSecret', event.target.checked)}
-                                />
-                                Generate a new signing secret
-                            </label>
-                        ) : null}
-                    </div>
-                ) : null}
-            </div>
-
-            <div className="grid gap-4 md:grid-cols-3">
-                <div className={fieldClass}>
-                    <Label htmlFor="alert-channel-severity">Takes</Label>
-                    <NativeSelect
-                        id="alert-channel-severity"
-                        wrapperClassName="w-full"
-                        value={draft.minSeverity}
-                        onChange={(event) => set('minSeverity', event.target.value as Severity)}
-                    >
-                        <NativeSelectOption value="info">Everything</NativeSelectOption>
-                        <NativeSelectOption value="warning">Warning and critical</NativeSelectOption>
-                        <NativeSelectOption value="critical">Critical only</NativeSelectOption>
-                    </NativeSelect>
-                </div>
-                <div className={fieldClass}>
-                    <Label htmlFor="alert-channel-mode">When</Label>
-                    <NativeSelect
-                        id="alert-channel-mode"
-                        wrapperClassName="w-full"
-                        value={batches ? draft.mode : 'immediate'}
-                        disabled={!batches}
-                        onChange={(event) => set('mode', event.target.value as ChannelMode)}
-                    >
-                        <NativeSelectOption value="immediate">At once</NativeSelectOption>
-                        <NativeSelectOption value="digest">Daily digest</NativeSelectOption>
-                    </NativeSelect>
-                </div>
-                {draft.mode === 'digest' && batches ? (
-                    <div className={fieldClass}>
-                        <Label htmlFor="alert-channel-hour">Digest hour (UTC)</Label>
-                        <NumberInput
-                            id="alert-channel-hour"
-                            min={0}
-                            max={23}
-                            decimalScale={0}
-                            value={draft.digestHour}
-                            onChange={(value) => set('digestHour', value)}
-                        />
-                    </div>
-                ) : batches ? (
-                    <div className={fieldClass}>
-                        <Label htmlFor="alert-channel-cap">At most per hour</Label>
-                        <NumberInput
-                            id="alert-channel-cap"
-                            min={1}
-                            max={1000}
-                            decimalScale={0}
-                            value={draft.maxPerHour}
-                            onChange={(value) => set('maxPerHour', value)}
-                        />
-                    </div>
-                ) : null}
-            </div>
-            {batches
-                ? hint('Critical alerts always go at once. Over the hourly limit, the rest wait and go as one summary.')
-                : null}
-
-            <div className={fieldClass}>
-                <Label htmlFor="alert-channel-sources">Only from</Label>
-                <Input
-                    id="alert-channel-sources"
-                    value={draft.sources}
-                    placeholder="Every source. Or: blackbox, tower:app.down, payport"
-                    onChange={(event) => set('sources', event.target.value)}
-                />
-                {sources.length ? (
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                        <span className="text-xs text-muted-foreground">Seen lately:</span>
-                        {sources.map((source) => (
-                            <button
-                                key={source}
-                                type="button"
-                                onClick={() => addSource(source)}
-                                aria-label={`Add ${source}`}
-                            >
-                                <Tag mono>{source}</Tag>
-                            </button>
-                        ))}
-                    </div>
-                ) : null}
-            </div>
-
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
-            <div className="flex gap-2">
-                <Button type="submit" disabled={saving}>
-                    {editing ? 'Save' : 'Add channel'}
-                </Button>
-                <Button type="button" variant="ghost" onClick={() => onDone(null)}>
-                    Cancel
-                </Button>
-            </div>
-        </form>
-    );
-}
 
 // ── Channels ─────────────────────────────────────────────────
 
-function ChannelRow({ channel, onEdit }: { channel: ChannelView; onEdit: () => void }) {
-    const { update, remove, test } = useAlertActions();
-    const [confirming, setConfirming] = useState(false);
+function ChannelRow({ channel, onEdit, onRemove }: { channel: ChannelView; onEdit: () => void; onRemove: () => void }) {
+    const { update, test } = useAlertActions();
     const [tested, setTested] = useState<{ ok: boolean; text: string } | null>(null);
     const Icon = TYPE_ICON[channel.type];
     const health = channelHealth(channel);
@@ -476,276 +100,434 @@ function ChannelRow({ channel, onEdit }: { channel: ChannelView; onEdit: () => v
     const runTest = async () => {
         setTested(null);
         const result = await test.mutateAsync({ id: channel.id }).catch((error: Error) => {
-            setTested({ ok: false, text: error.message });
+            setTested({ ok: false, text: reasonOf(error.message) });
             return null;
         });
-        if (result)
+        if (result) {
             setTested(
                 result.data.ok
-                    ? { ok: true, text: 'Sent. Check the channel.' }
-                    : { ok: false, text: result.data.error ?? 'Not sent' },
+                    ? { ok: true, text: `Sent. Look in ${channel.name}.` }
+                    : { ok: false, text: reasonOf(result.data.error) },
             );
+        }
     };
 
     return (
-        <div className="space-y-2 rounded-lg bg-background p-3 text-sm ring-1 ring-border">
-            <div className="flex flex-wrap items-center gap-3">
-                <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">{channel.name}</span>
-                        <LiveDot tone={health.tone} title={health.label} />
-                        <Tag>
-                            {channel.minSeverity === 'info'
-                                ? 'everything'
-                                : channel.minSeverity === 'warning'
-                                  ? 'warning +'
-                                  : 'critical only'}
-                        </Tag>
-                        {channel.mode === 'digest' ? (
-                            <Tag>{`digest ${String(channel.digestHour).padStart(2, '0')}:00 UTC`}</Tag>
-                        ) : null}
-                        {channel.sources?.map((source) => (
-                            <Tag key={source} mono>
-                                {source}
-                            </Tag>
-                        ))}
-                        {channel.fromEnv ? <Tag mono>ALERTS_EMAIL_TO</Tag> : null}
-                    </div>
-                    <div className="truncate font-mono text-xs text-muted-foreground">{channel.hint ?? ''}</div>
-                    <div className={`text-xs ${health.tone === 'red' ? 'text-destructive' : 'text-muted-foreground'}`}>
-                        {health.label}
-                    </div>
-                </div>
-                <div className="flex items-center gap-1">
-                    <Button size="sm" variant="ghost" onClick={runTest} disabled={test.isPending || !channel.enabled}>
-                        <Zap className="mr-1 h-3.5 w-3.5" aria-hidden="true" />
-                        Test
-                    </Button>
-                    {channel.fromEnv ? null : (
+        <li className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-4">
+            <span
+                className={cn(
+                    'flex size-10 shrink-0 items-center justify-center self-start rounded-md border bg-background transition duration-normal ease-theme',
+                    !channel.enabled && 'text-faint-foreground',
+                )}
+            >
+                <Icon className="size-[1.125rem]" aria-hidden="true" />
+            </span>
+            <div className="flex min-w-0 flex-1 basis-60 flex-col gap-0.5 text-sm leading-relaxed">
+                <h3 className="flex flex-wrap items-baseline gap-x-2.5 font-medium">
+                    {channel.name}
+                    <span className="min-w-0 truncate font-mono text-xs font-normal text-muted-foreground">
+                        {channel.hint}
+                    </span>
+                </h3>
+                <p className="text-muted-foreground">{channelTakes(channel)}</p>
+                <p
+                    aria-live="polite"
+                    className={cn(
+                        'flex items-center gap-1.5 text-[0.8125rem]',
+                        (tested ? !tested.ok : health.tone === 'red') && 'text-destructive-text',
+                        !tested && health.tone !== 'red' && 'text-muted-foreground',
+                    )}
+                >
+                    {tested ? (
                         <>
-                            <Switch
-                                checked={channel.enabled}
-                                aria-label={channel.enabled ? `Turn ${channel.name} off` : `Turn ${channel.name} on`}
-                                disabled={update.isPending}
-                                onCheckedChange={(enabled: boolean) => update.mutate({ id: channel.id, enabled })}
-                            />
-                            <Button size="sm" variant="ghost" onClick={onEdit} aria-label={`Edit ${channel.name}`}>
-                                <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
-                            </Button>
-                            {confirming ? (
-                                <Button
-                                    size="sm"
-                                    variant="destructive"
-                                    disabled={remove.isPending}
-                                    onClick={() =>
-                                        remove.mutate({ id: channel.id }, { onSettled: () => setConfirming(false) })
-                                    }
-                                >
-                                    Remove
-                                </Button>
-                            ) : (
-                                <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => setConfirming(true)}
-                                    aria-label={`Remove ${channel.name}`}
-                                >
-                                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                                </Button>
-                            )}
+                            <span className="draw-in shrink-0">
+                                {tested.ok ? <Check className="size-3.5 text-success" /> : <X className="size-3.5" />}
+                            </span>
+                            {tested.text}
+                        </>
+                    ) : (
+                        <>
+                            {health.label}
+                            {channel.fromEnv && '. Set by ALERTS_EMAIL_TO, so it is changed there'}
                         </>
                     )}
-                </div>
+                </p>
             </div>
-            {tested ? (
-                <p className={`text-xs ${tested.ok ? 'text-muted-foreground' : 'text-destructive'}`}>{tested.text}</p>
-            ) : null}
-        </div>
+            <div className="flex items-center gap-1 max-sm:w-full max-sm:pl-14">
+                <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void runTest()}
+                    loading={test.isPending}
+                    disabled={!channel.enabled}
+                >
+                    <Zap className="draw-line" />
+                    Test
+                </Button>
+                {!channel.fromEnv && (
+                    <>
+                        <Button size="icon-sm" variant="ghost" onClick={onEdit} aria-label={`Change ${channel.name}`}>
+                            <Pencil className="draw-line" />
+                        </Button>
+                        <Button size="icon-sm" variant="ghost" onClick={onRemove} aria-label={`Remove ${channel.name}`}>
+                            <Trash2 className="draw-line" />
+                        </Button>
+                        <Switch
+                            className="ml-2 max-sm:ml-auto"
+                            checked={channel.enabled}
+                            aria-label={`Send alerts to ${channel.name}`}
+                            disabled={update.isPending}
+                            onCheckedChange={(enabled: boolean) => update.mutate({ id: channel.id, enabled })}
+                        />
+                    </>
+                )}
+            </div>
+            {update.error && <p className="w-full pl-14 text-sm text-destructive-text">{update.error.message}</p>}
+        </li>
     );
 }
 
 function Channels({ sources }: { sources: string[] }) {
-    const { data, isLoading, error } = useAlertChannels();
-    const [editing, setEditing] = useState<ChannelView | 'new' | null>(null);
+    const { data, isLoading, isFetching, error, refetch } = useAlertChannels();
+    const { remove } = useAlertActions();
+    const [form, setForm] = useState<{ open: boolean; channel: ChannelView | null }>({ open: false, channel: null });
+    const [removing, setRemoving] = useState<ChannelView | null>(null);
     const [revealed, setRevealed] = useState<string | null>(null);
     const channels = data?.channels ?? [];
-    const done = (secret: string | null) => {
-        setEditing(null);
-        setRevealed(secret);
-    };
+    const close = () => setForm((current) => ({ ...current, open: false }));
+    const addButton = (
+        <Button onClick={() => setForm({ open: true, channel: null })}>
+            <Plus className="draw-line" />
+            New channel
+        </Button>
+    );
 
     return (
-        <section className="space-y-3">
-            <div className="flex items-center justify-between gap-3">
-                <div>
-                    <h2 className="text-lg font-semibold">Channels</h2>
-                    <p className="text-sm text-muted-foreground">
-                        Where alerts go. Each takes a severity and, if you like, only some sources.
+        <PageSection
+            title="Channels"
+            description="Where alerts go. Each takes the ones you choose."
+            actions={channels.length > 0 ? addButton : undefined}
+        >
+            <div className="flex flex-col gap-4">
+                {revealed && (
+                    <Alert>
+                        <KeyRound />
+                        <AlertTitle>Copy the signing secret now. It is not shown again.</AlertTitle>
+                        <AlertDescription className="flex flex-col items-start gap-3">
+                            <span>
+                                Your receiver checks <code>X-Ottabase-Signature</code> with it, using{' '}
+                                <code>verifySignatureHeader</code> from <code>@ottabase/utils/hmac-signature</code>.
+                            </span>
+                            <span
+                                data-brand-scope="terminal"
+                                className="flex max-w-full items-center gap-1 rounded-lg border bg-background py-0.5 pl-3 pr-1 font-mono text-[0.8125rem] text-foreground"
+                            >
+                                <span className="min-w-0 break-all">{revealed}</span>
+                                <CopyButton value={revealed} label="the signing secret" />
+                            </span>
+                            <Button size="sm" variant="outline" onClick={() => setRevealed(null)}>
+                                I have stored it
+                            </Button>
+                        </AlertDescription>
+                    </Alert>
+                )}
+
+                {error ? (
+                    <LoadFailed
+                        what="The channels"
+                        reason={error.message}
+                        onRetry={() => void refetch()}
+                        retrying={isFetching}
+                    />
+                ) : isLoading ? (
+                    <SkeletonRows label="Loading the channels" rows={2} />
+                ) : channels.length === 0 ? (
+                    <Empty>
+                        <EmptyIcon>
+                            <BellRing />
+                        </EmptyIcon>
+                        <EmptyTitle>Alerts reach nobody yet</EmptyTitle>
+                        <EmptyDescription>
+                            They are written down here and nowhere else. Add Slack, email or another place to be told.
+                        </EmptyDescription>
+                        <EmptyContent>{addButton}</EmptyContent>
+                    </Empty>
+                ) : (
+                    <ul className="flex flex-col divide-y rounded-xl border">
+                        {channels.map((channel) => (
+                            <ChannelRow
+                                key={channel.id}
+                                channel={channel}
+                                onEdit={() => setForm({ open: true, channel })}
+                                onRemove={() => {
+                                    remove.reset();
+                                    setRemoving(channel);
+                                }}
+                            />
+                        ))}
+                    </ul>
+                )}
+                {remove.error && (
+                    <p role="alert" className="text-sm text-destructive-text">
+                        The channel was not removed. {remove.error.message}
                     </p>
-                </div>
-                {editing === null ? (
-                    <Button size="sm" onClick={() => setEditing('new')}>
-                        <Plus className="mr-1 h-4 w-4" aria-hidden="true" />
-                        Add channel
-                    </Button>
-                ) : null}
-            </div>
-
-            {revealed ? (
-                <div className="space-y-1 rounded-lg p-3 text-sm ring-1 ring-border">
-                    <div className="flex items-center gap-2 font-medium">
-                        <KeyRound className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
-                        Signing secret: copy it now, it is not shown again
-                    </div>
-                    <code className="block break-all rounded-md bg-muted p-2 font-mono text-xs">{revealed}</code>
-                    {hint(
-                        'Your receiver verifies X-Ottabase-Signature with it (verifySignatureHeader from @ottabase/utils/hmac-signature).',
-                    )}
-                    <Button size="sm" variant="ghost" onClick={() => setRevealed(null)}>
-                        Done
-                    </Button>
-                </div>
-            ) : null}
-
-            {editing === 'new' ? (
-                <ChannelForm types={data?.types ?? []} sources={sources} editing={null} onDone={done} />
-            ) : null}
-            {isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-            {error ? <p className="text-sm text-destructive">{error.message}</p> : null}
-            {!isLoading && channels.length === 0 && editing === null ? (
-                <div className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
-                    No channels yet: alerts are only written to the log. Add Slack, email or any of the others, or set
-                    ALERTS_EMAIL_TO.
-                </div>
-            ) : null}
-            <div className="space-y-2">
-                {channels.map((channel) =>
-                    editing !== null && editing !== 'new' && editing.id === channel.id ? (
-                        <ChannelForm
-                            key={channel.id}
-                            types={data?.types ?? []}
-                            sources={sources}
-                            editing={channel}
-                            onDone={done}
-                        />
-                    ) : (
-                        <ChannelRow key={channel.id} channel={channel} onEdit={() => setEditing(channel)} />
-                    ),
                 )}
             </div>
-        </section>
+
+            <Sheet open={form.open} onOpenChange={(open) => !open && close()}>
+                <SheetContent>
+                    <ChannelForm
+                        types={data?.types ?? []}
+                        sources={sources}
+                        editing={form.channel}
+                        onCancel={close}
+                        onSaved={(secret) => {
+                            close();
+                            // Kept on the page, not in the sheet: closing a sheet must not lose the only copy
+                            if (secret) setRevealed(secret);
+                        }}
+                    />
+                </SheetContent>
+            </Sheet>
+
+            <ConfirmDialog
+                open={removing !== null}
+                onOpenChange={(open) => !open && setRemoving(null)}
+                title={`Remove ${removing?.name ?? 'this channel'}?`}
+                description="It gets no more alerts, and its address is forgotten. To stop it for a while, switch it off instead."
+                tone="destructive"
+                secondaryActionText="Cancel"
+                primaryActionText="Remove"
+                onConfirm={() => {
+                    if (removing) remove.mutate({ id: removing.id });
+                    setRemoving(null);
+                }}
+            />
+        </PageSection>
     );
 }
 
 // ── The feed ─────────────────────────────────────────────────
 
-function DeliveryChip({ delivery }: { delivery: DeliveryView }) {
-    const { retry } = useAlertActions();
-    const retryable = delivery.status === 'failed' || delivery.status === 'dead';
+const DAY = 86_400_000;
+/** The feed holds this many days; the line above it is as long. */
+const KEPT_DAYS = 30;
+
+/**
+ * The loaded alerts as marks on one line, from a month ago to now. Pointing at a mark names it and pressing opens it;
+ * the list below says the same in words, so the line is hidden from screen readers.
+ */
+function MonthLine({ alerts, onOpen }: { alerts: AlertView[]; onOpen: (alert: AlertView) => void }) {
+    const [aimed, setAimed] = useState<AlertView | null>(null);
+    const now = Date.now();
+    const at = (alert: AlertView) =>
+        Math.min(100, Math.max(0, 100 - ((now - alert.raisedAt) / (KEPT_DAYS * DAY)) * 100));
     return (
-        <span className="inline-flex items-center gap-1" title={delivery.lastError ?? undefined}>
-            <StatusChip tone={DELIVERY_TONE[delivery.status]}>
-                {delivery.channelName}: {DELIVERY_WORD[delivery.status]}
-                {delivery.attempts > 1 ? ` (${delivery.attempts} tries)` : ''}
-            </StatusChip>
-            {retryable ? (
-                <Button
-                    size="sm"
-                    variant="ghost"
-                    className="h-6 px-1.5"
-                    disabled={retry.isPending}
-                    onClick={() => retry.mutate({ id: delivery.id })}
-                    aria-label={`Send to ${delivery.channelName} again`}
-                >
-                    <RotateCcw className="h-3 w-3" aria-hidden="true" />
-                </Button>
-            ) : null}
-        </span>
+        <div aria-hidden="true" className="flex flex-col gap-1.5 max-sm:hidden" onPointerLeave={() => setAimed(null)}>
+            <div className="relative h-9">
+                <span className="absolute inset-x-0 top-1/2 h-px bg-border" />
+                {alerts.map((alert) => (
+                    <button
+                        key={alert.id}
+                        type="button"
+                        tabIndex={-1}
+                        onPointerEnter={() => setAimed(alert)}
+                        onClick={() => onOpen(alert)}
+                        style={{ left: `${at(alert)}%` }}
+                        className="group/mark absolute inset-y-0 flex w-3 -translate-x-1/2 items-center justify-center"
+                    >
+                        <span
+                            className={cn(
+                                'w-[3px] rounded-full transition-[height] duration-fast ease-theme group-hover/mark:h-9',
+                                alert.status === 'resolved' ? 'h-4 bg-success' : SEVERITY_INK[alert.severity],
+                                alert.status !== 'resolved' && (alert.severity === 'info' ? 'h-3' : 'h-5'),
+                            )}
+                        />
+                    </button>
+                ))}
+            </div>
+            <div className="flex justify-between gap-6 text-xs text-muted-foreground">
+                <span className="shrink-0">{KEPT_DAYS} days ago</span>
+                {aimed && <span className="min-w-0 truncate text-foreground">{aimed.title}</span>}
+                <span className="shrink-0">Now</span>
+            </div>
+        </div>
     );
 }
 
-function AlertRow({ alert }: { alert: AlertView }) {
+function AlertRow({ alert, onOpen }: { alert: AlertView; onOpen: () => void }) {
+    const resolved = alert.status === 'resolved';
+    const went = whereItWent(alert.deliveries);
+    return (
+        <li>
+            <button
+                type="button"
+                onClick={onOpen}
+                className="grid min-h-12 w-full grid-cols-[5.75rem_minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-0.5 px-4 py-3 text-left text-sm transition duration-fast ease-theme hover:bg-muted max-sm:grid-cols-[minmax(0,1fr)_auto]"
+            >
+                <span className="flex max-sm:order-2">
+                    <StatusChip tone={resolved ? 'green' : SEVERITY_TONE[alert.severity]}>
+                        {resolved ? 'Resolved' : SEVERITY_WORD[alert.severity]}
+                    </StatusChip>
+                </span>
+                <span className="flex min-w-0 flex-col gap-0.5 max-sm:order-1">
+                    <span className="truncate font-medium max-sm:whitespace-normal">{alert.title}</span>
+                    <span className="flex flex-wrap gap-x-4 text-[0.8125rem] text-muted-foreground">
+                        <span className="font-mono text-xs leading-5">{alert.source}</span>
+                        <span className={cn(went.bad && 'text-destructive-text')}>{went.text}</span>
+                        {alert.heldBefore > 0 && (
+                            <span>
+                                {alert.heldBefore} {alert.heldBefore === 1 ? 'repeat' : 'repeats'} held back
+                            </span>
+                        )}
+                    </span>
+                </span>
+                <When
+                    at={alert.raisedAt}
+                    className="whitespace-nowrap text-[0.8125rem] text-muted-foreground max-sm:order-3"
+                />
+            </button>
+        </li>
+    );
+}
+
+function AlertDetails({ alert }: { alert: AlertView }) {
+    const { retry } = useAlertActions();
     const resolved = alert.status === 'resolved';
     return (
-        <details className="group rounded-lg bg-background p-3 text-sm ring-1 ring-border">
-            <summary className="flex cursor-pointer list-none flex-wrap items-center gap-2">
-                <StatusChip tone={resolved ? 'green' : SEVERITY_TONE[alert.severity]}>
-                    {resolved ? 'resolved' : alert.severity}
-                </StatusChip>
-                <span className="min-w-0 flex-1 truncate font-medium">{alert.title}</span>
-                <Tag mono>{`${alert.source} · ${alert.kind}`}</Tag>
-                {alert.heldBefore > 0 ? <Tag>{`+${alert.heldBefore} held`}</Tag> : null}
-                <span
-                    className="text-xs tabular-nums text-muted-foreground"
-                    title={new Date(alert.raisedAt).toLocaleString()}
-                >
-                    {ago(alert.raisedAt)}
-                </span>
-            </summary>
-            <div className="mt-3 space-y-3">
-                {alert.body ? (
-                    <ShowMore maxHeight={160}>
-                        <pre className="overflow-x-auto whitespace-pre-wrap rounded-md bg-muted p-2 font-mono text-xs">
-                            {alert.body}
-                        </pre>
-                    </ShowMore>
-                ) : null}
-                {alert.fields.length ? (
-                    <DataList size="sm" className="gap-y-1">
-                        {alert.fields.map((field) => (
-                            <DataListItem key={field.label}>
-                                <DataListLabel>{field.label}</DataListLabel>
-                                <DataListValue className="break-all font-mono">{field.value}</DataListValue>
-                            </DataListItem>
+        <>
+            <SheetHeader>
+                <SheetTitle className="text-balance break-words">{alert.title}</SheetTitle>
+                <SheetDescription className="flex flex-wrap items-center gap-3">
+                    <StatusChip tone={resolved ? 'green' : SEVERITY_TONE[alert.severity]}>
+                        {resolved ? 'Resolved' : SEVERITY_WORD[alert.severity]}
+                    </StatusChip>
+                    <When at={alert.raisedAt} />
+                </SheetDescription>
+            </SheetHeader>
+
+            {alert.body && (
+                <p className="whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed">{alert.body}</p>
+            )}
+            {alert.url && (
+                <Button variant="outline" className="self-start" asChild>
+                    <a href={sanitizeUrl(alert.url)}>Open the source</a>
+                </Button>
+            )}
+
+            <DataList className="gap-y-2">
+                {alert.fields.map((field) => (
+                    <DataListItem key={field.label}>
+                        <DataListLabel>{field.label}</DataListLabel>
+                        <DataListValue className="break-words">{field.value}</DataListValue>
+                    </DataListItem>
+                ))}
+                <DataListItem>
+                    <DataListLabel>Raised by</DataListLabel>
+                    <DataListValue className="break-all font-mono text-[0.8125rem]">
+                        {alert.source}:{alert.kind}
+                    </DataListValue>
+                </DataListItem>
+                <DataListItem>
+                    <DataListLabel>Raised at</DataListLabel>
+                    <DataListValue>{formatDateForUser(alert.raisedAt, 'long')}</DataListValue>
+                </DataListItem>
+                {alert.heldBefore > 0 && (
+                    <DataListItem>
+                        <DataListLabel>Repeats</DataListLabel>
+                        <DataListValue>{alert.heldBefore} held back before this one</DataListValue>
+                    </DataListItem>
+                )}
+            </DataList>
+
+            <section className="flex flex-col gap-2">
+                <h3 className="text-sm font-semibold">Where it went</h3>
+                {alert.deliveries.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                        No channel takes this kind, so it is only written here.
+                    </p>
+                ) : (
+                    <ul className="flex flex-col divide-y rounded-lg border">
+                        {alert.deliveries.map((delivery) => (
+                            <li key={delivery.id} className="flex items-center gap-3 px-3.5 py-3 text-sm">
+                                <span className="flex min-w-0 flex-1 flex-col gap-1">
+                                    <span className="flex flex-wrap items-center gap-2 font-medium">
+                                        {delivery.channelName}
+                                        {/* What arrived needs no colour: only the rest is news */}
+                                        {DELIVERY_TONE[delivery.status] ? (
+                                            <StatusChip tone={DELIVERY_TONE[delivery.status]}>
+                                                {DELIVERY_WORD[delivery.status]}
+                                            </StatusChip>
+                                        ) : (
+                                            <span className="font-normal text-muted-foreground">
+                                                {DELIVERY_WORD[delivery.status]}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <span className="block break-words text-[0.8125rem] text-muted-foreground first-letter:uppercase">
+                                        {delivery.lastError && (
+                                            <span className="text-destructive-text">
+                                                {reasonOf(delivery.lastError)}{' '}
+                                            </span>
+                                        )}
+                                        {delivery.attempts > 1 && `${delivery.attempts} tries. `}
+                                        {delivery.sentAt && `${relativeTime(delivery.sentAt)}.`}
+                                    </span>
+                                </span>
+                                {(delivery.status === 'failed' || delivery.status === 'dead') && (
+                                    <Button
+                                        size="sm"
+                                        variant="outline"
+                                        loading={retry.isPending && retry.variables?.id === delivery.id}
+                                        disabled={retry.isPending}
+                                        aria-label={`Send to ${delivery.channelName} again`}
+                                        onClick={() => retry.mutate({ id: delivery.id })}
+                                    >
+                                        <RotateCcw className="draw-line" />
+                                        Send again
+                                    </Button>
+                                )}
+                            </li>
                         ))}
-                    </DataList>
-                ) : null}
-                {alert.url ? (
-                    <a href={alert.url} className="inline-flex items-center gap-1 text-xs underline underline-offset-2">
-                        <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                        Open
-                    </a>
-                ) : null}
-                <div className="flex flex-wrap gap-1.5">
-                    {alert.deliveries.length ? (
-                        alert.deliveries.map((delivery) => <DeliveryChip key={delivery.id} delivery={delivery} />)
-                    ) : (
-                        <span className="text-xs text-muted-foreground">
-                            No channel took it: it went to the log only.
-                        </span>
-                    )}
-                </div>
-            </div>
-        </details>
+                    </ul>
+                )}
+                {retry.error && <p className="text-sm text-destructive-text">{retry.error.message}</p>}
+            </section>
+        </>
     );
 }
 
-function Feed({ sources }: { sources: string[] }) {
+function Feed({
+    sources,
+    severity,
+    onSeverity,
+}: {
+    sources: string[];
+    severity: Severity | '';
+    onSeverity: (severity: Severity | '') => void;
+}) {
     const [source, setSource] = useState('');
-    const [severity, setSeverity] = useState<Severity | ''>('');
+    const [openId, setOpenId] = useState<string | null>(null);
     // ponytail: "show more" raises the limit (to the route's ceiling of 200) instead of paging by cursor.
     const [limit, setLimit] = useState(50);
     const feed = useAlertFeed({ source: source || undefined, severity: severity || undefined, limit });
     const rows = feed.data ?? [];
+    // Read from the list, so a retry updates the open sheet too
+    const open = rows.find((alert) => alert.id === openId);
+    const filtered = Boolean(source || severity);
 
     return (
-        <section className="space-y-3">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-                <div>
-                    <h2 className="text-lg font-semibold">Alerts</h2>
-                    <p className="text-sm text-muted-foreground">
-                        Everything raised in the last 30 days, and where it went.
-                    </p>
-                </div>
-                <div className="flex gap-2">
+        <PageSection
+            title="What was raised"
+            description={`The last ${KEPT_DAYS} days, newest first, and where each one went.`}
+            actions={
+                <div className="flex flex-wrap gap-2">
                     <NativeSelect
-                        size="sm"
-                        aria-label="Source"
+                        aria-label="Raised by"
                         value={source}
                         onChange={(event) => setSource(event.target.value)}
                     >
-                        <NativeSelectOption value="">All sources</NativeSelectOption>
+                        <NativeSelectOption value="">Raised by anything</NativeSelectOption>
                         {sources.map((name) => (
                             <NativeSelectOption key={name} value={name}>
                                 {name}
@@ -753,10 +535,9 @@ function Feed({ sources }: { sources: string[] }) {
                         ))}
                     </NativeSelect>
                     <NativeSelect
-                        size="sm"
-                        aria-label="Severity"
+                        aria-label="How serious"
                         value={severity}
-                        onChange={(event) => setSeverity(event.target.value as Severity | '')}
+                        onChange={(event) => onSeverity(event.target.value as Severity | '')}
                     >
                         <NativeSelectOption value="">Any severity</NativeSelectOption>
                         <NativeSelectOption value="critical">Critical</NativeSelectOption>
@@ -764,26 +545,54 @@ function Feed({ sources }: { sources: string[] }) {
                         <NativeSelectOption value="info">Info</NativeSelectOption>
                     </NativeSelect>
                 </div>
-            </div>
-            {feed.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-            {feed.error ? <p className="text-sm text-destructive">{feed.error.message}</p> : null}
-            {!feed.isLoading && rows.length === 0 ? (
-                <div className="flex items-center gap-2 rounded-lg border border-dashed p-6 text-sm text-muted-foreground">
-                    <BellRing className="h-4 w-4" aria-hidden="true" />
-                    Nothing raised yet. Test a channel to see one here.
+            }
+        >
+            {feed.error ? (
+                <LoadFailed
+                    what="The alerts"
+                    reason={feed.error.message}
+                    onRetry={() => void feed.refetch()}
+                    retrying={feed.isFetching}
+                />
+            ) : feed.isLoading ? (
+                <SkeletonRows label="Loading the alerts" rows={5} />
+            ) : rows.length === 0 ? (
+                <Empty tone={filtered ? undefined : 'green'}>
+                    <EmptyIcon>
+                        <BellRing />
+                    </EmptyIcon>
+                    <EmptyTitle>{filtered ? 'Nothing like that was raised' : 'All quiet'}</EmptyTitle>
+                    <EmptyDescription>
+                        {filtered
+                            ? 'Choose another severity or another source.'
+                            : 'Nothing was raised. Test a channel to see an alert arrive here.'}
+                    </EmptyDescription>
+                </Empty>
+            ) : (
+                <div className="flex flex-col gap-4">
+                    <MonthLine alerts={rows} onOpen={(alert) => setOpenId(alert.id)} />
+                    <ul className="flex flex-col divide-y overflow-hidden rounded-xl border">
+                        {rows.map((alert) => (
+                            <AlertRow key={alert.id} alert={alert} onOpen={() => setOpenId(alert.id)} />
+                        ))}
+                    </ul>
+                    {rows.length >= limit && limit < 200 && (
+                        <Button
+                            variant="outline"
+                            className="self-center"
+                            loading={feed.isFetching}
+                            onClick={() => setLimit((current) => Math.min(current + 50, 200))}
+                        >
+                            Show older ones
+                        </Button>
+                    )}
                 </div>
-            ) : null}
-            <div className="space-y-2">
-                {rows.map((alert) => (
-                    <AlertRow key={alert.id} alert={alert} />
-                ))}
-            </div>
-            {rows.length >= limit && limit < 200 ? (
-                <Button size="sm" variant="ghost" onClick={() => setLimit((current) => Math.min(current + 50, 200))}>
-                    Show more
-                </Button>
-            ) : null}
-        </section>
+            )}
+
+            <Sheet open={open !== undefined} onOpenChange={(next) => !next && setOpenId(null)}>
+                <SheetContent>{open && <AlertDetails alert={open} />}</SheetContent>
+            </Sheet>
+        </PageSection>
     );
 }
 
@@ -791,34 +600,50 @@ function Feed({ sources }: { sources: string[] }) {
 
 export function AlertsConsole() {
     const summary = useAlertsSummary();
-    const sources = summary.data?.sources ?? [];
+    const [severity, setSeverity] = useState<Severity | ''>('');
     const last = summary.data?.last24h;
+    const count = (value: number | undefined) =>
+        value === undefined ? <span className="text-faint-foreground">–</span> : value.toLocaleString();
+    const pick = (next: Severity) => setSeverity((current) => (current === next ? '' : next));
+
     return (
-        <div className="space-y-8">
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <div className="flex flex-col gap-8">
+            <StatGroup>
                 <Stat
                     label="Critical"
-                    value={last?.critical ?? 0}
-                    foot="last 24 hours"
+                    value={count(last?.critical)}
+                    foot="Last 24 hours"
                     tone={last?.critical ? 'red' : undefined}
+                    pressed={severity === 'critical'}
+                    onClick={() => pick('critical')}
                 />
                 <Stat
-                    label="Warning"
-                    value={last?.warning ?? 0}
-                    foot="last 24 hours"
+                    label="Warnings"
+                    value={count(last?.warning)}
+                    foot="Last 24 hours"
                     tone={last?.warning ? 'amber' : undefined}
+                    pressed={severity === 'warning'}
+                    onClick={() => pick('warning')}
                 />
-                <Stat label="Info" value={last?.info ?? 0} foot="last 24 hours" />
-                <Stat label="Waiting" value={summary.data?.waiting ?? 0} foot="for a digest or a limit" />
                 <Stat
-                    label="Failed"
-                    value={summary.data?.dead24h ?? 0}
-                    foot="gave up, last 24 hours"
+                    label="Info"
+                    value={count(last?.info)}
+                    foot="Last 24 hours"
+                    pressed={severity === 'info'}
+                    onClick={() => pick('info')}
+                />
+                <Stat label="Waiting" value={count(summary.data?.waiting)} foot="For a summary or a limit" />
+                <Stat
+                    label="Not sent"
+                    // The fifth of five: alone in its row on a phone, so it takes the whole of it
+                    className="max-sm:col-span-2"
+                    value={count(summary.data?.dead24h)}
+                    foot="Gave up, last 24 hours"
                     tone={summary.data?.dead24h ? 'red' : undefined}
                 />
-            </div>
-            <Channels sources={sources} />
-            <Feed sources={sources} />
+            </StatGroup>
+            <Channels sources={summary.data?.sources ?? []} />
+            <Feed sources={summary.data?.sources ?? []} severity={severity} onSeverity={setSeverity} />
         </div>
     );
 }

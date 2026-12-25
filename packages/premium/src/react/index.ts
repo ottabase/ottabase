@@ -24,5 +24,5 @@ export {
     usePremiumPackages,
 } from './hooks';
 
-export { PremiumBadge, PremiumGate, PremiumUpsell, type PremiumGateProps } from './PremiumGate';
+export { explainPremiumReason, PremiumBadge, PremiumGate, PremiumUpsell, type PremiumGateProps } from './PremiumGate';
 export { PremiumPackagesManager, type PremiumPackagesManagerProps } from './PremiumPackagesManager';

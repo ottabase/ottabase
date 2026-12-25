@@ -46,6 +46,40 @@ describe('meter routes', () => {
         expect((await router.handle(request('/me'), env))?.status).toBe(401);
     });
 
+    it('a member also reads what their whole organization shares, and nobody else does', async () => {
+        const { env, meter, router } = app();
+        const shared = { appId: 'app', organizationId: 'org-1', userId: null };
+        await meter.grant(env, { ...shared, userId: 'u-1' }, 'ai.calls', { credits: 10 });
+        await meter.grant(env, shared, 'ai.calls', { credits: 500 });
+        await meter.grant(env, shared, 'exports', { credits: 20 });
+        await meter.consume(env, shared, 'exports', 5, { ref: 'invoice-7' });
+        const list = async () =>
+            (
+                await data<Array<{ meter: string; remaining: number; organizationWide: boolean }>>(
+                    await router.handle(request('/me'), env),
+                )
+            ).map((row) => [row.meter, row.remaining, row.organizationWide]);
+
+        expect(await list()).toEqual([
+            ['ai.calls', 10, false],
+            ['ai.calls', 500, true],
+            ['exports', 15, true],
+        ]);
+
+        // One meter: their own first. The entries of a shared one are not theirs to read.
+        const one = (name: string) => router.handle(request(`/me/${name}`), env);
+        expect(await data(await one('ai.calls'))).toMatchObject({ remaining: 10, organizationWide: false, usage: [] });
+        const exports = await data<Record<string, unknown>>(await one('exports'));
+        expect(exports).toMatchObject({ remaining: 15, organizationWide: true });
+        expect(exports).not.toHaveProperty('usage');
+
+        caller = { appId: 'app', organizationId: 'org-2', userId: 'u-1' };
+        expect(await list()).toEqual([]);
+        expect((await one('exports'))?.status).toBe(404);
+        caller = { appId: 'app', organizationId: null, userId: 'u-1' };
+        expect(await list()).toEqual([]);
+    });
+
     it('grant, top-up and reset are platform-admin only and validated', async () => {
         const { env, router } = app();
         const grant = { organizationId: 'org-2', meter: 'ai.calls', credits: 5 };

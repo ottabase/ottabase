@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/alerts",
     "version": "0.1.0",
-    "description": "Operator alerts for Ottabase apps: one raise() from any package reaches email, Slack, Discord, Telegram, PagerDuty or a signed webhook, de-duplicated, capped per channel, rolled into digests and retried, with a console in the admin",
+    "description": "Messages to you when something breaks.",
     "ottabase": {
         "key": "alerts",
         "factory": "createAlertsPackage",

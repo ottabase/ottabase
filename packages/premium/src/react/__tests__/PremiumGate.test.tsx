@@ -78,6 +78,16 @@ describe('PremiumGate', () => {
         );
     });
 
+    it('does not sell what paying would not open', async () => {
+        const request = vi
+            .fn()
+            .mockResolvedValue([status({ enabled: false, state: 'disabled', reason: 'PACKAGE_DISABLED' })]);
+        renderGate(<PremiumGate packageKey="webhooks">paid content</PremiumGate>, request);
+
+        await waitFor(() => expect(screen.getByText(/switched off for this deployment/i)).toBeTruthy());
+        expect(screen.queryByRole('link', { name: /view plans/i })).toBeNull();
+    });
+
     it('gates on a feature within a licensed package', async () => {
         const request = vi.fn().mockResolvedValue([status()]);
         renderGate(

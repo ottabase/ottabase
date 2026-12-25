@@ -25,7 +25,7 @@ export function premiumDeniedStatus(state: PremiumState, reason: PremiumReason):
 
 const REASON_MESSAGES: Record<PremiumReason, string> = {
     OK: 'Allowed',
-    IN_GRACE: 'License expired — running inside the grace period',
+    IN_GRACE: 'The license has expired. The grace period is running',
     LICENSE_EXPIRED: 'This feature requires an active license',
     LICENSE_MISSING: 'This feature requires a license',
     LICENSE_MALFORMED: 'The installed license key could not be read',

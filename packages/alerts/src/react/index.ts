@@ -5,7 +5,7 @@
 // pulls a component library in through the back door.
 // ============================================================
 
-export { AlertsConsole, ago } from './AlertsConsole';
+export { AlertsConsole } from './AlertsConsole';
 export {
     ALERTS_ENTITY,
     useAlertActions,

@@ -1,95 +1,158 @@
 # @ottabase/flags
 
-Entitlements for Ottabase apps: plans with features and limits, per-tenant overrides in D1, 402 guards for routes and a
-fail-closed client gate.
+Answers one question: may this customer do this? You describe your plans, with what each contains, and ask before a paid
+feature. Reach for it when some things are only for people who pay.
 
-"What may this caller do, and how much of it?" has two inputs: the **plan** the caller is on (a payport license, a
-column on the organization, a static default: the host decides) and **overrides** an operator recorded (a comp, a kill,
-a raised ceiling for one customer). One resolver answers both, every paid route asks it, and the browser renders from
-the same answer.
+To count something that is used up, such as AI tokens, use [`@ottabase/meter`](../meter/README.md).
 
 ## Install
 
 ```bash
-pnpm add @ottabase/flags
+pnpm otta add flags my-app
 ```
 
-## Declare plans, resolve the caller's
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/flags.ts` and the line
+in the package list. Then [run the migrations](../kernel/README.md#install-packages-in-an-app) to create its table.
+otta-web and the `saas` preset already have it.
+
+## Quick example
+
+Describe the plans in the composition:
 
 ```typescript
-// apps/otta-web/ottabase/packages/flags.ts
-import { createFlags, createFlagsPackage, UNLIMITED } from '@ottabase/flags';
+import { createFlags, UNLIMITED } from '@ottabase/flags';
 
 export const flags = createFlags<CloudflareEnv>({
     plans: {
         free: { label: 'Free', limits: { projects: 3 } },
-        pro: { label: 'Pro', features: ['export', 'api'], limits: { projects: UNLIMITED } },
+        pro: { label: 'Pro', features: ['export'], limits: { projects: UNLIMITED } },
     },
     defaultPlan: 'free',
-    // Whatever the host knows. Several keys are fine (a user plan and an org plan); the highest-ranked wins.
-    resolvePlan: (env, subject) => activeTiers(subject, 'app'), // payport, a column, a gateway header…
     upgradeHref: '/billing',
 });
-
-export const flagsPackage = createFlagsPackage<CloudflareEnv>({ flags, resolveCaller });
 ```
 
-List `flagsPackage` in `ottabase/packages.ts`. That installs the `flag_overrides` table, its model and RLS policy, and
-the routes under `/api/flags`.
-
-## Guard a route
+Then ask in a route:
 
 ```typescript
-const denied = await flags.requireFeature(env, subject, 'export');
-if (denied) return denied; // 402 UPGRADE_REQUIRED { plan, feature, upgradeHref }
+import { errorResponse } from '@ottabase/utils/http-errors';
+import { resolvePackageCaller } from '../../ottabase/packages/caller';
+import { flags } from '../../ottabase/packages/flags';
 
-// `current` is the caller's OWN count, measured server-side; a client-supplied number raises its own ceiling.
-const full = await flags.requireLimit(env, subject, 'projects', await Project.count(where));
-if (full) return full; // 402 UPGRADE_REQUIRED { plan, limitKey, limit }
+const caller = await resolvePackageCaller(request, env);
+if (!caller) return errorResponse('Sign in first', 401);
+
+const denied = await flags.requireFeature(env, caller, 'export');
+if (denied) return denied;
+
+const full = await flags.requireLimit(env, caller, 'projects', await countProjects());
+if (full) return full;
 ```
 
-`feature()` and `limit()` return the answer without the response; `resolve()` returns the whole entitlement set.
+Both give nothing when it is allowed, and a 402 with the plan and a link to `/billing` when it is not. Count on the
+server: a number from the browser can be anything.
 
-## Overrides
+## Say who is on which plan
 
-| Key            | Value          | Effect                                   |
-| -------------- | -------------- | ---------------------------------------- |
-| `plan`         | a plan key     | Put this subject on that plan            |
-| `feature:<id>` | `true`/`false` | Grant or remove one feature              |
-| `limit:<id>`   | a number       | Set one ceiling (`-1` lifts it entirely) |
+Until you do, everybody is on the default plan. `resolvePlan` is where your billing comes in:
 
-An override has a scope: app-wide, one organization, or one user. They apply narrowest-last, so a user override wins
-over an organization's, which wins over the app's. An `expiresAt` makes a trial. Writes go through
-`POST /api/flags/overrides` (platform admins) or the `FlagOverride` model, and `flags.invalidate()` drops the cache.
+```typescript
+import { createFlags } from '@ottabase/flags';
 
-## The client gate
+export const flags = createFlags<CloudflareEnv>({
+    plans: { free: {}, pro: { features: ['export'] } },
+    defaultPlan: 'free',
+    resolvePlan: async (env, { organizationId }) => findPlan(env, organizationId),
+});
+```
+
+It may return several, such as one for the person and one for their organization. The one that stands last in `plans`
+wins, or the one with the highest `rank`.
+
+## Make an exception for somebody
+
+A platform administrator can change the answer for one person, one organization or everybody:
+
+```bash
+curl -X POST https://app.example.com/api/flags/overrides \
+  -H "Content-Type: application/json" -H "Cookie: …" \
+  -d '{"organizationId":"org_1","key":"feature:export","value":true,"reason":"Trial","expiresAt":1798761600000}'
+```
+
+| Key            | Value                 | Does                       |
+| -------------- | --------------------- | -------------------------- |
+| `plan`         | The name of a plan    | Puts them on that plan     |
+| `feature:<id>` | `true` or `false`     | Gives or takes one feature |
+| `limit:<id>`   | A number, -1 for none | Sets one ceiling           |
+
+A person's exception wins over their organization's, and that one over the app's. With `expiresAt`, in milliseconds, it
+ends by itself.
+
+From code, create a `FlagOverride` and call `flags.invalidate()`.
+
+## Hide what they cannot use
+
+Put the provider around the part of the app that needs it, once:
 
 ```tsx
-import { FlagsProvider, PlanGate, useFeature, usePlan } from '@ottabase/flags/react';
+import { FlagsProvider, PlanGate } from '@ottabase/flags/react';
+import { useApiClient } from '@ottabase/ottaorm/client';
+import { useCallback } from 'react';
 
-<FlagsProvider request={(path) => api<{ data: unknown }>(path).then((r) => r.data)}>
-    <PlanGate feature="export" fallback={<UpgradeNudge />}>
-        <ExportButton />
-    </PlanGate>
-</FlagsProvider>;
+export function Exports() {
+    const api = useApiClient();
+    const load = useCallback(async <T,>(path: string) => (await api<{ data: T }>(path)).data, [api]);
+    return (
+        <FlagsProvider request={load}>
+            <PlanGate feature="export" fallback={<a href="/billing">Upgrade to export</a>}>
+                <button>Export</button>
+            </PlanGate>
+        </FlagsProvider>
+    );
+}
 ```
 
-Gates fail closed while loading, on error and outside the provider. They decide what to render; the server guards decide
-what happens.
+`useFeature('export')`, `useLimit('projects', count)` and `usePlan()` give the same answers to your own code. While they
+load, and when loading failed, the answer is no. This only hides. The route must ask as well.
 
-## Routes
+## Reference
 
-| Method   | Path             | Who            | Returns                            |
-| -------- | ---------------- | -------------- | ---------------------------------- |
-| `GET`    | `/me`            | signed in      | the caller's `Entitlements`        |
-| `GET`    | `/overrides`     | platform admin | overrides, filterable by org/user  |
-| `POST`   | `/overrides`     | platform admin | creates one (validated by its key) |
-| `DELETE` | `/overrides/:id` | platform admin | removes one                        |
+### Entry points
 
-## Design notes
+| Import                   | Holds                                                                       |
+| ------------------------ | --------------------------------------------------------------------------- |
+| `@ottabase/flags`        | `createFlags`, `createFlagsPackage`, `UNLIMITED`, `FlagOverride`, the types |
+| `@ottabase/flags/react`  | `FlagsProvider`, `PlanGate`, `useFeature`, `useLimit`, `usePlan`            |
+| `@ottabase/flags/schema` | The table                                                                   |
 
-- **Undeclared limits are unlimited**, not zero: a plan that never names a ceiling is saying it does not cap.
-- **Cached per subject for 30s** in the isolate (`cacheTtlMs`); writes through the routes invalidate it.
-- **No subject, no plan.** An anonymous caller gets 401 from the guards, never the default plan.
-- Premium (operator-side licensing of a package) and flags (end-user plans) are different axes on purpose; a payport
-  license is one `resolvePlan` source among others.
+### Options of `createFlags`
+
+| Option        | Meaning                                          | Default    |
+| ------------- | ------------------------------------------------ | ---------- |
+| `plans`       | Each plan: `label`, `features`, `limits`, `rank` | Required   |
+| `defaultPlan` | For those without one                            | Required   |
+| `resolvePlan` | Which plan somebody has                          | None       |
+| `upgradeHref` | Where the 402 sends people                       | None       |
+| `cacheTtlMs`  | How long an answer is kept, in milliseconds      | 30 seconds |
+
+`flags` also has `resolve` for everything at once, and `feature` and `limit` for an answer without a response.
+
+### Tables
+
+`flag_overrides`
+
+### Routes
+
+Under `/api/flags`:
+
+| Route                                      | For                     | Does                            |
+| ------------------------------------------ | ----------------------- | ------------------------------- |
+| `GET /me`                                  | Anybody signed in       | Their plan, features and limits |
+| `GET /overrides?organizationId=&userId=`   | Platform administrators | The exceptions, 200 at most     |
+| `POST /overrides`, `DELETE /overrides/:id` | Platform administrators | Adds or removes one             |
+
+## Limits
+
+- A limit that a plan does not name has no ceiling. Write 0 to allow none.
+- After a change, other parts of Cloudflare may give the old answer for up to 30 seconds.
+- It is not for switching a feature on for a share of your visitors.

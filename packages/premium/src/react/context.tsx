@@ -3,10 +3,8 @@
 // ============================================================
 // @ottabase/premium/react — provider + the request seam
 // ============================================================
-// TAILWIND SETUP CHECKLIST (this fails with NO ERROR): a consuming app must add
-//     '../../packages/premium/src/**/*.{js,ts,jsx,tsx}'
-// to its Tailwind `content` array, or these components render structurally correct
-// and completely unstyled.
+// TAILWIND (this fails with NO ERROR): a consuming app's CSS needs `@source` for this package's
+// `src`, or these components render structurally correct and completely unstyled.
 // ============================================================
 
 import { createContext, useContext, useMemo, type ReactNode } from 'react';

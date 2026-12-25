@@ -6,4 +6,5 @@
 // ============================================================
 
 export { useVaultBackups, VAULT_ENTITY, vaultQueryKeys } from './hooks';
-export { formatBytes, VaultSettings, type VaultSettingsProps } from './VaultSettings';
+export { VaultSettings, type VaultSettingsProps } from './VaultSettings';
+export { formatBytes } from './words';

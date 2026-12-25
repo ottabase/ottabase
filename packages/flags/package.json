@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/flags",
     "version": "0.1.0",
-    "description": "Entitlements for Ottabase apps: plans with features and limits, per-tenant overrides in D1, 402 guards for routes and a fail-closed client gate",
+    "description": "What each plan includes and how much of it.",
     "ottabase": {
         "key": "flags",
         "factory": "createFlagsPackage",

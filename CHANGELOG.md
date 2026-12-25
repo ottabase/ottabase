@@ -30,6 +30,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the kit asks for and type, corners, shadows and motion of their own. Several could not be read under the new design:
   Rose drew white links on white. A test now measures every preset in light and dark. `visited` and `marquee` no longer
   hide the text of the selected sidebar item.
+- **`PremiumGate` opens for members.** Only administrators could read `/api/premium`, so a paid feature stayed closed
+  for everybody else. Who holds a license and until when is for platform administrators only.
 - **`ChoiceTiles`** takes `manual`: the arrow keys move, a click or Space chooses. For a theme that goes live at once.
 - **`NumberInput`** takes `fixedDecimals`, so a price reads 2.40 and not 2.4.
 - **`@ottabase/ui`: new pieces**: `Verdict` (the answer a status page is opened for), `SetupSteps` (a feature that is
@@ -53,6 +55,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/cf-realtime`**: a message sent with `persistForOffline` arrives once. It has an id now, so the page
   confirms it and the room drops its copy, and whoever sent a message is not sent it back.
 - **`@ottabase/audit`**: a failed audit row is logged and no longer fails the request. `includeResponseBody` is gone.
+- **`@ottabase/meter`**: `GET /me` includes the organization's credits, marked `organizationWide`.
 - **`@ottabase/i18n`**: `interface AppWords` types an app's own words.
 - **Removed, because nothing could call them**: `RBACCache.invalidateUser`, `LifecycleHooks.onUninstall` for free
   packages.

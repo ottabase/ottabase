@@ -106,12 +106,15 @@ export function usePremiumLimit(
  *
  * Activate, remove and refresh must all bust the same namespace; missing one means an
  * operator pastes a valid key and the page keeps telling them it is unlicensed.
+ *
+ * `meta` is added to each mutation. A surface that shows its own failures passes
+ * `{ errorPresentation: 'local' }`, so the app's global handler does not say them a second time.
  */
-export function usePremiumLicense() {
+export function usePremiumLicense(options?: { meta?: Record<string, unknown> }) {
     const client = usePremiumClient();
     const queryClient = useQueryClient();
     const invalidate = () => void queryClient.invalidateQueries({ queryKey: premiumQueryKeys.all() });
-    const meta = { entity: PREMIUM_ENTITY };
+    const meta = { entity: PREMIUM_ENTITY, ...options?.meta };
 
     const activate = useMutation<PremiumPackageStatus, Error, { key: string; license: string }>({
         meta,

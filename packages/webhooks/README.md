@@ -1,149 +1,143 @@
 # @ottabase/webhooks
 
-Outbound webhooks for Ottabase apps. Customers register HTTPS endpoints, subscribe to events, and receive HMAC-signed
-deliveries, with each endpoint's health and a log of every delivery. Free and unlimited: no license, no endpoint cap.
+Lets your customers have your app call theirs: they register an address, choose events, and get a signed request when
+one happens. Use it when another system should know about something without asking for it.
 
-## Try it in otta-web
+To react to something inside the app, use [`@ottabase/events`](../events/README.md).
 
-The package is already listed in `apps/otta-web/ottabase/packages.ts` (`ottabase/packages/webhooks.ts`).
+## Install
 
-1. Run migrations so the two tables exist: `curl -X POST http://localhost:3004/api/ottaorm/init`
-2. Open **Admin → Growth → Webhooks**, add an endpoint, and press _Test_: the outcome shows on the endpoint. Events your
-   app dispatches (below) also land in the delivery log.
-
-## Registering it in an app
-
-```typescript
-// apps/otta-web/ottabase/packages/webhooks.ts
-import { createWebhooksPackage } from '@ottabase/webhooks';
-
-export const webhooksPackage = createWebhooksPackage<CloudflareEnv>({
-    // How the HOST authenticates. This package never reads a header to decide tenancy.
-    resolveCaller: async (request, env) => {
-        const session = await getSession(request, env);
-        if (!session?.user) return null;
-        return {
-            userId: session.user.id,
-            organizationId: session.user.organizationId ?? null,
-            appId: getOttabaseConfig(env).appId,
-            canManage: hasGrantedPermission(session.user.permissions, 'org:admin'),
-        };
-    },
-    // This catalog is descriptive. Only list events your host actually dispatches.
-    events: ['ping', 'todo.created'],
-    // The app whose delivery log the nightly prune trims (cron has no caller to read it from).
-    appId: (env) => getOttabaseConfig(env).appId,
-    // Optional; these are the defaults.
-    maxEndpoints: 10, // per tenant; one more answers 409 ENDPOINT_LIMIT
-    deliveryRetentionDays: 30, // delivery log rows older than this are deleted nightly
-});
-
-// ottabase/packages.ts
-definePackageList(() => [corePackage, appPackage, /* … */ webhooksPackage]);
+```bash
+pnpm otta add webhooks my-app
 ```
 
-The manifest contributes tables, models, RLS policies, routes at `/api/webhooks` (mounted by the kernel) and the nav
-entry; its admin page is a client descriptor in `src/ottabase/config/packages.ts`.
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/webhooks.ts`, the line
+in the package list and the admin page. Then [run the migrations](../kernel/README.md#install-packages-in-an-app) to
+create its tables. otta-web and the `saas` preset already have it.
 
-`/events` is an event catalog, not an event bus. `ping` is emitted by the built-in test route; every product event must
-be dispatched from its real, tenant-scoped domain write (as shown below). The template app therefore advertises only
-`ping` until its product adds such producers.
+An admin of an organization adds addresses under Admin > Growth > Webhooks, sends a test, and sees every delivery.
 
-**Limits and cleanup.** A tenant may register `maxEndpoints` endpoints (default 10). Every event goes to each subscribed
-endpoint in turn, so the cap also bounds what one event costs in outbound requests. Every delivery writes a row to the
-log; the seeded `webhooks:prune-deliveries` task (`17 4 * * *`) deletes this app's rows older than
-`deliveryRetentionDays` (default 30). Each endpoint's last status lives on the endpoint and is never pruned.
+## Quick example
 
-The React hooks go through the app's `OttaQueryProvider` client (`useApiQuery` / `useApiMutation`), so the page needs no
-provider of its own.
-
-## Sending events
+Nothing is sent until you say so. Do it where the thing happens:
 
 ```typescript
 import { dispatchWebhookEvent } from '@ottabase/webhooks';
 
-await dispatchWebhookEvent({
-    event: 'todo.created',
-    payload: { id: todo.id, title: todo.title },
-    tenant: { organizationId, appId, userId }, // userId is required when organizationId is null
+const outcomes = await dispatchWebhookEvent({
+    event: 'order.paid',
+    payload: { id: '1042', total: 4900 },
+    tenant: { organizationId, appId: 'my-app' },
 });
 ```
 
-Safe to call unconditionally: a tenant with no subscribed endpoints gets `[]`.
+Then name the event in the composition, so that people can choose it:
 
-**Delivery is single-attempt and best-effort.** Retries with backoff belong in a queue — a retry loop on the request
-path turns one slow customer endpoint into your app's latency. `deliverToEndpoint()` is exported so a `@ottabase/queue`
-consumer can own the retry policy.
+```typescript
+// apps/my-app/ottabase/packages/webhooks.ts
+import { createWebhooksPackage } from '@ottabase/webhooks';
+import { getOttabaseConfig } from '../config.loader';
+import { resolvePackageCaller } from './caller';
 
-Personal dispatches without `userId` fail closed rather than widening to every endpoint with a null organization.
+export const webhooksPackage = createWebhooksPackage<CloudflareEnv>({
+    resolveCaller: resolvePackageCaller,
+    appId: (env) => getOttabaseConfig(env).appId,
+    events: ['ping', 'order.paid'],
+});
+```
 
-## Receiving and verifying
+The list is only what the form offers. An event that is not on it is still sent to whoever asked for `*`.
 
-Every request carries:
+## Send without making anybody wait
 
-| Header                 | Value                                        |
-| ---------------------- | -------------------------------------------- |
-| `X-Ottabase-Signature` | `t=<unix-seconds>,v1=<hex hmac-sha256>`      |
-| `X-Ottabase-Event`     | Event name, so you can route without parsing |
-| `X-Ottabase-Delivery`  | Delivery id, for idempotent receivers        |
+`dispatchWebhookEvent` calls each address in turn, waits up to eight seconds for each, and tries once. It does not
+throw, and gives `[]` when nobody listens. In a request, put it in a [queue job](../queue/README.md):
 
-The signature covers `` `${timestamp}.${body}` `` — the timestamp is **inside** the signed string, so a receiver that
-enforces a tolerance window actually rejects replays. Verify with the helper rather than re-implementing it:
+```typescript
+import type { JobHandler } from '@ottabase/queue';
+import { dispatchWebhookEvent, type DispatchWebhookInput } from '@ottabase/webhooks';
+
+export const sendWebhooks: JobHandler<DispatchWebhookInput, CloudflareEnv> = async (job) => {
+    await dispatchWebhookEvent(job.payload);
+};
+```
+
+There are no second attempts. To build them, call `deliverToEndpoint(endpoint, event, body, deliveryId)` for each
+address in a job of its own, and throw when `ok` is false.
+
+For something that belongs to one person and no organization, pass `organizationId: null` and a `userId`. Without the
+`userId` nothing is sent.
+
+## Receive a webhook
+
+This is for your customers' side. Each request is a `POST` with a JSON body, `{ id, event, createdAt, data }`, and these
+headers:
+
+| Header                 | Holds                                               |
+| ---------------------- | --------------------------------------------------- |
+| `X-Ottabase-Event`     | The event's name                                    |
+| `X-Ottabase-Delivery`  | The delivery's id, to notice one that arrives twice |
+| `X-Ottabase-Signature` | `t=<seconds>,v1=<signature>`                        |
+
+The signature is an HMAC-SHA256 of the time, a dot and the body, in hexadecimal, made with the secret that the page
+showed when the address was added. In TypeScript:
 
 ```typescript
 import { verifySignatureHeader } from '@ottabase/webhooks';
 
 const body = await request.text();
-const valid = await verifySignatureHeader(mySecret, body, request.headers.get('X-Ottabase-Signature'));
-if (!valid) return new Response('bad signature', { status: 401 });
+const signature = request.headers.get('X-Ottabase-Signature');
+const genuine = await verifySignatureHeader(secret, body, signature);
+if (!genuine) return new Response('Bad signature', { status: 401 });
 ```
 
-The signing secret is returned **exactly once**, in the create response. It is not retrievable afterwards; delete and
-recreate the endpoint if it is lost.
+It refuses a request that is more than five minutes old. Read the body as text, before parsing it.
 
-## API
+## Reference
 
-All routes are mounted at `/api/webhooks` and resolve the caller first; writes need `canManage`.
+### Entry points
 
-| Method   | Path          | Does                                                                |
-| -------- | ------------- | ------------------------------------------------------------------- |
-| `GET`    | `/events`     | the event catalog                                                   |
-| `GET`    | `/`           | the tenant's endpoints                                              |
-| `POST`   | `/`           | create one, up to `maxEndpoints`; the only response with the secret |
-| `PATCH`  | `/:id`        | edit url, description, events, enabled                              |
-| `DELETE` | `/:id`        | remove one                                                          |
-| `POST`   | `/:id/test`   | send a signed `ping`                                                |
-| `GET`    | `/deliveries` | the tenant's delivery log (`?endpointId=`)                          |
+| Import                      | Holds                                                                    |
+| --------------------------- | ------------------------------------------------------------------------ |
+| `@ottabase/webhooks`        | `createWebhooksPackage`, `dispatchWebhookEvent`, `verifySignatureHeader` |
+| `@ottabase/webhooks/schema` | The tables                                                               |
+| `@ottabase/webhooks/react`  | `WebhooksSettings`, the page                                             |
 
-## Security notes
+### Options
 
-- **HTTPS only**, no credentials in the URL, and literal private/loopback/link-local destinations are refused on write.
-- **Redirects are never followed** (`redirect: 'manual'`) — a 3xx into an internal address would re-open SSRF after the
-  URL check passed.
-- **What this cannot do:** stop a hostname that _resolves_ to a private address. That needs DNS resolution before the
-  request, which the Workers runtime does not expose. Deployments with sensitive internal services should route
-  deliveries through an egress proxy that enforces the network boundary properly.
-- **Delivery errors are summarized, never logged raw** — a fetch error can carry the signed body and the full URL into a
-  log sink.
-- The signing secret is **not encrypted at rest**. It is a per-endpoint shared secret that must be readable to sign; a
-  package needing envelope encryption should follow `@ottabase/ottaai`'s credential store instead.
+| Option                  | Meaning                                                              | Default    |
+| ----------------------- | -------------------------------------------------------------------- | ---------- |
+| `resolveCaller`         | Who is asking, from the session. `canManage` lets them change things | Required   |
+| `appId`                 | Whose log the nightly clean-up trims                                 | Required   |
+| `events`                | The names the form offers                                            | `['ping']` |
+| `maxEndpoints`          | Addresses an organization may have                                   | 10         |
+| `deliveryRetentionDays` | How long the log is kept                                             | 30         |
 
-## Tenant isolation
+### Tables
 
-Organization endpoints are scoped by verified `appId` and `organizationId`. Personal endpoints are scoped by `appId`,
-`organizationId: null`, and `userId`; every query must retain all of those scope fields.
+`premium_webhook_endpoints` and `premium_webhook_deliveries`. The names are older than the package's license; it is
+free.
 
-## Tailwind
+### Routes
 
-Add to the consuming app's `content` array, or the components render unstyled with no error:
+Under `/api/webhooks`, for the caller's own organization:
 
-```javascript
-'../../packages/webhooks/src/**/*.{js,ts,jsx,tsx}';
-```
+| Route                         | Does                                          |
+| ----------------------------- | --------------------------------------------- |
+| `GET /`                       | The addresses                                 |
+| `POST /`                      | Adds one. The only answer that has the secret |
+| `PATCH /:id`, `DELETE /:id`   | Changes or removes one                        |
+| `POST /:id/test`              | Sends `ping`. It is not in the log            |
+| `GET /deliveries?endpointId=` | The log, 25 at a time                         |
+| `GET /events`                 | The names                                     |
 
-## Testing
+### Scheduled tasks
 
-```bash
-pnpm --filter @ottabase/webhooks build
-pnpm --filter @ottabase/webhooks test
-```
+`webhooks:prune-deliveries`, daily at 04:17, trims the log.
+
+## Limits
+
+- Addresses must be `https`, without a password in them. Private addresses are refused, and a redirect is not followed.
+  A public name that leads to a private address is not noticed; send through a proxy of your own if that matters.
+- A lost secret cannot be shown again. Remove the address and add it anew.
+- The secret is stored as it is, not encrypted, because it is needed to sign.

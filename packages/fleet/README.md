@@ -1,98 +1,117 @@
 # @ottabase/fleet
 
-The package that makes an Ottabase app watchable. List it, set one secret, and the app answers `GET /api/fleet/report`
-with one JSON document: its packages and versions, each Premium Package's license state, the kernel health report, its
-scheduled tasks with their last status, its newest backup, its user count with the sign-ups of the last 24 hours, and
-its icon (`sources.icon`, e.g. the brand kit's, which a cockpit copies to show the app). `POST /api/fleet/init` relays
-whatever init the host wired (the Worker template passes its database init).
+Lets another program ask an app how it is: which packages and versions it runs, whether its health checks pass, how its
+scheduled tasks went, when it was last backed up, how many users it has. Reach for it when you run several apps and want
+to see them in one place.
 
-This is deliberately the free half. A cockpit that watches all your apps needs every app on the board to carry Fleet,
-including apps run by people who never bought anything; a Fleet behind a paywall would have nothing to report to. The
-cockpit itself (Tower: watched apps, polling, history, version drift, alerts, the board) is a paid add-on kept outside
-this repository.
+This is the half inside each app. The board that watches them, Tower, is part of
+[Ottabase Pro](../../docs/PREMIUM_PACKAGES.md#ottabase-pro). You can also read the report from a script of your own.
 
 ## Install
 
 ```bash
-otta add fleet my-app        # or by hand:
+pnpm otta add fleet my-app
 ```
 
-```typescript
-// apps/otta-web/ottabase/packages/fleet.ts
-import { createFleetPackage } from '@ottabase/fleet';
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/fleet.ts` and the line
+in the package list. otta-web and otta-worker already have it. It has no tables.
 
-export const fleetPackage = createFleetPackage<CloudflareEnv>({
-    appId: (env) => getOttabaseConfig(env).appId,
-    environment: (env) => env.ENVIRONMENT,
-    token: (env) => env.FLEET_TOKEN,
-    sources: { backup: async (env) => (await vault.list(env, 1))[0] ?? null },
-    licenses: async (env) => (await import('../../worker/lib/premium')).premium.statuses(env),
-    // init: initDatabase,  // what POST /api/fleet/init runs; omit and it answers 501
-});
-```
-
-List `fleetPackage` in `ottabase/packages.ts`, then `wrangler secret put FLEET_TOKEN`. No tables, no nav, no cron. The
-health report gains one line, `fleet:token`, saying whether the token is set.
-
-## The report
+Then give the app a token, any long random text:
 
 ```bash
-curl -H "Authorization: Bearer $FLEET_TOKEN" https://tool.example.workers.dev/api/fleet/report
+wrangler secret put FLEET_TOKEN --env production
 ```
 
-```jsonc
+## Quick example
+
+```bash
+curl -H "Authorization: Bearer $FLEET_TOKEN" https://app.example.com/api/fleet/report
+```
+
+```json
 {
     "data": {
-        "app": "my-tool",
+        "app": "my-app",
         "environment": "production",
-        // The build that answered, when the host wires `version` (see below); null otherwise
         "version": { "id": "9f2c…", "tag": "abc1234", "createdAt": "2026-10-29T10:00:00Z" },
         "takenAt": 1792584000000,
-        "packages": [
-            {
-                "key": "vault",
-                "name": "Vault",
-                "version": "1.0.0",
-                "premium": { "state": "active", "plan": "pro", "expiresAt": null },
-            },
-        ],
+        "packages": [{ "key": "vault", "name": "Vault", "version": "1.0.0" }],
         "health": { "ok": true, "checks": [{ "package": "core", "name": "env:OBCF_D1", "ok": true }] },
-        "tasks": [
-            {
-                "name": "Nightly backup",
-                "task": "vault:backup",
-                "isActive": true,
-                "lastStatus": "success",
-                "lastRunAt": 1792548180000,
-                "lastError": null,
-                "failCount": 0,
-            },
-        ],
-        "backup": { "id": "20261016T022300Z", "createdAt": "2026-10-16T02:23:00.000Z" },
+        "tasks": [{ "name": "Nightly backup", "task": "vault:backup", "lastStatus": "success", "failCount": 0 }],
+        "backup": { "id": "20261016T022300Z-3f9a", "createdAt": "2026-10-16T02:23:00.000Z" },
         "users": { "total": 1280, "last24h": 12 },
         "icon": "https://cdn.example.com/brand/icon.png",
         "canInit": false,
-        "errors": [],
-    },
+        "errors": []
+    }
 }
 ```
 
-`users` counts the app's users table, so `GET /api/fleet/report?users=0` leaves it out (`null`): a cockpit polling every
-few minutes asks for it now and then (Tower: once an hour) instead of on every poll.
+A task also has `isActive`, `lastRunAt` and `lastError`. A paid package also has `premium`, with the state of its
+license.
 
-A source that throws (no bucket, no D1) is named in `errors`; the rest of the report stands. `summarize(report)` is the
-shared verdict a board applies: any failing health check, or an active scheduled task whose last run failed, makes the
-app `degraded`.
+## Judge a report
 
-### Which build is running
+```typescript
+import { summarize, type FleetReport } from '@ottabase/fleet';
 
-Pass `version: (env) => readDeploymentVersion(env.OBCF_VERSION)` (from `@ottabase/kernel`) and bind Cloudflare's version
-metadata in `wrangler.jsonc` (`"version_metadata": { "binding": "OBCF_VERSION" }`, in every env block: bindings are not
-inherited). The report then names the Worker version id and its deploy tag; Tower shows the tag on each app. CI deploys
-with `--tag <short sha>`, so the tag is the commit.
+const answer = await fetch('https://app.example.com/api/fleet/report?users=0', {
+    headers: { Authorization: `Bearer ${env.FLEET_TOKEN}` },
+});
+const { data } = (await answer.json()) as { data: FleetReport };
+console.log(summarize(data).status);
+```
 
-## Why a token, and why a secret
+`ok` turns to `degraded` when a health check fails, or when the last run of an active task did.
 
-The health report's details name bindings and env vars, so the report is not public: it answers only a bearer token
-compared in constant time, and refuses with 503 until one is configured. The token unlocks a read-only report plus
-whatever `init` the host chose to expose, and nothing else: no sessions, no admin token, no database.
+`users=0` leaves out the count, which reads the whole table. When you ask every few minutes, ask for it once an hour.
+
+## Say more in the report
+
+```typescript
+import { createFleetPackage } from '@ottabase/fleet';
+import { readDeploymentVersion } from '@ottabase/kernel';
+import { getOttabaseConfig } from '../config.loader';
+import { vault } from './vault';
+
+export const fleetPackage = createFleetPackage<CloudflareEnv>({
+    appId: (env) => getOttabaseConfig(env).appId,
+    environment: (env) => env.ENVIRONMENT || 'development',
+    version: (env) => readDeploymentVersion(env.OBCF_VERSION),
+    sources: { backup: async (env) => (await vault.list(env, 1))[0] ?? null },
+});
+```
+
+`version` needs `"version_metadata": { "binding": "OBCF_VERSION" }` in each `env` block of `wrangler.jsonc`, which the
+template has. The tag is the commit, when CI deployed it.
+
+## Reference
+
+### Options
+
+| Option                           | Meaning                                          | Default              |
+| -------------------------------- | ------------------------------------------------ | -------------------- |
+| `appId`                          | The name in the report, and whose tasks to list  | Required             |
+| `environment`                    | Such as `production`                             | `unknown`            |
+| `version`                        | Which build this is                              | None                 |
+| `token`                          | The token to expect                              | `env.FLEET_TOKEN`    |
+| `sources.backup`, `sources.icon` | The newest backup, and the app's icon            | None                 |
+| `sources.tasks`, `sources.users` | Other ways to list the tasks and count the users | The app's own tables |
+| `licenses`                       | The licenses of paid packages                    | None                 |
+| `init`                           | What `POST /init` runs                           | None                 |
+| `basePath`                       | Where the routes are                             | `/api/fleet`         |
+
+### Routes
+
+| Route                   | Does                                                              |
+| ----------------------- | ----------------------------------------------------------------- |
+| `GET /api/fleet/report` | The report. 503 when the app has no token, 401 for a wrong one    |
+| `POST /api/fleet/init`  | Runs `init`, or answers 501. In otta-worker it creates the tables |
+
+The health check is `fleet:token`. It says whether there is a token.
+
+## Limits
+
+- Whoever has the token can read the whole report, and run `init` where there is one. Nothing else.
+- A part that cannot be read is named in `errors`, and the rest is still there.
+- The report says how things are now. To keep a history, store it yourself.

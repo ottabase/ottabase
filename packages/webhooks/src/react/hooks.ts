@@ -14,6 +14,9 @@ import type { WebhookDeliveryView } from '../ottaorm-models/WebhookDelivery';
 import type { WebhookEndpointView } from '../ottaorm-models/WebhookEndpoint';
 import type { WebhookEndpointInput } from '../types';
 
+/** The panel says what failed, where it failed: no second notice in the corner. */
+const SAID_HERE = { meta: { errorPresentation: 'inline' } } as const;
+
 /** Entity namespace. Matches the model's `static entity`, so invalidation cascades. */
 export const WEBHOOK_ENDPOINTS_ENTITY = 'premium_webhook_endpoints';
 
@@ -39,7 +42,7 @@ export function useWebhookEndpoints() {
         queryKey: ['list'],
         endpoint: `${WEBHOOKS_BASE_PATH}/`,
         select: unwrap,
-        queryOptions: { staleTime: 15_000 },
+        queryOptions: { staleTime: 15_000, ...SAID_HERE },
     });
 
     const catalog = useApiQuery<Envelope<string[]>, string[]>({
@@ -48,30 +51,34 @@ export function useWebhookEndpoints() {
         endpoint: `${WEBHOOKS_BASE_PATH}/events`,
         select: unwrap,
         // Deployment-static; refetching it on every focus is pure noise.
-        queryOptions: { staleTime: 60 * 60 * 1000 },
+        queryOptions: { staleTime: 60 * 60 * 1000, ...SAID_HERE },
     });
 
     const create = useApiMutation<Envelope<CreatedWebhookEndpoint>, WebhookEndpointInput>({
         endpoint: `${WEBHOOKS_BASE_PATH}/`,
         invalidateEntities,
+        mutationOptions: SAID_HERE,
     });
 
     const update = useApiMutation<Envelope<WebhookEndpointView>, WebhookEndpointInput & { id: string }>({
         endpoint: endpointPath,
         method: 'PATCH',
         invalidateEntities,
+        mutationOptions: SAID_HERE,
     });
 
     const remove = useApiMutation<Envelope<{ deleted: boolean; id: string }>, { id: string }>({
         endpoint: endpointPath,
         method: 'DELETE',
         invalidateEntities,
+        mutationOptions: SAID_HERE,
     });
 
     // A test writes the endpoint's health fields, so the list is genuinely stale after it.
     const test = useApiMutation<Envelope<{ ok: boolean; statusCode: number | null }>, { id: string }>({
         endpoint: (variables) => `${endpointPath(variables)}/test`,
         invalidateEntities,
+        mutationOptions: SAID_HERE,
     });
 
     return { ...query, catalog, create, update, remove, test };
@@ -85,6 +92,6 @@ export function useWebhookDeliveries(endpointId?: string) {
         queryKey: ['deliveries', endpointId ?? 'all'],
         endpoint: `${WEBHOOKS_BASE_PATH}/deliveries${suffix}`,
         select: unwrap,
-        queryOptions: { staleTime: 10_000 },
+        queryOptions: { staleTime: 10_000, ...SAID_HERE },
     });
 }

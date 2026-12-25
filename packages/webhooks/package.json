@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/webhooks",
     "version": "1.0.0",
-    "description": "Outbound webhooks for Ottabase apps: HMAC-signed deliveries, endpoint health, and a delivery log",
+    "description": "Signed webhooks your customers can subscribe to.",
     "ottabase": {
         "key": "webhooks",
         "factory": "createWebhooksPackage",

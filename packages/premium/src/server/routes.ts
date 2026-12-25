@@ -14,6 +14,7 @@ import { Router, type Ctx } from '@ottabase/ottarouter';
 import { errorResponse } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import type { PremiumRegistry } from '../registry';
+import type { PremiumPackageStatus } from '../types';
 
 /** A guard: return a Response to refuse, or null to allow. */
 export type PremiumRouteGuard<Env> = (c: Ctx<Env>) => Promise<Response | null> | Response | null;
@@ -25,13 +26,24 @@ export interface PremiumAdminRouterOptions<Env> {
      * Gate for the read-only status endpoints. Defaults to `requireAdmin`.
      *
      * Loosen this to "any signed-in user" when the client needs entitlement state to
-     * render gates — the payload is the customer's own plan/limits, never a license key.
+     * render gates. Whoever passes it and not `requireAdmin` gets the answer without the
+     * license's details: who holds it, where it is kept and until when.
      */
     requireViewer?: PremiumRouteGuard<Env>;
 }
 
 /** Max license length accepted on the wire. A signed P-256 token is ~400 bytes. */
 const MAX_LICENSE_LENGTH = 8192;
+
+/** A status as a gate needs it: what is on, and nothing about the license behind it. */
+const withoutLicenseDetails = (status: PremiumPackageStatus): PremiumPackageStatus => ({
+    ...status,
+    licensee: null,
+    licenseSource: null,
+    expiresAt: null,
+    installedVersion: null,
+    installedAt: null,
+});
 
 async function readJsonBody<T>(request: Request): Promise<T> {
     try {
@@ -55,18 +67,25 @@ export function createPremiumAdminRouter<Env>(
     const requireViewer = options.requireViewer ?? options.requireAdmin;
     const router = new Router<Env>();
 
+    /** What a viewer may see: everything for an admin, for anyone else only what a gate needs. */
+    const viewOf = async (c: Parameters<typeof requireViewer>[0]) => {
+        if (!(await options.requireAdmin(c))) return (status: PremiumPackageStatus) => status;
+        const denied = await requireViewer(c);
+        return denied ?? withoutLicenseDetails;
+    };
+
     // ── Read ────────────────────────────────────────────────────
     router.get('/packages', async (c) => {
-        const denied = await requireViewer(c);
-        if (denied) return denied;
-        return jsonResponse({ data: await registry.statuses(c.env) });
+        const view = await viewOf(c);
+        if (view instanceof Response) return view;
+        return jsonResponse({ data: (await registry.statuses(c.env)).map(view) });
     });
 
     router.get('/packages/:key', async (c) => {
-        const denied = await requireViewer(c);
-        if (denied) return denied;
+        const view = await viewOf(c);
+        if (view instanceof Response) return view;
         const status = await registry.status(c.env, c.params.key);
-        return status ? jsonResponse({ data: status }) : errorResponse('Package not installed', 404);
+        return status ? jsonResponse({ data: view(status) }) : errorResponse('Package not installed', 404);
     });
 
     // ── Write ───────────────────────────────────────────────────

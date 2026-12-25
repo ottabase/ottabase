@@ -22,6 +22,9 @@ import type {
     Severity,
 } from '../types';
 
+/** The console says what failed, where it failed: no second notice in the corner. */
+const SAID_HERE = { meta: { errorPresentation: 'inline' } } as const;
+
 /** Entity namespace for query keys and invalidation. */
 export const ALERTS_ENTITY = 'alert_events';
 
@@ -43,7 +46,7 @@ export function useAlertChannels() {
         queryKey: ['channels'],
         endpoint: `${ALERTS_BASE_PATH}/channels`,
         select: unwrap,
-        queryOptions: { staleTime: 15_000 },
+        queryOptions: { staleTime: 15_000, ...SAID_HERE },
     });
 }
 
@@ -53,7 +56,7 @@ export function useAlertsSummary() {
         queryKey: ['summary'],
         endpoint: `${ALERTS_BASE_PATH}/summary`,
         select: unwrap,
-        queryOptions: { staleTime: 15_000 },
+        queryOptions: { staleTime: 15_000, ...SAID_HERE },
     });
 }
 
@@ -75,7 +78,7 @@ export function useAlertFeed(query: FeedQuery) {
         endpoint: `${ALERTS_BASE_PATH}/alerts?${params.toString()}`,
         select: unwrap,
         // The last page stays on screen while a filter change loads: no flash.
-        queryOptions: { staleTime: 15_000, placeholderData: (previous) => previous },
+        queryOptions: { staleTime: 15_000, placeholderData: (previous) => previous, ...SAID_HERE },
     });
 }
 
@@ -92,26 +95,31 @@ export function useAlertActions() {
         endpoint: `${ALERTS_BASE_PATH}/channels`,
         method: 'POST',
         invalidateEntities,
+        mutationOptions: SAID_HERE,
     });
     const update = useApiMutation<Envelope<SavedChannel>, ChannelInput & { id: string }>({
         endpoint: ({ id }) => `${ALERTS_BASE_PATH}/channels/${encodeURIComponent(id)}`,
         method: 'PATCH',
         invalidateEntities,
+        mutationOptions: SAID_HERE,
     });
     const remove = useApiMutation<Envelope<{ id: string; removed: boolean }>, { id: string }>({
         endpoint: ({ id }) => `${ALERTS_BASE_PATH}/channels/${encodeURIComponent(id)}`,
         method: 'DELETE',
         invalidateEntities,
+        mutationOptions: SAID_HERE,
     });
     const test = useApiMutation<Envelope<TestOutcome>, { id: string }>({
         endpoint: ({ id }) => `${ALERTS_BASE_PATH}/channels/${encodeURIComponent(id)}/test`,
         method: 'POST',
         invalidateEntities,
+        mutationOptions: SAID_HERE,
     });
     const retry = useApiMutation<Envelope<DeliveryView>, { id: string }>({
         endpoint: ({ id }) => `${ALERTS_BASE_PATH}/deliveries/${encodeURIComponent(id)}/retry`,
         method: 'POST',
         invalidateEntities,
+        mutationOptions: SAID_HERE,
     });
     return { create, update, remove, test, retry };
 }
