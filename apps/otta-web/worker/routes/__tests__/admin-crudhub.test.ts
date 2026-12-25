@@ -10,6 +10,13 @@ vi.mock('../../lib/auth-utils', () => ({
 
 const executeSecureCrudRequest = vi.fn();
 const auditLog = vi.fn(async (_data: Record<string, unknown>) => undefined);
+const whereIn = vi.fn(async (..._args: unknown[]) => [
+    new Map([
+        ['id', 'u7'],
+        ['name', 'Ann'],
+        ['email', 'ann@x'],
+    ]),
+]);
 const registry = new Map<string, { model: Record<string, unknown>; metadata: Record<string, unknown> }>();
 
 vi.mock('@ottabase/ottaorm', async (importOriginal) => ({
@@ -36,6 +43,8 @@ vi.mock('@ottabase/ottaorm', async (importOriginal) => ({
             .map((e) => ({
                 entity: e.model.entity,
                 scope: (e.model.admin as { scope?: string }).scope ?? 'system',
+                primaryKey: 'id',
+                titleField: (e.model.admin as { titleField?: string }).titleField,
                 fields: {},
                 actions: [],
             })),
@@ -44,10 +53,17 @@ vi.mock('@ottabase/ottaorm', async (importOriginal) => ({
 
 vi.mock('@ottabase/ottaorm/models', () => ({
     AuditLog: { log: (data: Record<string, unknown>) => auditLog(data) },
+    User: { whereIn: (...args: unknown[]) => whereIn(...args) },
 }));
 
 import { requireAdminAccess } from '../../lib/admin-guard';
-import { handleCrudHubAction, handleCrudHubCrud, handleCrudHubModels } from '../admin-crudhub';
+import {
+    handleCrudHubAction,
+    handleCrudHubCrud,
+    handleCrudHubModels,
+    handleCrudHubRecent,
+    handleCrudHubSearch,
+} from '../admin-crudhub';
 
 function context(path: string, init?: RequestInit) {
     const request = new Request(`http://localhost${path}`, init);
@@ -126,6 +142,153 @@ describe('GET /api/admin/crudhub', () => {
     });
 });
 
+describe('reading across every model', () => {
+    interface Read {
+        model: string;
+        query: Record<string, unknown>;
+    }
+    const reads = () => executeSecureCrudRequest.mock.calls.map(([request]) => request as Read);
+    const columns: Record<string, string[]> = { posts: ['updatedAt', 'createdAt'], media: ['createdAt'], tags: [] };
+
+    beforeEach(() => {
+        for (const [entity, has] of Object.entries(columns)) {
+            Object.assign(registry.get(entity)!.model, {
+                hasColumn: (field: string) => has.includes(field),
+                getSearchableFields: () => (entity === 'media' ? [] : ['title']),
+            });
+        }
+        (registry.get('posts')!.model.admin as Record<string, unknown>).titleField = 'title';
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    });
+
+    it('answers the last change of each model, with a name and never an address', async () => {
+        executeSecureCrudRequest.mockImplementation(async ({ model }: Read) => ({
+            success: true,
+            status: 200,
+            data: {
+                data: [{ id: `${model}-1`, title: '  Hello \n there ', updatedAt: 5, authorId: 'u7', body: 'long' }],
+                pagination: { total: 12 },
+            },
+        }));
+        const response = await handleCrudHubRecent(context('/api/admin/crudhub/_recent'));
+        const text = await response.text();
+        const { models } = JSON.parse(text);
+        expect(models.find((m: { entity: string }) => m.entity === 'posts')).toEqual({
+            entity: 'posts',
+            total: 12,
+            last: { id: 'posts-1', title: 'Hello there', at: 5, by: 'Ann', changedBy: null },
+        });
+        // No time column: its rows are counted, and none is called the last
+        expect(models.find((m: { entity: string }) => m.entity === 'tags')).toEqual({
+            entity: 'tags',
+            total: 12,
+            last: null,
+        });
+        expect(reads().find(({ model }) => model === 'posts')!.query).toEqual({
+            page: 1,
+            perPage: 1,
+            orderBy: 'updatedAt',
+            orderDirection: 'desc',
+        });
+        expect(reads().find(({ model }) => model === 'media')!.query.orderBy).toBe('createdAt');
+        expect(whereIn).toHaveBeenCalledOnce();
+        expect(whereIn).toHaveBeenCalledWith('id', ['u7'], { select: ['id', 'name'] });
+        expect(text).not.toContain('ann@x');
+        expect(text).not.toContain('long');
+        expect(response.headers.get('cache-control')).toBe('private, no-store');
+    });
+
+    it('never reads a system model for an org admin', async () => {
+        vi.mocked(requireAdminAccess).mockResolvedValue(orgAdmin as never);
+        executeSecureCrudRequest.mockResolvedValue({
+            success: true,
+            status: 200,
+            data: { data: [], pagination: { total: 0 } },
+        });
+        await handleCrudHubRecent(context('/api/admin/crudhub/_recent'));
+        await handleCrudHubSearch(context('/api/admin/crudhub/_search?q=hello'));
+        expect(new Set(reads().map(({ model }) => model))).toEqual(new Set(['media', 'posts']));
+    });
+
+    it('passes a refusal of the guard through, and reads nothing', async () => {
+        vi.mocked(requireAdminAccess).mockResolvedValue(new Response('no', { status: 403 }) as never);
+        expect((await handleCrudHubRecent(context('/api/admin/crudhub/_recent'))).status).toBe(403);
+        expect((await handleCrudHubSearch(context('/api/admin/crudhub/_search?q=hello'))).status).toBe(403);
+        expect(executeSecureCrudRequest).not.toHaveBeenCalled();
+    });
+
+    it('one model that fails is unknown, not empty, and the others still answer', async () => {
+        executeSecureCrudRequest.mockImplementation(async ({ model }: Read) => {
+            if (model === 'media') throw new Error('no such column');
+            if (model === 'tags') return { success: false, status: 500, error: 'broken' };
+            return { success: true, status: 200, data: { data: [], pagination: { total: 0 } } };
+        });
+        const { models } = (await (await handleCrudHubRecent(context('/api/admin/crudhub/_recent'))).json()) as {
+            models: { entity: string; total: number | null }[];
+        };
+        expect(Object.fromEntries(models.map((m) => [m.entity, m.total]))).toEqual({
+            posts: 0,
+            media: null,
+            tags: null,
+        });
+        const found = await (await handleCrudHubSearch(context('/api/admin/crudhub/_search?q=hello'))).json();
+        expect(found).toEqual({ results: [], failed: ['tags'] });
+    });
+
+    it('searches only what can be searched, and says when a model has more', async () => {
+        executeSecureCrudRequest.mockImplementation(async ({ query }: Read) => ({
+            success: true,
+            status: 200,
+            data: {
+                data: Array.from({ length: Number(query.limit) }, (_, index) => ({ id: `p${index}`, title: 'Hello' })),
+                pagination: { total: Number(query.limit) },
+            },
+        }));
+        const body = (await (
+            await handleCrudHubSearch(context('/api/admin/crudhub/_search?q=%20hello%20'))
+        ).json()) as {
+            results: { entity: string; records: unknown[]; more: boolean }[];
+        };
+        // The files have no searchable field here: a read of them would ignore the words and answer with every row
+        expect(body.results.map((r) => [r.entity, r.records.length, r.more])).toEqual([
+            ['posts', 5, true],
+            ['tags', 5, true],
+        ]);
+        expect(reads()[0].query).toMatchObject({ search: 'hello', limit: 6 });
+        executeSecureCrudRequest.mockClear();
+        expect((await handleCrudHubSearch(context('/api/admin/crudhub/_search?q=h'))).status).toBe(400);
+        // Every model refuses more than 48 bytes, which is 16 letters of some scripts: say so instead of failing them all
+        const long = encodeURIComponent('\u0d15'.repeat(17));
+        expect((await handleCrudHubSearch(context(`/api/admin/crudhub/_search?q=${long}`))).status).toBe(400);
+        expect(executeSecureCrudRequest).not.toHaveBeenCalled();
+    });
+
+    it('credits a change only to who made it, and a row to whose it is', async () => {
+        executeSecureCrudRequest.mockResolvedValue({
+            success: true,
+            status: 200,
+            data: {
+                data: [{ id: '1', title: 'Hi there', updatedAt: 5, authorId: 'u7', updatedBy: 'u8' }],
+                pagination: { total: 1 },
+            },
+        });
+        whereIn.mockResolvedValueOnce([
+            new Map([
+                ['id', 'u7'],
+                ['name', 'Ann'],
+            ]),
+            new Map([
+                ['id', 'u8'],
+                ['name', 'Bo'],
+            ]),
+        ]);
+        const { models } = (await (await handleCrudHubRecent(context('/api/admin/crudhub/_recent'))).json()) as {
+            models: { entity: string; last: { by: string; changedBy: string } }[];
+        };
+        expect(models.find((m) => m.entity === 'posts')!.last).toMatchObject({ by: 'Ann', changedBy: 'Bo' });
+    });
+});
+
 describe('/api/admin/crudhub/{model}', () => {
     it('404s a model that did not opt in and a denylisted table that did', async () => {
         expect((await handleCrudHubCrud(context('/api/admin/crudhub/todos'), 'todos')).status).toBe(404);
@@ -190,6 +353,21 @@ describe('/api/admin/crudhub/{model}', () => {
             data: Array<{ __actions: string[] }>;
         };
         expect(list.data.map((r) => r.__actions)).toEqual([['feature'], []]);
+    });
+
+    it('annotates one record too, so its page offers only what will run', async () => {
+        for (const [isFeatured, actions] of [
+            [false, ['feature']],
+            [true, []],
+        ] as const) {
+            executeSecureCrudRequest.mockResolvedValueOnce({
+                success: true,
+                status: 200,
+                data: { id: 'a', isFeatured },
+            });
+            const response = await handleCrudHubCrud(context('/api/admin/crudhub/posts/a'), 'posts');
+            expect(await response.json()).toMatchObject({ __actions: actions });
+        }
     });
 });
 

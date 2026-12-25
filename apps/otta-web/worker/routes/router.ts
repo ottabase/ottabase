@@ -38,7 +38,14 @@ import { listSessions, renameSession, revokeOtherSessions, revokeSession } from 
 import { handleAvatarRemove, handleAvatarUpload } from './me-avatar';
 import { getKillSwitchStatus } from '../lib/killswitch';
 import { handleAdminCronCreate, handleAdminCronList, handleCronTask } from './admin-cron';
-import { handleCrudHubAction, handleCrudHubCrud, handleCrudHubModel, handleCrudHubModels } from './admin-crudhub';
+import {
+    handleCrudHubAction,
+    handleCrudHubCrud,
+    handleCrudHubModel,
+    handleCrudHubModels,
+    handleCrudHubRecent,
+    handleCrudHubSearch,
+} from './admin-crudhub';
 import { handleAdminSystemReadiness } from './admin-system';
 import {
     handleAdminDbRowDelete,
@@ -300,6 +307,9 @@ apiRouter.all('/api/admin/queues/dlq/:jobId', (c) => handleAdminQueuesDLQJob(ctx
 // -------------------------------------------------------
 const ENTITY_NAME = /^[a-z][a-z0-9_]{0,63}$/;
 apiRouter.get('/api/admin/crudhub', h(handleCrudHubModels));
+// No entity name starts with an underscore, so these two never stand for a model.
+apiRouter.get('/api/admin/crudhub/_recent', h(handleCrudHubRecent));
+apiRouter.get('/api/admin/crudhub/_search', h(handleCrudHubSearch));
 apiRouter.get('/api/admin/crudhub/:model/_meta', (c) =>
     ENTITY_NAME.test(c.params.model) ? handleCrudHubModel(ctxOf(c), c.params.model) : null,
 );

@@ -1,14 +1,17 @@
 /**
  * CrudHub: generic admin data screens at /admin/crudhub.
  *
- * Four route-driven pages (directory, list, details, create/edit) over the components in
- * `@ottabase/forms/react`. The server (`/api/admin/crudhub`) decides which models the caller may
+ * Four route-driven pages (directory, list, record, create/edit) over the components in
+ * `@ottabase/forms/react`; a record and its form bring their own page head. The server (`/api/admin/crudhub`) decides which models the caller may
  * open; these pages only render what it returns. Page and search live in the URL so a view can be
  * shared and Back works; page size, sort and columns are remembered per model in localStorage.
  */
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { usePageName } from '@/hooks/usePageName';
 import { isPlatformAdmin, useSession } from '@/lib/auth';
 import type { CrudHubModelDescriptor } from '@ottabase/ottaorm';
 import {
+    crudHubAbilities,
     CrudHubDetail,
     CrudHubDirectory,
     CrudHubForm,
@@ -19,10 +22,21 @@ import {
     type CrudHubListState,
     type CrudHubNavigate,
 } from '@ottabase/forms/react';
-import { ConfirmDialog, PageHeader } from '@ottabase/ui';
+import {
+    Button,
+    ConfirmDialog,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    PageHeader,
+    Skeleton,
+    SkeletonRows,
+} from '@ottabase/ui';
 import { Link, useBlocker, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-import { ChevronRight, Table2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { Lock, Plus, SearchX, Table2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 const HUB = '/admin/crudhub';
 
@@ -45,52 +59,52 @@ function useHubModel(entity: string | undefined) {
     return {
         model,
         models: models.data?.models,
-        isPending: models.isPending,
-        isError: models.isError,
         loaded: Boolean(models.data),
+        error: models.data ? null : models.error,
+        retry: () => void models.refetch(),
+        /** The list above a record, for the trail: the record may load long after its model. */
+        above: { label: model?.displayNamePlural ?? '', to: crudHubPaths(entity ?? '').list },
     };
 }
 
-function Crumbs({ model, trail }: { model?: CrudHubModelDescriptor; trail?: Array<{ label: string; to?: string }> }) {
-    const items: Array<{ label: string; to?: string }> = [
-        { label: 'Admin', to: '/admin' },
-        { label: 'CrudHub', to: HUB },
-        ...(model ? [{ label: model.displayNamePlural, to: crudHubPaths(model.entity).list }] : []),
-        ...(trail ?? []),
-    ];
+function Page({ children }: { children: ReactNode }) {
+    return <div className="flex flex-col gap-8 pb-16">{children}</div>;
+}
+
+/** Before the model's descriptor is here, when it cannot be read, or when there is none for this person. */
+function ModelMissing({ hub, entity }: { hub: ReturnType<typeof useHubModel>; entity: string }) {
+    if (hub.error) {
+        return <ApiErrorDisplay level={1} what="The model" error={hub.error} onRetry={hub.retry} />;
+    }
+    if (!hub.loaded) {
+        return (
+            <div aria-busy="true" className="flex flex-col gap-3">
+                <span className="sr-only">Loading</span>
+                <Skeleton className="h-8 w-56" />
+                <Skeleton className="h-4 w-80 max-w-full" />
+            </div>
+        );
+    }
     return (
-        <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1 text-sm text-muted-foreground">
-            {items.map((item, i) => (
-                <span key={`${item.label}-${i}`} className="inline-flex items-center gap-1">
-                    {i > 0 && <ChevronRight className="h-3.5 w-3.5" />}
-                    {item.to && i < items.length - 1 ? (
-                        <Link to={item.to} className="hover:text-foreground">
-                            {item.label}
-                        </Link>
-                    ) : (
-                        <span className="text-foreground">{item.label}</span>
-                    )}
-                </span>
-            ))}
-        </nav>
+        <Notice icon={<SearchX />} title="No such model here">
+            <span className="font-mono text-foreground">{entity}</span> has not opted in to CrudHub, or your account may
+            not open it.
+        </Notice>
     );
 }
 
-function ModelMissing({ loaded }: { loaded: boolean }) {
+function Notice({ icon, title, children }: { icon: ReactNode; title: string; children: ReactNode }) {
     return (
-        <div className="rounded-lg border border-border/60 bg-muted/30 p-6 text-sm text-muted-foreground">
-            {loaded ? (
-                <>
-                    This model is not available in CrudHub for your account.{' '}
-                    <Link to={HUB} className="text-primary hover:underline">
-                        Back to the directory
-                    </Link>
-                    .
-                </>
-            ) : (
-                'Loading…'
-            )}
-        </div>
+        <Empty>
+            <EmptyIcon>{icon}</EmptyIcon>
+            <EmptyTitle level={1}>{title}</EmptyTitle>
+            <EmptyDescription>{children}</EmptyDescription>
+            <EmptyContent>
+                <Button variant="outline" asChild>
+                    <Link to={HUB}>See every model</Link>
+                </Button>
+            </EmptyContent>
+        </Empty>
     );
 }
 
@@ -111,38 +125,43 @@ function useCanWrite(model: CrudHubModelDescriptor | undefined): boolean {
 export function CrudHubDirectoryPage() {
     const models = useCrudHubModels();
     const onNavigate = useHubNavigate();
+    const navigate = useNavigate();
+    // The words are in the address, so Back from a record comes back to what was found
+    const { q } = useSearch({ strict: false }) as { q?: unknown };
+    const onQueryChange = useCallback(
+        (words: string) => void navigate({ to: '.', search: words ? { q: words } : {}, replace: true } as never),
+        [navigate],
+    );
     return (
-        <div className="flex flex-col gap-6 pb-20">
-            <Crumbs />
+        <Page>
             <PageHeader
                 title="CrudHub"
-                description="Browse, search and edit any model that opted in. Grant and auth tables stay on their own pages."
+                description="What changed last in every kind of record, and one search over all of them."
                 actions={
-                    <Link
-                        to="/admin/infrastructure/database"
-                        className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground ring-1 ring-border hover:bg-muted/70 hover:text-foreground"
-                    >
-                        <Table2 className="h-4 w-4" /> Raw tables
-                    </Link>
+                    <Button variant="outline" asChild>
+                        <Link to="/admin/infrastructure/database">
+                            <Table2 className="draw-line" />
+                            Browse the tables
+                        </Link>
+                    </Button>
                 }
             />
             {models.isPending ? (
-                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-busy="true">
-                    {[...Array(6)].map((_, i) => (
-                        <div key={i} className="h-36 animate-pulse rounded-xl bg-muted/40" />
-                    ))}
+                <div className="flex flex-col gap-4">
+                    <Skeleton className="h-9 w-full sm:w-72" />
+                    <SkeletonRows label="Loading the models" rows={7} />
                 </div>
             ) : models.isError ? (
-                <div
-                    role="alert"
-                    className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
-                >
-                    {models.error.message || 'Could not load the model list'}
-                </div>
+                <ApiErrorDisplay what="The models" error={models.error} onRetry={() => void models.refetch()} />
             ) : (
-                <CrudHubDirectory models={models.data.models} onNavigate={onNavigate} />
+                <CrudHubDirectory
+                    models={models.data.models}
+                    onNavigate={onNavigate}
+                    initialQuery={q === undefined ? '' : String(q)}
+                    onQueryChange={onQueryChange}
+                />
             )}
-        </div>
+        </Page>
     );
 }
 
@@ -173,8 +192,10 @@ export function CrudHubListPage() {
     const search = useSearch({ strict: false }) as CrudHubListSearch;
     const navigate = useNavigate();
     const onNavigate = useHubNavigate();
-    const { model, loaded } = useHubModel(entity);
+    const hub = useHubModel(entity);
+    const { model } = hub;
     const canWrite = useCanWrite(model);
+    usePageName(model?.displayNamePlural);
 
     const state = useMemo<CrudHubListState>(
         () => ({
@@ -206,37 +227,55 @@ export function CrudHubListPage() {
         [navigate, state],
     );
 
+    if (!model) {
+        return (
+            <Page>
+                <ModelMissing hub={hub} entity={entity} />
+            </Page>
+        );
+    }
     return (
-        <div className="flex flex-col gap-6 pb-20">
-            <Crumbs model={model} />
+        <Page>
             <PageHeader
-                title={model?.displayNamePlural ?? 'CrudHub'}
-                description={model?.description}
+                title={model.displayNamePlural}
+                description={
+                    model.readOnly && !model.routes?.edit
+                        ? `${model.description ?? ''} You can look, but not change them here.`.trim()
+                        : model.description
+                }
                 actions={
-                    model ? (
-                        <Link
-                            to="/admin/infrastructure/database"
-                            search={{ table: model.tableName, page: 1, perPage: 25 }}
-                            className="inline-flex h-9 items-center gap-1.5 rounded-lg px-3 text-sm text-muted-foreground ring-1 ring-border hover:bg-muted/70 hover:text-foreground"
-                        >
-                            <Table2 className="h-4 w-4" /> Open as table
-                        </Link>
-                    ) : undefined
+                    <>
+                        <Button variant="outline" asChild>
+                            <Link
+                                to="/admin/infrastructure/database"
+                                search={{ table: model.tableName, page: 1, perPage: 25 }}
+                            >
+                                <Table2 className="draw-line" />
+                                Open as a table
+                            </Link>
+                        </Button>
+                        {crudHubAbilities(model, canWrite).create && (
+                            <Button
+                                className="max-md:order-first"
+                                onClick={() => onNavigate(crudHubPaths(model.entity).create)}
+                            >
+                                <Plus className="draw-line" />
+                                New {model.displayName.toLowerCase()}
+                            </Button>
+                        )}
+                    </>
                 }
             />
-            {model ? (
-                <CrudHubList
-                    key={model.entity}
-                    model={model}
-                    state={state}
-                    onStateChange={onStateChange}
-                    onNavigate={onNavigate}
-                    canWrite={canWrite}
-                />
-            ) : (
-                <ModelMissing loaded={loaded} />
-            )}
-        </div>
+            <CrudHubList
+                key={model.entity}
+                model={model}
+                state={state}
+                onStateChange={onStateChange}
+                onNavigate={onNavigate}
+                canWrite={canWrite}
+                newButton={false}
+            />
+        </Page>
     );
 }
 
@@ -245,17 +284,26 @@ export function CrudHubListPage() {
 export function CrudHubDetailPage() {
     const { model: entity, id } = useParams({ strict: false }) as { model: string; id: string };
     const onNavigate = useHubNavigate();
-    const { model, models, loaded } = useHubModel(entity);
+    const hub = useHubModel(entity);
+    const { model, models } = hub;
     const canWrite = useCanWrite(model);
+    const [name, setName] = useState<string | null>(null);
+    usePageName(name, model ? hub.above : null);
     return (
-        <div className="flex flex-col gap-6 pb-20">
-            <Crumbs model={model} trail={[{ label: id }]} />
+        <Page>
             {model ? (
-                <CrudHubDetail model={model} id={id} onNavigate={onNavigate} canWrite={canWrite} models={models} />
+                <CrudHubDetail
+                    model={model}
+                    id={id}
+                    onNavigate={onNavigate}
+                    canWrite={canWrite}
+                    models={models}
+                    onName={setName}
+                />
             ) : (
-                <ModelMissing loaded={loaded} />
+                <ModelMissing hub={hub} entity={entity} />
             )}
-        </div>
+        </Page>
     );
 }
 
@@ -277,8 +325,6 @@ function useLeaveGuard() {
             open={blocker.status === 'blocked'}
             onOpenChange={(open) => !open && blocker.reset?.()}
             tone="unsaved-changes"
-            title="Discard changes?"
-            description="You have unsaved changes. Leaving now will lose them."
             onConfirm={() => blocker.proceed?.()}
         />
     );
@@ -288,9 +334,12 @@ function useLeaveGuard() {
 export function CrudHubFormPage() {
     const { model: entity, id } = useParams({ strict: false }) as { model: string; id?: string };
     const onNavigate = useHubNavigate();
-    const { model, loaded } = useHubModel(entity);
+    const hub = useHubModel(entity);
+    const { model } = hub;
     const canWrite = useCanWrite(model);
     const guard = useLeaveGuard();
+    const [name, setName] = useState<string | null>(null);
+    usePageName(name, model ? hub.above : null);
 
     // A model with its own editor never edits through the generic form: go there instead.
     const customEdit =
@@ -298,31 +347,25 @@ export function CrudHubFormPage() {
     useEffect(() => {
         if (customEdit) onNavigate(customEdit, { replace: true });
     }, [customEdit, onNavigate]);
-    const trail = id
-        ? [{ label: id, to: model ? crudHubPaths(model.entity).view(id) : undefined }, { label: 'Edit' }]
-        : [{ label: 'New' }];
+
     return (
-        <div className="flex flex-col gap-6 pb-20">
-            <Crumbs model={model} trail={trail} />
-            <PageHeader
-                title={
-                    model
-                        ? id
-                            ? `Edit ${model.displayName.toLowerCase()}`
-                            : `New ${model.displayName.toLowerCase()}`
-                        : 'CrudHub'
-                }
-            />
+        <Page>
             {guard.dialog}
-            {model && canWrite && !model.readOnly && !customEdit ? (
-                <CrudHubForm model={model} id={id} onNavigate={onNavigate} onDirtyChange={guard.onDirtyChange} />
-            ) : model ? (
-                <div className="rounded-lg border border-border/60 bg-muted/30 p-6 text-sm text-muted-foreground">
-                    This model is read-only in CrudHub.
-                </div>
+            {!model ? (
+                <ModelMissing hub={hub} entity={entity} />
+            ) : customEdit ? null : canWrite && !model.readOnly ? (
+                <CrudHubForm
+                    model={model}
+                    id={id}
+                    onNavigate={onNavigate}
+                    onDirtyChange={guard.onDirtyChange}
+                    onName={setName}
+                />
             ) : (
-                <ModelMissing loaded={loaded} />
+                <Notice icon={<Lock />} title={`${model.displayNamePlural} are read only here`}>
+                    They have a page of their own, or nobody should change them by hand.
+                </Notice>
             )}
-        </div>
+        </Page>
     );
 }

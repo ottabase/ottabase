@@ -2,6 +2,8 @@
  * CrudHub: generic admin data screens over any model that opted in with `static admin`.
  *
  * - `GET /api/admin/crudhub` lists the models the caller may open.
+ * - `GET /api/admin/crudhub/_recent` and `/_search?q=` read across all of them: the last record each
+ *   model changed, and the records that hold a word. Both read through the same RLS, model by model.
  * - `/api/admin/crudhub/{model}/{id?}` is secure CRUD (same parser, caps and RLS as `/api/ottaorm`),
  *   gated by the model's scope and permissions, refused for read-only models and the grant/auth
  *   denylist, and audit-logged on every write.
@@ -27,7 +29,7 @@ import {
     type ModelRegistryEntry,
     type SecurityContext,
 } from '@ottabase/ottaorm';
-import { AuditLog } from '@ottabase/ottaorm/models';
+import { AuditLog, User } from '@ottabase/ottaorm/models';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { hasGrantedPermission } from '@ottabase/utils/permissions';
@@ -180,6 +182,181 @@ export async function handleCrudHubModels(context: ApiRouteContext): Promise<Res
     return jsonResponse({ models, total: models.length }, 200, NO_STORE);
 }
 
+/** A record named, not read. */
+export interface CrudHubGlance {
+    id: string;
+    title: string | null;
+    /** When it last changed. */
+    at: unknown;
+    /** Whose it is: the author, the uploader, a guest. Not who changed it. */
+    by: string | null;
+    /** Who changed it last, for a model that keeps that. */
+    changedBy: string | null;
+}
+
+/** The fewest letters worth a search across every model. */
+const MIN_SEARCH = 2;
+/** The longest search a model takes, in bytes (`MAX_SEARCH_BYTES` of the ORM's CRUD): past it every model would refuse. */
+const MAX_SEARCH_BYTES = 48;
+const FOUND_PER_MODEL = 5;
+/** Columns that hold whose a row is. An owner is left out: owning a thing is not writing it. */
+const PERSON_COLUMNS = ['authorId', 'userId', 'createdBy', 'uploadedBy'];
+
+type HubRow = Record<string, unknown>;
+type HubQuery = NonNullable<Parameters<typeof executeSecureCrudRequest>[0]['query']>;
+
+/** Every model the caller may read, and the one security context their rows are read under. */
+async function openHub(context: ApiRouteContext) {
+    const auth = await requireAdminAccess(context, { scope: 'either' });
+    if (auth instanceof Response) return auth;
+    // The same backstop as authorize(): rows are read as someone.
+    if (!auth.userId) return errorResponse('Unauthorized', 401, { code: 'UNAUTHORIZED' });
+    const permissions = auth.rbac.permissions as string[] | undefined;
+    return {
+        models: listCrudHubModels().filter((model) => visibleTo(model, auth.platformAdmin, permissions)),
+        securityContext: await getSecurityContext(context.request, auth.session, context.env),
+    };
+}
+
+/** One page of one model under the caller's RLS, or null: a model that fails is logged and never fails the others. */
+async function readAcross(entity: string, query: HubQuery, securityContext: SecurityContext) {
+    let reason: unknown;
+    try {
+        const read = await executeSecureCrudRequest({ method: 'GET', model: entity, query }, securityContext);
+        if (read.success) return read.data as { data: HubRow[]; pagination: { total: number } };
+        reason = read.status;
+    } catch (error) {
+        reason = redactErrorForLog(error);
+    }
+    console.error(JSON.stringify({ event: 'crudhub_read_across_failed', entity, reason }));
+    return null;
+}
+
+/** The column that says when a row last changed. */
+function changedColumn(entity: string): string | undefined {
+    const Model = getCrudHubModel(entity)?.model as { hasColumn?: (field: string) => boolean } | undefined;
+    return ['updatedAt', 'createdAt'].find((field) => Model?.hasColumn?.(field));
+}
+
+function newestFirst(column: string | undefined): HubQuery {
+    return column ? { orderBy: column, orderDirection: 'desc' } : {};
+}
+
+/** Rows cut down to a name, a time and a person. The people are looked up once, by name only, for all of them. */
+async function glances(groups: { model: CrudHubModelDescriptor; rows: HubRow[] }[]): Promise<CrudHubGlance[][]> {
+    const idIn = (row: HubRow, columns: string[]) => {
+        const column = columns.find((field) => typeof row[field] === 'string' && row[field]);
+        return column ? String(row[column]) : '';
+    };
+    const people = groups.flatMap(({ rows }) =>
+        rows.flatMap((row) => [idIn(row, PERSON_COLUMNS), idIn(row, ['updatedBy'])]),
+    );
+    const ids = [...new Set(people.filter(Boolean))];
+    let names = new Map<string, string>();
+    if (ids.length > 0) {
+        try {
+            const users = await User.whereIn('id', ids, { select: ['id', 'name'] });
+            names = new Map(users.map((user) => [String(user.get('id')), String(user.get('name') ?? '')]));
+        } catch (error) {
+            console.error(JSON.stringify({ event: 'crudhub_names_failed', error: redactErrorForLog(error) }));
+        }
+    }
+    return groups.map(({ model, rows }) =>
+        rows.map((row) => {
+            const title = [model.titleField, model.searchField]
+                .map((field) => (field ? row[field] : undefined))
+                .find((value) => typeof value === 'string' && value.trim());
+            const guest = typeof row.authorName === 'string' ? row.authorName : null;
+            return {
+                id: String(row[model.primaryKey]),
+                title: typeof title === 'string' ? title.trim().replace(/\s+/g, ' ').slice(0, 160) : null,
+                at: row.updatedAt ?? row.createdAt ?? null,
+                by: names.get(idIn(row, PERSON_COLUMNS)) || guest || null,
+                changedBy: names.get(idIn(row, ['updatedBy'])) || null,
+            };
+        }),
+    );
+}
+
+/**
+ * How many rows each model has and the last one changed. One request for the whole directory: the
+ * row rules differ by model, so inside it each model is still its own query.
+ */
+export async function handleCrudHubRecent(context: ApiRouteContext): Promise<Response> {
+    const hub = await openHub(context);
+    if (hub instanceof Response) return hub;
+    const reads = await Promise.all(
+        hub.models.map(({ entity }) =>
+            readAcross(entity, { page: 1, perPage: 1, ...newestFirst(changedColumn(entity)) }, hub.securityContext),
+        ),
+    );
+    const last = await glances(
+        hub.models.map((model, index) => ({
+            model,
+            // Without a time, the first row is only the first row
+            rows: changedColumn(model.entity) ? (reads[index]?.data ?? []) : [],
+        })),
+    );
+    return jsonResponse(
+        {
+            models: hub.models.map(({ entity }, index) => ({
+                entity,
+                // Null when it could not be read: never a zero that is not one
+                total: reads[index]?.pagination.total ?? null,
+                last: last[index][0] ?? null,
+            })),
+        },
+        200,
+        NO_STORE,
+    );
+}
+
+/** Records that hold the words, in every model that can be searched, the last changed first. */
+export async function handleCrudHubSearch(context: ApiRouteContext): Promise<Response> {
+    const hub = await openHub(context);
+    if (hub instanceof Response) return hub;
+    const words = (context.url.searchParams.get('q') ?? '').trim();
+    if (words.length < MIN_SEARCH) {
+        return errorResponse(`Search for ${MIN_SEARCH} letters or more`, 400, { code: 'INVALID_SEARCH' });
+    }
+    if (new TextEncoder().encode(words).byteLength > MAX_SEARCH_BYTES) {
+        return errorResponse('That is too long to search for. Use a word or two.', 400, { code: 'INVALID_SEARCH' });
+    }
+    // The generic read ignores the words where nothing is searchable, and would answer with everything
+    const models = hub.models.filter(({ entity }) => {
+        const Model = getCrudHubModel(entity)?.model as { getSearchableFields?: () => string[] } | undefined;
+        return (Model?.getSearchableFields?.().length ?? 0) > 0;
+    });
+    const reads = await Promise.all(
+        models.map(({ entity }) =>
+            readAcross(
+                entity,
+                // One more than is shown says whether there are more; a window read counts nothing
+                { search: words, limit: FOUND_PER_MODEL + 1, ...newestFirst(changedColumn(entity)) },
+                hub.securityContext,
+            ),
+        ),
+    );
+    const found = await glances(
+        models.map((model, index) => ({ model, rows: (reads[index]?.data ?? []).slice(0, FOUND_PER_MODEL) })),
+    );
+    return jsonResponse(
+        {
+            results: models
+                .map(({ entity }, index) => ({
+                    entity,
+                    records: found[index],
+                    more: (reads[index]?.data.length ?? 0) > FOUND_PER_MODEL,
+                }))
+                .filter((result) => result.records.length > 0),
+            /** Models that could not be searched just now. */
+            failed: models.filter((_, index) => reads[index] === null).map(({ entity }) => entity),
+        },
+        200,
+        NO_STORE,
+    );
+}
+
 function visibleTo(model: CrudHubModelDescriptor, platformAdmin: boolean, permissions?: string[]): boolean {
     if (model.scope === 'system' && !platformAdmin) return false;
     const entry = getCrudHubModel(model.entity);
@@ -237,11 +414,15 @@ export async function handleCrudHubCrud(context: ApiRouteContext, model: string)
         row.__relations = await loadHubRelations(entry, row, relations);
     }
 
-    // List reads carry the enabled action keys per row, so the menu only shows what will run.
+    // Reads carry the enabled action keys per row, so a menu only shows what will run.
     const actions = (entry.model as HubModel).adminActions;
     const listed = result.data as { data?: Record<string, unknown>[] } | undefined;
     if (actions && !crudRequest.id && Array.isArray(listed?.data)) {
         for (const row of listed.data) row.__actions = enabledActionKeys(actions, row);
+    }
+    if (actions && crudRequest.id && crudRequest.id !== 'unique' && result.data) {
+        const row = result.data as Record<string, unknown>;
+        row.__actions = enabledActionKeys(actions, row);
     }
     return jsonResponse(result.data, 200, NO_STORE);
 }
