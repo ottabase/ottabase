@@ -1,530 +1,228 @@
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
 import { api, isApiError } from '@/lib/api';
 import type { PaginatedResponse } from '@/lib/api-types';
 import { useApiQuery } from '@ottabase/ottaorm/client';
-import type { ShortlinkRecord } from '@ottabase/shortlinks';
-import { formatShortDate, type DateInput } from '@ottabase/utils/timezone';
 import {
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
     ConfirmDialog,
-    CopyButton,
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
+    Empty,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    PageHeader,
+    Pager,
     Select,
     SelectContent,
     SelectItem,
     SelectTrigger,
     SelectValue,
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
+    Sheet,
+    SheetContent,
+    SkeletonRows,
 } from '@ottabase/ui';
-import {
-    BarChart3,
-    ChevronLeft,
-    ChevronRight,
-    ChevronsLeft,
-    ChevronsRight,
-    Edit,
-    Link2,
-    Plus,
-    Trash2,
-} from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link } from '@tanstack/react-router';
+import { ChartLine, Link2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
+import { CLICK_DAYS, LinkClicks, useClickTotals } from './components/LinkClicks';
 import { ShortlinkForm } from './components/ShortlinkForm';
+import { ShortlinkItem } from './components/ShortlinkItem';
+import { ShortlinkMaker } from './components/ShortlinkMaker';
+import type { ShortlinkRow } from './links';
 
-/** `shortUrl` is set by the API when the app has a redirect-only domain (SHORTLINKS_HOST). */
-type ShortlinkRow = ShortlinkRecord & { shortUrl?: string };
 type ShortlinksResponse = PaginatedResponse<ShortlinkRow>;
+
+const PAGE_SIZES = [5, 10, 15, 25, 50];
 
 export function ShortlinksPage() {
     const queryClient = useQueryClient();
-    const [actionError, setActionError] = useState<string | null>(null);
-    const [isDialogOpen, setIsDialogOpen] = useState(false);
-    const [editingShortlink, setEditingShortlink] = useState<ShortlinkRecord | null>(null);
-    const [deleteDialog, setDeleteDialog] = useState<string | null>(null);
-
-    // Pagination state
-    const [currentPage, setCurrentPage] = useState(1);
+    const [page, setPage] = useState(1);
     const [perPage, setPerPage] = useState(15);
-    const {
-        data: shortlinksResponse,
-        error: queryError,
-        isFetching: loading,
-    } = useApiQuery<ShortlinksResponse>({
+    // The link stays while the sheet slides away
+    const [edited, setEdited] = useState<ShortlinkRow | null>(null);
+    const [editing, setEditing] = useState(false);
+    const [made, setMade] = useState<{ id: string; code: string; from: string } | null>(null);
+    const [deleting, setDeleting] = useState<ShortlinkRow | null>(null);
+    const [busy, setBusy] = useState(false);
+
+    const { data, error, isLoading, refetch } = useApiQuery<ShortlinksResponse>({
         entity: 'shortlinks',
-        queryKey: ['list', currentPage, perPage],
-        endpoint: `/api/shortlinks?page=${currentPage}&per_page=${perPage}`,
-        queryOptions: {
-            meta: { errorPresentation: 'local' },
-        },
+        queryKey: ['list', page, perPage],
+        endpoint: `/api/shortlinks?page=${page}&per_page=${perPage}`,
+        queryOptions: { placeholderData: (previous) => previous, meta: { errorPresentation: 'local' } },
     });
-    const shortlinks = shortlinksResponse?.data ?? [];
-    const pagination = shortlinksResponse?.pagination ?? null;
-    const error = actionError ?? queryError?.message ?? null;
+    const links = data?.data ?? [];
+    const pagination = data?.pagination ?? null;
+    const totals = useClickTotals();
 
+    // The last link of the last page was deleted: go to where the links are.
     useEffect(() => {
-        if (pagination && pagination.page !== currentPage) {
-            setCurrentPage(pagination.page);
-        }
-    }, [currentPage, pagination]);
+        if (pagination && pagination.totalPages > 0 && page > pagination.totalPages) setPage(pagination.totalPages);
+    }, [page, pagination]);
 
-    const handleCreate = () => {
-        setEditingShortlink(null);
-        setIsDialogOpen(true);
-    };
+    const refresh = () => queryClient.invalidateQueries({ queryKey: ['shortlinks'] });
 
-    const handleEdit = (shortlink: ShortlinkRecord) => {
-        setEditingShortlink(shortlink);
-        setIsDialogOpen(true);
-    };
+    // The app's redirect-only domain is on every row the API answers with; without one, links live under /s/.
+    const branded = links.find((link) => link.shortUrl);
+    const base = branded?.shortUrl
+        ? branded.shortUrl.slice(0, -branded.shortCode.length)
+        : `${window.location.origin}/s/`;
+    const addressOf = (link: ShortlinkRow) => link.shortUrl ?? `${window.location.origin}/s/${link.shortCode}`;
 
-    const handleDelete = async (id: string) => {
-        setDeleteDialog(id);
-    };
-
-    const handleConfirmDelete = async () => {
-        if (!deleteDialog) return;
-
-        const id = deleteDialog;
+    const remove = async () => {
+        if (!deleting) return;
+        setBusy(true);
         try {
-            setActionError(null);
-            await api(`/api/shortlinks/${id}`, { method: 'DELETE' });
-            await queryClient.invalidateQueries({ queryKey: ['shortlinks'] });
-        } catch (err) {
-            setActionError(isApiError(err) ? err.message : 'Failed to delete shortlink');
+            await api(`/api/shortlinks/${deleting.id}`, { method: 'DELETE' });
+            if (made?.id === deleting.id) setMade(null);
+            await refresh();
+            toast.success(`Deleted /${deleting.shortCode}`);
+            setDeleting(null);
+        } catch (failure) {
+            toast.error(isApiError(failure) ? failure.message : 'The link was not deleted. Try again in a moment.');
         } finally {
-            setDeleteDialog(null);
+            setBusy(false);
         }
-    };
-
-    const handleSuccess = async () => {
-        setIsDialogOpen(false);
-        setEditingShortlink(null);
-        setActionError(null);
-        await queryClient.invalidateQueries({ queryKey: ['shortlinks'] });
-    };
-
-    const getShortUrl = (link: ShortlinkRow) => link.shortUrl ?? `${window.location.origin}/s/${link.shortCode}`;
-
-    const formatDate = (date: DateInput | null) => {
-        if (date === null) return 'Never';
-        return formatShortDate(date) ?? 'Invalid date';
-    };
-
-    const isExpired = (expiryDate: DateInput | null) => {
-        if (expiryDate === null) return false;
-        return new Date(expiryDate).getTime() < Date.now();
-    };
-
-    // Pagination handlers
-    const goToPage = (page: number) => {
-        setActionError(null);
-        setCurrentPage(page);
-    };
-
-    const goToFirstPage = () => {
-        goToPage(1);
-    };
-
-    const goToLastPage = () => {
-        if (pagination) {
-            goToPage(pagination.totalPages);
-        }
-    };
-
-    const goToPrevPage = () => {
-        if (currentPage > 1) {
-            goToPage(currentPage - 1);
-        }
-    };
-
-    const goToNextPage = () => {
-        if (pagination && currentPage < pagination.totalPages) {
-            goToPage(currentPage + 1);
-        }
-    };
-
-    const handlePerPageChange = (value: string) => {
-        const newPerPage = parseInt(value, 10);
-        setActionError(null);
-        setPerPage(newPerPage);
-        setCurrentPage(1); // Reset to first page when changing page size
     };
 
     return (
-        <div className="space-y-8">
-            {/* Header */}
-            <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
-                        <Link2 className="h-7 w-7 text-primary" />
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">Shortlinks</h1>
-                    </div>
-                    <p className="text-muted-foreground">Create and manage short URLs for easy sharing</p>
-                </div>
-                <div className="flex shrink-0 gap-2">
+        <div className="flex flex-col gap-8">
+            <PageHeader
+                title="Shortlinks"
+                description="A short address for a long one. Change where it goes whenever you like; what you printed keeps working."
+                actions={
                     <Button variant="outline" asChild>
                         <Link to="/admin/growth/analytics" search={{ tab: 'shortlinks' }}>
-                            <BarChart3 className="mr-2 h-4 w-4" />
-                            Click Analytics
+                            <ChartLine className="draw-line" />
+                            See all clicks
                         </Link>
                     </Button>
-                    <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-                        <DialogTrigger asChild>
-                            <Button onClick={handleCreate} size="lg">
-                                <Plus className="mr-2 h-4 w-4" />
-                                Create Link
-                            </Button>
-                        </DialogTrigger>
-                        <DialogContent className="max-w-2xl">
-                            <DialogHeader>
-                                <DialogTitle>{editingShortlink ? 'Edit Shortlink' : 'Create Shortlink'}</DialogTitle>
-                                <DialogDescription>
-                                    {editingShortlink
-                                        ? 'Update your shortlink details'
-                                        : 'Create a new shortlink to share with others'}
-                                </DialogDescription>
-                            </DialogHeader>
-                            <ShortlinkForm
-                                shortlink={editingShortlink}
-                                onSuccess={handleSuccess}
-                                onCancel={() => setIsDialogOpen(false)}
-                            />
-                        </DialogContent>
-                    </Dialog>
-                </div>
-            </div>
+                }
+            />
 
-            {/* Error Display */}
-            {error && (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                    {error}
-                </div>
-            )}
+            <ShortlinkMaker
+                base={base}
+                made={made && { url: `${base}${made.code}`, from: made.from }}
+                onMade={async (link) => {
+                    setMade({ id: link.id, code: link.shortCode, from: link.fullUrl });
+                    setPage(1);
+                    await refresh();
+                }}
+                onClear={() => setMade(null)}
+            />
 
-            {/* Stats */}
-            <div className="grid gap-4 md:grid-cols-2">
-                <Card>
-                    <CardHeader className="pb-2">
-                        <CardTitle className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Total Links
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-2xl font-bold tracking-tight">
-                            {pagination?.total ?? shortlinks.length}
-                        </div>
-                    </CardContent>
-                </Card>
-                <Card>
-                    <CardHeader className="pb-2">
-                        <CardTitle className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Active Links
-                        </CardTitle>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="text-2xl font-bold tracking-tight">
-                            {shortlinks.filter((link) => !isExpired(link.expiryDate)).length}
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* Shortlinks Table */}
-            <Card>
-                <CardHeader>
-                    <div className="flex items-center justify-between">
-                        <div className="space-y-1">
-                            <CardTitle className="text-[0.9375rem] font-semibold">Your Links</CardTitle>
-                            <CardDescription>Manage and track your shortlinks</CardDescription>
-                        </div>
-                        {pagination && (
-                            <div className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                Showing {(pagination.page - 1) * pagination.perPage + 1} -{' '}
-                                {Math.min(pagination.page * pagination.perPage, pagination.total)} of {pagination.total}
-                            </div>
+            {isLoading ? (
+                <SkeletonRows label="Loading shortlinks" rows={5} />
+            ) : error ? (
+                <ApiErrorDisplay what="The links" error={error} onRetry={() => void refetch()} />
+            ) : links.length === 0 ? (
+                <Empty>
+                    <EmptyIcon>
+                        <Link2 />
+                    </EmptyIcon>
+                    <EmptyTitle>No links yet</EmptyTitle>
+                    <EmptyDescription>
+                        Paste an address above. It gets a short one, and this is where you change it later.
+                    </EmptyDescription>
+                </Empty>
+            ) : (
+                <section aria-label="Your links" className="flex flex-col gap-3">
+                    <div className="flex items-baseline justify-between gap-4 text-sm text-muted-foreground">
+                        <h2 className="text-lg font-semibold leading-snug tracking-[-0.025em] text-foreground">
+                            {pagination?.total ?? links.length}{' '}
+                            {(pagination?.total ?? links.length) === 1 ? 'link' : 'links'}
+                        </h2>
+                        {totals.notSetUp ? (
+                            <Link to="/admin/growth/analytics" search={{ tab: 'shortlinks' }} className="link-line">
+                                Connect analytics to see clicks here
+                            </Link>
+                        ) : (
+                            totals.of('') !== null && <span>Clicks, last {CLICK_DAYS} days</span>
                         )}
                     </div>
-                </CardHeader>
-                <CardContent>
-                    {loading ? (
-                        <div className="space-y-2" aria-busy="true">
-                            <span className="sr-only">Loading shortlinks...</span>
-                            {Array.from({ length: 5 }, (_, i) => (
-                                <div key={i} className="h-12 animate-pulse rounded-lg bg-muted/40" />
-                            ))}
-                        </div>
-                    ) : shortlinks.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center gap-3 rounded-xl bg-background py-12 ring-1 ring-border">
-                            <Link2 className="h-10 w-10 text-muted-foreground/50" />
-                            <p className="text-sm text-muted-foreground">No shortlinks yet</p>
-                            <Button onClick={handleCreate} variant="outline" size="sm">
-                                Create your first link
-                            </Button>
-                        </div>
-                    ) : (
-                        <>
-                            <div className="overflow-x-auto rounded-xl bg-background ring-1 ring-border">
-                                <Table>
-                                    <TableHeader>
-                                        <TableRow>
-                                            <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Short Code
-                                            </TableHead>
-                                            <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Destination
-                                            </TableHead>
-                                            <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Link
-                                            </TableHead>
-                                            <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Type
-                                            </TableHead>
-                                            <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                App
-                                            </TableHead>
-                                            <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Expires
-                                            </TableHead>
-                                            <TableHead className="text-right text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Actions
-                                            </TableHead>
-                                        </TableRow>
-                                    </TableHeader>
-                                    <TableBody>
-                                        {shortlinks.map((link) => (
-                                            <TableRow key={link.id}>
-                                                {/* Short Code + Copy */}
-                                                <TableCell className="font-mono">
-                                                    <div className="flex items-center gap-1">
-                                                        <span className="font-medium">{link.shortCode}</span>
-                                                        <CopyButton
-                                                            value={link.shortCode}
-                                                            label="short code"
-                                                            className="h-6 w-6"
-                                                        />
-                                                    </div>
-                                                </TableCell>
-
-                                                {/* Destination URL + Copy */}
-                                                <TableCell className="max-w-[200px]">
-                                                    <div className="flex items-center gap-1">
-                                                        <a
-                                                            href={link.fullUrl}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            className="truncate text-sm text-muted-foreground hover:text-foreground"
-                                                            title={link.fullUrl}
-                                                        >
-                                                            {link.fullUrl}
-                                                        </a>
-                                                        <CopyButton
-                                                            value={link.fullUrl}
-                                                            label="destination URL"
-                                                            className="h-6 w-6 shrink-0"
-                                                        />
-                                                    </div>
-                                                </TableCell>
-
-                                                {/* Redirect Link + Copy */}
-                                                <TableCell className="max-w-[180px]">
-                                                    <div className="flex items-center gap-1">
-                                                        <a
-                                                            href={getShortUrl(link)}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            className="truncate text-sm text-primary hover:underline"
-                                                            title={getShortUrl(link)}
-                                                        >
-                                                            {getShortUrl(link)}
-                                                        </a>
-                                                        <CopyButton
-                                                            value={getShortUrl(link)}
-                                                            label="redirect URL"
-                                                            className="h-6 w-6 shrink-0"
-                                                        />
-                                                    </div>
-                                                </TableCell>
-
-                                                {/* Type - quiet chip */}
-                                                <TableCell>
-                                                    <span className="inline-flex items-center rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium capitalize text-muted-foreground ring-1 ring-border">
-                                                        {link.type}
-                                                    </span>
-                                                </TableCell>
-
-                                                {/* App - quiet chip */}
-                                                <TableCell>
-                                                    <span className="inline-flex items-center rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border">
-                                                        {link.appId || 'default'}
-                                                    </span>
-                                                </TableCell>
-
-                                                {/* Expires */}
-                                                <TableCell>
-                                                    {isExpired(link.expiryDate) ? (
-                                                        <span className="inline-flex items-center rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-destructive ring-1 ring-destructive/40">
-                                                            Expired
-                                                        </span>
-                                                    ) : link.expiryDate ? (
-                                                        <span className="text-sm text-muted-foreground">
-                                                            {formatDate(link.expiryDate)}
-                                                        </span>
-                                                    ) : (
-                                                        <span className="text-sm text-muted-foreground">Never</span>
-                                                    )}
-                                                </TableCell>
-
-                                                {/* Actions */}
-                                                <TableCell className="text-right">
-                                                    <div className="flex justify-end gap-1">
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="sm"
-                                                            className="h-8 w-8 p-0"
-                                                            onClick={() => handleEdit(link)}
-                                                        >
-                                                            <Edit className="h-4 w-4" />
-                                                        </Button>
-                                                        <Button
-                                                            variant="ghost"
-                                                            size="sm"
-                                                            className="h-8 w-8 p-0 text-destructive hover:text-destructive"
-                                                            onClick={() => handleDelete(link.id)}
-                                                        >
-                                                            <Trash2 className="h-4 w-4" />
-                                                        </Button>
-                                                    </div>
-                                                </TableCell>
-                                            </TableRow>
-                                        ))}
-                                    </TableBody>
-                                </Table>
-                            </div>
-
-                            {/* Pagination Controls */}
-                            {pagination && pagination.totalPages > 1 && (
-                                <div className="mt-6 flex items-center justify-between border-t border-border/60 pt-4">
-                                    <div className="flex items-center gap-2">
-                                        <span className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                            Items per page
-                                        </span>
-                                        <Select value={String(perPage)} onValueChange={handlePerPageChange}>
-                                            <SelectTrigger className="w-20">
-                                                <SelectValue />
-                                            </SelectTrigger>
-                                            <SelectContent>
-                                                <SelectItem value="5">5</SelectItem>
-                                                <SelectItem value="10">10</SelectItem>
-                                                <SelectItem value="15">15</SelectItem>
-                                                <SelectItem value="25">25</SelectItem>
-                                                <SelectItem value="50">50</SelectItem>
-                                            </SelectContent>
-                                        </Select>
-                                    </div>
-
-                                    <div className="flex items-center gap-1">
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            className="h-8 w-8 p-0"
-                                            onClick={goToFirstPage}
-                                            disabled={currentPage === 1}
-                                        >
-                                            <ChevronsLeft className="h-4 w-4" />
-                                        </Button>
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            className="h-8 w-8 p-0"
-                                            onClick={goToPrevPage}
-                                            disabled={currentPage === 1}
-                                        >
-                                            <ChevronLeft className="h-4 w-4" />
-                                        </Button>
-
-                                        {/* Page numbers */}
-                                        <div className="flex items-center gap-1 px-2">
-                                            {Array.from({ length: Math.min(5, pagination.totalPages) }, (_, i) => {
-                                                const pageNum = Math.max(
-                                                    1,
-                                                    Math.min(currentPage - 2 + i, pagination.totalPages - 4 + i),
-                                                );
-                                                const adjustedPageNum = Math.max(
-                                                    1,
-                                                    Math.min(pageNum, pagination.totalPages),
-                                                );
-                                                return adjustedPageNum;
-                                            })
-                                                .filter((v, i, a) => a.indexOf(v) === i) // unique
-                                                .slice(0, 5)
-                                                .map((pageNum) => (
-                                                    <Button
-                                                        key={pageNum}
-                                                        variant={pageNum === currentPage ? 'default' : 'outline'}
-                                                        size="sm"
-                                                        className="h-8 w-8 p-0"
-                                                        onClick={() => pageNum !== currentPage && goToPage(pageNum)}
-                                                        disabled={pageNum === currentPage}
-                                                    >
-                                                        {pageNum}
-                                                    </Button>
-                                                ))}
-                                        </div>
-
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            className="h-8 w-8 p-0"
-                                            onClick={goToNextPage}
-                                            disabled={currentPage >= pagination.totalPages}
-                                        >
-                                            <ChevronRight className="h-4 w-4" />
-                                        </Button>
-                                        <Button
-                                            variant="outline"
-                                            size="sm"
-                                            className="h-8 w-8 p-0"
-                                            onClick={goToLastPage}
-                                            disabled={currentPage >= pagination.totalPages}
-                                        >
-                                            <ChevronsRight className="h-4 w-4" />
-                                        </Button>
-                                    </div>
-
-                                    <div className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Page {currentPage} of {pagination.totalPages}
-                                    </div>
-                                </div>
-                            )}
-                        </>
+                    <ul className="divide-y overflow-hidden rounded-xl border">
+                        {links.map((link) => {
+                            const total = totals.of(link.shortCode);
+                            return (
+                                <ShortlinkItem
+                                    key={link.id}
+                                    link={link}
+                                    url={addressOf(link)}
+                                    fresh={made?.id === link.id}
+                                    onEdit={() => {
+                                        setEdited(link);
+                                        setEditing(true);
+                                    }}
+                                    onDelete={() => setDeleting(link)}
+                                    clicks={total === null ? null : <LinkClicks code={link.shortCode} total={total} />}
+                                />
+                            );
+                        })}
+                    </ul>
+                    {pagination && pagination.total > (PAGE_SIZES[0] ?? 0) && (
+                        <Pager
+                            page={pagination.page}
+                            totalPages={pagination.totalPages}
+                            total={pagination.total}
+                            noun="links"
+                            onPage={setPage}
+                        >
+                            <Select
+                                value={String(perPage)}
+                                onValueChange={(value) => {
+                                    setPerPage(Number(value));
+                                    setPage(1);
+                                }}
+                            >
+                                <SelectTrigger aria-label="Links on a page" className="h-8 w-auto gap-2">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {PAGE_SIZES.map((size) => (
+                                        <SelectItem key={size} value={String(size)}>
+                                            {size} a page
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </Pager>
                     )}
-                </CardContent>
-            </Card>
+                </section>
+            )}
+
+            <Sheet open={editing} onOpenChange={setEditing}>
+                <SheetContent>
+                    {edited && (
+                        <ShortlinkForm
+                            key={edited.id}
+                            shortlink={edited}
+                            base={addressOf(edited).slice(0, -edited.shortCode.length)}
+                            onCancel={() => setEditing(false)}
+                            onSaved={async () => {
+                                await refresh();
+                                setEditing(false);
+                                toast.success('Link saved');
+                            }}
+                        />
+                    )}
+                </SheetContent>
+            </Sheet>
 
             <ConfirmDialog
-                open={deleteDialog !== null}
-                onOpenChange={(open) => !open && setDeleteDialog(null)}
-                title="Delete Shortlink?"
-                description="Are you sure you want to delete this shortlink?"
+                open={deleting !== null}
+                onOpenChange={(open) => !open && !busy && setDeleting(null)}
                 tone="destructive"
-                secondaryActionText="Cancel"
-                primaryActionText="Delete"
-                onConfirm={handleConfirmDelete}
+                title={`Delete /${deleting?.shortCode ?? ''}?`}
+                description="Anyone who opens it will be told the link does not exist. If it is only going to the wrong place, edit it instead."
+                confirmLabel="Delete link"
+                cancelLabel="Cancel"
+                confirmProps={{ disabled: busy }}
+                cancelProps={{ disabled: busy }}
+                onConfirm={(event) => {
+                    event.preventDefault();
+                    void remove();
+                }}
             />
         </div>
     );

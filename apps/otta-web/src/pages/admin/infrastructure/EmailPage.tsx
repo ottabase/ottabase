@@ -1,25 +1,39 @@
-import { api, isApiError } from '@/lib/api';
+/**
+ * /admin/infrastructure/email, platform admins only, over /api/email/{providers,test}: which way each kind of mail
+ * leaves the app, and a test that goes the same way. Templates are written and previewed in the email demo.
+ */
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { api, getErrorMessage } from '@/lib/api';
+import { useSession } from '@/lib/auth';
 import {
-    Badge,
+    Alert,
+    AlertDescription,
+    AlertTitle,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
+    cn,
+    Field,
+    FieldDescription,
+    FieldError,
+    FieldGroup,
+    FieldLabel,
+    FieldTitle,
     Input,
-    Label,
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
+    NativeSelect,
+    NativeSelectOption,
+    PageHeader,
+    PageSection,
+    Skeleton,
     Textarea,
+    ToggleGroup,
+    ToggleGroupItem,
+    Verdict,
 } from '@ottabase/ui';
 import { listEmailTemplates } from '@ottabase/email';
 import { EMAIL_PROVIDERS, type EmailProvider, type EmailStream } from '@ottabase/email/streams';
-import { AlertCircle, Mail } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Link } from '@tanstack/react-router';
+import { Check, Send, TriangleAlert, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 
 /** What GET /api/email/providers answers. Labels and requirements are `EMAIL_PROVIDERS`. */
 interface EmailSetup {
@@ -30,260 +44,420 @@ interface EmailSetup {
 const PROVIDER_KEYS = Object.keys(EMAIL_PROVIDERS) as EmailProvider[];
 
 const PROVIDER_NOTE: Record<EmailProvider, string> = {
-    'dev-trap': 'KV-backed local inbox, nothing is delivered. View it at /admin/infrastructure/dev-mail.',
-    cloudflare: 'The Worker send_email binding. No API key. Transactional mail only.',
-    nodemailer: 'SMTP over TCP. Node.js only, not Cloudflare Workers.',
-    ses: 'HTTP API, edge compatible.',
-    resend: 'HTTP API, edge compatible.',
+    'dev-trap': 'A local inbox. Nothing is delivered, and it wins over every other provider while it is on.',
+    cloudflare: 'Through the Worker itself, with no API key.',
+    ses: 'Over HTTP, so it runs in a Worker.',
+    resend: 'Over HTTP, so it runs in a Worker.',
+    nodemailer: 'Over TCP, so it needs a Node.js host. A Worker cannot use it.',
 };
 
 const STREAMS: Array<{ id: EmailStream; label: string; what: string }> = [
     {
         id: 'transactional',
         label: 'Transactional',
-        what: 'Sign-in links, password resets, invites, receipts, ticket replies and alerts.',
+        what: 'To one person, about something they did: sign-in links, resets, invites, receipts.',
     },
     {
         id: 'bulk',
         label: 'Bulk',
-        what: 'Campaigns, newsletters, lifecycle sequences and status page posts. Never sent through Cloudflare Email Service, which carries transactional mail only.',
+        what: 'To many people, or on a schedule: campaigns, newsletters, sequences, status posts.',
     },
 ];
 
+/** Whether mail gets out, in a sentence. */
+export function mailVerdict(streams: EmailSetup['streams']): string {
+    const one = streams?.transactional?.provider ?? null;
+    const many = streams?.bulk?.provider ?? null;
+    if (!one && !many) return 'No mail can leave yet';
+    if (!many) return 'Sign-in mail leaves, bulk mail has no way out';
+    if (!one) return 'Bulk mail leaves, sign-in mail has no way out';
+    if (one === 'dev-trap') return 'Every message is held in Dev mail';
+    if (one === many) return `All mail leaves through ${EMAIL_PROVIDERS[one].label}`;
+    return `Mail leaves through ${EMAIL_PROVIDERS[one].label} and ${EMAIL_PROVIDERS[many].label}`;
+}
+
+/** Sign-in links with no way out stop people at the door; bulk mail can wait. */
+export function mailTone(streams: EmailSetup['streams']): 'plain' | 'warn' | 'bad' {
+    if (!streams?.transactional?.provider) return 'bad';
+    return streams.bulk?.provider ? 'plain' : 'warn';
+}
+
+/** Addresses separated by spaces, commas, semicolons or new lines, as they come out of a paste. */
+export const addressesIn = (text: string) =>
+    text
+        .split(/[\s,;]+/)
+        .map((address) => address.trim())
+        .filter(Boolean);
+
 type SendProvider = EmailProvider | 'auto';
 type SendResult = { email: string; ok: boolean; provider?: string; error?: string };
+type Sending =
+    | { state: 'idle' }
+    | { state: 'sending' }
+    | { state: 'done'; results: SendResult[] }
+    | { state: 'error'; message: string };
+
+export function AdminEmailPage() {
+    const { data, isPending, error, refetch } = useQuery({
+        queryKey: ['admin', 'email', 'providers'],
+        queryFn: () => api<EmailSetup>('/api/email/providers'),
+        meta: { errorPresentation: 'inline' },
+    });
+    const streams = data?.streams;
+
+    return (
+        <div className="flex flex-col gap-8">
+            <PageHeader
+                title="Email"
+                description="Which way each kind of mail leaves the app, and a test that goes the same way."
+            />
+
+            {error ? (
+                <ApiErrorDisplay what="The mail setup" error={error} onRetry={() => refetch()} />
+            ) : (
+                <Verdict
+                    aria-label="Where mail goes"
+                    loading={isPending}
+                    tone={mailTone(streams)}
+                    title={mailVerdict(streams)}
+                    actions={
+                        streams?.transactional?.provider === 'dev-trap' && (
+                            <Button variant="outline" asChild>
+                                <Link to="/admin/infrastructure/dev-mail">Open Dev mail</Link>
+                            </Button>
+                        )
+                    }
+                >
+                    <ul className="flex flex-col gap-6">
+                        {STREAMS.map(({ id, label, what }) => {
+                            const pick = streams?.[id];
+                            return (
+                                <li key={id} className="flex flex-col gap-1.5">
+                                    <Way from={label} provider={pick?.provider ?? null} loading={isPending} />
+                                    <p className="max-w-[68ch] text-pretty text-sm leading-relaxed text-muted-foreground">
+                                        {what}
+                                    </p>
+                                    {pick?.error && (
+                                        <p className="max-w-[68ch] text-pretty text-sm leading-relaxed">{pick.error}</p>
+                                    )}
+                                </li>
+                            );
+                        })}
+                    </ul>
+                </Verdict>
+            )}
+
+            <TestSend streams={streams} loading={isPending} />
+
+            <PageSection
+                split
+                title="Providers"
+                description="Set one up with a binding or a secret. With several, EMAIL_PROVIDER and EMAIL_BULK_PROVIDER name the one to use."
+            >
+                <ul className="@container flex flex-col divide-y rounded-xl border">
+                    {[...PROVIDER_KEYS]
+                        // What is set up first, otherwise in the order the app tries them
+                        .sort(
+                            (a, b) =>
+                                Number(data?.providers?.[b]?.available ?? false) -
+                                Number(data?.providers?.[a]?.available ?? false),
+                        )
+                        .map((key) => {
+                            const info = EMAIL_PROVIDERS[key];
+                            const available = data?.providers?.[key]?.available;
+                            return (
+                                <li
+                                    key={key}
+                                    className="flex items-start justify-between gap-x-6 gap-y-1 px-4 py-3.5 @max-[20rem]:flex-col"
+                                >
+                                    <div className="flex min-w-0 flex-col gap-0.5 text-sm leading-relaxed">
+                                        <h3 className="font-medium">{info.label}</h3>
+                                        <p className="text-pretty text-muted-foreground">
+                                            {PROVIDER_NOTE[key]}{' '}
+                                            {info.streams.length === 1 && 'It cannot carry bulk mail.'}
+                                        </p>
+                                        {!available && (
+                                            <p className="text-pretty text-muted-foreground">Needs {info.requires}.</p>
+                                        )}
+                                    </div>
+                                    {data && (
+                                        <span
+                                            className={cn(
+                                                'mt-px flex shrink-0 items-center gap-1.5 text-sm',
+                                                !available && 'text-muted-foreground',
+                                            )}
+                                        >
+                                            {available && <Check className="size-4 text-primary" aria-hidden="true" />}
+                                            {available ? 'Set up' : 'Not set up'}
+                                        </span>
+                                    )}
+                                </li>
+                            );
+                        })}
+                </ul>
+            </PageSection>
+        </div>
+    );
+}
 
 /**
- * Admin > Infrastructure > Email: platform-admin surface over /api/email/{providers,test}.
- * Shows which provider carries each mail stream and sends a test email to verify delivery.
- * Template authoring/preview lives in the (non-privileged) email demo; this page is the
- * operational test.
+ * One way out, drawn: a line from the kind of mail to the provider that carries it. With nothing to carry it the line
+ * has a gap, and while a test is on its way a dot runs along it.
  */
-export function AdminEmailPage() {
-    const templates = useMemo(() => listEmailTemplates(), []);
-    const [setup, setSetup] = useState<EmailSetup>({});
-    const [recipients, setRecipients] = useState('');
+function Way({
+    from,
+    provider,
+    to,
+    loading,
+    unknown,
+    running,
+}: {
+    from: string;
+    provider: EmailProvider | null;
+    to?: string;
+    loading?: boolean;
+    unknown?: boolean;
+    running?: boolean;
+}) {
+    const open = provider !== null;
+    return (
+        <div className="@container">
+            {/* In a column too narrow for the line, the stops stand under each other without it */}
+            <div className="flex min-h-8 items-center gap-3 text-[0.9375rem] sm:gap-4 @max-[20rem]:flex-col @max-[20rem]:items-start @max-[20rem]:gap-1">
+                <span className="w-28 shrink-0 font-medium max-sm:w-24">{from}</span>
+                <Line whole={open} running={running} />
+                <span
+                    className={cn(
+                        'shrink-0 font-medium',
+                        !open && !loading && (unknown ? 'text-muted-foreground' : 'text-destructive-text'),
+                    )}
+                >
+                    {loading ? (
+                        <Skeleton className="h-5 w-24" />
+                    ) : provider ? (
+                        EMAIL_PROVIDERS[provider].label
+                    ) : unknown ? (
+                        'Not known'
+                    ) : (
+                        'No provider'
+                    )}
+                </span>
+                {to && (
+                    <>
+                        <Line whole={open} running={running} />
+                        <span className="min-w-0 max-w-[40%] truncate font-medium @max-[20rem]:max-w-full">{to}</span>
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}
+
+function Line({ whole, running }: { whole: boolean; running?: boolean }) {
+    const dot = useRef<HTMLSpanElement>(null);
+    useEffect(() => {
+        if (!running || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+        const run = dot.current?.animate?.([{ left: '0%' }, { left: '100%' }], {
+            duration: 900,
+            iterations: Infinity,
+            easing: 'cubic-bezier(0.45, 0, 0.55, 1)',
+        });
+        return () => run?.cancel();
+    }, [running]);
+    const half = 'absolute top-1/2 h-0.5 -translate-y-1/2 rounded-full transition-all duration-slow ease-theme';
+    return (
+        <span aria-hidden="true" className="relative h-4 min-w-6 flex-1 @max-[20rem]:hidden">
+            <span className={cn(half, 'left-0', whole ? 'w-1/2 bg-foreground' : 'w-[42%] bg-input')} />
+            <span className={cn(half, 'right-0', whole ? 'w-1/2 bg-foreground' : 'w-[42%] bg-input')} />
+            <span
+                ref={dot}
+                className={cn(
+                    'absolute left-0 top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary transition-opacity duration-fast ease-theme',
+                    running ? 'opacity-100' : 'opacity-0',
+                )}
+            />
+        </span>
+    );
+}
+
+function TestSend({ streams, loading }: { streams: EmailSetup['streams']; loading: boolean }) {
+    const { user } = useSession();
+    const [templates] = useState(() => listEmailTemplates());
+    // The first test goes to the person who presses the button
+    const [recipients, setRecipients] = useState(user?.email ?? '');
     const [template, setTemplate] = useState(templates[0] || 'default');
     const [subject, setSubject] = useState('Ottabase test email');
     const [provider, setProvider] = useState<SendProvider>('auto');
     const [stream, setStream] = useState<EmailStream>('transactional');
-    const [status, setStatus] = useState<
-        | { state: 'idle' }
-        | { state: 'sending' }
-        | { state: 'success'; results: SendResult[] }
-        | { state: 'error'; message: string }
-    >({ state: 'idle' });
+    const [sending, setSending] = useState<Sending>({ state: 'idle' });
 
-    useEffect(() => {
-        api<EmailSetup>('/api/email/providers')
-            .then(setSetup)
-            .catch(() => {});
-    }, []);
+    const list = addressesIn(recipients);
+    const chosen = provider === 'auto' ? (streams?.[stream]?.provider ?? null) : provider;
+    const refused = chosen !== null && !EMAIL_PROVIDERS[chosen].streams.includes(stream);
 
-    const handleSend = async () => {
-        const list = recipients
-            .split(/[\s,;]+/)
-            .map((v) => v.trim())
-            .filter(Boolean);
-        if (!list.length) {
-            setStatus({ state: 'error', message: 'Provide at least one recipient email.' });
+    const send = async () => {
+        if (list.length === 0) {
+            setSending({ state: 'error', message: 'Add at least one address to send it to.' });
             return;
         }
-        setStatus({ state: 'sending' });
+        setSending({ state: 'sending' });
         try {
-            const res = await api<{ results: SendResult[] }>('/api/email/test', {
+            const { results } = await api<{ results: SendResult[] }>('/api/email/test', {
                 method: 'POST',
                 body: { recipients: list, template, subject, provider, stream },
             });
-            setStatus({ state: 'success', results: res.results || [] });
+            setSending({ state: 'done', results: results ?? [] });
         } catch (err) {
-            const message = isApiError(err) ? err.message : err instanceof Error ? err.message : 'Failed to send';
-            setStatus({ state: 'error', message });
+            setSending({ state: 'error', message: getErrorMessage(err) });
         }
     };
+    const noAddress = sending.state === 'error' && list.length === 0;
 
     return (
-        <div className="space-y-8">
-            <div className="space-y-1.5">
-                <h1 className="text-2xl font-semibold tracking-[-0.015em]">Email</h1>
-                <p className="max-w-3xl text-muted-foreground">
-                    Check which provider carries each kind of mail and send a test email to verify delivery.
-                </p>
-            </div>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Mail streams</CardTitle>
-                    <CardDescription>
-                        Mail leaves on one of two streams, each through its own provider. Set EMAIL_PROVIDER or
-                        EMAIL_BULK_PROVIDER to name one when several are configured.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4 text-sm">
-                    {STREAMS.map(({ id, label, what }) => {
-                        const pick = setup.streams?.[id];
-                        return (
-                            <div key={id} className="space-y-1.5">
-                                <div className="flex items-center justify-between gap-3">
-                                    <strong>{label}</strong>
-                                    <Badge
-                                        variant="outline"
-                                        className={`rounded-full border-transparent bg-background ring-1 ring-border ${
-                                            pick?.provider ? 'text-success' : 'text-muted-foreground'
-                                        }`}
-                                    >
-                                        {pick?.provider ? EMAIL_PROVIDERS[pick.provider].label : 'No provider'}
-                                    </Badge>
-                                </div>
-                                <p className="text-xs text-muted-foreground">{what}</p>
-                                {pick?.error ? <p className="text-xs text-destructive-text">{pick.error}</p> : null}
-                            </div>
-                        );
-                    })}
-                </CardContent>
-            </Card>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Send a test email</CardTitle>
-                    <CardDescription>
-                        Goes the way real mail of that stream goes. A provider that may not carry the stream is refused,
-                        never swapped for another.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="grid gap-4 md:grid-cols-4">
-                        <div className="space-y-2 md:col-span-1">
-                            <Label>Stream</Label>
-                            <Select value={stream} onValueChange={(v) => setStream(v as EmailStream)}>
-                                <SelectTrigger className="bg-background">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {STREAMS.map((s) => (
-                                        <SelectItem key={s.id} value={s.id}>
-                                            {s.label}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="space-y-2 md:col-span-1">
-                            <Label>Provider</Label>
-                            <Select value={provider} onValueChange={(v) => setProvider(v as SendProvider)}>
-                                <SelectTrigger className="bg-background">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="auto">Auto (the stream's provider)</SelectItem>
-                                    {PROVIDER_KEYS.map((key) => (
-                                        <SelectItem key={key} value={key}>
-                                            {EMAIL_PROVIDERS[key].label}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="space-y-2 md:col-span-1">
-                            <Label>Template</Label>
-                            <Select value={template} onValueChange={setTemplate}>
-                                <SelectTrigger className="bg-background">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {templates.map((name) => (
-                                        <SelectItem key={name} value={name}>
-                                            {name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
-                        </div>
-                        <div className="space-y-2 md:col-span-1">
-                            <Label htmlFor="subject">Subject</Label>
-                            <Input
-                                id="subject"
-                                value={subject}
-                                onChange={(e) => setSubject(e.target.value)}
-                                className="bg-background"
-                            />
-                        </div>
-                    </div>
-
-                    <div className="space-y-2">
-                        <Label htmlFor="recipients">Recipients</Label>
+        <PageSection
+            split
+            title="Send a test"
+            description="It goes the way real mail of that kind goes. A provider that may not carry it is refused, never swapped for another."
+        >
+            <form
+                noValidate
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    void send();
+                }}
+            >
+                <FieldGroup>
+                    <Field>
+                        <FieldTitle>Kind of mail</FieldTitle>
+                        <ToggleGroup
+                            type="single"
+                            value={stream}
+                            onValueChange={(value) => value && setStream(value as EmailStream)}
+                            aria-label="Kind of mail"
+                        >
+                            {STREAMS.map((entry) => (
+                                <ToggleGroupItem key={entry.id} value={entry.id}>
+                                    {entry.label}
+                                </ToggleGroupItem>
+                            ))}
+                        </ToggleGroup>
+                    </Field>
+                    <Field data-invalid={noAddress ? true : undefined}>
+                        <FieldLabel htmlFor="recipients">Recipients</FieldLabel>
                         <Textarea
                             id="recipients"
+                            rows={2}
                             value={recipients}
-                            onChange={(e) => setRecipients(e.target.value)}
-                            placeholder="you@example.com, teammate@example.com"
-                            className="min-h-[80px] bg-background font-mono text-xs"
+                            aria-invalid={noAddress ? true : undefined}
+                            placeholder="ana@example.com, kofi@example.com"
+                            onChange={(event) => setRecipients(event.target.value)}
                         />
+                        {noAddress ? (
+                            <FieldError>{sending.message}</FieldError>
+                        ) : (
+                            <FieldDescription>Separate several with a comma or a new line.</FieldDescription>
+                        )}
+                    </Field>
+                    <Field>
+                        <FieldLabel htmlFor="subject">Subject</FieldLabel>
+                        <Input id="subject" value={subject} onChange={(event) => setSubject(event.target.value)} />
+                    </Field>
+                    <div className="grid gap-6 sm:grid-cols-2">
+                        <Field>
+                            <FieldLabel htmlFor="provider">Provider</FieldLabel>
+                            <NativeSelect
+                                id="provider"
+                                wrapperClassName="w-full"
+                                value={provider}
+                                onChange={(event) => setProvider(event.target.value as SendProvider)}
+                            >
+                                <NativeSelectOption value="auto">The one real mail uses</NativeSelectOption>
+                                {PROVIDER_KEYS.map((key) => (
+                                    <NativeSelectOption key={key} value={key}>
+                                        {EMAIL_PROVIDERS[key].label}
+                                    </NativeSelectOption>
+                                ))}
+                            </NativeSelect>
+                        </Field>
+                        <Field>
+                            <FieldLabel htmlFor="template">Template</FieldLabel>
+                            <NativeSelect
+                                id="template"
+                                wrapperClassName="w-full"
+                                value={template}
+                                onChange={(event) => setTemplate(event.target.value)}
+                            >
+                                {templates.map((name) => (
+                                    <NativeSelectOption key={name} value={name}>
+                                        {name}
+                                    </NativeSelectOption>
+                                ))}
+                            </NativeSelect>
+                        </Field>
                     </div>
 
-                    <Button onClick={handleSend} disabled={status.state === 'sending'} className="gap-2">
-                        <Mail className="h-4 w-4" />
-                        {status.state === 'sending' ? 'Sending…' : 'Send test email'}
-                    </Button>
+                    <div className="flex flex-col gap-4 border-t pt-5">
+                        <Way
+                            from={STREAMS.find((entry) => entry.id === stream)?.label ?? ''}
+                            provider={refused ? null : chosen}
+                            loading={provider === 'auto' && loading}
+                            // The setup could not be read: which provider it is stays open, and the test still tells
+                            unknown={provider === 'auto' && !loading && !streams}
+                            to={list.length === 0 ? 'Nobody' : list.length === 1 ? list[0] : `${list.length} people`}
+                            running={sending.state === 'sending'}
+                        />
+                        {refused && chosen && (
+                            <p className="text-sm text-destructive-text">
+                                {EMAIL_PROVIDERS[chosen].label} carries transactional mail only, so this will be
+                                refused.
+                            </p>
+                        )}
+                        <Button type="submit" className="self-start" loading={sending.state === 'sending'}>
+                            <Send className="draw-line" />
+                            Send test email
+                        </Button>
+                    </div>
 
-                    {status.state === 'error' && (
-                        <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                            <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                            {status.message}
-                        </div>
-                    )}
-                    {status.state === 'success' && (
-                        <div className="rounded-lg bg-background p-3 text-sm ring-1 ring-border">
-                            <div className="mb-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                Results
-                            </div>
-                            <ul className="space-y-1">
-                                {status.results.map((r) => (
-                                    <li key={r.email}>
-                                        {r.email}: {r.ok ? 'Sent' : 'Failed'}
-                                        {r.provider ? ` (${r.provider})` : ''}
-                                        {r.error ? `: ${r.error}` : ''}
+                    <div aria-live="polite" className="empty:hidden">
+                        {sending.state === 'error' && !noAddress && (
+                            <Alert variant="destructive">
+                                <TriangleAlert />
+                                <AlertTitle>The test was not sent</AlertTitle>
+                                <AlertDescription>{sending.message}</AlertDescription>
+                            </Alert>
+                        )}
+                        {sending.state === 'done' && (
+                            <ul className="flex flex-col divide-y rounded-xl border text-sm">
+                                {sending.results.map((result) => (
+                                    <li key={result.email} className="flex items-start gap-3 px-4 py-3">
+                                        <span
+                                            className={cn(
+                                                'draw-in flex h-[22px] items-center',
+                                                result.ok ? 'text-success' : 'text-destructive',
+                                            )}
+                                        >
+                                            {result.ok ? <Check className="size-4" /> : <X className="size-4" />}
+                                        </span>
+                                        <span className="flex min-w-0 flex-1 flex-col leading-relaxed">
+                                            <span className="break-all font-medium">{result.email}</span>
+                                            <span className="break-words text-muted-foreground">
+                                                {result.ok
+                                                    ? result.provider === 'dev-trap'
+                                                        ? 'Held in Dev mail'
+                                                        : 'Handed to the provider'
+                                                    : (result.error ?? 'Not sent')}
+                                                {result.ok && result.provider && result.provider !== 'dev-trap'
+                                                    ? `, ${EMAIL_PROVIDERS[result.provider as EmailProvider]?.label ?? result.provider}`
+                                                    : ''}
+                                            </span>
+                                        </span>
                                     </li>
                                 ))}
                             </ul>
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Provider configuration</CardTitle>
-                    <CardDescription>
-                        Providers are configured through bindings, environment variables and secrets.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4 text-sm">
-                    {PROVIDER_KEYS.map((key) => {
-                        const info = EMAIL_PROVIDERS[key];
-                        const available = setup.providers?.[key]?.available;
-                        return (
-                            <div key={key} className="space-y-1.5">
-                                <div className="flex items-center justify-between gap-3">
-                                    <strong>{info.label}</strong>
-                                    <Badge
-                                        variant="outline"
-                                        className={`rounded-full border-transparent bg-background ring-1 ring-border ${
-                                            available ? 'text-success' : 'text-muted-foreground'
-                                        }`}
-                                    >
-                                        {available ? 'Configured' : 'Not configured'}
-                                    </Badge>
-                                </div>
-                                <p className="text-xs text-muted-foreground">
-                                    {PROVIDER_NOTE[key]} Carries {info.streams.join(' and ')} mail. Needs{' '}
-                                    {info.requires}.
-                                </p>
-                            </div>
-                        );
-                    })}
-                </CardContent>
-            </Card>
-        </div>
+                        )}
+                    </div>
+                </FieldGroup>
+            </form>
+        </PageSection>
     );
 }

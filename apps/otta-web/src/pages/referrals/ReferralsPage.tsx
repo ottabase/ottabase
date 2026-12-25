@@ -7,24 +7,21 @@
 
 import { ReferralDashboard } from '@/components/ReferralDashboard';
 import { useSession } from '@/lib/auth';
+import { PageHeader, Skeleton } from '@ottabase/ui';
 
 export function ReferralsPage() {
     const { user } = useSession();
+    if (user?.id) return <ReferralDashboard userId={user.id} />;
 
-    return user?.id ? <ReferralDashboard userId={user.id} /> : <ReferralsLoadingSkeleton />;
-}
-
-/** Quiet placeholder shown while the session user resolves — mirrors the dashboard's stat-card + list shape. */
-function ReferralsLoadingSkeleton() {
+    // While the session resolves: the head stands, the link is on its way.
     return (
-        <div className="space-y-8" aria-busy="true">
-            <span className="sr-only">Loading referral dashboard...</span>
-            <div className="grid gap-4 sm:grid-cols-3">
-                {Array.from({ length: 3 }, (_, i) => (
-                    <div key={i} className="h-24 animate-pulse rounded-xl bg-muted/40" />
-                ))}
-            </div>
-            <div className="h-40 animate-pulse rounded-xl bg-muted/40" />
+        <div className="flex flex-col gap-10" aria-busy="true">
+            <PageHeader
+                title="Referrals"
+                description="Send someone your link. When they sign up through it, it counts for you."
+            />
+            <span className="sr-only">Loading your link</span>
+            <Skeleton className="h-[4.5rem] w-full rounded-xl" />
         </div>
     );
 }

@@ -1,248 +1,265 @@
 import { api, isApiError } from '@/lib/api';
-import { APP_ID } from '@/ottabase/config';
-import type { ShortlinkRecord } from '@ottabase/shortlinks';
 import { ShortlinkTypes } from '@ottabase/shortlinks';
 import {
+    Alert,
+    AlertDescription,
     Button,
+    Field,
+    FieldDescription,
+    FieldError,
+    FieldLabel,
     Input,
-    Label,
+    InputGroup,
+    InputGroupAddon,
+    InputGroupInput,
+    InputGroupText,
     NumberInput,
     Select,
     SelectContent,
     SelectItem,
     SelectTrigger,
     SelectValue,
+    SheetDescription,
+    SheetFooter,
+    SheetHeader,
+    SheetTitle,
+    Switch,
 } from '@ottabase/ui';
-import { useEffect, useState } from 'react';
+import { formatShortDateTime } from '@ottabase/utils/timezone';
+import { Dices } from 'lucide-react';
+import { useId, useState } from 'react';
+import {
+    draftErrors,
+    randomCode,
+    toDraft,
+    toPayload,
+    withoutScheme,
+    type LinkDraft,
+    type ShortlinkRow,
+} from '../links';
 
-interface ShortlinkFormProps {
-    shortlink?: ShortlinkRecord | null;
-    onSuccess: () => void;
-    onCancel: () => void;
+const KINDS: Record<string, string> = {
+    [ShortlinkTypes.REDIRECT]: 'Redirect',
+    [ShortlinkTypes.TRACKING]: 'Tracking',
+    [ShortlinkTypes.INTERNAL]: 'Internal',
+    [ShortlinkTypes.EXTERNAL]: 'External',
+};
+
+interface FieldsProps {
+    draft: LinkDraft;
+    onChange: (change: Partial<LinkDraft>) => void;
+    /** What comes before the ending: "https://go.example.com/". */
+    base: string;
+    disabled?: boolean;
+    /** Shown under the ending; the destination has its own field above, or below in the form. */
+    endingError?: string | null;
+    endingHint?: string;
 }
 
-export function ShortlinkForm({ shortlink, onSuccess, onCancel }: ShortlinkFormProps) {
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
-    const [formData, setFormData] = useState({
-        fullUrl: '',
-        shortCode: '',
-        type: 'redirect',
-        appId: APP_ID,
-        expiryDate: '',
-        interstitialEnabled: false,
-        interstitialSeconds: 10,
-    });
+/** Everything about a link except where it goes: its ending, how long it lasts, and what is shown on the way. */
+export function ShortlinkFields({ draft, onChange, base, disabled, endingError, endingHint }: FieldsProps) {
+    const id = useId();
+    const at = draft.expiryDate ? new Date(`${draft.expiryDate}Z`) : null;
+    const local = at && !Number.isNaN(at.getTime()) ? formatShortDateTime(at) : null;
 
-    useEffect(() => {
-        if (shortlink) {
-            setFormData({
-                fullUrl: shortlink.fullUrl,
-                shortCode: shortlink.shortCode,
-                type: shortlink.type,
-                appId: shortlink.appId || APP_ID,
-                expiryDate: shortlink.expiryDate ? new Date(shortlink.expiryDate).toISOString().slice(0, 16) : '',
-                interstitialEnabled: shortlink.interstitialEnabled ?? false,
-                interstitialSeconds: shortlink.interstitialSeconds ?? 10,
-            });
-        } else {
-            setFormData((prev) => ({ ...prev, appId: APP_ID }));
-        }
-    }, [shortlink]);
+    return (
+        <div className="grid gap-x-6 gap-y-5 sm:grid-cols-2">
+            <Field className="sm:col-span-2" data-invalid={!!endingError || undefined}>
+                <FieldLabel htmlFor={`${id}-ending`}>Ending</FieldLabel>
+                <div className="flex gap-2">
+                    <InputGroup className="min-w-0 flex-1">
+                        <InputGroupAddon className="min-w-0 max-w-[55%]">
+                            <InputGroupText className="min-w-0 font-mono text-[0.8125rem]">
+                                <span className="truncate">{withoutScheme(base)}</span>
+                            </InputGroupText>
+                        </InputGroupAddon>
+                        <InputGroupInput
+                            id={`${id}-ending`}
+                            className="pl-0! font-mono text-[0.8125rem]"
+                            value={draft.shortCode}
+                            onChange={(event) => onChange({ shortCode: event.target.value })}
+                            maxLength={50}
+                            autoCapitalize="none"
+                            autoCorrect="off"
+                            spellCheck={false}
+                            disabled={disabled}
+                            aria-invalid={!!endingError || undefined}
+                            aria-describedby={`${id}-ending-help`}
+                        />
+                    </InputGroup>
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        aria-label="Make up an ending"
+                        onClick={() => onChange({ shortCode: randomCode() })}
+                        disabled={disabled}
+                    >
+                        <Dices className="draw-line" />
+                    </Button>
+                </div>
+                {endingError ? (
+                    <FieldError id={`${id}-ending-help`}>{endingError}</FieldError>
+                ) : (
+                    <FieldDescription id={`${id}-ending-help`}>
+                        {endingHint ?? 'The old ending stops working as soon as you save a new one.'}
+                    </FieldDescription>
+                )}
+            </Field>
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        setError(null);
-        setLoading(true);
+            <Field>
+                <FieldLabel htmlFor={`${id}-expiry`}>Stops working, in UTC</FieldLabel>
+                <Input
+                    id={`${id}-expiry`}
+                    type="datetime-local"
+                    value={draft.expiryDate}
+                    onChange={(event) => onChange({ expiryDate: event.target.value })}
+                    disabled={disabled}
+                    aria-describedby={`${id}-expiry-help`}
+                />
+                <FieldDescription id={`${id}-expiry-help`}>
+                    {local ? `${local} on your clock.` : 'Leave it empty for a link that lasts.'}
+                </FieldDescription>
+            </Field>
 
-        try {
-            const payload = {
-                fullUrl: formData.fullUrl.trim(),
-                shortCode: formData.shortCode.trim(),
-                type: formData.type,
-                appId: (formData.appId || APP_ID).trim(),
-                expiryDate: formData.expiryDate ? formData.expiryDate : null,
-                interstitialEnabled: formData.interstitialEnabled,
-                interstitialSeconds: formData.interstitialEnabled ? formData.interstitialSeconds : null,
-            };
+            <Field>
+                <FieldLabel htmlFor={`${id}-kind`}>Kind</FieldLabel>
+                <Select value={draft.type} onValueChange={(type) => onChange({ type })} disabled={disabled}>
+                    <SelectTrigger id={`${id}-kind`}>
+                        <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                        {Object.values(ShortlinkTypes).map((type) => (
+                            <SelectItem key={type} value={type}>
+                                {KINDS[type] ?? type}
+                            </SelectItem>
+                        ))}
+                    </SelectContent>
+                </Select>
+                <FieldDescription>A label for your own sorting. They all redirect the same way.</FieldDescription>
+            </Field>
 
-            if (shortlink) {
-                // Update existing shortlink
-                await api(`/api/shortlinks/${shortlink.id}`, {
-                    method: 'PATCH',
-                    body: payload,
-                });
-            } else {
-                // Create new shortlink
-                await api('/api/shortlinks', {
-                    method: 'POST',
-                    body: payload,
-                });
-            }
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 sm:col-span-2">
+                <label htmlFor={`${id}-wait`} className="flex min-w-0 flex-1 basis-48 flex-col gap-1">
+                    <span className="text-sm font-medium">Show a page on the way</span>
+                    <span className="text-sm text-muted-foreground">
+                        It says where the link goes and counts down before it leaves.
+                    </span>
+                </label>
+                <div className="flex items-center gap-3">
+                    {draft.interstitialEnabled && (
+                        <NumberInput
+                            aria-label="Seconds to wait"
+                            className="w-28"
+                            min={1}
+                            max={60}
+                            step={1}
+                            decimalScale={0}
+                            suffix=" s"
+                            value={draft.interstitialSeconds}
+                            onChange={(value) => onChange({ interstitialSeconds: value ?? 0 })}
+                            disabled={disabled}
+                        />
+                    )}
+                    <Switch
+                        id={`${id}-wait`}
+                        checked={draft.interstitialEnabled}
+                        onCheckedChange={(interstitialEnabled) => onChange({ interstitialEnabled })}
+                        disabled={disabled}
+                    />
+                </div>
+            </div>
+        </div>
+    );
+}
 
-            onSuccess();
-        } catch (err) {
-            setError(isApiError(err) ? err.message : 'Failed to save shortlink');
-        } finally {
-            setLoading(false);
-        }
+/** A link's sheet: where it goes, its ending, how long it lasts. */
+export function ShortlinkForm({
+    shortlink,
+    base,
+    onSaved,
+    onCancel,
+}: {
+    shortlink: ShortlinkRow;
+    base: string;
+    onSaved: () => void | Promise<void>;
+    onCancel: () => void;
+}) {
+    const id = useId();
+    const [draft, setDraft] = useState(() => toDraft(shortlink));
+    const [saving, setSaving] = useState(false);
+    const [tried, setTried] = useState(false);
+    const [refused, setRefused] = useState<{ code?: string; message: string } | null>(null);
+    const errors = draftErrors(draft, { endingRequired: true });
+    const taken =
+        refused?.code === 'DUPLICATE_SHORT_CODE' ? 'Another link has that ending. Try a different one.' : null;
+
+    const change = (next: Partial<LinkDraft>) => {
+        setDraft((previous) => ({ ...previous, ...next }));
+        setRefused(null);
     };
 
-    const generateRandomCode = () => {
-        const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-        let code = '';
-        for (let i = 0; i < 6; i++) {
-            code += chars[Math.floor(Math.random() * chars.length)];
+    const save = async (event: React.FormEvent) => {
+        event.preventDefault();
+        setTried(true);
+        if (errors.fullUrl || errors.shortCode) return;
+        setSaving(true);
+        setRefused(null);
+        try {
+            await api(`/api/shortlinks/${shortlink.id}`, {
+                method: 'PATCH',
+                body: toPayload(draft, shortlink.appId),
+            });
+            await onSaved();
+        } catch (error) {
+            setRefused(isApiError(error) ? error : { message: 'The link was not saved. Try again in a moment.' });
+            setSaving(false);
         }
-        setFormData({ ...formData, shortCode: code });
     };
 
     return (
-        <form onSubmit={handleSubmit} className="space-y-6">
-            {error && (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                    {error}
-                </div>
+        <form onSubmit={save} className="flex min-h-full flex-col gap-6" noValidate>
+            <SheetHeader>
+                <SheetTitle className="break-all font-mono">/{shortlink.shortCode}</SheetTitle>
+                <SheetDescription>
+                    Belongs to <span className="font-mono text-[0.8125rem]">{shortlink.appId || 'default'}</span>.
+                    Change where it goes, and what you printed keeps working.
+                </SheetDescription>
+            </SheetHeader>
+            <Field data-invalid={(tried && !!errors.fullUrl) || undefined}>
+                <FieldLabel htmlFor={`${id}-to`}>Goes to</FieldLabel>
+                <Input
+                    id={`${id}-to`}
+                    inputMode="url"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={draft.fullUrl}
+                    onChange={(event) => change({ fullUrl: event.target.value })}
+                    disabled={saving}
+                    aria-invalid={(tried && !!errors.fullUrl) || undefined}
+                />
+                {tried && errors.fullUrl && <FieldError>{errors.fullUrl}</FieldError>}
+            </Field>
+            <ShortlinkFields
+                draft={draft}
+                onChange={change}
+                base={base}
+                disabled={saving}
+                endingError={taken ?? (tried ? errors.shortCode : null)}
+            />
+            {refused && !taken && (
+                <Alert variant="destructive">
+                    <AlertDescription>{refused.message}</AlertDescription>
+                </Alert>
             )}
-
-            <div className="space-y-2">
-                <Label htmlFor="fullUrl">
-                    Destination URL <span className="text-destructive">*</span>
-                </Label>
-                <Input
-                    id="fullUrl"
-                    type="url"
-                    placeholder="https://example.com/very/long/url"
-                    value={formData.fullUrl}
-                    onChange={(e) => setFormData({ ...formData, fullUrl: e.target.value })}
-                    required
-                    disabled={loading}
-                />
-                <p className="text-xs text-muted-foreground">The full URL where this shortlink will redirect</p>
-            </div>
-
-            <div className="space-y-2">
-                <Label htmlFor="shortCode">
-                    Short Code <span className="text-destructive">*</span>
-                </Label>
-                <div className="flex gap-2">
-                    <Input
-                        id="shortCode"
-                        placeholder="my-link"
-                        value={formData.shortCode}
-                        onChange={(e) => setFormData({ ...formData, shortCode: e.target.value })}
-                        required
-                        disabled={loading}
-                        className="flex-1"
-                        pattern="[a-zA-Z0-9_\-]+"
-                        minLength={2}
-                        maxLength={50}
-                        title="2 to 50 letters, numbers, hyphens, and underscores"
-                    />
-                    <Button type="button" variant="outline" onClick={generateRandomCode} disabled={loading}>
-                        Random
-                    </Button>
-                </div>
-                <p className="text-xs text-muted-foreground">Unique identifier for your link (e.g., "gh" for github)</p>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                    <Label htmlFor="type">Type</Label>
-                    <Select
-                        value={formData.type}
-                        onValueChange={(value) => setFormData({ ...formData, type: value })}
-                        disabled={loading}
-                    >
-                        <SelectTrigger id="type">
-                            <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                            {Object.values(ShortlinkTypes).map((type) => (
-                                <SelectItem key={type} value={type}>
-                                    {type.charAt(0).toUpperCase() + type.slice(1)}
-                                </SelectItem>
-                            ))}
-                        </SelectContent>
-                    </Select>
-                </div>
-
-                <div className="space-y-2">
-                    <Label htmlFor="appId">App ID</Label>
-                    <Input
-                        id="appId"
-                        placeholder={APP_ID}
-                        value={formData.appId}
-                        readOnly
-                        disabled
-                        className="cursor-not-allowed bg-muted"
-                    />
-                    <p className="text-xs text-muted-foreground">Scoped to current app (from config)</p>
-                </div>
-            </div>
-
-            <div className="space-y-2">
-                <Label htmlFor="expiryDate">Expiry Date (Optional)</Label>
-                <Input
-                    id="expiryDate"
-                    type="datetime-local"
-                    value={formData.expiryDate}
-                    onChange={(e) => setFormData({ ...formData, expiryDate: e.target.value })}
-                    disabled={loading}
-                />
-                <p className="text-xs text-muted-foreground">Leave empty for links that never expire</p>
-            </div>
-
-            <div className="space-y-2">
-                <div className="flex items-center gap-2">
-                    <input
-                        id="interstitialEnabled"
-                        type="checkbox"
-                        aria-label="Show interstitial"
-                        checked={formData.interstitialEnabled}
-                        onChange={(e) =>
-                            setFormData({
-                                ...formData,
-                                interstitialEnabled: e.target.checked,
-                            })
-                        }
-                        disabled={loading}
-                        className="rounded"
-                    />
-                    <Label htmlFor="interstitialEnabled">Show interstitial</Label>
-                </div>
-                <p className="text-xs text-muted-foreground">Display a countdown page before redirecting.</p>
-            </div>
-
-            <div className="space-y-2">
-                <Label htmlFor="interstitialSeconds">Countdown Seconds</Label>
-                <NumberInput
-                    id="interstitialSeconds"
-                    min={1}
-                    max={60}
-                    step={1}
-                    decimalScale={0}
-                    suffix="s"
-                    value={formData.interstitialSeconds}
-                    onChange={(value) =>
-                        setFormData({
-                            ...formData,
-                            interstitialSeconds: value ?? 0,
-                        })
-                    }
-                    disabled={loading || !formData.interstitialEnabled}
-                />
-                <p className="text-xs text-muted-foreground">Defaults to 10 seconds when enabled.</p>
-            </div>
-
-            <div className="flex justify-end gap-2 pt-4">
-                <Button type="button" variant="outline" onClick={onCancel} disabled={loading}>
+            <SheetFooter>
+                <Button type="button" variant="ghost" onClick={onCancel} disabled={saving}>
                     Cancel
                 </Button>
-                <Button type="submit" disabled={loading}>
-                    {loading ? 'Saving...' : shortlink ? 'Update Link' : 'Create Link'}
+                <Button type="submit" loading={saving}>
+                    Save changes
                 </Button>
-            </div>
+            </SheetFooter>
         </form>
     );
 }

@@ -1,47 +1,76 @@
-import { useEffect, useState } from 'react';
-import { Link } from '@tanstack/react-router';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { RelativeTime } from '@/components/RelativeTime';
+import { getErrorMessage } from '@/lib/api';
 import { useApiMutation, useApiQuery } from '@ottabase/ottaorm/client';
 import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
+    Alert,
+    AlertDescription,
+    AlertTitle,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
+    cn,
     ConfirmDialog,
+    DataList,
+    DataListItem,
+    DataListLabel,
+    DataListValue,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    Field,
+    FieldDescription,
+    FieldError,
+    FieldGroup,
+    FieldLabel,
     Input,
-    Label,
+    PageHeader,
+    PageSection,
+    Pager,
     Select,
     SelectContent,
     SelectItem,
     SelectTrigger,
     SelectValue,
-    Stat,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetFooter,
+    SheetHeader,
+    SheetTitle,
+    SkeletonRows,
+    Status,
     Switch,
+    Table,
+    TableBody,
+    TableCell,
+    TableHead,
+    TableHeader,
+    TableRow,
+    Tag,
     Textarea,
+    toast,
+    Verdict,
 } from '@ottabase/ui';
-import { isApiError } from '@/lib/api';
-import { clampCronPage, formatCronPayload } from './cron-page-utils';
+import { relativeTime } from '@ottabase/utils/timezone';
+import { CalendarClock, Pause, Play, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
+import { DayLine, type DayComb, type DayMark } from '../DayLine';
+import { SheetError } from '../SheetError';
+import { listed, some, someStart } from '../words';
 import {
-    ArrowLeft,
-    RefreshCw,
-    CheckCircle,
-    Play,
-    Pause,
-    Plus,
-    Trash2,
-    Calendar,
-    AlertTriangle,
-    ChevronLeft,
-    ChevronRight,
-} from 'lucide-react';
+    byNextRun,
+    clampCronPage,
+    DAY,
+    describeCron,
+    formatCronPayload,
+    isOverdue,
+    hoursOf,
+    nextRunOf,
+    runsAllDay,
+    runsInDay,
+    utcTime,
+} from './cron-page-utils';
 
 interface ScheduledTask {
     id: string;
@@ -82,6 +111,8 @@ interface CronOverview {
     };
 }
 
+const code = 'font-mono text-[0.875em]';
+
 const CRON_PRESETS = [
     { label: 'Every minute', value: '* * * * *' },
     { label: 'Every 5 minutes', value: '*/5 * * * *' },
@@ -95,25 +126,93 @@ const CRON_PRESETS = [
     { label: 'Weekdays at 9am', value: '0 9 * * 1-5' },
 ];
 
+/** When it runs next. A time that has passed is a task waiting for the next minute, or one that nothing came to run. */
+function NextRun({ task, now }: { task: ScheduledTask; now: number }) {
+    if (!task.isActive) return <>Paused</>;
+    if (isOverdue(task, now)) {
+        return (
+            <span className="text-warning-text">
+                Was due <RelativeTime value={task.nextRunAt} />
+            </span>
+        );
+    }
+    if (task.nextRunAt && new Date(task.nextRunAt).getTime() <= now) return <>Due now</>;
+    if (task.nextRunAt && new Date(task.nextRunAt).getTime() - now < 60_000) return <>Within a minute</>;
+    return <RelativeTime value={task.nextRunAt} fallback="Not set" />;
+}
+
+/** One word for a task: paused outranks how its last run went. */
+function cronState(task: ScheduledTask) {
+    if (!task.isActive) return 'paused';
+    return task.lastStatus ?? 'never';
+}
+
+/** Whether the last run went wrong and the next one is still to come: the only thing on the page that needs somebody. */
+const failing = (task: ScheduledTask) => task.isActive && task.lastStatus === 'failed';
+
+/** How the last run went, in words, and in a colour only when it failed or is still going. */
+function LastRun({ task }: { task: ScheduledTask }) {
+    if (task.lastStatus === 'failed' || task.lastStatus === 'running') {
+        return (
+            <span className="flex flex-col items-start gap-1">
+                <Status domain="cron" value={task.lastStatus} />
+                <RelativeTime value={task.lastRunAt} fallback="" className="text-xs text-muted-foreground" />
+            </span>
+        );
+    }
+    if (!task.lastRunAt) return <span className="text-muted-foreground">Never run</span>;
+    return (
+        <span className="text-muted-foreground">
+            Succeeded <RelativeTime value={task.lastRunAt} />
+        </span>
+    );
+}
+
+type Judged = Pick<ScheduledTask, 'name' | 'isActive' | 'lastStatus' | 'schedule' | 'nextRunAt'>;
+
+/** The page's answer: is anything wrong with what runs on its own. */
+export function cronVerdict(tasks: Judged[], now: number): { title: string; tone: 'plain' | 'warn' | 'bad' } {
+    const active = tasks.filter((task) => task.isActive);
+    if (active.length === 0) return { title: 'Everything is paused', tone: 'warn' };
+    const late = active.filter((task) => isOverdue(task, now));
+    // Every one of them late is not bad luck: nothing is looking at the clock
+    if (late.length === active.length) return { title: 'The clock is not running', tone: 'bad' };
+    const wrong = active.filter((task) => task.lastStatus === 'failed');
+    if (wrong.length === 1) return { title: `${wrong[0].name} failed on its last run`, tone: 'bad' };
+    if (wrong.length > 1) return { title: `${someStart(wrong.length, 'task')} failed on their last run`, tone: 'bad' };
+    if (late.length > 0) {
+        return { title: `${someStart(late.length, 'task')} ${late.length === 1 ? 'is' : 'are'} overdue`, tone: 'warn' };
+    }
+    return { title: 'Nothing failed on its last run', tone: 'plain' };
+}
+
+const NEW_TASK = {
+    name: '',
+    description: '',
+    schedule: '0 0 * * *',
+    taskType: 'handler',
+    task: '',
+    payload: '',
+    isActive: true,
+};
+
 export function AdminCronPage() {
     const [page, setPage] = useState(1);
     const [isCreating, setIsCreating] = useState(false);
-    const [newTask, setNewTask] = useState({
-        name: '',
-        description: '',
-        schedule: '0 0 * * *',
-        taskType: 'handler',
-        task: '',
-        payload: '',
-        isActive: true,
-    });
+    const [openId, setOpenId] = useState<string | null>(null);
+    const [newTask, setNewTask] = useState(NEW_TASK);
+    /** The task under the pointer, on the line or in the table: it lights up in both. */
+    const [aimed, setAimed] = useState<string | null>(null);
+    /** The stroke itself, when it is the line that is pointed at. */
+    const [mark, setMark] = useState<DayMark | null>(null);
+    // The line starts now, and now moves on while the page is open
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+        return () => window.clearInterval(timer);
+    }, []);
     const [payloadError, setPayloadError] = useState<string | null>(null);
     const [deleteDialog, setDeleteDialog] = useState<{ taskId: string; taskName: string } | null>(null);
-    const [alertDialog, setAlertDialog] = useState<{ open: boolean; title: string; message: string }>({
-        open: false,
-        title: '',
-        message: '',
-    });
 
     // Validate payload is valid JSON (or empty)
     const validatePayload = (payload: string): boolean => {
@@ -126,7 +225,7 @@ export function AdminCronPage() {
             setPayloadError(null);
             return true;
         } catch {
-            setPayloadError('Invalid JSON. Please enter valid JSON or leave empty.');
+            setPayloadError('This is not valid JSON. Fix it or leave it empty.');
             return false;
         }
     };
@@ -135,12 +234,14 @@ export function AdminCronPage() {
     const {
         data: overview,
         isLoading,
+        isFetching,
+        error,
         refetch,
     } = useApiQuery<CronOverview>({
         entity: 'scheduled_tasks',
         queryKey: ['admin', 'cron', 'overview', page],
         endpoint: `/api/admin/cron?page=${page}&per_page=50`,
-        queryOptions: { refetchInterval: 30000 },
+        queryOptions: { refetchInterval: 30000, meta: { errorPresentation: 'inline' } },
     });
 
     useEffect(() => {
@@ -154,20 +255,15 @@ export function AdminCronPage() {
         method: 'POST',
         invalidateEntities: ['scheduled_tasks'],
         mutationOptions: {
-            onSuccess: () => {
+            onSuccess: (_task, sent) => {
+                toast.success(`${sent.name} is on the clock`);
                 setIsCreating(false);
                 setPage(1);
                 setPayloadError(null);
-                setNewTask({
-                    name: '',
-                    description: '',
-                    schedule: '0 0 * * *',
-                    taskType: 'handler',
-                    task: '',
-                    payload: '',
-                    isActive: true,
-                });
+                setNewTask(NEW_TASK);
             },
+            // Said in the sheet, which stays open with what was typed
+            meta: { errorPresentation: 'inline' },
         },
     });
 
@@ -175,6 +271,9 @@ export function AdminCronPage() {
         endpoint: (taskId) => `/api/admin/cron/${taskId}/toggle`,
         method: 'POST',
         invalidateEntities: ['scheduled_tasks'],
+        mutationOptions: {
+            onError: (err) => toast.error('It is as it was', { description: getErrorMessage(err) }),
+        },
     });
 
     const deleteMutation = useApiMutation<unknown, string>({
@@ -182,14 +281,11 @@ export function AdminCronPage() {
         method: 'DELETE',
         invalidateEntities: ['scheduled_tasks'],
         mutationOptions: {
-            onSuccess: () => setDeleteDialog(null),
-            onError: (error) => {
-                setAlertDialog({
-                    open: true,
-                    title: 'Error',
-                    message: isApiError(error) ? error.message : 'Failed to delete task',
-                });
+            onSuccess: () => {
+                setDeleteDialog(null);
+                setOpenId(null);
             },
+            onError: (err) => toast.error('The task was not deleted', { description: getErrorMessage(err) }),
         },
     });
 
@@ -197,6 +293,14 @@ export function AdminCronPage() {
         endpoint: (taskId) => `/api/admin/cron/${taskId}/run`,
         method: 'POST',
         invalidateEntities: ['scheduled_tasks'],
+        mutationOptions: {
+            onSuccess: (_answer, taskId) => toast.success(`${nameOf(taskId)} ran and finished`),
+            // The task keeps what went wrong, so the list has to be read again to show it
+            onError: (err, taskId) => {
+                toast.error(`${nameOf(taskId)} did not finish`, { description: getErrorMessage(err) });
+                void refetch();
+            },
+        },
     });
 
     const handleCreateTask = (e: React.FormEvent) => {
@@ -217,407 +321,574 @@ export function AdminCronPage() {
     };
 
     const stats = overview?.stats;
+    const stored = overview?.tasks;
+    const tasks = useMemo(() => byNextRun(stored ?? [], now), [stored, now]);
+    const nameOf = (taskId: string) => stored?.find((task) => task.id === taskId)?.name ?? 'The task';
+    const none = overview !== undefined && tasks.length === 0;
+    const day = useMemo(() => {
+        const marks: DayMark[] = [];
+        const combs: DayComb[] = [];
+        for (const task of tasks) {
+            if (!task.isActive) continue;
+            const runs = runsInDay(task.schedule, now) ?? [];
+            const bad = failing(task);
+            if (runsAllDay(runs)) combs.push({ id: task.id, at: runs, bad });
+            else {
+                // One that is overdue stands at the start of the line, before the runs its schedule still brings
+                const due = nextRunOf(task, now) === now ? [now] : [];
+                marks.push(...[...due, ...runs].map((at) => ({ id: task.id, at, bad })));
+            }
+        }
+        return { marks: marks.sort((a, b) => a.at - b.at), combs };
+    }, [tasks, now]);
+    const aimedTask = tasks.find((task) => task.id === aimed);
+    const verdict = cronVerdict(tasks, now);
+    const wrong = tasks.filter(failing);
+    const active = tasks.filter((task) => task.isActive);
+    const stopped = active.length > 0 && active.every((task) => isOverdue(task, now));
+    const oldest = stopped ? tasks[0].nextRunAt : null;
+    const point = (next: DayMark | null) => {
+        setMark(next);
+        setAimed(next?.id ?? null);
+    };
+    const open = tasks.find((task) => task.id === openId) ?? null;
+    const runningId = runNowMutation.isPending ? runNowMutation.variables : null;
+
+    const newButton = (
+        <Button
+            onClick={() => {
+                createMutation.reset();
+                setIsCreating(true);
+            }}
+        >
+            <Plus className="draw-line" />
+            New task
+        </Button>
+    );
+    const newRuns = runsInDay(newTask.schedule, now);
 
     return (
-        <div className="space-y-8">
-            <div className="space-y-4">
-                <Button asChild variant="ghost" size="sm" className="-ml-2 w-fit gap-1.5 text-muted-foreground">
-                    <Link to="/admin">
-                        <ArrowLeft className="h-4 w-4" />
-                        Back to Admin
-                    </Link>
-                </Button>
-
-                <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                    <div className="space-y-1.5">
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">Scheduled Tasks</h1>
-                        <p className="max-w-3xl text-muted-foreground">
-                            Manage DB-driven cron jobs (Laravel-style scheduler)
-                        </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-col gap-8">
+            <PageHeader
+                title="Scheduled tasks"
+                description="Everything the app does on a clock. The Worker looks once a minute and runs what is due. Times are in UTC."
+                actions={
+                    <>
                         <Button
                             variant="ghost"
-                            size="sm"
-                            className="gap-1.5 text-muted-foreground"
+                            size="icon"
+                            aria-label="Refresh"
+                            loading={isFetching && !isLoading}
                             onClick={() => refetch()}
-                            disabled={isLoading}
                         >
-                            <RefreshCw className={`h-4 w-4 ${isLoading ? 'animate-spin' : ''}`} />
-                            Refresh
+                            <RefreshCw className="draw-line" />
                         </Button>
-                        <Button size="sm" className="gap-1.5" onClick={() => setIsCreating(true)}>
-                            <Plus className="h-4 w-4" />
-                            Add Task
-                        </Button>
-                    </div>
-                </div>
-            </div>
+                        {!none && newButton}
+                    </>
+                }
+            />
 
-            {/* Numbers before narrative: the count reads first; only a failure earns a tone. */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <Stat label="Tasks" value={stats?.total ?? 0} foot="Scheduled tasks in the database" />
-                <Stat
-                    label="Active"
-                    value={stats?.active ?? 0}
-                    unit={` of ${stats?.total ?? 0}`}
-                    foot="Currently enabled"
-                />
-                <Stat label="Runs" value={stats?.totalRuns ?? 0} foot="All-time executions" />
-                <Stat
-                    label="Failed"
-                    value={stats?.totalFails ?? 0}
-                    tone={stats?.totalFails ? 'red' : undefined}
-                    foot="All-time failures"
-                />
-            </div>
-
-            {/* Create Task Form */}
-            {isCreating && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="text-[0.9375rem] font-semibold">Add Scheduled Task</CardTitle>
-                        <CardDescription>Create a new DB-driven cron job</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <form onSubmit={handleCreateTask} className="space-y-4">
-                            <div className="grid gap-4 sm:grid-cols-2">
-                                <div className="space-y-2">
-                                    <Label htmlFor="name">Name</Label>
-                                    <Input
-                                        id="name"
-                                        placeholder="daily-cleanup"
-                                        value={newTask.name}
-                                        onChange={(e) => setNewTask({ ...newTask, name: e.target.value })}
-                                        required
-                                    />
-                                </div>
-
-                                <div className="space-y-2">
-                                    <Label htmlFor="task">
-                                        Handler <span className="text-destructive">*</span>
-                                    </Label>
-                                    <Select
-                                        value={newTask.task}
-                                        onValueChange={(value) => setNewTask({ ...newTask, task: value })}
-                                        required
-                                    >
-                                        <SelectTrigger className={!newTask.task ? 'border-muted-foreground/50' : ''}>
-                                            <SelectValue placeholder="Select handler" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {overview?.registeredHandlers?.map((handler) => (
-                                                <SelectItem key={handler.name} value={handler.name}>
-                                                    {handler.name}
-                                                </SelectItem>
-                                            )) ?? (
-                                                <SelectItem value="" disabled>
-                                                    No handlers registered
-                                                </SelectItem>
-                                            )}
-                                        </SelectContent>
-                                    </Select>
-                                    {!newTask.task && <p className="text-xs text-muted-foreground">Required</p>}
-                                </div>
-
-                                <div className="space-y-2">
-                                    <Label htmlFor="schedule">Schedule (UTC)</Label>
-                                    <Select
-                                        value={newTask.schedule}
-                                        onValueChange={(value) => setNewTask({ ...newTask, schedule: value })}
-                                    >
-                                        <SelectTrigger>
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {CRON_PRESETS.map((preset) => (
-                                                <SelectItem key={preset.value} value={preset.value}>
-                                                    {preset.label} ({preset.value})
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
-                                    <Input
-                                        placeholder="Or enter custom cron expression"
-                                        value={newTask.schedule}
-                                        onChange={(e) => setNewTask({ ...newTask, schedule: e.target.value })}
-                                        className="mt-2"
-                                    />
-                                    <p className="text-xs text-muted-foreground">All schedules run in UTC timezone</p>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <Label htmlFor="description">Description</Label>
-                                    <Input
-                                        id="description"
-                                        placeholder="What this task does"
-                                        value={newTask.description}
-                                        onChange={(e) => setNewTask({ ...newTask, description: e.target.value })}
-                                    />
-                                </div>
+            {error && !overview ? (
+                <ApiErrorDisplay what="The scheduled tasks" error={error} onRetry={() => refetch()} />
+            ) : isLoading ? (
+                <>
+                    <Verdict loading title="" description="Reading the clock">
+                        <div className="h-16" />
+                    </Verdict>
+                    <SkeletonRows label="Loading scheduled tasks" rows={6} />
+                </>
+            ) : none ? (
+                <Empty>
+                    <EmptyIcon>
+                        <CalendarClock />
+                    </EmptyIcon>
+                    <EmptyTitle>Nothing is scheduled</EmptyTitle>
+                    <EmptyDescription>
+                        Put one of the app's handlers on a clock, and it runs from then on.
+                    </EmptyDescription>
+                    <EmptyContent>{newButton}</EmptyContent>
+                </Empty>
+            ) : (
+                <>
+                    <Verdict
+                        {...verdict}
+                        description={
+                            <div className="flex flex-col gap-1">
+                                {stopped ? (
+                                    <p>
+                                        Everything that was due is waiting
+                                        {oldest && (
+                                            <>
+                                                , the first of it was due <RelativeTime value={oldest} />
+                                            </>
+                                        )}
+                                        . A deployed Worker needs its cron trigger,{' '}
+                                        <code className={code}>* * * * *</code> in{' '}
+                                        <code className={code}>wrangler.jsonc</code>. On your own machine nothing looks
+                                        at the clock, and Run now is the way.
+                                    </p>
+                                ) : (
+                                    wrong.length === 1 && wrong[0].lastError && <p>{wrong[0].lastError}</p>
+                                )}
+                                {(stopped ? wrong.length > 0 : wrong.length > 1) && (
+                                    <p>
+                                        {listed(wrong.map((task) => task.name))} failed on{' '}
+                                        {wrong.length === 1 ? 'its' : 'their'} last run.
+                                    </p>
+                                )}
+                                <p className="text-sm">
+                                    {some(stats?.total ?? 0, 'task')}
+                                    {stats &&
+                                        stats.active < stats.total &&
+                                        `, ${stats.total - stats.active} paused`}. {some(stats?.totalRuns ?? 0, 'run')}{' '}
+                                    so far, {(stats?.totalFails ?? 0).toLocaleString()} failed.
+                                </p>
                             </div>
+                        }
+                        actions={
+                            !stopped &&
+                            wrong.length === 1 && (
+                                <Button variant="outline" onClick={() => setOpenId(wrong[0].id)}>
+                                    Open the task
+                                </Button>
+                            )
+                        }
+                    >
+                        <div className="flex flex-col gap-2">
+                            <DayLine
+                                from={now}
+                                to={now + DAY}
+                                marks={day.marks}
+                                combs={day.combs}
+                                hours={hoursOf(now)}
+                                aimed={aimed}
+                                onAim={point}
+                                onPick={({ id }) => setOpenId(id)}
+                            />
+                            <p aria-hidden="true" className="h-5 truncate text-sm text-muted-foreground">
+                                {aimedTask ? (
+                                    <>
+                                        <span className="font-mono text-[0.8125rem] font-medium text-foreground">
+                                            {aimedTask.name}
+                                        </span>
+                                        {', '}
+                                        {mark
+                                            ? mark.at <= now
+                                                ? 'due now'
+                                                : `${utcTime(mark.at)}, ${relativeTime(new Date(mark.at))}`
+                                            : (describeCron(aimedTask.schedule) ?? aimedTask.schedule).toLowerCase()}
+                                        {failing(aimedTask) && (
+                                            <span className="text-destructive-text">, failed last time</span>
+                                        )}
+                                    </>
+                                ) : (
+                                    <span className="max-sm:hidden">
+                                        The next 24 hours, a stroke for each run.
+                                        {day.combs.length > 0 && ' What runs all day is the line itself.'}
+                                    </span>
+                                )}
+                            </p>
+                        </div>
+                    </Verdict>
 
-                            <div className="space-y-2">
-                                <Label htmlFor="payload">Payload (JSON)</Label>
+                    <div className="flex flex-col gap-3">
+                        <div className="overflow-hidden rounded-xl border">
+                            <Table>
+                                <TableHeader>
+                                    <TableRow>
+                                        <TableHead>Task</TableHead>
+                                        <TableHead className="max-lg:hidden">Schedule</TableHead>
+                                        <TableHead>Last run</TableHead>
+                                        <TableHead className="max-lg:hidden">Next run</TableHead>
+                                        <TableHead>
+                                            <span className="sr-only">Actions</span>
+                                        </TableHead>
+                                    </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                    {tasks.map((task) => (
+                                        <TableRow
+                                            key={task.id}
+                                            interactive
+                                            className={cn(aimed === task.id && 'bg-muted')}
+                                            onClick={() => setOpenId(task.id)}
+                                            onPointerEnter={() => setAimed(task.id)}
+                                            onPointerLeave={() => setAimed(null)}
+                                            onFocus={() => setAimed(task.id)}
+                                            onBlur={() => setAimed(null)}
+                                        >
+                                            <TableCell className="max-w-[26rem] whitespace-normal py-3 max-lg:max-w-[11.5rem]">
+                                                {/* The name is the row's button, for the keyboard */}
+                                                <button
+                                                    type="button"
+                                                    className="block max-w-full truncate rounded-sm text-left font-mono text-[0.8125rem] font-medium"
+                                                    onClick={(event) => {
+                                                        event.stopPropagation();
+                                                        setOpenId(task.id);
+                                                    }}
+                                                >
+                                                    {task.name}
+                                                </button>
+                                                {failing(task) && task.lastError ? (
+                                                    <span className="line-clamp-2 text-[0.8125rem] text-destructive-text lg:line-clamp-1">
+                                                        {task.lastError}
+                                                    </span>
+                                                ) : (
+                                                    task.description && (
+                                                        <span className="line-clamp-1 text-[0.8125rem] text-muted-foreground max-lg:hidden">
+                                                            {task.description}
+                                                        </span>
+                                                    )
+                                                )}
+                                                <span className="block text-[0.8125rem] text-muted-foreground lg:hidden">
+                                                    {describeCron(task.schedule) ?? task.schedule}
+                                                </span>
+                                            </TableCell>
+                                            <TableCell className="max-lg:hidden">
+                                                <span className="block">{describeCron(task.schedule) ?? 'Custom'}</span>
+                                                <code className="font-mono text-xs text-muted-foreground">
+                                                    {task.schedule}
+                                                </code>
+                                            </TableCell>
+                                            <TableCell className="max-lg:whitespace-normal max-lg:px-2">
+                                                <LastRun task={task} />
+                                            </TableCell>
+                                            <TableCell className="text-muted-foreground max-lg:hidden">
+                                                <NextRun task={task} now={now} />
+                                            </TableCell>
+                                            <TableCell className="w-px max-lg:pl-1 max-lg:pr-3">
+                                                <div
+                                                    className="flex justify-end max-lg:flex-col max-lg:items-center max-lg:gap-1"
+                                                    onClick={(event) => event.stopPropagation()}
+                                                >
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon-sm"
+                                                        aria-label={`Run ${task.name} now`}
+                                                        loading={runningId === task.id}
+                                                        onClick={() => runNowMutation.mutate(task.id)}
+                                                    >
+                                                        <Play className="draw-line" />
+                                                    </Button>
+                                                    <Switch
+                                                        className="self-center lg:ml-2"
+                                                        checked={task.isActive}
+                                                        disabled={toggleMutation.isPending}
+                                                        aria-label={
+                                                            task.isActive ? `Pause ${task.name}` : `Resume ${task.name}`
+                                                        }
+                                                        onCheckedChange={() => toggleMutation.mutate(task.id)}
+                                                    />
+                                                </div>
+                                            </TableCell>
+                                        </TableRow>
+                                    ))}
+                                </TableBody>
+                            </Table>
+                        </div>
+
+                        {overview && (
+                            <Pager
+                                page={overview.pagination.page}
+                                totalPages={overview.pagination.totalPages}
+                                total={overview.pagination.total}
+                                noun="tasks"
+                                onPage={setPage}
+                            />
+                        )}
+                    </div>
+                </>
+            )}
+
+            {(overview?.registeredHandlers?.length ?? 0) > 0 && (
+                <PageSection
+                    split
+                    title="Handlers"
+                    description="What a task can run. A package registers its own; yours go in the app's cron handlers."
+                >
+                    <ul className="flex flex-col divide-y">
+                        {overview?.registeredHandlers.map((handler) => (
+                            <li key={handler.name} className="flex flex-col gap-1 py-3 first:pt-0 last:pb-0">
+                                <code className="font-mono text-[0.8125rem] font-medium">{handler.name}</code>
+                                {handler.description && (
+                                    <span className="text-sm leading-relaxed text-muted-foreground">
+                                        {handler.description}
+                                    </span>
+                                )}
+                            </li>
+                        ))}
+                    </ul>
+                </PageSection>
+            )}
+
+            {/* One task: what it is, how it went, and what can be done to it */}
+            <Sheet open={open !== null} onOpenChange={(next) => !next && setOpenId(null)}>
+                <SheetContent>
+                    {open && (
+                        <>
+                            <SheetHeader>
+                                <SheetTitle className="break-all font-mono text-base">{open.name}</SheetTitle>
+                                <SheetDescription>{open.description ?? 'No description.'}</SheetDescription>
+                            </SheetHeader>
+                            <DataList>
+                                <DataListItem>
+                                    <DataListLabel>State</DataListLabel>
+                                    <DataListValue>
+                                        <Status domain="cron" value={cronState(open)} />
+                                    </DataListValue>
+                                </DataListItem>
+                                <DataListItem>
+                                    <DataListLabel>Schedule</DataListLabel>
+                                    <DataListValue className="flex flex-wrap items-center gap-2">
+                                        {describeCron(open.schedule)}
+                                        <Tag mono>{open.schedule}</Tag>
+                                    </DataListValue>
+                                </DataListItem>
+                                <DataListItem>
+                                    <DataListLabel>Handler</DataListLabel>
+                                    <DataListValue className="break-all font-mono text-[0.8125rem]">
+                                        {open.task}
+                                    </DataListValue>
+                                </DataListItem>
+                                <DataListItem>
+                                    <DataListLabel>Runs</DataListLabel>
+                                    <DataListValue className="tabular-nums">
+                                        {open.runCount.toLocaleString()}
+                                        {open.failCount > 0 && (
+                                            <span className="text-destructive-text">
+                                                , {open.failCount.toLocaleString()} failed
+                                            </span>
+                                        )}
+                                    </DataListValue>
+                                </DataListItem>
+                                <DataListItem>
+                                    <DataListLabel>Last run</DataListLabel>
+                                    <DataListValue>
+                                        <RelativeTime value={open.lastRunAt} />
+                                    </DataListValue>
+                                </DataListItem>
+                                <DataListItem>
+                                    <DataListLabel>Next run</DataListLabel>
+                                    <DataListValue>
+                                        <NextRun task={open} now={now} />
+                                    </DataListValue>
+                                </DataListItem>
+                            </DataList>
+                            {open.lastError && open.lastStatus === 'failed' && (
+                                <Alert variant="destructive">
+                                    <AlertTitle>The last run failed</AlertTitle>
+                                    <AlertDescription>
+                                        <pre className="overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs">
+                                            {open.lastError}
+                                        </pre>
+                                    </AlertDescription>
+                                </Alert>
+                            )}
+                            {open.payload && (
+                                <div className="flex flex-col gap-2">
+                                    <h3 className="text-sm font-semibold">Payload</h3>
+                                    <pre
+                                        data-brand-scope="terminal"
+                                        className="overflow-x-auto rounded-lg border bg-background p-4 font-mono text-xs leading-relaxed text-foreground"
+                                    >
+                                        {formatCronPayload(open.payload)}
+                                    </pre>
+                                </div>
+                            )}
+                            <SheetFooter>
+                                <Button
+                                    variant="danger"
+                                    className="sm:mr-auto"
+                                    onClick={() => setDeleteDialog({ taskId: open.id, taskName: open.name })}
+                                >
+                                    <Trash2 className="draw-line" />
+                                    Delete
+                                </Button>
+                                <Button
+                                    variant="outline"
+                                    loading={toggleMutation.isPending}
+                                    onClick={() => toggleMutation.mutate(open.id)}
+                                >
+                                    {open.isActive ? <Pause className="draw-line" /> : <Play className="draw-line" />}
+                                    {open.isActive ? 'Pause' : 'Resume'}
+                                </Button>
+                                <Button loading={runningId === open.id} onClick={() => runNowMutation.mutate(open.id)}>
+                                    <Play className="draw-line" />
+                                    Run now
+                                </Button>
+                            </SheetFooter>
+                        </>
+                    )}
+                </SheetContent>
+            </Sheet>
+
+            <Sheet
+                open={isCreating}
+                onOpenChange={(next) => {
+                    setIsCreating(next);
+                    if (!next) setPayloadError(null);
+                }}
+            >
+                <SheetContent>
+                    <SheetHeader>
+                        <SheetTitle>New task</SheetTitle>
+                        <SheetDescription>Run one of the app's handlers on a clock.</SheetDescription>
+                    </SheetHeader>
+                    <form onSubmit={handleCreateTask} className="flex flex-1 flex-col gap-6">
+                        <FieldGroup>
+                            <Field>
+                                <FieldLabel htmlFor="name">Name</FieldLabel>
+                                <Input
+                                    id="name"
+                                    className="font-mono"
+                                    autoFocus
+                                    placeholder="daily-cleanup"
+                                    value={newTask.name}
+                                    onChange={(e) => setNewTask({ ...newTask, name: e.target.value })}
+                                    required
+                                />
+                            </Field>
+                            <Field>
+                                <FieldLabel htmlFor="task">Handler</FieldLabel>
+                                <Select
+                                    value={newTask.task}
+                                    onValueChange={(value) => setNewTask({ ...newTask, task: value })}
+                                    required
+                                >
+                                    <SelectTrigger id="task">
+                                        <SelectValue placeholder="Choose what it runs" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {overview?.registeredHandlers?.map((handler) => (
+                                            <SelectItem key={handler.name} value={handler.name}>
+                                                {handler.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </Field>
+                            <Field data-invalid={newRuns ? undefined : true}>
+                                <FieldLabel htmlFor="schedule">Schedule</FieldLabel>
+                                <Select
+                                    value={
+                                        CRON_PRESETS.some((p) => p.value === newTask.schedule) ? newTask.schedule : ''
+                                    }
+                                    onValueChange={(value) => setNewTask({ ...newTask, schedule: value })}
+                                >
+                                    <SelectTrigger aria-label="Common schedules">
+                                        <SelectValue placeholder="Custom" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {CRON_PRESETS.map((preset) => (
+                                            <SelectItem key={preset.value} value={preset.value}>
+                                                {preset.label}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                                <Input
+                                    id="schedule"
+                                    className="font-mono"
+                                    spellCheck={false}
+                                    aria-invalid={newRuns ? undefined : true}
+                                    value={newTask.schedule}
+                                    onChange={(e) => setNewTask({ ...newTask, schedule: e.target.value })}
+                                />
+                                {newRuns ? (
+                                    <>
+                                        <FieldDescription>
+                                            {describeCron(newTask.schedule) ?? 'A schedule of its own'}, in UTC.{' '}
+                                            {newRuns.length === 0
+                                                ? 'Not once in the next 24 hours.'
+                                                : `${some(newRuns.length, 'run')} in the next 24 hours.`}
+                                        </FieldDescription>
+                                        {/* What was typed, drawn: a schedule read wrong shows here first */}
+                                        <DayLine
+                                            from={now}
+                                            to={now + DAY}
+                                            hours={hoursOf(now).filter((hour) => !hour.minor)}
+                                            marks={runsAllDay(newRuns) ? [] : newRuns.map((at) => ({ id: 'new', at }))}
+                                            combs={runsAllDay(newRuns) ? [{ id: 'new', at: newRuns }] : []}
+                                            aimed="new"
+                                        />
+                                    </>
+                                ) : (
+                                    <FieldError>
+                                        Five fields with a space between them: minute, hour, day, month, weekday.
+                                    </FieldError>
+                                )}
+                            </Field>
+                            <Field>
+                                <FieldLabel htmlFor="description">Description</FieldLabel>
+                                <Input
+                                    id="description"
+                                    placeholder="What this task does"
+                                    value={newTask.description}
+                                    onChange={(e) => setNewTask({ ...newTask, description: e.target.value })}
+                                />
+                            </Field>
+                            <Field data-invalid={payloadError ? true : undefined}>
+                                <FieldLabel htmlFor="payload">Payload</FieldLabel>
                                 <Textarea
                                     id="payload"
                                     placeholder='{"key": "value"}'
+                                    className="font-mono"
+                                    aria-invalid={payloadError ? true : undefined}
                                     value={newTask.payload}
                                     onChange={(e) => {
                                         const value = e.target.value;
                                         setNewTask({ ...newTask, payload: value });
                                         validatePayload(value);
                                     }}
-                                    className={`font-mono text-sm ${payloadError ? 'border-destructive' : ''}`}
                                 />
-                                {payloadError && <p className="text-xs text-destructive">{payloadError}</p>}
-                            </div>
-
-                            <div className="flex items-center gap-2">
+                                {payloadError ? (
+                                    <FieldError>{payloadError}</FieldError>
+                                ) : (
+                                    <FieldDescription>JSON the handler receives. Optional.</FieldDescription>
+                                )}
+                            </Field>
+                            <Field orientation="horizontal">
                                 <Switch
                                     id="isActive"
                                     checked={newTask.isActive}
                                     onCheckedChange={(checked) => setNewTask({ ...newTask, isActive: checked })}
                                 />
-                                <Label htmlFor="isActive">Active</Label>
-                            </div>
+                                <FieldLabel htmlFor="isActive">Start it right away</FieldLabel>
+                            </Field>
+                        </FieldGroup>
 
-                            <div className="flex gap-2">
-                                <Button type="submit" disabled={createMutation.isPending}>
-                                    {createMutation.isPending ? 'Creating...' : 'Create Task'}
-                                </Button>
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    onClick={() => {
-                                        setIsCreating(false);
-                                        setPayloadError(null);
-                                    }}
-                                >
-                                    Cancel
-                                </Button>
-                            </div>
-
-                            {createMutation.isError && (
-                                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                                    {isApiError(createMutation.error)
-                                        ? createMutation.error.message
-                                        : 'Failed to create task'}
-                                </div>
-                            )}
-                        </form>
-                    </CardContent>
-                </Card>
-            )}
-
-            {/* Tasks List */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Scheduled Tasks</CardTitle>
-                    <CardDescription>All tasks in the database</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    {isLoading ? (
-                        <div className="space-y-3" aria-busy="true">
-                            <span className="sr-only">Loading scheduled tasks…</span>
-                            {Array.from({ length: 3 }, (_, index) => (
-                                <div key={index} className="h-20 animate-pulse rounded-lg bg-background/60" />
-                            ))}
-                        </div>
-                    ) : !overview?.tasks?.length ? (
-                        <div className="py-10 text-center">
-                            <Calendar className="mx-auto h-8 w-8 text-muted-foreground opacity-40" />
-                            <p className="mt-2 text-sm text-muted-foreground">
-                                No scheduled tasks yet. Create one to get started.
-                            </p>
-                        </div>
-                    ) : (
-                        <div className="space-y-3">
-                            {overview.tasks.map((task) => (
-                                <div
-                                    key={task.id}
-                                    className={`rounded-lg bg-background p-4 ring-1 ring-border ${!task.isActive ? 'opacity-60' : ''}`}
-                                >
-                                    <div className="flex items-start justify-between gap-4">
-                                        <div className="min-w-0 flex-1">
-                                            <div className="mb-1 flex items-center gap-2">
-                                                {task.isActive ? (
-                                                    <CheckCircle className="h-4 w-4 text-success" />
-                                                ) : (
-                                                    <Pause className="h-4 w-4 text-muted-foreground" />
-                                                )}
-                                                <span className="font-medium">{task.name}</span>
-                                                <code className="rounded-md bg-muted/40 px-1.5 py-0.5 font-mono text-xs">
-                                                    {task.schedule}
-                                                </code>
-                                                {task.lastStatus === 'failed' && (
-                                                    <span className="inline-flex items-center gap-1 rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-destructive ring-1 ring-border">
-                                                        <AlertTriangle className="h-3 w-3" />
-                                                        Failed
-                                                    </span>
-                                                )}
-                                                {task.lastStatus === 'running' && (
-                                                    <span className="inline-flex items-center gap-1 rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                                                        <RefreshCw className="h-3 w-3 animate-spin" />
-                                                        Running
-                                                    </span>
-                                                )}
-                                            </div>
-
-                                            {task.description && (
-                                                <p className="mb-2 text-sm leading-relaxed text-muted-foreground">
-                                                    {task.description}
-                                                </p>
-                                            )}
-
-                                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                                                <span>
-                                                    Handler: <code className="text-foreground">{task.task}</code>
-                                                </span>
-                                                <span>
-                                                    Runs: <strong>{task.runCount}</strong>
-                                                </span>
-                                                {task.failCount > 0 && (
-                                                    <span className="text-destructive">
-                                                        Fails: <strong>{task.failCount}</strong>
-                                                    </span>
-                                                )}
-                                                {task.lastRunAt && (
-                                                    <span>Last run: {new Date(task.lastRunAt).toLocaleString()}</span>
-                                                )}
-                                                {task.nextRunAt && (
-                                                    <span>Next run: {new Date(task.nextRunAt).toLocaleString()}</span>
-                                                )}
-                                            </div>
-
-                                            {task.lastError && (
-                                                <details className="mt-2">
-                                                    <summary className="cursor-pointer text-xs text-destructive">
-                                                        View last error
-                                                    </summary>
-                                                    <pre className="mt-1 overflow-auto rounded-lg border border-destructive/40 bg-destructive/10 p-2 font-mono text-xs text-destructive">
-                                                        {task.lastError}
-                                                    </pre>
-                                                </details>
-                                            )}
-
-                                            {task.payload && (
-                                                <details className="mt-2">
-                                                    <summary className="cursor-pointer text-xs text-muted-foreground transition-colors duration-normal hover:text-foreground">
-                                                        View payload
-                                                    </summary>
-                                                    <pre className="mt-1 overflow-auto rounded-lg bg-muted/40 p-2 font-mono text-xs">
-                                                        {formatCronPayload(task.payload)}
-                                                    </pre>
-                                                </details>
-                                            )}
-                                        </div>
-
-                                        <div className="flex items-center gap-1">
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => runNowMutation.mutate(task.id)}
-                                                disabled={runNowMutation.isPending}
-                                                title="Run now"
-                                                className="h-8 px-2 text-muted-foreground hover:text-foreground"
-                                            >
-                                                <Play className="h-4 w-4" />
-                                            </Button>
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => toggleMutation.mutate(task.id)}
-                                                disabled={toggleMutation.isPending}
-                                                title={task.isActive ? 'Pause' : 'Enable'}
-                                                className="h-8 px-2 text-muted-foreground hover:text-foreground"
-                                            >
-                                                {task.isActive ? (
-                                                    <Pause className="h-4 w-4" />
-                                                ) : (
-                                                    <CheckCircle className="h-4 w-4" />
-                                                )}
-                                            </Button>
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() =>
-                                                    setDeleteDialog({ taskId: task.id, taskName: task.name })
-                                                }
-                                                disabled={deleteMutation.isPending}
-                                                title="Delete"
-                                                className="h-8 px-2 text-muted-foreground hover:text-destructive"
-                                            >
-                                                <Trash2 className="h-4 w-4" />
-                                            </Button>
-                                        </div>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    )}
-
-                    {overview?.pagination && overview.pagination.totalPages > 1 && (
-                        <div className="mt-5 flex items-center justify-between border-t border-border pt-4">
-                            <span className="text-xs text-muted-foreground">
-                                Page {overview.pagination.page} of {overview.pagination.totalPages} ·{' '}
-                                {overview.pagination.total} tasks
-                            </span>
-                            <div className="flex items-center gap-2">
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => setPage((current) => Math.max(1, current - 1))}
-                                    disabled={!overview.pagination.hasPrevPage || isLoading}
-                                    aria-label="Previous page"
-                                >
-                                    <ChevronLeft className="h-4 w-4" />
-                                </Button>
-                                <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={() => setPage((current) => current + 1)}
-                                    disabled={!overview.pagination.hasNextPage || isLoading}
-                                    aria-label="Next page"
-                                >
-                                    <ChevronRight className="h-4 w-4" />
-                                </Button>
-                            </div>
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
-
-            {/* Registered Handlers */}
-            {overview?.registeredHandlers && overview.registeredHandlers.length > 0 && (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="text-[0.9375rem] font-semibold">Registered Handlers</CardTitle>
-                        <CardDescription>Available task handlers in your scheduler</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        <div className="flex flex-wrap gap-2">
-                            {overview.registeredHandlers.map((handler) => (
-                                <div
-                                    key={handler.name}
-                                    className="rounded-lg bg-background px-3 py-2 text-xs ring-1 ring-border"
-                                >
-                                    <code className="font-mono text-foreground">{handler.name}</code>
-                                    {handler.description && (
-                                        <p className="mt-1 text-muted-foreground">{handler.description}</p>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    </CardContent>
-                </Card>
-            )}
+                        {createMutation.isError && (
+                            <SheetError
+                                title="The task was not created"
+                                reason={getErrorMessage(createMutation.error)}
+                            />
+                        )}
+                        <SheetFooter>
+                            <Button type="button" variant="ghost" onClick={() => setIsCreating(false)}>
+                                Cancel
+                            </Button>
+                            <Button
+                                type="submit"
+                                loading={createMutation.isPending}
+                                disabled={!newTask.task || !newTask.name.trim() || !newRuns}
+                            >
+                                Create task
+                            </Button>
+                        </SheetFooter>
+                    </form>
+                </SheetContent>
+            </Sheet>
 
             <ConfirmDialog
                 open={deleteDialog !== null}
                 onOpenChange={(open) => !open && setDeleteDialog(null)}
-                title="Delete Scheduled Task?"
-                description={`Delete scheduled task "${deleteDialog?.taskName}"?`}
+                title="Delete this task?"
+                description={
+                    <>
+                        <span className="font-mono text-foreground">{deleteDialog?.taskName}</span> stops running, and
+                        what is known about its runs goes with it.
+                    </>
+                }
                 tone="destructive"
                 secondaryActionText="Cancel"
                 primaryActionText="Delete"
@@ -625,23 +896,6 @@ export function AdminCronPage() {
                 confirmProps={{ disabled: deleteMutation.isPending }}
                 cancelProps={{ disabled: deleteMutation.isPending }}
             />
-
-            <AlertDialog
-                open={alertDialog.open}
-                onOpenChange={(open) => !open && setAlertDialog({ ...alertDialog, open: false })}
-            >
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>{alertDialog.title}</AlertDialogTitle>
-                        <AlertDialogDescription>{alertDialog.message}</AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogAction onClick={() => setAlertDialog({ ...alertDialog, open: false })}>
-                            OK
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
         </div>
     );
 }

@@ -1,25 +1,25 @@
 /**
- * Vault (admin): backups to R2, restore, the nightly schedule and tenant export.
+ * /admin/infrastructure/vault: backups to a private R2 bucket, restore, the nightly run and tenant export. The panel is
+ * `@ottabase/vault/react`.
  */
-
+import { PageHeader } from '@ottabase/ui';
 import { VaultSettings } from '@ottabase/vault/react';
-import { Archive } from 'lucide-react';
+import { Link } from '@tanstack/react-router';
 
 export function VaultPage() {
     return (
-        <div className="max-w-4xl space-y-8">
-            <div className="space-y-1.5">
-                <h1 className="flex items-center gap-2 text-2xl font-semibold tracking-[-0.015em]">
-                    <Archive className="h-6 w-6 text-muted-foreground" />
-                    Vault
-                </h1>
-                <p className="max-w-3xl text-muted-foreground">
-                    Every D1 table in your own R2 bucket as NDJSON. Take a backup before a risky migration and restore
-                    it in one transaction; the nightly run keeps the history pruned.
-                </p>
-            </div>
-
-            <VaultSettings />
+        <div className="flex flex-col gap-8">
+            <PageHeader
+                title="Vault"
+                description="A copy of your database you can go back to, in a bucket of your own."
+            />
+            <VaultSettings
+                tasksLink={
+                    <Link to="/admin/infrastructure/cron" className="link-line font-medium text-foreground">
+                        Scheduled tasks
+                    </Link>
+                }
+            />
         </div>
     );
 }
