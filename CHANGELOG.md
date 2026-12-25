@@ -24,6 +24,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       `PageSection`, `StatGroup`, `RollingNumber`, `Card interactive`, `TableRow interactive`, `Kbd live`, checks that
       draw themselves, a one-line spinner, and a theme switch that opens the new theme from the button where the browser
       can.
+    - **Code blocks are always dark** (`@ottabase/ui-code-highlight`), with one syntax palette made for that ground. A
+      theme's own `--syntax-*` still wins.
     - **Data tables, generated forms and the uploader follow the theme.** Tables sit on a card with the selection in the
       accent, form fields match the kit's inputs, and `@ottabase/ottaupload` uses the design tokens instead of fixed
       blues and greys, so it now works in dark mode.
@@ -44,6 +46,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`PremiumGate` opens for members.** Only administrators could read `/api/premium`, so a paid feature stayed closed
   for everybody else. Who holds a license and until when is for platform administrators only.
 - **A PDF is printed on the paper its page names**: `pageSize: 'a4'` was laid out for A4 and printed on Letter.
+- **`@ottabase/ui-mantine` stays on its page.** One visit to a page with Mantine restyled the whole app until a reload.
+  It wears the app's brand by default (`app`), `themeOverride` merges, and `storagePrefix`, `MANTINE_DEMO_COLOR_DEFAULT`
+  and `MANTINE_DEMO_THEME_COLORS` are gone.
 - **`ChoiceTiles`** takes `manual`: the arrow keys move, a click or Space chooses. For a theme that goes live at once.
 - **`NumberInput`** takes `fixedDecimals`, so a price reads 2.40 and not 2.4.
 - **`@ottabase/ui`: new pieces**: `Verdict` (the answer a status page is opened for), `SetupSteps` (a feature that is

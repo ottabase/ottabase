@@ -1,74 +1,47 @@
-/* GitHub-style syntax highlighting for light and dark modes */
-
 /*
- * Syntax design tokens — package-level defaults (GitHub Light palette).
- * :where() keeps specificity at zero so any app-level declaration
- * (e.g. a brand theme's :root/.dark block) always wins.
+ * Code is always in the terminal: the design system's one dark room, the same in both themes (data-brand-scope="terminal"
+ * on the block, tokens in @ottabase/ui/styles.css). So there is one palette, picked for that ground.
+ *
+ * :where() keeps specificity at zero, so a brand theme's own --syntax-* on :root always wins.
  */
 :where(:root) {
-    --syntax-keyword: #cf222e;
-    --syntax-string: #0a3069;
-    --syntax-comment: #6e7781;
-    --syntax-number: #0550ae;
-    --syntax-title: #8250df;
-    --syntax-attr: #953800;
-    --syntax-literal: #cf222e;
-    --syntax-meta: #6e7781;
-    --syntax-tag: #116329;
-    --syntax-attribute: #0550ae;
-    /* Diff colors are mode-invariant (same hues in light and dark) */
-    --syntax-deletion: #ff7b72;
-    --syntax-addition: #7ee787;
+    --syntax-keyword: #7ddbb0;
+    --syntax-string: #f2cf8f;
+    --syntax-comment: #7f8f87;
+    --syntax-number: #f5a58c;
+    --syntax-title: #93c9f8;
+    --syntax-attr: #c9b8f5;
+    --syntax-literal: #f5a58c;
+    --syntax-meta: #7f8f87;
+    --syntax-tag: #7ddbb0;
+    --syntax-attribute: #c9b8f5;
+    --syntax-deletion: #ff9d94;
+    --syntax-addition: #8ce0b4;
 }
 
-/* GitHub Dark palette */
-.dark {
-    --syntax-keyword: #ff7b72;
-    --syntax-string: #a5d6ff;
-    --syntax-comment: #8b949e;
-    --syntax-number: #79c0ff;
-    --syntax-title: #d2a8ff;
-    --syntax-attr: #ffa657;
-    --syntax-literal: #ff7b72;
-    --syntax-meta: #8b949e;
-    --syntax-tag: #7ee787;
-    --syntax-attribute: #79c0ff;
-}
-
-/* Base styles */
 .code-block-wrapper {
-    font-family: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
-    font-size: 0.875rem;
-    line-height: 1.5;
+    --code-bg: hsl(var(--background, 156 20% 6.2%));
+    --code-fg: hsl(var(--foreground, 150 20% 93%));
+    background-color: var(--code-bg);
+    color: var(--code-fg);
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace);
+    font-size: 0.8125rem;
+    line-height: 1.65;
+    /* As typed: a ligature turns `--` into one long dash and `=>` into an arrow nobody can type */
+    font-variant-ligatures: none;
 }
 
 .code-block-wrapper code {
     display: block;
     background: transparent !important;
+    font-family: inherit;
 }
 
 .code-block-wrapper pre {
     background: transparent;
     margin: 0;
     padding: 0;
-}
-
-/* Surface colors follow the shadcn tokens with standalone fallbacks */
-:root,
-.light {
-    --code-bg: hsl(var(--card, 0 0% 100%));
-    --code-fg: hsl(var(--foreground, 222.2 84% 4.9%));
-}
-
-.dark {
-    --code-bg: hsl(var(--card, 222.2 84% 4.9%));
-    --code-fg: hsl(var(--foreground, 210 40% 98%));
-}
-
-/* Apply theme colors */
-.code-block-content {
-    background-color: var(--code-bg);
-    color: var(--code-fg);
+    font-family: inherit;
 }
 
 /*
@@ -78,8 +51,8 @@
  * with these rules. Keeping them un-!important lets consumers override.
  */
 .hljs {
-    background: var(--code-bg);
-    color: var(--code-fg);
+    background: var(--code-bg, transparent);
+    color: var(--code-fg, inherit);
 }
 
 .hljs-comment,
@@ -93,12 +66,10 @@
 .hljs-type,
 .hljs-built_in {
     color: var(--syntax-keyword);
-    font-weight: 600;
 }
 
 .hljs-literal {
     color: var(--syntax-literal);
-    font-weight: 600;
 }
 
 .hljs-string,
@@ -117,7 +88,6 @@
 .hljs-title.class_,
 .hljs-class .hljs-title {
     color: var(--syntax-title);
-    font-weight: 600;
 }
 
 .hljs-variable,
@@ -161,21 +131,23 @@
 /* Line numbers (inline with code so they scroll together) */
 .code-block-wrapper pre.code-block-with-lines,
 .code-block-wrapper pre:not(.code-block-with-lines) {
-    padding: 1rem;
+    padding: 1rem 1.125rem;
 }
 
 .code-block-with-lines .code-block-line {
     display: flex;
     min-height: 1.5em;
+    margin-inline: -1.125rem;
+    padding-inline: 1.125rem;
 }
 
 .code-block-with-lines .code-block-line-num {
     flex-shrink: 0;
-    width: 2.5rem;
-    padding-right: 0.5rem;
+    min-width: 1.75rem;
+    margin-right: 1.25rem;
     text-align: right;
     font-variant-numeric: tabular-nums;
-    color: hsl(var(--muted-foreground, 215.4 16.3% 46.9%) / 0.5);
+    color: hsl(var(--muted-foreground, 215.4 16.3% 46.9%) / 0.55);
 }
 
 .code-block-with-lines .code-block-line > span:last-child {
@@ -183,24 +155,19 @@
     min-width: 0;
 }
 
-/* !important stays: must beat the 3-class .code-block-with-lines .code-block-line-num rule above */
-.code-line-highlight {
-    color: hsl(var(--primary, 222.2 47.4% 11.2%)) !important;
+/* The lines a page talks about: the whole line is lit, with a stroke on its leading edge */
+.code-block-line[data-marked] {
+    background-color: hsl(var(--primary, 222.2 47.4% 11.2%) / 0.14);
+    box-shadow: inset 2px 0 0 hsl(var(--primary, 222.2 47.4% 11.2%));
+}
+
+.code-block-line[data-marked] .code-block-line-num {
+    color: hsl(var(--foreground, 0 0% 98%));
 }
 
 /* Collapsible long code */
 .code-block-collapse-btn {
     transition: opacity var(--duration-fast, 100ms) var(--ease, cubic-bezier(0.4, 0, 0.2, 1));
-}
-
-/* Copy button styling */
-.code-block-copy-btn {
-    opacity: 0.7;
-    transition: opacity var(--duration-normal, 200ms) var(--ease, cubic-bezier(0.4, 0, 0.2, 1));
-}
-
-.code-block-copy-btn:hover {
-    opacity: 1;
 }
 
 /* Scrollbar styling for code blocks */

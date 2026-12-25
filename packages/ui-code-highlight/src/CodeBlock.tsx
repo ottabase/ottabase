@@ -31,10 +31,6 @@ hljs.registerLanguage('xml', xml);
 hljs.registerLanguage('css', css);
 hljs.registerLanguage('scss', scss);
 hljs.registerLanguage('json', json);
-hljs.registerLanguage('bash', bash);
-hljs.registerLanguage('shell', bash);
-hljs.registerLanguage('sh', bash);
-hljs.registerLanguage('zsh', bash);
 hljs.registerLanguage('sql', sql);
 hljs.registerLanguage('python', python);
 hljs.registerLanguage('py', python);
@@ -44,6 +40,17 @@ hljs.registerLanguage('plaintext', plaintext);
 hljs.registerLanguage('text', plaintext);
 hljs.registerLanguage('ini', ini);
 hljs.registerLanguage('toml', ini);
+
+/**
+ * Shell without the grammar's list of utilities. It paints a known name wherever it stands, so `pnpm dev:kill` had a green
+ * "kill" and `git clone` a green "clone". What is left is what a shell reads: its own words, strings, variables, comments.
+ */
+const shell: typeof bash = (highlighter) => {
+    const grammar = bash(highlighter);
+    const { $pattern, keyword, literal } = grammar.keywords as Record<string, unknown>;
+    return { ...grammar, keywords: { $pattern, keyword, literal } as typeof grammar.keywords };
+};
+for (const name of ['bash', 'shell', 'sh', 'zsh']) hljs.registerLanguage(name, shell);
 
 function escapeHtml(text: string): string {
     return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -121,12 +128,8 @@ function CodeBlockInner({
     const highlightSet = highlightLines ? parseHighlightLines(highlightLines) : null;
 
     const highlightedHtml = useMemo(() => {
-        try {
-            const result = hljs.highlight(code, { language });
-            return result.value;
-        } catch {
-            return escapeHtml(code);
-        }
+        // A language nobody registered (http, cmd) is shown plain; asking for it would log an error
+        return hljs.getLanguage(language) ? hljs.highlight(code, { language }).value : escapeHtml(code);
     }, [code, language]);
 
     // Split highlighted HTML by lines so we can render line numbers inline (scroll together)
@@ -141,30 +144,34 @@ function CodeBlockInner({
     }, [wrapLongLines, tabSize, maxHeight]);
 
     return (
-        <div className={`code-block-wrapper rounded-lg overflow-hidden border ${className}`}>
+        <div
+            data-slot="code-block"
+            data-brand-scope="terminal"
+            className={`code-block-wrapper overflow-hidden rounded-xl border ${className}`}
+        >
             {!hideHeader && (
-                <div className="code-block-header flex items-center justify-between px-4 py-2 border-b border-border/60 bg-muted/40">
+                <div className="code-block-header flex h-10 items-center justify-between border-b pl-[1.125rem] pr-1.5">
                     <div className="flex items-center gap-2">
                         {filename && <span className="text-xs font-medium text-muted-foreground">{filename}</span>}
                         {!filename && language !== 'plaintext' && (
-                            <span className="text-xs font-medium text-muted-foreground uppercase">{language}</span>
+                            <span className="text-xs text-muted-foreground">{language}</span>
                         )}
                     </div>
                     {!hideCopyButton && (
                         <button
                             type="button"
                             onClick={() => void copy(code)}
-                            className="code-block-copy-btn flex items-center gap-1.5 px-2 py-1 rounded text-xs font-medium transition-colors hover:bg-muted"
+                            className="code-block-copy-btn flex h-7 items-center gap-1.5 rounded-md px-2.5 font-sans text-xs font-medium text-muted-foreground transition duration-fast ease-theme hover:bg-muted hover:text-foreground"
                             title="Copy code"
                         >
                             {copied ? (
                                 <>
-                                    <Check className="w-3.5 h-3.5" />
-                                    <span>Copied!</span>
+                                    <Check className="draw-in size-3.5 text-success" />
+                                    <span>Copied</span>
                                 </>
                             ) : (
                                 <>
-                                    <Copy className="w-3.5 h-3.5" />
+                                    <Copy className="draw-line size-3.5" />
                                     <span>Copy</span>
                                 </>
                             )}
@@ -178,7 +185,7 @@ function CodeBlockInner({
                     <button
                         type="button"
                         onClick={() => setExpanded(!expanded)}
-                        className="code-block-collapse-btn absolute top-1 right-2 z-10 flex items-center gap-1 rounded px-2 py-1 text-xs text-muted-foreground hover:bg-muted/50"
+                        className="code-block-collapse-btn absolute top-1 right-2 z-10 flex items-center gap-1 rounded-md px-2 py-1 font-sans text-xs text-muted-foreground transition duration-fast ease-theme hover:bg-muted hover:text-foreground"
                     >
                         {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
                         {expanded ? 'Collapse' : `Expand (${lines.length} lines)`}
@@ -195,12 +202,8 @@ function CodeBlockInner({
                                 const num = start + i;
                                 const isHighlighted = highlightSet?.has(num) ?? false;
                                 return (
-                                    <span key={i} className="code-block-line">
-                                        <span
-                                            className={`code-block-line-num select-none ${isHighlighted ? 'code-line-highlight font-semibold' : ''}`}
-                                        >
-                                            {num}
-                                        </span>
+                                    <span key={i} className="code-block-line" data-marked={isHighlighted || undefined}>
+                                        <span className={'code-block-line-num select-none'}>{num}</span>
                                         <span
                                             className={`hljs language-${language} !bg-transparent`}
                                             dangerouslySetInnerHTML={{
@@ -220,7 +223,7 @@ function CodeBlockInner({
                 )}
 
                 {shouldCollapse && !expanded && (
-                    <div className="p-4 text-xs text-muted-foreground">{lines.length} lines • Click to expand</div>
+                    <div className="p-4 text-xs text-muted-foreground">{lines.length} lines, folded</div>
                 )}
             </div>
         </div>

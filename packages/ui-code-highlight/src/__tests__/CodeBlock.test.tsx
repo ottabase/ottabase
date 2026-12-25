@@ -96,20 +96,19 @@ describe('CodeBlock', () => {
     });
 
     describe('highlight lines', () => {
-        it('applies highlight class when highlightLines specified', () => {
+        it('marks the lines named in highlightLines', () => {
             const { container } = render(
                 <CodeBlock code={'a\nb\nc\nd'} language="plaintext" showLineNumbers highlightLines="2,4" />,
             );
-            const highlighted = container.querySelectorAll('.code-block-line-num.code-line-highlight');
-            expect(highlighted.length).toBeGreaterThanOrEqual(1);
+            const marked = [...container.querySelectorAll('[data-marked]')].map((line) => line.textContent);
+            expect(marked).toEqual(['2b', '4d']);
         });
 
         it('supports range syntax in highlightLines', () => {
             const { container } = render(
                 <CodeBlock code={'a\nb\nc\nd\ne'} language="plaintext" showLineNumbers highlightLines="2-4" />,
             );
-            const highlighted = container.querySelectorAll('.code-block-line-num.code-line-highlight');
-            expect(highlighted.length).toBeGreaterThanOrEqual(1);
+            expect(container.querySelectorAll('[data-marked]')).toHaveLength(3);
         });
     });
 });

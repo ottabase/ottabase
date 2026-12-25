@@ -1,194 +1,91 @@
 # @ottabase/ui-code-highlight
 
-A lightweight, standalone code highlighting component for React applications with automatic light/dark mode support.
+Shows a block of code with colours, a title and a copy button. Reach for it wherever a page shows code, a command, JSON
+or a log.
 
-## Features
+## Install
 
-- **GitHub-style syntax highlighting** for light and dark modes
-- **Copy to clipboard** with visual feedback
-- **Filename display** in header
-- **Optional line numbers**
-- **Automatic theme detection** (light/dark mode)
-- **Lightweight** - no heavy UI framework dependencies
-- **TypeScript** support out of the box
-
-## Installation
-
-This package is part of the Ottabase monorepo and uses workspace dependencies.
+Every app made from the `web` template has it. For another app:
 
 ```bash
-pnpm add @ottabase/ui-code-highlight
+pnpm --filter ./apps/my-app add "@ottabase/ui-code-highlight@workspace:*"
 ```
 
-## Usage
-
-Import the styles once in your app (e.g. in root `globals.css`):
+Load the styles once, in the app's stylesheet. An app from the template does:
 
 ```css
 @import '@ottabase/ui-code-highlight/styles.css';
 ```
 
-Or via relative path (if package subpath fails with PostCSS):
+The app must use [`@ottabase/ui`](../ui/README.md) and its styles.
 
-```css
-@import '../../packages/ui-code-highlight/src/styles.css';
-```
-
-### Basic Example
+## Quick example
 
 ```tsx
 import { CodeBlock } from '@ottabase/ui-code-highlight';
 
-function MyComponent() {
-    return (
-        <CodeBlock
-            code={`const hello = "world";
-console.log(hello);`}
-            language="javascript"
-        />
-    );
-}
+export const Example = () => (
+    <CodeBlock
+        language="typescript"
+        filename="greet.ts"
+        code={"export const greet = (name: string) => 'Hello, ' + name;"}
+    />
+);
 ```
 
-### With Filename
+It is dark in both themes, like a terminal.
+
+## Point at some lines
+
+Lines can only be marked when they have numbers:
 
 ```tsx
-<CodeBlock
-    code={`function greet(name: string) {
-  return \`Hello, \${name}!\`;
-}`}
-    language="typescript"
-    filename="greet.ts"
-/>
+import { CodeBlock } from '@ottabase/ui-code-highlight';
+
+export const Marked = ({ code }: { code: string }) => (
+    <CodeBlock code={code} language="ts" showLineNumbers lineNumberStart={40} highlightLines="42,45-47" />
+);
 ```
 
-### With Line Numbers
+Count as the reader sees it: with `lineNumberStart={40}` the third line is 42.
 
-```tsx
-<CodeBlock
-    code={`def fibonacci(n):
-    if n <= 1:
-        return n
-    return fibonacci(n-1) + fibonacci(n-2)`}
-    language="python"
-    filename="fibonacci.py"
-    showLineNumbers={true}
-/>
-```
+## Reference
 
-## Props
+### Props of `CodeBlock`
 
-| Prop                   | Type                        | Default       | Description                                                                                        |
-| ---------------------- | --------------------------- | ------------- | -------------------------------------------------------------------------------------------------- |
-| `code`                 | `string`                    | required      | The code to display                                                                                |
-| `language`             | `string`                    | `'plaintext'` | Programming language for syntax highlighting                                                       |
-| `filename`             | `string`                    | —             | Optional filename to display in header                                                             |
-| `showLineNumbers`      | `boolean`                   | `false`       | Whether to show line numbers                                                                       |
-| `lineNumberStart`      | `number`                    | `1`           | Starting line number (for code snippets). Invalid values (0, NaN, non-numeric) are sanitized to 1. |
-| `maxHeight`            | `string`                    | —             | Max height with scroll (e.g. `'200px'`, `'20rem'`)                                                 |
-| `wrapLongLines`        | `boolean`                   | `false`       | Wrap long lines instead of horizontal scroll                                                       |
-| `hideHeader`           | `boolean`                   | `false`       | Hide header (filename/language + copy button)                                                      |
-| `hideCopyButton`       | `boolean`                   | `false`       | Hide only the copy button                                                                          |
-| `highlightLines`       | `string` \| `number[]` \| … | —             | Lines to highlight (e.g. `'3,5-7'` or `[3,5,6,7]`)                                                 |
-| `tabSize`              | `number`                    | `4`           | Indentation width (CSS tab-size)                                                                   |
-| `collapsible`          | `boolean`                   | `false`       | Allow expand/collapse when lines exceed threshold                                                  |
-| `collapsibleThreshold` | `number`                    | `20`          | Line count above which block becomes collapsible                                                   |
-| `className`            | `string`                    | `''`          | Additional CSS classes for the wrapper element                                                     |
+| Prop                   | Meaning                                               | Default     |
+| ---------------------- | ----------------------------------------------------- | ----------- |
+| `code`                 | The code                                              | Required    |
+| `language`             | See below                                             | `plaintext` |
+| `filename`             | The title. Without it, the name of the language       | None        |
+| `showLineNumbers`      | Numbers the lines                                     | `false`     |
+| `lineNumberStart`      | The number of the first line                          | 1           |
+| `highlightLines`       | `'3,5-7'`, `[3, 5, 6, 7]` or `[{ start: 5, end: 7 }]` | None        |
+| `maxHeight`            | Such as `20rem`. Then it scrolls                      | None        |
+| `wrapLongLines`        | Breaks long lines instead of scrolling sideways       | `false`     |
+| `tabSize`              | How wide a tab is                                     | 4           |
+| `collapsible`          | Adds a button to fold a long block. It starts open    | `false`     |
+| `collapsibleThreshold` | From how many lines on                                | 20          |
+| `hideHeader`           | No title and no copy button                           | `false`     |
+| `hideCopyButton`       | No copy button                                        | `false`     |
+| `className`            | Classes for the block                                 | None        |
 
-## Supported Languages
+### Languages
 
-The component includes syntax highlighting for the following languages:
+`javascript` and `typescript` (also `js`, `jsx`, `ts`, `tsx`), `html`, `xml`, `css`, `scss`, `json`, `bash` (also `sh`,
+`shell`, `zsh`), `sql`, `python` (`py`), `markdown` (`md`), `ini`, `toml` and `plaintext` (`text`). Any other is shown
+without colours. To add one, register it in `packages/ui-code-highlight/src/CodeBlock.tsx`.
 
-- JavaScript/TypeScript (`.js`, `.ts`, `.jsx`, `.tsx`)
-- HTML/XML
-- CSS/SCSS
-- JSON
-- Bash/Shell
-- SQL
-- Python
-- Markdown
-- Plaintext
+### Styles
 
-## Theming
+The colours of the code are variables. Set your own on `:root` and they win:
 
-The component automatically detects your application's theme using:
+`--syntax-keyword`, `--syntax-string`, `--syntax-comment`, `--syntax-number`, `--syntax-title`, `--syntax-attr`,
+`--syntax-literal`, `--syntax-meta`, `--syntax-tag`, `--syntax-attribute`, `--syntax-addition` and `--syntax-deletion`.
 
-1. `.dark` or `.light` class on root element
-2. Falls back to light mode
+The block's own ground is the scope `terminal` of the
+[brand](../brand-engine/README.md#give-one-part-of-a-page-its-own-look).
 
-The surface colors (`--code-bg`, `--code-fg`) follow the shadcn design tokens (`--card`, `--foreground`) when present,
-with standalone fallbacks baked in.
+## Limits
 
-### Syntax design tokens
-
-The syntax palette is exposed as `--syntax-*` design tokens. The package defaults (GitHub Light/Dark) are declared at
-zero specificity via `:where(:root)`, so any declaration in your app (a plain `:root`/`.dark` block, a brand theme) wins
-without `!important`:
-
-```css
-:root {
-    --syntax-keyword: #cf222e;
-    --syntax-string: #0a3069;
-    --syntax-comment: #6e7781;
-    --syntax-number: #0550ae;
-    --syntax-title: #8250df; /* function/class names */
-    --syntax-attr: #953800; /* variables, properties, attribute keys */
-    --syntax-literal: #cf222e;
-    --syntax-meta: #6e7781;
-    --syntax-tag: #116329;
-    --syntax-attribute: #0550ae;
-    --syntax-deletion: #ff7b72; /* diff colors, mode-invariant */
-    --syntax-addition: #7ee787;
-}
-
-.dark {
-    --syntax-keyword: #ff7b72;
-    /* ... etc */
-}
-```
-
-The surface tokens can be overridden the same way:
-
-```css
-:root {
-    --code-bg: hsl(var(--card, 0 0% 100%));
-    --code-fg: hsl(var(--foreground, 222.2 84% 4.9%));
-}
-```
-
-## Dependencies
-
-- **`highlight.js`** - Lightweight (76KB minified core), battle-tested syntax highlighting engine with 190+ language
-  support
-- **`lucide-react`** - Beautiful, consistent icons for the copy button
-- **`react`** - Peer dependency
-
-## Technical Details
-
-### Why highlight.js?
-
-- **Lightweight**: Core library is only 76KB minified
-- **Extensible**: 190+ languages supported (we bundle only the most common ones)
-- **No runtime dependencies**: Pure JavaScript, no external services required
-- **Well-maintained**: Active development since 2006, used by GitHub, StackOverflow, and millions of websites
-- **Performance**: Optimized for fast rendering and minimal DOM manipulation
-
-### Bundle Size
-
-The component includes only the most commonly used languages to keep the bundle small:
-
-- JavaScript/TypeScript
-- HTML/XML
-- CSS/SCSS
-- JSON
-- Bash/Shell
-- SQL
-- Python
-- Markdown
-
-If you need additional languages, you can extend the component by importing and registering them from
-`highlight.js/lib/languages/`.
-
-## License
-
-MIT
+- Colours are worked out in the browser, on each change of `code`. For very long files, show a part.

@@ -1,186 +1,144 @@
 # @ottabase/ui-mantine
 
-Mantine UI components and providers for Ottabase applications. This package provides a comprehensive Mantine integration
-with pre-built themes and configuration utilities.
+Puts [Mantine](https://mantine.dev) on a page and dresses it in your brand. Reach for it when Mantine has a part that
+[`@ottabase/ui`](../ui/README.md) does not, or when you bring a screen over from a Mantine app.
 
-## Features
+See it at `/demo/mantine` in otta-web.
 
-- **ProviderUIMantine**: Main UI provider that wires Mantine, notifications, and modal support
-- **Pre-built Themes**: Slate, Graphite, Azure, and Aurora presets
-- **Theme Management**: Syncs with global theme state (themeAtom from @ottabase/state)
-- **Theme Configuration**: Utilities for creating and validating custom themes
+## Install
 
-This is an optional adapter. `@ottabase/ui` is the default UI kit; mount Mantine only on the routes that use it
-(otta-web wraps `/demo/mantine` in its own layout so nothing else pays for it).
-
-## Installation
+Every app made from the `web` template has it, with Mantine. For another app:
 
 ```bash
-pnpm add @ottabase/ui-mantine @mantine/core @mantine/hooks @mantine/modals @mantine/notifications @mantine/carousel
+pnpm --filter ./apps/my-app add "@ottabase/ui-mantine@workspace:*" \
+    @mantine/core @mantine/hooks @mantine/modals \
+    @mantine/notifications @mantine/carousel
 ```
 
-Mantine's component CSS ships precompiled and the provider imports it. Add
-[`postcss-preset-mantine`](https://mantine.dev/styles/postcss-preset/) to the app's PostCSS config only if the app
-writes its own CSS with Mantine's mixins and functions (`rem()`, `light-dark()`, `@mixin smaller-than`).
+Take the versions of Mantine that `pnpm-workspace.yaml` names.
 
-## Usage
-
-### Basic Setup
-
-**Important:** The theme (light/dark mode) is controlled by the global `themeAtom` from `@ottabase/state`. You must pass
-the theme value to this provider's `colorScheme` prop to keep it in sync.
+## Quick example
 
 ```tsx
-import { ProviderUIMantine, MANTINE_DEMO_THEME_COLORS, MANTINE_DEMO_COLOR_DEFAULT } from '@ottabase/ui-mantine';
-import { useAtomValue } from 'jotai';
-import { themeAtom } from '@/ottabase/state/appGlobalState'; // Adjust path as needed
+import { Stepper } from '@mantine/core';
+import { ProviderUIMantine } from '@ottabase/ui-mantine';
+import { useTheme } from 'next-themes';
 
-function App({ children }) {
-    const theme = useAtomValue(themeAtom);
-
+export function OrderPage() {
+    const { resolvedTheme } = useTheme();
     return (
-        <ProviderUIMantine
-            storagePrefix="ottabase"
-            themeColors={MANTINE_DEMO_THEME_COLORS}
-            primaryColor={MANTINE_DEMO_COLOR_DEFAULT}
-            // Pass the global theme to the provider
-            colorScheme={theme as 'light' | 'dark'}
-        >
-            {children}
+        <ProviderUIMantine colorScheme={resolvedTheme === 'dark' ? 'dark' : 'light'}>
+            <Stepper active={1}>
+                <Stepper.Step label="Paid" />
+                <Stepper.Step label="Packed" />
+                <Stepper.Step label="Sent" />
+            </Stepper>
         </ProviderUIMantine>
     );
 }
 ```
 
-### Syncing with Global State
+Put it around one page that loads by itself, not around the app. Then no other page loads Mantine.
 
-This provider is a **controlled component**. It does not manage the theme state itself. Instead, you must provide the
-current theme via the `colorScheme` prop. This ensures that Mantine is always in sync with your application's single
-source of truth for theme state (e.g., a Jotai atom); no separate sync component is needed.
+Always pass `colorScheme`. The provider does not know which theme your app is in.
 
-### Using Pre-built Themes
+## Decide which library to take
 
-```tsx
-import { ProviderUIMantine, mantineSlate, mantineGraphite, mantineAzure, mantineAurora } from '@ottabase/ui-mantine';
-import { useAtomValue } from 'jotai';
-import { themeAtom } from '@/ottabase/state/appGlobalState';
+- What `@ottabase/ui` has: take it from there.
+- One part that it does not have: take Mantine, on that page.
+- A screen from a Mantine app: keep it as it is, and move it over later or never.
+- Dialogs, menus and notices: take them from `@ottabase/ui`. Two libraries that both hold the focus get in each other's
+  way.
 
-function App({ children }) {
-    const theme = useAtomValue(themeAtom);
+## Change how it looks
 
-    return (
-        <ProviderUIMantine themeOverride={mantineSlate} colorScheme={theme as 'light' | 'dark'}>
-            {children}
-        </ProviderUIMantine>
-    );
-}
-```
+Without a `baseTheme` it follows the [brand](../brand-engine/README.md): colours, fonts, corners and shadows, in light
+and in dark. Change the brand kit, and the Mantine parts change with it. Which value goes where is in
+`provider/appTheme.ts`.
 
-### Creating Custom Themes
+To change a detail, put your own theme on top. It wins over everything else:
 
 ```tsx
-import { ProviderUIMantine, createMantineTheme, mantineSlate, type MantineThemeConfig } from '@ottabase/ui-mantine';
-import { useAtomValue } from 'jotai';
-import { themeAtom } from '@/ottabase/state/appGlobalState';
+import { ProviderUIMantine } from '@ottabase/ui-mantine';
+import type { ReactNode } from 'react';
 
-const myThemeConfig: MantineThemeConfig = {
-    baseTheme: 'mantine-slate',
-    primaryColor: 'blue',
-    primaryShade: 6,
-    colors: {
-        brand: [
-            '#f0f9ff',
-            '#e0f2fe',
-            '#bae6fd',
-            '#7dd3fc',
-            '#38bdf8',
-            '#0ea5e9',
-            '#0284c7',
-            '#0369a1',
-            '#075985',
-            '#0c4a6e',
-        ],
-    },
-    components: {
-        Button: {
-            defaultProps: {
-                radius: 'md',
-            },
-        },
-    },
-};
+const theme = { components: { Button: { defaultProps: { radius: 'xl' } } } };
 
-const customTheme = createMantineTheme(myThemeConfig, mantineSlate);
-
-function App({ children }) {
-    const theme = useAtomValue(themeAtom);
-
-    return (
-        <ProviderUIMantine themeOverride={customTheme} colorScheme={theme as 'light' | 'dark'}>
-            {children}
-        </ProviderUIMantine>
-    );
-}
+export const Rounder = ({ children }: { children: ReactNode }) => (
+    <ProviderUIMantine colorScheme="light" themeOverride={theme}>
+        {children}
+    </ProviderUIMantine>
+);
 ```
 
-## Available Themes
+Keep the theme outside the component, as here, or it is worked out again on each render.
 
-- **mantineSlate**: Neutral slate theme with minimal UI patterns
-- **mantineGraphite**: High-contrast monochrome theme
-- **mantineAzure**: Structured blue theme for dashboards
-- **mantineAurora**: Luminous violet/blue theme with premium accents
+For a page that should not look like the rest, there are five whole themes. Name one as `baseTheme`:
 
-## Theme System Architecture
+| Theme              | Main colour |
+| ------------------ | ----------- |
+| `mantine-slate`    | Slate       |
+| `mantine-graphite` | Grey        |
+| `mantine-azure`    | Blue        |
+| `mantine-aurora`   | Violet      |
+| `mantine-artisan`  | Burgundy    |
 
-This package is part of Ottabase's centralized theme system:
+They do not follow the brand.
 
-- **Global State**: Theme is stored in `themeAtom` (from @ottabase/state) with automatic localStorage persistence
-- **Single Source of Truth**: All UI frameworks sync with global state
-- **One-Way Sync**: Mantine reads from global state, theme changes go through global state
+## Keep it to one part of a page
 
-See `THEME_ARCHITECTURE.md` in your app for the complete theme system documentation.
+Mantine writes its variables on the whole page. When a part of the page has a brand of its own, give that element an
+attribute and name it as `scope`:
 
-## Dependencies
+```tsx
+import { Slider } from '@mantine/core';
+import { ProviderUIMantine } from '@ottabase/ui-mantine';
 
-This package requires the following peer dependencies:
-
-- `react` >= 18.0.0
-- `react-dom` >= 18.0.0
-- `@mantine/core` ^8.3.1
-- `@mantine/hooks` ^8.3.1
-- `@mantine/modals` ^8.3.1
-- `@mantine/notifications` ^8.3.1
-- `@mantine/carousel` ^8.3.1
-
-The examples read the theme from `@ottabase/state`'s `themeAtom`, but the provider is controlled: pass `colorScheme`
-from whatever holds your app's theme.
-
-## Development
-
-```bash
-# Build the package
-pnpm build
-
-# Watch for changes
-pnpm dev
-
-# Clean build artifacts
-pnpm clean
+export const Corner = () => (
+    <ProviderUIMantine colorScheme="light" scope="[data-corner]">
+        <div data-corner="">
+            <Slider defaultValue={40} />
+        </div>
+    </ProviderUIMantine>
+);
 ```
 
-## Package Structure
+What opens over the page, such as a dropdown, is outside that element. Give it `withinPortal: false` to keep it inside.
 
-```
-ui-mantine/
-├── src/
-│   ├── index.ts         # Main entry point
-│   └── themeConfig.ts   # Theme configuration utilities
-├── provider/
-│   └── ProviderUIMantine.tsx   # Mantine provider component
-├── themes/
-│   ├── mantine-slate.ts
-│   ├── mantine-graphite.ts
-│   ├── mantine-azure.ts
-│   └── mantine-aurora.ts
-└── package.json
-```
+## Reference
+
+### Props of `ProviderUIMantine`
+
+| Prop            | Meaning                                                      | Default          |
+| --------------- | ------------------------------------------------------------ | ---------------- |
+| `colorScheme`   | `light` or `dark`                                            | Mantine's own    |
+| `baseTheme`     | `app`, or one of the five themes                             | `app`            |
+| `themeColors`   | More colours by name, ten shades each, for `color` on a part | None             |
+| `primaryColor`  | Which colour is the main one                                 | That of the look |
+| `scale`         | Makes everything larger or smaller                           | 1                |
+| `themeOverride` | Your own theme, on top of all this                           | None             |
+| `scope`         | The element that carries Mantine's variables                 | The page         |
+
+The provider also brings Mantine's `modals` and `notifications`, at the top right and five at most.
+
+### Exports
+
+| Export                                                                               | What it is                                              |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| `ProviderUIMantine`                                                                  | The provider. Also from `@ottabase/ui-mantine/provider` |
+| `mantineApp`                                                                         | The look that follows the brand                         |
+| `mantineSlate`, `mantineGraphite`, `mantineAzure`, `mantineAurora`, `mantineArtisan` | The five themes, as a start for your own                |
+| `createMantineTheme(config, theme)`                                                  | Your settings and one of these, made into one theme     |
+| `validateMantineThemeConfig(config)`                                                 | What is wrong with such settings, as a list             |
+
+A few parts and hooks of Mantine are here too, such as `Button`, `Card`, `Stack` and `useDisclosure`. Import all others
+from Mantine.
+
+## Limits
+
+- Do not import `@mantine/core/styles.css`. It restyles the text, buttons and fields of the whole app, until the page is
+  loaded again. The provider brings the styles of all parts without that.
+- After an upgrade of Mantine, run the tests of this package. They tell you when a new part has no styles yet.
+- Class names such as `mantine-Button-root` are not written, so CSS for them does nothing.
+- CSS of your own with Mantine's `rem()`, `light-dark()` or its mixins needs
+  [`postcss-preset-mantine`](https://mantine.dev/styles/postcss-preset/).

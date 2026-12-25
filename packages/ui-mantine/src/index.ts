@@ -5,6 +5,7 @@ export { default as ProviderUIMantine } from '../provider/ProviderUI';
 export type { ThemeColors, MantineThemePreset } from '../provider/ProviderUI';
 
 // Export themes
+export { mantineApp } from '../provider/appTheme';
 export { default as mantineSlate } from '../themes/mantine-slate';
 export { default as mantineGraphite } from '../themes/mantine-graphite';
 export { default as mantineAzure } from '../themes/mantine-azure';
@@ -13,12 +14,7 @@ export { default as mantineArtisan } from '../themes/mantine-artisan';
 
 // Export theme configuration utilities
 export type { MantineThemeConfig } from './themeConfig';
-export {
-    createMantineTheme,
-    validateMantineThemeConfig,
-    MANTINE_DEMO_COLOR_DEFAULT,
-    MANTINE_DEMO_THEME_COLORS,
-} from './themeConfig';
+export { createMantineTheme, validateMantineThemeConfig } from './themeConfig';
 
 // Re-export commonly used Mantine components
 export {
