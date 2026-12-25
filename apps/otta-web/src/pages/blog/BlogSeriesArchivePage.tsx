@@ -1,18 +1,10 @@
-/**
- * Public Blog Series Archive Page
- *
- * Shows series details (title, description) and an ordered list of posts in the series.
- */
-import { SEOHead } from '@/components/SEOHead';
+/** One series, its parts in reading order on one line. */
 import { BLOG_LIST_QUERY_CONFIG } from '@/config/queryConfig';
-import { formatDate, getActiveTheme, type BlogPostData } from '@ottabase/ottablog';
-import { defaultTheme } from '@ottabase/ottablog/renderer';
+import type { BlogPostData } from '@ottabase/ottablog';
 import { useApiQuery } from '@ottabase/ottaorm/client';
-import { Badge, Button } from '@ottabase/ui';
-import { Link, useParams, useSearch } from '@tanstack/react-router';
-import { localizedPostSearch } from './blogLinks';
-import { ArrowLeft, BookOpen } from 'lucide-react';
-import { useMemo } from 'react';
+import { useParams } from '@tanstack/react-router';
+import { ArchiveFrame, failure, useBlogLanguage } from './ArchiveFrame';
+import { PostEntry } from './PostEntry';
 
 interface BlogPostsResponse {
     data: BlogPostData[];
@@ -24,155 +16,76 @@ interface SeriesInfo {
     title: string;
     slug: string;
     description?: string | null;
-    status?: string;
+    isComplete?: boolean;
 }
 
 export function BlogSeriesArchivePage() {
-    const params = useParams({ strict: false });
-    const slug = (params as { slug?: string }).slug;
-    const searchParams = useSearch({ strict: false }) as { lang?: string };
-    const requestedLanguage = searchParams.lang || '';
-    const theme = useMemo(() => getActiveTheme() ?? defaultTheme, []);
-    const renderCard = theme.renderers.renderCard ?? defaultTheme.renderers.renderCard;
+    const { slug } = useParams({ strict: false }) as { slug?: string };
+    const lang = useBlogLanguage();
 
-    // Fetch series info
-    const { data: series, isLoading: isLoadingSeries } = useApiQuery<SeriesInfo>({
+    const {
+        data: series,
+        isLoading: isLoadingSeries,
+        error: lookupError,
+        refetch: lookAgain,
+    } = useApiQuery<SeriesInfo>({
         entity: 'post_series',
         queryKey: ['by-slug', slug],
         endpoint: `/api/blog/series/by-slug/${encodeURIComponent(slug ?? '')}`,
-        queryOptions: { enabled: !!slug, staleTime: 60_000 },
+        queryOptions: { enabled: !!slug, staleTime: 60_000, meta: { errorPresentation: 'inline' } },
     });
 
-    // Fetch posts in this series, ordered by seriesOrder
-    const { data: postsResponse, isLoading: isLoadingPosts } = useApiQuery<BlogPostsResponse>({
+    const {
+        data: response,
+        isLoading: isLoadingPosts,
+        error: postsError,
+        refetch: askAgain,
+    } = useApiQuery<BlogPostsResponse>({
         entity: 'posts',
-        queryKey: ['series-archive', slug, requestedLanguage],
+        queryKey: ['series-archive', slug, lang],
         endpoint:
             `/api/blog/posts?seriesId=${encodeURIComponent(series?.id ?? '')}&orderBy=seriesOrder&orderDirection=asc&perPage=50` +
-            (requestedLanguage ? '&lang=' + encodeURIComponent(requestedLanguage) : ''),
-        queryOptions: { enabled: !!series?.id, ...BLOG_LIST_QUERY_CONFIG },
+            (lang ? '&lang=' + encodeURIComponent(lang) : ''),
+        queryOptions: { enabled: !!series?.id, ...BLOG_LIST_QUERY_CONFIG, meta: { errorPresentation: 'inline' } },
     });
 
-    const posts = postsResponse?.data ?? [];
-    const isLoading = isLoadingSeries || isLoadingPosts;
-
-    if (isLoading) {
-        return (
-            <div className="max-w-4xl mx-auto px-4 py-8 space-y-8" aria-busy="true">
-                <span className="sr-only">Loading series...</span>
-                <div className="h-8 w-32 animate-pulse rounded-lg bg-muted/40" />
-                <div className="space-y-2">
-                    <div className="h-3 w-24 animate-pulse rounded-full bg-muted/40" />
-                    <div className="h-9 w-64 animate-pulse rounded-lg bg-muted/40" />
-                </div>
-                <div className="space-y-4">
-                    <div className="h-28 animate-pulse rounded-xl bg-muted/40" />
-                    <div className="h-28 animate-pulse rounded-xl bg-muted/40" />
-                    <div className="h-28 animate-pulse rounded-xl bg-muted/40" />
-                </div>
-            </div>
-        );
-    }
-
-    if (!series) {
-        return (
-            <div className="mx-auto max-w-md rounded-xl bg-muted/40 px-6 py-12 text-center">
-                <h1 className="text-lg font-semibold tracking-tight">Series Not Found</h1>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                    The series you're looking for doesn't exist.
-                </p>
-                <Button asChild variant="ghost" size="sm" className="mt-4 gap-1.5 text-muted-foreground">
-                    <Link to="/blog">
-                        <ArrowLeft className="h-4 w-4" />
-                        Back to Blog
-                    </Link>
-                </Button>
-            </div>
-        );
-    }
-
+    const posts = response?.data ?? [];
+    const loading = isLoadingSeries || isLoadingPosts;
+    const parts = `${posts.length} ${posts.length === 1 ? 'part' : 'parts'}`;
     return (
-        <div className={theme.config?.classes?.archiveContainer || 'max-w-4xl mx-auto px-4 py-8 space-y-8'}>
-            <SEOHead
-                title={`${series.title} — Blog Series`}
-                description={series.description || `All posts in the "${series.title}" series`}
-            />
-
-            {/* Back link */}
-            <Button asChild variant="ghost" size="sm" className="-ml-2 w-fit gap-1.5 text-muted-foreground">
-                <Link to="/blog">
-                    <ArrowLeft className="h-4 w-4" />
-                    Back to Blog
-                </Link>
-            </Button>
-
-            {/* Series header */}
-            <div className="space-y-1.5">
-                <p className="flex items-center gap-1.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                    <BookOpen className="h-3.5 w-3.5" />
-                    Series
-                </p>
-                <div className="flex flex-wrap items-center gap-3">
-                    <h1 className={theme.config?.classes?.archiveTitle || 'text-3xl font-bold tracking-tight'}>
-                        {series.title}
-                    </h1>
-                    {series.status && (
-                        <Badge
-                            variant="secondary"
-                            className="rounded-full border-transparent bg-background text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border"
-                        >
-                            {series.status}
-                        </Badge>
-                    )}
+        <ArchiveFrame
+            kind="Series"
+            title={loading ? null : series?.title}
+            seo={{
+                title: `${series?.title}, a series`,
+                description: series?.description || `All the parts of ${series?.title}, in order`,
+            }}
+            description={series?.description}
+            count={posts.length ? (series?.isComplete ? `${parts}, complete` : `${parts} so far`) : undefined}
+            failed={failure([lookupError, lookAgain], [postsError, askAgain])}
+            missing={{
+                title: 'There is no such series',
+                text: 'It may have been renamed. Its posts are still on the blog.',
+            }}
+            empty="The first part is still being written"
+        >
+            {posts.length > 0 ? (
+                <div className="border-t border-input pt-10">
+                    <ol className="series-line">
+                        {posts.map((post, index) => (
+                            <li key={post.id}>
+                                {/* An unnumbered part takes its place in the line */}
+                                <PostEntry
+                                    post={{ ...post, seriesOrder: post.seriesOrder ?? index + 1 }}
+                                    lang={lang}
+                                    showSeries
+                                />
+                            </li>
+                        ))}
+                    </ol>
                 </div>
-                {series.description && <p className="max-w-3xl text-muted-foreground">{series.description}</p>}
-                <p className="pt-1 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                    {posts.length} {posts.length === 1 ? 'part' : 'parts'}
-                </p>
-            </div>
-
-            {/* Posts list (ordered) */}
-            {posts.length === 0 ? (
-                <div className="rounded-xl bg-muted/40 py-12 text-center">
-                    <p className="text-sm text-muted-foreground">No posts in this series yet.</p>
-                </div>
-            ) : (
-                <div className="space-y-4">
-                    {posts.map((post, index) => {
-                        // Ensure series order is always set for renderCard
-                        const postWithOrder = { ...post, seriesOrder: post.seriesOrder ?? index + 1 };
-                        return (
-                            <Link
-                                key={post.id}
-                                to="/blog/$slug"
-                                params={{ slug: post.slug }}
-                                search={localizedPostSearch(post, requestedLanguage)}
-                                className="group block rounded-xl outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                            >
-                                {renderCard ? (
-                                    renderCard(postWithOrder, {
-                                        post: postWithOrder,
-                                        showHeroImage: true,
-                                        showExcerpt: true,
-                                        showMetadata: true,
-                                        formatDate,
-                                    })
-                                ) : (
-                                    <article className="rounded-xl bg-muted/40 p-5 transition-colors duration-normal group-hover:bg-muted/70">
-                                        <h2 className="text-[0.9375rem] font-semibold">{post.title}</h2>
-                                        {post.excerpt && (
-                                            <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                                                {post.excerpt}
-                                            </p>
-                                        )}
-                                    </article>
-                                )}
-                            </Link>
-                        );
-                    })}
-                </div>
-            )}
-        </div>
+            ) : null}
+        </ArchiveFrame>
     );
 }
 

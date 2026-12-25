@@ -1,91 +1,49 @@
 /**
- * Public Blog List Page
+ * The blog's front page: a lead story, two more worth a picture, then everything in the order it came out.
  *
- * Displays published blog posts with filtering and pagination.
- * Uses public API so protected posts only return excerpt (no full body).
+ * Reads the public list, so a protected post arrives with its summary and no body.
  */
-import { safeImageProps } from '@ottabase/utils/sanitize';
+import { ReadingSheet } from '@/components/ReadingSheet';
 import { SEOHead } from '@/components/SEOHead';
 import { BLOG_LIST_QUERY_CONFIG, SERIES_LIST_QUERY_CONFIG } from '@/config/queryConfig';
 import { useSession } from '@/lib/auth';
-import type { PostAuthor } from '@/types/blog';
 import {
     CONTENT_TYPES,
     contentTypeLabel,
-    formatDate,
+    formatShortDate,
+    type BlogPostData,
     type ContentType,
-    type HeroImage,
-    type PhotoJournalItem,
 } from '@ottabase/ottablog';
-import { BlurbRenderer, PhotoJournalRenderer } from '@ottabase/ottablog/renderer';
+import { BlogPagination } from '@ottabase/ottablog/pagination';
 import { createModelHooks, useApiQuery } from '@ottabase/ottaorm/client';
 import {
-    Badge,
     Button,
-    Card,
-    CardContent,
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuTrigger,
-    Input,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    GlideMarker,
     NativeSelect,
     NativeSelectOption,
+    SearchField,
+    Skeleton,
     useDebouncedCallback,
+    useGlide,
 } from '@ottabase/ui';
 import { hasGrantedPermission } from '@ottabase/utils/permissions';
+import { safeImageProps } from '@ottabase/utils/sanitize';
 import { Link, useSearch } from '@tanstack/react-router';
+import { ChevronDown, PenLine, Search } from 'lucide-react';
+import { useRef, useState } from 'react';
+import './blog.css';
 import { localizedPostSearch } from './blogLinks';
-import {
-    ArrowRight,
-    Calendar,
-    ChevronDown,
-    ChevronLeft,
-    ChevronRight,
-    Clock,
-    Lock,
-    Plus,
-    Search,
-    Tag,
-    User,
-} from 'lucide-react';
-import { useState, type ReactNode } from 'react';
-import { partitionBlogTimeline } from './blogTimeline';
-
-interface BlogPostTag {
-    id: string;
-    name: string;
-    slug: string;
-}
-
-interface BlogPost {
-    id: string;
-    title: string;
-    slug: string;
-    excerpt: string | null;
-    blurbText: string | null;
-    photoNote: string | null;
-    photoAlbum: PhotoJournalItem[] | null;
-    contentType: ContentType;
-    status: string;
-    heroImage: HeroImage | null;
-    // Author from User relationship
-    authorId?: string | null;
-    author?: PostAuthor | null;
-    readingTimeMinutes: number | null;
-    isFeatured: boolean;
-    isProtected?: boolean;
-    publishedAt: string | null;
-    seriesId: string | null;
-    seriesTitle?: string | null;
-    categories?: { id: string; name: string; slug: string }[];
-    tags?: BlogPostTag[];
-    viewCount?: number;
-    language?: string;
-    baseLanguage?: string;
-    baseSlug?: string;
-    translationId?: string;
-}
+import { arrangeFrontPage, matchesFilter } from './blogTimeline';
+import { PostsByMonth } from './PostEntry';
 
 interface BlogSeries {
     id: string;
@@ -95,25 +53,8 @@ interface BlogSeries {
 }
 
 interface BlogListResponse {
-    data: BlogPost[];
+    data: BlogPostData[];
     pagination: { page: number; perPage: number; total: number; totalPages: number };
-}
-
-function PublishedDateLink({ publishedAt }: { publishedAt: string }) {
-    const date = new Date(publishedAt);
-    if (Number.isNaN(date.getTime())) return <span>{formatDate(publishedAt)}</span>;
-
-    return (
-        <Link
-            to="/blog/archive/$year/$month"
-            params={{ year: String(date.getUTCFullYear()), month: String(date.getUTCMonth() + 1) }}
-            className="flex items-center gap-1 hover:text-foreground"
-            aria-label={`View posts from ${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`}
-        >
-            <Calendar className="h-3 w-3" />
-            {formatDate(publishedAt, { timeZone: 'UTC' })}
-        </Link>
-    );
 }
 
 const blogSeriesHooks = createModelHooks<BlogSeries>({
@@ -122,9 +63,19 @@ const blogSeriesHooks = createModelHooks<BlogSeries>({
 
 const POSTS_PER_PAGE = 12;
 
+/** What a reader calls each kind. The words an editor picks from (CONTENT_TYPES) name one post, these name many. */
+const KINDS: { value: ContentType | ''; label: string }[] = [
+    { value: '', label: 'Everything' },
+    { value: 'blog', label: 'Articles' },
+    { value: 'blurb', label: 'Thoughts' },
+    { value: 'photo', label: 'Photo journals' },
+    { value: 'news', label: 'News' },
+    { value: 'announcement', label: 'Announcements' },
+    { value: 'docs', label: 'Guides' },
+];
+
 export function BlogListPage() {
-    const searchParams = useSearch({ strict: false }) as { lang?: string };
-    const requestedLanguage = searchParams.lang || '';
+    const lang = (useSearch({ strict: false }) as { lang?: string }).lang || '';
     const { user } = useSession();
     // Editorial CTAs are for people who can actually write: /studio is gated on posts:update, and
     // every write is re-checked server-side. "Signed in" is not a content permission — showing the
@@ -133,484 +84,384 @@ export function BlogListPage() {
     const [search, setSearch] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
     const [contentType, setContentType] = useState<ContentType | ''>('');
-    const [seriesFilter, setSeriesFilter] = useState('');
-    const [currentPage, setCurrentPage] = useState(1);
-    // Debounce search input (300ms)
+    const [seriesId, setSeriesId] = useState('');
+    const [page, setPage] = useState(1);
+    const list = useRef<HTMLDivElement>(null);
     const applySearch = useDebouncedCallback((term: string) => {
         setDebouncedSearch(term);
-        setCurrentPage(1);
+        setPage(1);
     }, 300);
 
-    // Build query params for the public blog API
-    const blogListParams = new URLSearchParams();
-    blogListParams.set('page', String(currentPage));
-    blogListParams.set('perPage', String(POSTS_PER_PAGE));
-    if (contentType) blogListParams.set('contentType', contentType);
-    if (seriesFilter) blogListParams.set('seriesId', seriesFilter);
-    if (debouncedSearch) blogListParams.set('search', debouncedSearch);
-    if (requestedLanguage) blogListParams.set('lang', requestedLanguage);
+    const params = new URLSearchParams({ page: String(page), perPage: String(POSTS_PER_PAGE) });
+    if (contentType) params.set('contentType', contentType);
+    if (seriesId) params.set('seriesId', seriesId);
+    if (debouncedSearch) params.set('search', debouncedSearch);
+    if (lang) params.set('lang', lang);
 
     // useApiQuery with entity:'posts' namespaces the key as ['posts', 'list', { ... }].
     // The posts model hooks (create/update/delete) invalidate the ['posts', 'list'] family, so their
     // writes refresh this cache. There is no provider-level mutation observer.
-    const { data: listResponse, isLoading } = useApiQuery<BlogListResponse>({
+    const { data, isLoading, isPlaceholderData, error, refetch } = useApiQuery<BlogListResponse>({
         entity: 'posts',
-        queryKey: [
-            'list',
-            { page: currentPage, contentType, seriesFilter, search: debouncedSearch, language: requestedLanguage },
-        ],
-        endpoint: `/api/blog/posts?${blogListParams.toString()}`,
-        queryOptions: BLOG_LIST_QUERY_CONFIG,
+        queryKey: ['list', { page, contentType, seriesFilter: seriesId, search: debouncedSearch, language: lang }],
+        endpoint: `/api/blog/posts?${params.toString()}`,
+        queryOptions: { ...BLOG_LIST_QUERY_CONFIG, placeholderData: (previous) => previous },
     });
+    const { data: series = [] } = blogSeriesHooks.useList(undefined, SERIES_LIST_QUERY_CONFIG);
 
-    // Fetch series for filter dropdown
-    const { data: seriesData } = blogSeriesHooks.useList(undefined, SERIES_LIST_QUERY_CONFIG);
+    const filter = { contentType, seriesId, search };
+    const filtered = Boolean(contentType || seriesId || search.trim());
+    const typing = search.trim() !== debouncedSearch.trim();
+    // Answer at once with the posts already here; the server's answer takes their place
+    const loaded = data?.data ?? [];
+    const posts = isPlaceholderData || typing ? loaded.filter((post) => matchesFilter(post, filter)) : loaded;
+    const settled = !isLoading && !isPlaceholderData && !typing;
+    const blank = settled && !filtered && posts.length === 0 && !error;
+    const { lead, pair, rest } = filtered || page > 1 ? { lead: null, pair: [], rest: posts } : arrangeFrontPage(posts);
 
-    const posts = listResponse?.data ?? [];
-    const pagination = listResponse?.pagination ?? { page: 1, perPage: POSTS_PER_PAGE, total: 0, totalPages: 1 };
-    const series = seriesData || [];
-
-    // Reset to page 1 when filters change
-    const handleFilterChange = (callback: () => void) => {
-        callback();
-        setCurrentPage(1);
+    const choose = (change: () => void) => {
+        change();
+        setPage(1);
+    };
+    const clear = () =>
+        choose(() => {
+            setContentType('');
+            setSeriesId('');
+            setSearch('');
+            setDebouncedSearch('');
+        });
+    const turnTo = (next: number) => {
+        setPage(next);
+        list.current?.scrollIntoView({ block: 'start' });
     };
 
-    // Blurbs remain chronological; highlight-capable articles and photo journals can enter the featured rail.
-    const { featuredPosts, timelinePosts } = partitionBlogTimeline(posts);
-
     return (
-        // One measure for the whole page, matching the detail view: the default theme's container
-        // is `max-w-3xl mx-auto`, so a reader moving between list and post keeps the same column.
-        // Rhythm is two steps only — space-y-12 between page sections, space-y-6 between items.
-        <div className="mx-auto w-full max-w-3xl space-y-12">
-            {/* SEO Meta Tags */}
+        <ReadingSheet>
             <SEOHead
-                title="Blog - Stories, Thoughts, and Photo Journals"
-                description="Photo journals, short thoughts, articles, tutorials, and updates from our team."
+                title="Blog"
+                description="Articles, short thoughts and photo journals from the people behind this site."
                 ogType="website"
                 twitterCard="summary_large_image"
             />
+            <div className="blog-page">
+                <header className="blog-masthead">
+                    <h1>Blog</h1>
+                    <div className="flex flex-col items-start gap-4">
+                        <p>Articles, short thoughts and photographs, the newest first.</p>
+                        {canWrite && !blank && <WriteMenu />}
+                    </div>
+                </header>
 
-            {/* Header */}
-            <div className="flex flex-col items-start gap-4 sm:flex-row sm:justify-between">
-                <div className="space-y-1.5">
-                    <h1 className="text-3xl font-bold tracking-tight">Blog</h1>
-                    <p className="text-lg text-muted-foreground">
-                        Photo journals, short thoughts, articles, tutorials, and updates from our team.
-                    </p>
-                </div>
-                {canWrite && (
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                            <Button className="shrink-0">
-                                <Plus className="mr-2 h-4 w-4" />
-                                Write
-                                <ChevronDown className="ml-1 h-4 w-4" />
-                            </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                            {Object.entries(CONTENT_TYPES).map(([value, { label }]) => (
-                                <DropdownMenuItem key={value} asChild>
-                                    <Link to="/studio/new" search={{ contentType: value }}>
-                                        {label}
-                                    </Link>
-                                </DropdownMenuItem>
-                            ))}
-                        </DropdownMenuContent>
-                    </DropdownMenu>
-                )}
-            </div>
-
-            {/* Filters */}
-            <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
-                <div className="relative w-full sm:w-80">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                        placeholder="Search posts..."
-                        value={search}
-                        onChange={(e) => {
-                            setSearch(e.target.value);
-                            applySearch(e.target.value);
+                {/* Nothing to choose from yet: the page is only its title and the way to start */}
+                {!blank && (
+                    <Filters
+                        contentType={contentType}
+                        onContentType={(value) => choose(() => setContentType(value))}
+                        series={series}
+                        seriesId={seriesId}
+                        onSeries={(value) => choose(() => setSeriesId(value))}
+                        search={search}
+                        onSearch={(value) => {
+                            setSearch(value);
+                            applySearch(value);
                         }}
-                        className="h-9 pl-10"
                     />
-                </div>
+                )}
 
-                <div className="flex gap-2">
-                    <NativeSelect
-                        value={contentType}
-                        onChange={(e) => handleFilterChange(() => setContentType(e.target.value as ContentType | ''))}
-                        aria-label="Filter by content type"
-                    >
-                        <NativeSelectOption value="">All Types</NativeSelectOption>
-                        {Object.entries(CONTENT_TYPES).map(([value, { label }]) => (
-                            <NativeSelectOption key={value} value={value}>
-                                {label}
-                            </NativeSelectOption>
-                        ))}
-                    </NativeSelect>
-
-                    {series.length > 0 && (
-                        <NativeSelect
-                            value={seriesFilter}
-                            onChange={(e) => handleFilterChange(() => setSeriesFilter(e.target.value))}
-                            aria-label="Filter by series"
-                        >
-                            <NativeSelectOption value="">All Series</NativeSelectOption>
-                            {series.map((s) => (
-                                <NativeSelectOption key={s.id} value={s.id}>
-                                    {s.title}
-                                </NativeSelectOption>
-                            ))}
-                        </NativeSelect>
+                <div ref={list} className="scroll-mt-[calc(var(--header-h)+1rem)]" aria-busy={!settled}>
+                    {isLoading ? (
+                        <FrontPageSkeleton />
+                    ) : error && loaded.length === 0 ? (
+                        <Empty variant="plain" tone="red" className="py-24">
+                            <EmptyTitle>The posts did not load</EmptyTitle>
+                            <EmptyDescription>Nothing is lost. Check your connection and ask again.</EmptyDescription>
+                            <EmptyContent>
+                                <Button variant="outline" onClick={() => refetch()}>
+                                    Try again
+                                </Button>
+                            </EmptyContent>
+                        </Empty>
+                    ) : posts.length === 0 && settled ? (
+                        <NothingHere filtered={filtered} search={search.trim()} onClear={clear} canWrite={canWrite} />
+                    ) : (
+                        <>
+                            {lead && <LeadStory post={lead} lang={lang} />}
+                            {pair.length > 0 && (
+                                <div className="mt-14 grid gap-x-8 gap-y-12 border-t border-input pt-8 sm:grid-cols-2 md:mt-20">
+                                    {pair.map((post) => (
+                                        <Feature key={post.id} post={post} lang={lang} />
+                                    ))}
+                                </div>
+                            )}
+                            {rest.length > 0 && (
+                                <div
+                                    className={lead ? 'mt-16 md:mt-24' : '-mt-8 [&_.blog-month:first-child]:border-t-0'}
+                                >
+                                    <PostsByMonth posts={rest} lang={lang} />
+                                </div>
+                            )}
+                            {data && data.pagination.totalPages > 1 && (
+                                <div className="mt-12">
+                                    <BlogPagination
+                                        page={page}
+                                        lastPage={data.pagination.totalPages}
+                                        isLoading={isPlaceholderData}
+                                        onPageChange={turnTo}
+                                    />
+                                </div>
+                            )}
+                        </>
                     )}
                 </div>
             </div>
+        </ReadingSheet>
+    );
+}
 
-            {/* Loading: same stack and rhythm as the timeline it becomes, so nothing jumps. */}
-            {isLoading && (
-                <div className="space-y-6" aria-busy="true">
-                    <span className="sr-only">Loading posts...</span>
-                    {Array.from({ length: 4 }, (_, index) => (
-                        <div key={index} className="h-40 animate-pulse rounded-2xl bg-muted/40" />
+function WriteMenu() {
+    return (
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                <Button>
+                    <PenLine />
+                    Write
+                    <ChevronDown />
+                </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-72">
+                {Object.entries(CONTENT_TYPES).map(([value, { label, description }]) => (
+                    <DropdownMenuItem key={value} asChild>
+                        <Link to="/studio/new" search={{ contentType: value }} className="!grid gap-0.5 !py-2">
+                            <span className="font-medium">{label}</span>
+                            <span className="text-xs text-muted-foreground">{description}</span>
+                        </Link>
+                    </DropdownMenuItem>
+                ))}
+            </DropdownMenuContent>
+        </DropdownMenu>
+    );
+}
+
+function Filters({
+    contentType,
+    onContentType,
+    series,
+    seriesId,
+    onSeries,
+    search,
+    onSearch,
+}: {
+    contentType: ContentType | '';
+    onContentType: (value: ContentType | '') => void;
+    series: BlogSeries[];
+    seriesId: string;
+    onSeries: (value: string) => void;
+    search: string;
+    onSearch: (value: string) => void;
+}) {
+    const glide = useGlide<HTMLDivElement>({ hover: false });
+    return (
+        <div className="mb-8 flex flex-col gap-3 border-b border-input lg:flex-row lg:items-end lg:justify-between lg:gap-8">
+            <div className="order-2 -mx-4 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0 lg:order-1">
+                <div
+                    ref={glide}
+                    role="group"
+                    aria-label="Kind of post"
+                    className="relative isolate -mb-px flex w-max gap-6"
+                >
+                    <GlideMarker variant="line" />
+                    {KINDS.map((kind) => (
+                        <button
+                            key={kind.value}
+                            type="button"
+                            data-glide-item=""
+                            data-glide-active={kind.value === contentType}
+                            aria-pressed={kind.value === contentType}
+                            onClick={() => onContentType(kind.value)}
+                            className="h-11 rounded-md text-sm font-medium text-muted-foreground transition-colors duration-fast ease-theme hover:text-foreground aria-pressed:text-foreground"
+                        >
+                            {kind.label}
+                        </button>
                     ))}
                 </div>
-            )}
+            </div>
 
-            {/* No posts */}
-            {!isLoading && posts.length === 0 && (
-                <div className="rounded-2xl bg-muted/40 py-12 text-center">
-                    <p className="text-sm text-muted-foreground">No posts found.</p>
-                </div>
-            )}
-
-            {/* Featured Posts */}
-            {featuredPosts.length > 0 && (
-                <section className="space-y-5">
-                    <h2 className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                        Featured
-                    </h2>
-                    <div className="grid gap-6 md:grid-cols-2">
-                        {featuredPosts.map((post) => (
-                            <FeaturedPostCard key={post.id} post={post} activeLanguage={requestedLanguage} />
+            <div className="order-1 flex flex-wrap gap-2 lg:order-2 lg:pb-2">
+                {series.length > 0 && (
+                    <NativeSelect
+                        value={seriesId}
+                        onChange={(event) => onSeries(event.target.value)}
+                        aria-label="Series"
+                        className="max-w-full shrink-0"
+                    >
+                        <NativeSelectOption value="">Any series</NativeSelectOption>
+                        {series.map((item) => (
+                            <NativeSelectOption key={item.id} value={item.id}>
+                                {item.title}
+                            </NativeSelectOption>
                         ))}
-                    </div>
-                </section>
-            )}
+                    </NativeSelect>
+                )}
+                <SearchField
+                    label="Search the blog"
+                    value={search}
+                    onChange={onSearch}
+                    className="min-w-36 flex-1 sm:w-auto lg:w-60 lg:flex-none"
+                />
+            </div>
+        </div>
+    );
+}
 
-            {/* Chronological timeline: blurbs stay interleaved with full posts. */}
-            {timelinePosts.length > 0 && (
-                <section className="space-y-5">
-                    <h2 className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                        Latest
-                    </h2>
-                    {/* Mixed shapes sit here — a bordered thought, an image collage, an article card.
-                        They need more air between them than a uniform list would. */}
-                    <div className="space-y-6">
-                        {/* A protected post ships no body (the API blanks it), so it falls back to
-                            PostCard, which renders the lock affordance instead of an empty frame. */}
-                        {timelinePosts.map((post) =>
-                            post.isProtected ? (
-                                <PostCard key={post.id} post={post} activeLanguage={requestedLanguage} />
-                            ) : post.contentType === 'blurb' ? (
-                                <Link
-                                    key={post.id}
-                                    to="/blog/$slug"
-                                    params={{ slug: post.slug }}
-                                    search={localizedPostSearch(post, requestedLanguage)}
-                                    aria-label={`Open thought from ${post.author?.name || 'author'}`}
-                                    // Matches the blurb card's bound edge so the focus ring traces the card, not a rounded box around it.
-                                    className="group block rounded-l-sm rounded-r-2xl outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                                >
-                                    <BlurbRenderer post={post} variant="timeline" formatDate={formatDate} />
-                                </Link>
-                            ) : post.contentType === 'photo' ? (
-                                <Link
-                                    key={post.id}
-                                    to="/blog/$slug"
-                                    params={{ slug: post.slug }}
-                                    search={localizedPostSearch(post, requestedLanguage)}
-                                    aria-label={`Open photo journal ${post.title}`}
-                                    className="group block rounded-2xl outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                                >
-                                    <PhotoJournalRenderer post={post} variant="timeline" formatDate={formatDate} />
-                                </Link>
-                            ) : (
-                                <PostCard key={post.id} post={post} />
-                            ),
-                        )}
-                    </div>
-                </section>
-            )}
-
-            {/* Pagination Controls */}
-            {!isLoading && posts.length > 0 && (
-                <div className="flex items-center justify-center gap-4">
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-muted-foreground"
-                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                        disabled={currentPage === 1}
-                    >
-                        <ChevronLeft className="h-4 w-4 mr-1" />
-                        Previous
-                    </Button>
-                    <span className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                        Page {currentPage}
-                    </span>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="text-muted-foreground"
-                        onClick={() => setCurrentPage((p) => p + 1)}
-                        disabled={currentPage >= pagination.totalPages}
-                    >
-                        Next
-                        <ChevronRight className="h-4 w-4 ml-1" />
-                    </Button>
-                </div>
+/** Who and when, under a story on the front page. */
+function StoryLine({ post }: { post: BlogPostData }) {
+    const photos = post.contentType === 'photo' ? (post.photoAlbum?.length ?? 0) : 0;
+    return (
+        <div className="blog-byline blog-byline--sm">
+            {post.author?.name && <span className="font-medium text-foreground">{post.author.name}</span>}
+            {post.publishedAt && <time>{formatShortDate(post.publishedAt)}</time>}
+            {post.isProtected ? (
+                <span>Needs a password</span>
+            ) : photos ? (
+                <span>
+                    {photos} {photos === 1 ? 'photograph' : 'photographs'}
+                </span>
+            ) : post.readingTimeMinutes ? (
+                <span>{post.readingTimeMinutes} min read</span>
+            ) : null}
+            {post.contentType && !['blog', 'photo'].includes(post.contentType) && (
+                <span>{contentTypeLabel(post.contentType)}</span>
             )}
         </div>
     );
 }
 
-/**
- * A card's hero image as a second way into the post: the title is a small target, the image is
- * the obvious one. Out of the tab order and hidden from assistive tech, so keyboard and screen
- * reader users meet one link per post (the title), not two.
- */
-function PostImageLink({
-    post,
-    activeLanguage,
-    className,
-    children,
+const storyImage = (post: BlogPostData, sizes: string) =>
+    safeImageProps(post.heroImage?.image ?? post.photoAlbum?.[0]?.image, sizes);
+
+function LeadStory({ post, lang }: { post: BlogPostData; lang: string }) {
+    const image = storyImage(post, '(min-width: 86rem) 46rem, (min-width: 64rem) 57vw, 100vw');
+    return (
+        <article className="blog-post">
+            <Link
+                to="/blog/$slug"
+                params={{ slug: post.slug }}
+                search={localizedPostSearch(post, lang)}
+                className="blog-lead"
+                data-picture={image ? '' : undefined}
+            >
+                {image && (
+                    <div className="blog-picture">
+                        <img {...image} alt="" loading="eager" decoding="async" fetchPriority="high" />
+                    </div>
+                )}
+                <div className="flex flex-col items-start gap-5">
+                    <h2>
+                        <span>{post.title}</span>
+                    </h2>
+                    {(post.excerpt || post.photoNote) && (
+                        <p className="max-w-[34rem] text-pretty text-lg leading-relaxed text-muted-foreground">
+                            {post.excerpt || post.photoNote}
+                        </p>
+                    )}
+                    <StoryLine post={post} />
+                </div>
+            </Link>
+        </article>
+    );
+}
+
+function Feature({ post, lang }: { post: BlogPostData; lang: string }) {
+    const image = storyImage(post, '(min-width: 86rem) 38rem, (min-width: 40rem) 48vw, 100vw');
+    return (
+        <article className="blog-post">
+            <Link
+                to="/blog/$slug"
+                params={{ slug: post.slug }}
+                search={localizedPostSearch(post, lang)}
+                className="blog-feature flex flex-col gap-3 rounded-2xl"
+            >
+                {image && (
+                    <div className="blog-picture mb-2">
+                        <img {...image} alt="" loading="lazy" decoding="async" />
+                    </div>
+                )}
+                <h3>
+                    <span>{post.title}</span>
+                </h3>
+                {(post.excerpt || post.photoNote) && (
+                    <p className="line-clamp-2 max-w-[34rem] text-pretty text-[0.9375rem] leading-relaxed text-muted-foreground">
+                        {post.excerpt || post.photoNote}
+                    </p>
+                )}
+                <StoryLine post={post} />
+            </Link>
+        </article>
+    );
+}
+
+function NothingHere({
+    filtered,
+    search,
+    onClear,
+    canWrite,
 }: {
-    post: BlogPost;
-    activeLanguage?: string;
-    className: string;
-    children: ReactNode;
+    filtered: boolean;
+    search: string;
+    onClear: () => void;
+    canWrite: boolean;
 }) {
     return (
-        <Link
-            to="/blog/$slug"
-            params={{ slug: post.slug }}
-            search={localizedPostSearch(post, activeLanguage)}
-            tabIndex={-1}
-            aria-hidden="true"
-            className={`block ${className}`}
-        >
-            {children}
-        </Link>
+        <Empty variant="plain" className="py-24">
+            <EmptyIcon>{filtered ? <Search /> : <PenLine />}</EmptyIcon>
+            <EmptyTitle>
+                {filtered
+                    ? search
+                        ? `Nothing about “${search}”`
+                        : 'Nothing of that kind yet'
+                    : 'The first post is not written yet'}
+            </EmptyTitle>
+            <EmptyDescription>
+                {filtered
+                    ? 'Try another word, or go back to everything.'
+                    : canWrite
+                      ? 'One sentence is enough to start. It stays a draft until you publish it.'
+                      : 'Come back soon.'}
+            </EmptyDescription>
+            {(filtered || canWrite) && (
+                <EmptyContent>
+                    {filtered ? (
+                        <Button variant="outline" onClick={onClear}>
+                            Show everything
+                        </Button>
+                    ) : (
+                        <WriteMenu />
+                    )}
+                </EmptyContent>
+            )}
+        </Empty>
     );
 }
 
-function FeaturedPostCard({ post, activeLanguage }: { post: BlogPost; activeLanguage?: string }) {
-    // Featured cards sit two to a row in the 48rem column from md up.
-    const hero = safeImageProps(post.heroImage?.image, '(min-width: 48rem) 24rem, 100vw');
-    const photoCount = post.photoAlbum?.length ?? 0;
+/** The shape of the page to come, so nothing jumps when it does. */
+function FrontPageSkeleton() {
     return (
-        <Card className="group h-full overflow-hidden rounded-2xl border-transparent bg-muted/40 shadow-none transition-colors duration-normal hover:bg-muted/70">
-            {hero && (
-                <PostImageLink post={post} activeLanguage={activeLanguage} className="relative h-48 overflow-hidden">
-                    <img
-                        {...hero}
-                        alt={post.heroImage?.alt || post.title}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover"
-                    />
-                    <div className="absolute right-3 top-3 rounded-full bg-background/80 px-2.5 py-1 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                        {post.contentType === 'photo' ? `Featured · ${photoCount} frames` : 'Featured'}
-                    </div>
-                </PostImageLink>
-            )}
-            <CardContent className="p-6">
-                {post.contentType !== 'blog' && (
-                    <span className="mb-2 inline-flex items-center rounded-full bg-background px-2.5 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                        {contentTypeLabel(post.contentType)}
-                    </span>
-                )}
-                <h3 className="mb-2 flex items-center gap-2 font-serif text-xl font-semibold leading-snug tracking-[-0.02em] line-clamp-2">
-                    <Link
-                        to="/blog/$slug"
-                        params={{ slug: post.slug }}
-                        search={localizedPostSearch(post, activeLanguage)}
-                        className="hover:underline focus-visible:outline-hidden"
-                    >
-                        {post.title}
-                        {post.isProtected && (
-                            <Lock className="h-4 w-4 text-muted-foreground shrink-0" aria-label="Password protected" />
-                        )}
-                    </Link>
-                </h3>
-                {post.excerpt && (
-                    <p className="mb-4 text-sm leading-relaxed text-muted-foreground line-clamp-3">{post.excerpt}</p>
-                )}
-                {post.tags && post.tags.length > 0 && (
-                    <div className="mb-3 flex flex-wrap gap-1.5">
-                        {post.tags.map((tag) => (
-                            <Badge
-                                key={tag.id}
-                                variant="outline"
-                                className="rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border"
-                            >
-                                <Tag className="h-2.5 w-2.5 mr-1" />
-                                {tag.name}
-                            </Badge>
-                        ))}
-                    </div>
-                )}
-                {post.categories && post.categories.length > 0 && (
-                    <div className="mb-3 flex flex-wrap gap-1.5">
-                        {post.categories.map((cat) => (
-                            <Badge
-                                key={cat.id}
-                                variant="secondary"
-                                className="rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border"
-                            >
-                                {cat.name}
-                            </Badge>
-                        ))}
-                    </div>
-                )}
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                    {post.author?.name && (
-                        <span className="flex items-center gap-1">
-                            <User className="h-3 w-3" />
-                            {post.author.name}
-                        </span>
-                    )}
-                    {post.publishedAt && <PublishedDateLink publishedAt={post.publishedAt} />}
-                    {post.contentType === 'photo' ? (
-                        <span className="flex items-center gap-1">{photoCount} photographs</span>
-                    ) : post.readingTimeMinutes ? (
-                        <span className="flex items-center gap-1">
-                            <Clock className="h-3 w-3" />
-                            {post.readingTimeMinutes} min
-                        </span>
-                    ) : null}
+        <div>
+            <span className="sr-only">Loading posts</span>
+            <div className="grid items-center gap-8 lg:grid-cols-[7fr_5fr] lg:gap-12">
+                <Skeleton className="aspect-[3/2] rounded-2xl" />
+                <div className="flex flex-col gap-4">
+                    <Skeleton className="h-11 w-11/12" />
+                    <Skeleton className="h-11 w-2/3" />
+                    <Skeleton className="mt-2 h-4 w-full" />
+                    <Skeleton className="h-4 w-4/5" />
                 </div>
-                <Link
-                    to="/blog/$slug"
-                    params={{ slug: post.slug }}
-                    search={localizedPostSearch(post, activeLanguage)}
-                    className="mt-4 inline-flex items-center gap-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                    {post.contentType === 'photo' ? 'Open journal' : 'Read post'}
-                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                </Link>
-            </CardContent>
-        </Card>
-    );
-}
-
-function PostCard({ post, activeLanguage }: { post: BlogPost; activeLanguage?: string }) {
-    // A timeline card spans the 48rem list column.
-    const hero = safeImageProps(post.heroImage?.image, '(min-width: 48rem) 48rem, 100vw');
-    return (
-        <Card className="group h-full overflow-hidden rounded-2xl border-transparent bg-muted/40 shadow-none transition-colors duration-normal hover:bg-muted/70">
-            {hero && (
-                // Print-edge frame, matching the photo journal's tiles and the article hero:
-                // a fixed ratio so the timeline does not reflow as images arrive, a hairline so
-                // a pale photo still has an edge, and the same slow lift on hover.
-                <PostImageLink
-                    post={post}
-                    activeLanguage={activeLanguage}
-                    className="relative aspect-[16/9] overflow-hidden bg-muted/40"
-                >
-                    <img
-                        {...hero}
-                        alt={post.heroImage?.alt || post.title}
-                        loading="lazy"
-                        decoding="async"
-                        className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.015]"
-                    />
-                    <span
-                        className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-black/5"
-                        aria-hidden="true"
-                    />
-                </PostImageLink>
-            )}
-            <CardContent className="p-5">
-                {post.contentType !== 'blog' && (
-                    <span className="mb-2 inline-flex items-center rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                        {contentTypeLabel(post.contentType)}
-                    </span>
-                )}
-                {/* Serif, like the article masthead it opens — a list of articles should look
-                        like a contents page, not a row of app tiles. */}
-                <h3 className="mb-2 flex items-center gap-2 font-serif text-lg font-semibold leading-snug tracking-[-0.015em] line-clamp-2">
-                    <Link
-                        to="/blog/$slug"
-                        params={{ slug: post.slug }}
-                        search={localizedPostSearch(post, activeLanguage)}
-                        className="hover:underline focus-visible:outline-hidden"
-                    >
-                        {post.title}
-                        {post.isProtected && (
-                            <Lock className="h-3 w-3 text-muted-foreground shrink-0" aria-label="Password protected" />
-                        )}
-                    </Link>
-                </h3>
-                {post.excerpt && (
-                    <p className="mb-3 text-sm leading-relaxed text-muted-foreground line-clamp-2">{post.excerpt}</p>
-                )}
-                {post.tags && post.tags.length > 0 && (
-                    <div className="mb-2 flex flex-wrap gap-1.5">
-                        {post.tags.slice(0, 3).map((tag) => (
-                            <Badge
-                                key={tag.id}
-                                variant="outline"
-                                className="rounded-full border-transparent bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border"
-                            >
-                                {tag.name}
-                            </Badge>
-                        ))}
-                        {post.tags.length > 3 && (
-                            <span className="text-[0.6875rem] text-muted-foreground">+{post.tags.length - 3}</span>
-                        )}
-                    </div>
-                )}
-                {post.categories && post.categories.length > 0 && (
-                    <div className="mb-2 flex flex-wrap gap-1.5">
-                        {post.categories.slice(0, 2).map((cat) => (
-                            <Badge
-                                key={cat.id}
-                                variant="secondary"
-                                className="rounded-full border-transparent bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border"
-                            >
-                                {cat.name}
-                            </Badge>
-                        ))}
-                        {post.categories.length > 2 && (
-                            <span className="text-[0.6875rem] text-muted-foreground">
-                                +{post.categories.length - 2}
-                            </span>
-                        )}
-                    </div>
-                )}
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                    {post.publishedAt && <PublishedDateLink publishedAt={post.publishedAt} />}
-                    {post.readingTimeMinutes && (
-                        <span className="flex items-center gap-1">
-                            <Clock className="h-3 w-3" />
-                            {post.readingTimeMinutes} min
-                        </span>
-                    )}
-                </div>
-                <Link
-                    to="/blog/$slug"
-                    params={{ slug: post.slug }}
-                    search={localizedPostSearch(post, activeLanguage)}
-                    className="mt-3 inline-flex items-center gap-1 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                    Read post
-                    <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
-                </Link>
-            </CardContent>
-        </Card>
+            </div>
+            <div className="mt-20 grid gap-8 border-t border-input pt-8 sm:grid-cols-2">
+                <Skeleton className="aspect-[3/2] rounded-2xl" />
+                <Skeleton className="aspect-[3/2] rounded-2xl" />
+            </div>
+        </div>
     );
 }
 

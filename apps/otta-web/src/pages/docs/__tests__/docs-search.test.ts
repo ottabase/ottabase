@@ -45,6 +45,39 @@ describe('docsConfig', () => {
         const resolve = createDocsSlugResolver(docsConfig.sources);
         expect(resolve('packages/queue/README.md')).toBe('packages/queue');
         expect(resolve('docs/API_PAGINATION.md')).toBe('guides/api-pagination');
+        expect(resolve('QUICKSTART.md')).toBe('guides/quickstart');
+    });
+
+    it('names and orders pages by the outline, and puts the ones it leaves out last', async () => {
+        const { createDocsSource, createPackageSource } = await import('../docs.config');
+        const outline = [
+            { group: 'Start', pages: [{ slug: 'quickstart', title: 'Quickstart', description: 'Five minutes.' }] },
+            { group: 'Build', pages: [{ slug: 'testing' }, { slug: 'no-such-file' }] },
+        ];
+        const load = async () => '';
+        const guides = createDocsSource(
+            'More guides',
+            { '../../docs/ZEBRA.md': load, '../../docs/TESTING.md': load, '../../QUICKSTART.md': load },
+            { basePath: 'guides', outline },
+        );
+        expect(guides.pages.map((entry) => [entry.group, entry.title])).toEqual([
+            ['Start', 'Quickstart'],
+            ['Build', 'Testing'],
+            [undefined, 'Zebra'],
+        ]);
+        const packages = createPackageSource(
+            { '../../packages/queue/README.md': load },
+            { descriptions: { '../../packages/queue/package.json': 'Jobs.' } },
+        );
+        expect(packages.pages[0]).toMatchObject({ slug: 'queue', title: 'queue', description: 'Jobs.' });
+    });
+
+    it('lists no page twice', async () => {
+        const { GUIDES, PACKAGES } = await import('../docs-outline');
+        for (const outline of [GUIDES, PACKAGES]) {
+            const slugs = outline.flatMap((group) => group.pages.map((entry) => entry.slug));
+            expect(new Set(slugs).size).toBe(slugs.length);
+        }
     });
 
     it('has a search only when VITE_DOCS_SEARCH_URL is set', async () => {

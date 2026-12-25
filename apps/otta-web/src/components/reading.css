@@ -1,0 +1,133 @@
+/* The sheet a visitor reads from (ReadingSheet.tsx) and the contents line beside a long page. */
+
+/* ----------------------------------------------------------------------
+ * One way to read: the docs, the policies, the blog and What's new take their text, their links, their code and their
+ * lists from here. An article is one step larger (18px) and otherwise the same. @ottabase/docs, legal and ottarenderer
+ * fall back to these very values, so a page the Worker draws without this file looks alike.
+ * -------------------------------------------------------------------- */
+
+:root {
+    --reading-text: 1.0625rem;
+    --reading-leading: 1.65;
+    --reading-measure: 38rem;
+    --reading-ink: hsl(var(--subtle-foreground));
+    --reading-link: hsl(var(--accent-foreground));
+    --reading-link-line: hsl(var(--accent-line));
+    --reading-code-fill: hsl(var(--muted));
+    --reading-marker: hsl(var(--faint-foreground));
+}
+
+.reading-sheet {
+    padding: 0 0 clamp(2rem, 5vw, 4rem);
+}
+
+.reading-sheet__page {
+    container: reading / inline-size;
+    min-height: calc(100dvh - var(--header-h, 3.75rem));
+    border-top: 1px solid hsl(var(--border));
+    border-radius: 1rem 1rem 0 0;
+    background: hsl(var(--card));
+    --otta-surface: var(--card);
+}
+
+@media (min-width: 48rem) {
+    .reading-sheet {
+        padding-inline: 0.75rem;
+    }
+
+    .reading-sheet__page {
+        border: 1px solid hsl(var(--border));
+        border-radius: 1rem;
+    }
+}
+
+/* ----------------------------------------------------------------------
+ * The contents line
+ * -------------------------------------------------------------------- */
+
+.contents-line {
+    font-size: 0.8125rem;
+    line-height: 1.4;
+}
+
+.contents-line [data-slot='toc-title'] {
+    margin: 0 0 0.625rem;
+    font-family: var(--font-heading);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: hsl(var(--foreground));
+}
+
+.contents-line [data-slot='toc-list'] {
+    position: relative;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    box-shadow: inset 1px 0 0 hsl(var(--border));
+}
+
+.contents-line [data-slot='toc-link'] {
+    display: block;
+    padding: 0.3125rem 0.5rem 0.3125rem calc(1rem + var(--toc-depth, 0) * 0.75rem);
+    border-radius: 0 var(--radius-sm, calc(var(--radius) - 4px)) var(--radius-sm, calc(var(--radius) - 4px)) 0;
+    color: hsl(var(--muted-foreground));
+    text-decoration: none;
+    text-wrap: pretty;
+    transition: color var(--duration-fast) var(--ease);
+}
+
+.contents-line [data-slot='toc-link']:hover {
+    color: hsl(var(--foreground));
+}
+
+.contents-line [data-slot='toc-link'][data-active] {
+    color: hsl(var(--foreground));
+    font-weight: 500;
+    box-shadow: inset 2px 0 0 hsl(var(--primary));
+}
+
+.contents-line [data-slot='toc-link']:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -2px;
+}
+
+/* Where the browser can anchor one thing to another, one stroke travels instead of each link lighting its own */
+@supports (anchor-name: --a) {
+    .contents-line [data-slot='toc-list'] {
+        anchor-scope: --contents-now;
+    }
+
+    .contents-line [data-slot='toc-link'][data-active] {
+        anchor-name: --contents-now;
+        box-shadow: none;
+    }
+
+    .contents-line [data-slot='toc-list']:has([data-active])::after {
+        content: '';
+        position: absolute;
+        position-anchor: --contents-now;
+        left: 0;
+        top: anchor(top);
+        width: 2px;
+        height: anchor-size(height);
+        border-radius: 1px;
+        background: hsl(var(--primary));
+        transition:
+            top var(--duration-slow) var(--ease),
+            height var(--duration-slow) var(--ease);
+    }
+}
+
+/* On paper there is no sheet and nothing to press: the page is the text alone */
+@media print {
+    body:has(.reading-sheet) :is(header, footer):not(.reading-sheet *) {
+        display: none;
+    }
+
+    .reading-sheet,
+    .reading-sheet__page {
+        padding: 0;
+        border: 0;
+        background: none;
+    }
+}

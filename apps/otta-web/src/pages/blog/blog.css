@@ -1,0 +1,415 @@
+/* The blog's own pages: the front page, the archives, and what surrounds an article. How a post itself looks belongs to
+   the active blog theme (@ottabase/ottablog). */
+
+.blog-page {
+    width: 100%;
+    max-width: 82rem;
+    margin-inline: auto;
+    padding: 1rem 1rem 4rem;
+}
+
+@container reading (min-width: 40rem) {
+    .blog-page {
+        padding: 1.25rem 2.5rem 6rem;
+    }
+}
+
+/* ----------------------------------------------------------------------
+ * The front page
+ * -------------------------------------------------------------------- */
+
+.blog-masthead {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem 3rem;
+    padding-block: clamp(1.5rem, 5cqi, 3.5rem) 1.5rem;
+}
+
+.blog-masthead h1 {
+    /* The B's own side bearing, taken back: its stem stands on the page's left edge */
+    margin: 0 0 0.12em -0.082em;
+    font-family: var(--font-heading);
+    /* The size of every front page here: the blog, What's new, the docs (docs.css) and the policies */
+    font-size: clamp(3.75rem, 13cqi, 9rem);
+    font-weight: 600;
+    line-height: 0.88;
+    letter-spacing: -0.07em;
+}
+
+/* A W has almost no side bearing to take back, and more than one word has to stay on one line on a phone */
+.blog-masthead[data-long] h1 {
+    margin-left: -0.03em;
+    font-size: clamp(3.25rem, 13cqi, 9rem);
+}
+
+.blog-masthead p {
+    max-width: 23rem;
+    font-size: 1.0625rem;
+    line-height: 1.55;
+    color: hsl(var(--muted-foreground));
+    text-wrap: balance;
+}
+
+/* The lead story: one picture, one title, and the whole of it is the link */
+.blog-lead {
+    display: grid;
+    gap: 1.5rem;
+    color: inherit;
+    text-decoration: none;
+    border-radius: 1rem;
+}
+
+@container reading (min-width: 60rem) {
+    .blog-lead[data-picture] {
+        grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+        gap: 3rem;
+        align-items: center;
+    }
+}
+
+.blog-picture {
+    position: relative;
+    overflow: hidden;
+    border-radius: 1rem;
+    background: hsl(var(--muted));
+    aspect-ratio: 3 / 2;
+}
+
+.blog-picture::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px hsl(var(--foreground) / 0.1);
+}
+
+.blog-picture img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transition: transform 700ms var(--ease);
+}
+
+.blog-lead:hover .blog-picture img,
+.blog-feature:hover .blog-picture img {
+    transform: scale(1.025);
+}
+
+.blog-lead h2 {
+    font-family: var(--font-heading);
+    font-size: clamp(2rem, 4.4cqi, 3.5rem);
+    font-weight: 600;
+    line-height: 1.02;
+    letter-spacing: -0.05em;
+    text-wrap: balance;
+}
+
+.blog-lead:not([data-picture]) h2 {
+    max-width: 18ch;
+    font-size: clamp(2.25rem, 6cqi, 4.75rem);
+}
+
+.blog-feature h3 {
+    font-family: var(--font-heading);
+    font-size: clamp(1.375rem, 2.4cqi, 1.75rem);
+    font-weight: 600;
+    line-height: 1.15;
+    letter-spacing: -0.04em;
+    text-wrap: balance;
+}
+
+/* The line under a title is drawn as the pointer arrives, wherever in the story that is */
+:is(.blog-lead h2, .blog-feature h3) > span {
+    background: linear-gradient(currentColor, currentColor) 0 97% / 0 2px no-repeat;
+    transition: background-size 480ms var(--ease);
+}
+
+:is(.blog-lead, .blog-feature):is(:hover, :focus-visible) :is(h2, h3) > span {
+    background-size: 100% 2px;
+}
+
+/* ----------------------------------------------------------------------
+ * Posts by month: the month stays beside its posts while they pass
+ * -------------------------------------------------------------------- */
+
+.blog-months {
+    display: grid;
+}
+
+.blog-month {
+    display: grid;
+    gap: 0.5rem 3rem;
+    border-top: 1px solid hsl(var(--input));
+}
+
+.blog-month__name {
+    margin: 0;
+    padding-top: 1.25rem;
+    font-family: var(--font-heading);
+    font-size: 1.0625rem;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+}
+
+.blog-month__name a {
+    display: inline-block;
+    padding-block: 0.25rem;
+}
+
+@container reading (min-width: 60rem) {
+    .blog-month {
+        grid-template-columns: 10rem minmax(0, 1fr);
+    }
+
+    .blog-month__name {
+        position: sticky;
+        top: var(--header-h, 3.75rem);
+        align-self: start;
+        padding-block: 1.75rem;
+    }
+}
+
+.blog-list {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.blog-list > li {
+    padding-block: 1.75rem;
+}
+
+.blog-list > li + li {
+    border-top: 1px solid hsl(var(--border));
+}
+
+/* A slip or a strip has its own edges: no rules on either side of it, only room */
+.blog-list > li[data-kind]:not([data-kind='entry']),
+.blog-list > li[data-kind]:not([data-kind='entry']) + li {
+    border-top-color: transparent;
+}
+
+.blog-list > li[data-kind='slip'] {
+    padding-block: 1rem;
+}
+
+/* The first of a month starts level with the month's name */
+.blog-list > li[data-kind='slip']:first-child {
+    padding-top: 1.75rem;
+}
+
+.post-entry {
+    display: block;
+    color: inherit;
+    text-decoration: none;
+    border-radius: var(--radius-md, calc(var(--radius) - 2px));
+}
+
+.post-entry :is(.blog-blurb, .blog-photo-journal) {
+    margin-inline: 0;
+}
+
+.post-entry .blog-photo-journal {
+    max-width: none;
+}
+
+/* ----------------------------------------------------------------------
+ * A series: its parts are stations on one line
+ * -------------------------------------------------------------------- */
+
+.series-line {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.series-line > li {
+    position: relative;
+    padding-bottom: 2.5rem;
+}
+
+.series-line > li:last-child {
+    padding-bottom: 0;
+}
+
+.series-line > li:not(:last-child)::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(1.125rem - 0.75px);
+    width: 1.5px;
+    background: hsl(var(--primary));
+}
+
+.series-line .blog-entry__order {
+    position: relative;
+}
+
+/* The same line at the end of a part, small: where you are, and the others */
+.series-stops > li {
+    padding-bottom: 0.25rem;
+}
+
+.series-stop {
+    display: grid;
+    grid-template-columns: 2.25rem minmax(0, 1fr);
+    align-items: center;
+    gap: 1rem;
+    min-height: 3.25rem;
+    color: hsl(var(--muted-foreground));
+    font-family: var(--font-heading);
+    font-size: 1.0625rem;
+    font-weight: 500;
+    line-height: 1.3;
+    letter-spacing: -0.025em;
+    text-decoration: none;
+    transition: color var(--duration-fast) var(--ease);
+}
+
+.series-stop__number {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    border: 1.5px solid hsl(var(--primary));
+    border-radius: 50%;
+    background: hsl(var(--card));
+    color: hsl(var(--accent-foreground));
+    font-size: 0.9375rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    transition: background-color var(--duration-fast) var(--ease);
+}
+
+.series-stop:is(:hover, :focus-visible) .series-stop__number {
+    background: hsl(var(--accent));
+}
+
+.series-stop:is(:hover, [aria-current]) {
+    color: hsl(var(--foreground));
+}
+
+.series-stop[aria-current] {
+    font-weight: 600;
+}
+
+.series-stop[aria-current] .series-stop__number {
+    background: hsl(var(--primary));
+    color: hsl(var(--primary-foreground));
+}
+
+.series-stops > li:not(:last-child)::before {
+    top: 1.625rem;
+    bottom: -1.625rem;
+}
+
+/* And beside the title: dots on a line, one for each part */
+.series-dots {
+    display: inline-flex;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.series-dots > li + li::before {
+    content: '';
+    display: inline-block;
+    width: 1rem;
+    height: 1.5px;
+    vertical-align: middle;
+    background: hsl(var(--primary));
+}
+
+.series-dots > li {
+    display: flex;
+    align-items: center;
+}
+
+.series-dot {
+    position: relative;
+    display: block;
+    width: 0.75rem;
+    height: 0.75rem;
+    border: 1.5px solid hsl(var(--primary));
+    border-radius: 50%;
+    background: hsl(var(--card));
+    transition:
+        background-color var(--duration-fast) var(--ease),
+        transform var(--duration-normal) var(--ease-spring);
+}
+
+/* A dot is small; what can be pressed is not */
+a.series-dot::after {
+    content: '';
+    position: absolute;
+    inset: -0.75rem -0.5rem;
+}
+
+a.series-dot:is(:hover, :focus-visible) {
+    background: hsl(var(--accent-line));
+    transform: scale(1.35);
+}
+
+.series-dot[aria-current] {
+    background: hsl(var(--primary));
+}
+
+/* ----------------------------------------------------------------------
+ * An article on the sheet, its contents in the margin
+ * -------------------------------------------------------------------- */
+
+.article-page {
+    --otta-bleed: clamp(0px, (100cqi - 46rem) / 2 - 2.5rem, 8rem);
+    padding-top: clamp(2rem, 6cqi, 5rem);
+}
+
+.article-page__contents {
+    display: none;
+}
+
+@container reading (min-width: 78rem) {
+    .article-page[data-contents] {
+        /* As far as the contents list beside it allows: its 11rem, and 1.5rem of air. 51rem is the text and the page's edges */
+        --otta-bleed: clamp(0px, (min(100cqi, 82rem) - 51rem) / 2 - 12.5rem, 3.5rem);
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 46rem minmax(0, 1fr);
+    }
+
+    .article-page[data-contents] > * {
+        grid-column: 2;
+        min-width: 0;
+    }
+
+    /* On the right, as in the docs and the policies */
+    .article-page[data-contents] > .article-page__contents {
+        display: block;
+        grid-column: 3;
+        grid-row: 1;
+        justify-self: end;
+        width: 11rem;
+    }
+
+    .article-page__contents > .contents-line {
+        position: sticky;
+        top: calc(var(--header-h, 3.75rem) + 2rem);
+        max-height: calc(100dvh - var(--header-h, 3.75rem) - 4rem);
+        overflow-y: auto;
+        scrollbar-width: none;
+    }
+}
+
+.article-after {
+    max-width: 38rem;
+    margin-inline: auto;
+}
+
+/* On a thought's own page everything after it keeps to the thought's edge */
+.article-page[data-kind='blurb'] .article-after {
+    max-width: 48rem;
+}

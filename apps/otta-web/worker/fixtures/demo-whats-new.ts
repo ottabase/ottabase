@@ -3,9 +3,9 @@ import { checklist, code, doc, h, image, on, p, table, ul, warning } from './dem
 
 /**
  * The demo's "What's new" timeline: real Ottabase release notes, dated by the commits that
- * shipped them. A release with a `hero` shows the screen it describes, captured from the real app
- * by `pnpm screenshots --whatsnew` in ottabase.homepage into `public/ottabase-demo/whats-new/<slug>.webp`,
- * so it resolves on any deployment without uploads.
+ * shipped them. A release with a `hero` shows the screen it describes, taken from the running app in
+ * light into `public/ottabase-demo/whats-new/<slug>.webp`, so it resolves on any deployment without
+ * uploads. A picture of a screen that has changed since is taken again, or goes.
  */
 
 const REPO = 'https://github.com/ottabase/ottabase';
@@ -31,13 +31,41 @@ const release = (
 
 export const demoWhatsNewPosts: readonly BlogDemoPostSeed[] = [
     release({
+        date: '2026-12-25',
+        title: 'A new look, drawn with one line',
+        slug: 'one-line',
+        isFeatured: true,
+        excerpt:
+            'Every screen is redrawn: the app, the admin, the docs and the blog. One search finds a page, a guide, a demo or a post.',
+        hero: 'The front page: the mark as one thick line you can pluck, with a package named at each stop',
+        tags: ['UI', 'Docs', 'Brand Engine'],
+        content: doc(
+            p(
+                'Otta means one, and the mark is a single stroke. The whole interface now follows from that. One line shows where you are in every menu, an icon redraws its stroke when you touch it, and the mark draws itself while a page loads.',
+            ),
+            h('What you will notice first', 3),
+            ul(
+                '<b>One search.</b> Press Ctrl K, ⌘K or / and type. It finds pages, guides, package manuals, demos and posts.',
+                '<b>One menu for each area.</b> The admin, the demos, the docs and your account each have a single list at the side. On a phone it opens from a bar at the top.',
+                '<b>An admin that starts with the answer.</b> It opens on how many things need a person, and what they are.',
+                '<b>Writing that looks like the page it becomes.</b> The editor has the type and the size of the published article.',
+                '<b>One way to read.</b> The docs, the policies, the blog and these notes share their text, links, tables and code.',
+            ),
+            h('Still yours to change', 3),
+            p(
+                'Colours, type and corners are tokens. Choose a brand kit and every screen follows, in light and in dark. Layouts that you saved stay as they are.',
+            ),
+            cta('See the interface kit, piece by piece', '/demo/ui'),
+        ),
+    }),
+    release({
         date: '2026-10-25',
         title: 'Charts, with zero dependencies',
         slug: 'zero-dependency-charts',
         isFeatured: true,
         excerpt:
             'Nineteen chart components drawn as plain SVG by a geometry engine of their own: no chart library, nothing in your dependency tree. They follow your brand kit and dark mode, and draw 50,000 rows without slowing the page.',
-        hero: 'The charts demo at a glance: stat tiles with deltas and sparklines, progress circles and a storage bar',
+        hero: 'Two lines over sixty days, each with its name at its end, in the charts demo',
         tags: ['Charts', 'UI'],
         content: doc(
             p(
@@ -82,7 +110,7 @@ export const demoWhatsNewPosts: readonly BlogDemoPostSeed[] = [
             image(
                 '/ottabase-demo/whats-new/zero-dependency-charts-flow.webp',
                 'A funnel drawn as a flow: one column per step, the bands split by channel.',
-                'A checkout funnel by channel, from impressions to add to cart to buy, as bands that narrow between steps',
+                'Online orders by source, from the opened menu to the payment, as bands that narrow between the steps',
                 { stretched: true },
             ),
             h('Real data, drawn honestly', 3),
@@ -105,7 +133,6 @@ export const demoWhatsNewPosts: readonly BlogDemoPostSeed[] = [
         isFeatured: true,
         excerpt:
             'Tower, PayPort, Blackbox, Beacon, Workbench, Helpdesk and Privacy: the operations layer a running SaaS needs, sold as source. No license keys, nothing gated.',
-        hero: 'The Tower board: three deployments with their health, cron, backup and package state, one unreachable',
         tags: ['Pro', 'Packages'],
         content: doc(
             p(
@@ -241,7 +268,7 @@ export const demoWhatsNewPosts: readonly BlogDemoPostSeed[] = [
         slug: 'ottaai-vision-and-json',
         excerpt:
             'Chat takes images and can return JSON against a schema. Plus blog import and export, author archives, a swipeable lightbox and a security sweep.',
-        hero: 'The OttaAI playground: the resolved route for the signed-in tenant, from its own key to the platform fallback',
+        hero: 'The OttaAI playground: a question, the task it belongs to and the instructions that go with it',
         tags: ['OttaAI', 'Ottablog', 'Security'],
         content: doc(
             h('OttaAI', 3),
@@ -282,7 +309,7 @@ export const demoWhatsNewPosts: readonly BlogDemoPostSeed[] = [
         slug: 'multilingual-blog',
         excerpt:
             'Each blog picks its languages, each post carries translations with their own title, slug and schedule, and readers get the right one automatically.',
-        hero: 'The blog studio’s Languages card: the languages this blog publishes in and its default',
+        hero: 'The blog’s settings: its languages, and what a reader gets where a post has no translation',
         tags: ['Ottablog', 'i18n'],
         content: doc(
             p(
@@ -431,7 +458,7 @@ export const demoWhatsNewPosts: readonly BlogDemoPostSeed[] = [
         slug: 'brand-engine-v2-platform-owner',
         excerpt:
             'Brand kits now shape far more than colour, with no flash of the wrong theme. And admin access is decided by permission and scope, never by the name of a role.',
-        hero: 'A brand kit in the admin: its specimen gallery with the light and dark toggle',
+        hero: 'A brand kit in the admin: an app painted in it, beside the colours it is made of in light and dark',
         tags: ['Brand Engine', 'RBAC'],
         content: doc(
             h('Brand Engine v2', 3),
@@ -458,7 +485,7 @@ export const demoWhatsNewPosts: readonly BlogDemoPostSeed[] = [
         slug: 'in-house-auth',
         excerpt:
             'Authentication is now a small package built on Web Crypto: sessions, passwords, OAuth with PKCE and magic links, with no dependencies.',
-        hero: 'The sign-in page: email and password beside the magic link option',
+        hero: 'The sign-in page: email and password, and the app’s own line beside them',
         tags: ['Auth', 'Security'],
         content: doc(
             p(

@@ -1,0 +1,269 @@
+/* The docs' front page (DocsHome.tsx), on the sheet @ottabase/docs draws. */
+
+.docs-home header {
+    display: grid;
+    gap: 1.25rem;
+    margin-bottom: clamp(2rem, 5cqi, 3.5rem);
+}
+
+.docs-home h1 {
+    font-family: var(--font-heading);
+    font-size: clamp(3.75rem, 13cqi, 9rem);
+    font-weight: 600;
+    line-height: 0.88;
+    letter-spacing: -0.07em;
+    margin-left: -0.05em;
+}
+
+.docs-home header p {
+    max-width: 26rem;
+    font-size: 1.0625rem;
+    line-height: 1.55;
+    color: hsl(var(--muted-foreground));
+    text-wrap: balance;
+}
+
+.docs-home h2 {
+    margin: clamp(4rem, 9cqi, 6.5rem) 0 1.5rem;
+    font-family: var(--font-heading);
+    font-size: clamp(2rem, 5cqi, 3rem);
+    font-weight: 600;
+    line-height: 1.05;
+    letter-spacing: -0.05em;
+}
+
+.docs-home h3 {
+    font-family: var(--font-heading);
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.025em;
+}
+
+/* --- Three jobs, on one line --- */
+
+.docs-home__jobs {
+    display: grid;
+    gap: 2.75rem;
+}
+
+.docs-home__jobs > li {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    color: hsl(var(--input));
+}
+
+/* The line runs on from the loop to the next one */
+.docs-home__jobs > li::before {
+    content: '';
+    position: absolute;
+    top: 2.8125rem;
+    right: 0;
+    left: 5.9rem;
+    height: 2px;
+    background: currentColor;
+}
+
+.docs-home__jobs svg {
+    width: 6rem;
+    height: 3rem;
+    overflow: visible;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+}
+
+.docs-home__jobs path {
+    stroke-dasharray: 1;
+}
+
+.docs-home__jobs > li,
+.docs-home__jobs > li::before {
+    transition: color var(--duration-normal) var(--ease);
+}
+
+.docs-home__jobs > li:first-child {
+    color: hsl(var(--primary));
+}
+
+.docs-home__job {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin-top: 1.5rem;
+    color: hsl(var(--foreground));
+    border-radius: var(--radius-md, calc(var(--radius) - 2px));
+}
+
+.docs-home__job strong {
+    font-family: var(--font-heading);
+    font-size: clamp(1.875rem, 3.6cqi, 2.5rem);
+    font-weight: 600;
+    line-height: 1.05;
+    letter-spacing: -0.05em;
+}
+
+.docs-home__job span {
+    max-width: 24rem;
+    margin-top: 0.75rem;
+    line-height: 1.55;
+    color: hsl(var(--muted-foreground));
+    text-wrap: pretty;
+}
+
+/* Where to begin: a line of its own, drawn over when the job is touched */
+.docs-home__job em {
+    margin-top: 1.25rem;
+    padding-bottom: 0.125rem;
+    font-style: normal;
+    font-weight: 500;
+    color: hsl(var(--accent-foreground));
+    background:
+        linear-gradient(currentColor, currentColor) 0 100% / 0 1.5px no-repeat,
+        linear-gradient(hsl(var(--accent-line)), hsl(var(--accent-line))) 0 100% / 100% 1.5px no-repeat;
+    transition: background-size calc(var(--duration-normal) * 1.5) var(--ease);
+}
+
+.docs-home__job:is(:hover, :focus-visible) em {
+    background-size:
+        100% 1.5px,
+        100% 1.5px;
+}
+
+.docs-home__jobs ul {
+    display: flex;
+    flex-direction: column;
+    margin-top: 0.75rem;
+}
+
+.docs-home__jobs ul a {
+    display: block;
+    padding-block: 0.3125rem;
+    font-size: 0.9375rem;
+    color: hsl(var(--muted-foreground));
+    transition: color var(--duration-fast) var(--ease);
+}
+
+@media (hover: hover) {
+    .docs-home__jobs > li:hover {
+        color: hsl(var(--primary));
+    }
+
+    .docs-home__jobs ul a:hover {
+        color: hsl(var(--foreground));
+    }
+}
+
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+    .docs-home__jobs > li:hover path {
+        animation: docs-home-draw 640ms var(--ease) both;
+    }
+}
+
+@keyframes docs-home-draw {
+    from {
+        stroke-dashoffset: 1;
+    }
+}
+
+/* --- Everything else, by name --- */
+
+.docs-home__group {
+    display: grid;
+    gap: 0.5rem 2.5rem;
+    padding-block: 1.5rem 1.75rem;
+    border-top: 1px solid hsl(var(--border));
+}
+
+.docs-home__rows {
+    display: grid;
+    column-gap: 2rem;
+    align-content: start;
+    margin-inline: -0.75rem;
+}
+
+.docs-home__rows a {
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    height: 100%;
+    padding: 0.625rem 0.75rem;
+    border-radius: var(--radius-md, calc(var(--radius) - 2px));
+    transition: background-color var(--duration-fast) var(--ease);
+}
+
+.docs-home__rows strong {
+    font-size: 0.9375rem;
+    font-weight: 500;
+    transition: color var(--duration-fast) var(--ease);
+}
+
+.docs-home__rows[data-code] strong {
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+    letter-spacing: -0.02em;
+}
+
+.docs-home__rows span {
+    display: -webkit-box;
+    overflow: hidden;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    color: hsl(var(--muted-foreground));
+    text-wrap: pretty;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+}
+
+@media (hover: hover) {
+    .docs-home__rows a:hover {
+        background: hsl(var(--accent));
+    }
+
+    .docs-home__rows a:hover strong {
+        color: hsl(var(--accent-foreground));
+    }
+}
+
+.docs-home a:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
+}
+
+@container docs (min-width: 40rem) {
+    .docs-home__rows {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@container docs (min-width: 56rem) {
+    .docs-home header {
+        grid-template-columns: minmax(0, 1fr) 23rem;
+        align-items: end;
+    }
+
+    /* No gap between the columns: it would break the line. The words keep clear of the next column themselves. */
+    .docs-home__jobs {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0;
+    }
+
+    .docs-home__job {
+        padding-right: 2.5rem;
+    }
+
+    .docs-home__rows:not([data-code]) {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .docs-home__group {
+        grid-template-columns: 18rem minmax(0, 1fr);
+        gap: 3.5rem;
+    }
+
+    .docs-home__group h3 {
+        padding-top: 0.5rem;
+    }
+}

@@ -1,0 +1,247 @@
+/* What's new: the newest release across the page, then the ones before it by month, with the months beside them. */
+
+.release {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.25rem 3rem;
+    padding-block: 2rem;
+    color: inherit;
+    text-decoration: none;
+    border-radius: var(--radius-lg, var(--radius));
+}
+
+.release__title {
+    margin: 0;
+    font-family: var(--font-heading);
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.16;
+    letter-spacing: -0.04em;
+    text-wrap: balance;
+}
+
+/* The line under a title is drawn as the pointer arrives, wherever on the release that is */
+.release__title > span {
+    background: linear-gradient(currentColor, currentColor) 0 97% / 0 2px no-repeat;
+    transition: background-size 480ms var(--ease);
+}
+
+.release:is(:hover, :focus-visible) .release__title > span {
+    background-size: 100% 2px;
+}
+
+.release__lead {
+    max-width: 38rem;
+    margin: 0.625rem 0 0;
+    line-height: 1.6;
+    color: hsl(var(--muted-foreground));
+    text-wrap: pretty;
+}
+
+.release__about {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    margin: 0.875rem 0 0;
+    font-size: 0.8125rem;
+    color: hsl(var(--muted-foreground));
+}
+
+.release__about time {
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: hsl(var(--foreground));
+}
+
+.release__picture {
+    position: relative;
+    aspect-ratio: 8 / 5;
+    overflow: hidden;
+    border-radius: var(--radius-lg, var(--radius));
+    background: hsl(var(--muted));
+}
+
+.release__picture::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px hsl(var(--foreground) / 0.1);
+}
+
+.release__picture img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: left top;
+    transition: transform 700ms var(--ease);
+}
+
+.release:hover .release__picture img {
+    transform: scale(1.025);
+}
+
+/* The newest */
+.release--lead {
+    gap: 1.75rem;
+    padding-block: 0 1rem;
+    border-radius: 1rem;
+}
+
+.release--lead .release__picture {
+    aspect-ratio: 16 / 9;
+    border-radius: 1rem;
+}
+
+.release--lead .release__words {
+    display: grid;
+    gap: 1rem 3rem;
+}
+
+.release--lead .release__title {
+    font-size: clamp(2rem, 4.6cqi, 3.5rem);
+    line-height: 1.02;
+    letter-spacing: -0.05em;
+}
+
+.release--lead .release__lead {
+    margin-top: 0;
+    font-size: 1.125rem;
+}
+
+/* The ones before it */
+.releases {
+    margin-top: 3.5rem;
+}
+
+.releases__index {
+    display: none;
+}
+
+.releases__months {
+    display: grid;
+    gap: 3.5rem;
+}
+
+.releases__month > h2 {
+    margin: 0;
+    padding-bottom: 0.875rem;
+    scroll-margin-top: calc(var(--header-h, 3.75rem) + 1.5rem);
+    font-family: var(--font-heading);
+    font-size: 1.125rem;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+}
+
+.releases__month ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.releases__month li {
+    border-top: 1px solid hsl(var(--border));
+}
+
+/* On a phone the picture says what it is about before the words do */
+.releases .release__picture {
+    order: -1;
+}
+
+.releases__end {
+    padding-top: 2.5rem;
+    font-size: 0.875rem;
+    color: hsl(var(--muted-foreground));
+}
+
+@container reading (min-width: 60rem) {
+    .release--lead .release__picture {
+        aspect-ratio: 2 / 1;
+    }
+
+    .release--lead .release__words {
+        grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+        align-items: start;
+    }
+
+    .releases {
+        margin-top: 5rem;
+    }
+
+    .releases[data-months] {
+        display: grid;
+        grid-template-columns: 11rem minmax(0, 1fr);
+        gap: 4.5rem;
+    }
+
+    .releases[data-months] + .releases__end {
+        padding-left: 15.5rem;
+    }
+
+    /* The months stay while the releases pass, and the one being read is lit */
+    .releases__index {
+        position: sticky;
+        top: calc(var(--header-h, 3.75rem) + 1.5rem);
+        display: block;
+        align-self: start;
+        margin-inline: -0.75rem;
+        font-size: 0.875rem;
+    }
+
+    .releases__index [data-slot='toc-list'] {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    .releases__index [data-slot='toc-link'] {
+        display: flex;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 0.4375rem 0.75rem;
+        border-radius: var(--radius-sm, calc(var(--radius) - 4px));
+        color: hsl(var(--muted-foreground));
+        text-decoration: none;
+        transition:
+            color var(--duration-fast) var(--ease),
+            background-color var(--duration-normal) var(--ease);
+    }
+
+    .releases__index [data-slot='toc-link']:hover {
+        color: hsl(var(--foreground));
+    }
+
+    .releases__index [data-slot='toc-link'][data-active] {
+        background: hsl(var(--accent));
+        font-weight: 500;
+        color: hsl(var(--accent-foreground));
+    }
+
+    .releases .release {
+        align-items: start;
+    }
+
+    .releases .release[data-picture] {
+        grid-template-columns: minmax(0, 1fr) 17rem;
+    }
+
+    .releases .release__picture {
+        order: 0;
+    }
+
+    /* A release worth stopping for: a bigger title and half the width for its picture */
+    .releases .release[data-featured] {
+        padding-block: 2.5rem;
+    }
+
+    .releases .release[data-featured] .release__title {
+        font-size: 2rem;
+        line-height: 1.06;
+        letter-spacing: -0.05em;
+    }
+
+    .releases .release[data-featured][data-picture] {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+}

@@ -9,7 +9,6 @@ import { api } from '@/lib/api';
 import {
     activatePlugin,
     blogThemeTokensToCss,
-    contentInjectorPlugin,
     createContentInjectorPlugin,
     deactivatePlugin,
     getTheme,
@@ -46,23 +45,6 @@ function applyBlogThemeTokens(tokens: BlogThemeTokens | null | undefined): void 
         document.head.appendChild(el);
     }
     if (el.textContent !== css) el.textContent = css;
-}
-
-/**
- * Register default themes and the content injector plugin (in-memory).
- */
-function registerBlogThemesAndPlugins() {
-    initOttablog({ defaultThemeId: 'default' });
-
-    const plugin = contentInjectorPlugin.end(
-        '<div class="bg-blue-50 dark:bg-blue-900/20 border-l-4 border-blue-500 p-4 my-4 rounded"><p class="text-sm text-blue-800 dark:text-blue-200"><strong>Note:</strong> This content was injected by the Content Injector Plugin!</p></div>',
-        {
-            priority: 10,
-            enabled: true,
-            contentTypes: [],
-        },
-    );
-    registerPlugin(plugin);
 }
 
 /** In-flight promise so concurrent calls (e.g. Strict Mode double effect) share one request */
@@ -131,15 +113,6 @@ async function applyState(state: StudioState) {
         });
     }
 
-    // Deactivate content-injector when it's disabled in studio state (so default static plugin doesn't run)
-    for (const row of state.plugins || []) {
-        const p = row as StudioPluginState;
-        if (p.enabled || p.pluginId !== 'content-injector-plugin') continue;
-        if (hasPlugin(p.pluginId)) {
-            await deactivatePlugin(p.pluginId);
-        }
-    }
-
     // Apply enabled plugins with their configurations
     for (const row of state.plugins || []) {
         const p = row as StudioPluginState;
@@ -147,7 +120,6 @@ async function applyState(state: StudioState) {
 
         const config = (p.config || {}) as Record<string, unknown>;
 
-        // Handle content-injector-plugin: always use config from API (replace default static plugin)
         if (p.pluginId === 'content-injector-plugin') {
             if (hasPlugin(p.pluginId)) {
                 await deactivatePlugin(p.pluginId);
@@ -169,11 +141,8 @@ async function applyState(state: StudioState) {
     }
 }
 
-/**
- * Initialize ottablog system: register themes/plugins, then load and apply DB studio state.
- */
+/** Registers the themes, then loads what the studio saved and applies it. */
 export async function initBlogSystem() {
-    registerBlogThemesAndPlugins();
+    initOttablog({ defaultThemeId: 'default' });
     await applyStudioStateFromApi();
-    console.log('✅ Ottablog initialized with hooks, themes, and plugins (database-backed)');
 }

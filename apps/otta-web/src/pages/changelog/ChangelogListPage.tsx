@@ -1,216 +1,249 @@
-/**
- * Public changelog listing — minimal timeline layout using theme tokens.
- *
- * Uses the unified ottablog Post model with contentType='changelog'.
- */
+/** What's new: the newest release across the page, then the ones before it, month by month. */
+import { ReadingSheet } from '@/components/ReadingSheet';
 import { SEOHead } from '@/components/SEOHead';
-import { BLOG_LIST_QUERY_CONFIG } from '@/config/queryConfig';
 import { useSession } from '@/lib/auth';
-import type { PostAuthor } from '@/types/blog';
-import type { HeroImage } from '@ottabase/ottablog';
+import { formatDate } from '@ottabase/ottablog';
+import { BlogPagination } from '@ottabase/ottablog/pagination';
+import {
+    Button,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    Skeleton,
+    TableOfContents,
+} from '@ottabase/ui';
+import { hasGrantedPermission } from '@ottabase/utils/permissions';
 import { safeImageProps } from '@ottabase/utils/sanitize';
-import type { OutputData } from '@ottabase/ottaeditor';
-import { useApiQuery } from '@ottabase/ottaorm/client';
-import { Button } from '@ottabase/ui';
-import { IconArrowRight, IconPlus, IconStarFilled } from '@tabler/icons-react';
 import { Link } from '@tanstack/react-router';
-
-interface ChangelogPostPublic {
-    id: string;
-    title: string;
-    slug: string;
-    excerpt: string | null;
-    content: OutputData | null;
-    heroImage: HeroImage | null;
-    status: string;
-    isFeatured: boolean;
-    authorId: string | null;
-    // Author from User relationship
-    author?: PostAuthor | null;
-    readingTimeMinutes: number | null;
-    publishedAt: string | null;
-}
-
-interface ChangelogListResponse {
-    data: ChangelogPostPublic[];
-    pagination: { page: number; perPage: number; total: number; totalPages: number };
-}
-
-const PER_PAGE = 12;
-
-function formatChangelogDate(iso: string | null): string {
-    if (!iso) return '';
-    try {
-        const d = new Date(iso);
-        return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).toUpperCase();
-    } catch {
-        return '';
-    }
-}
+import { PenLine, Rocket } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import '../blog/blog.css';
+import { monthsOf } from '../blog/blogTimeline';
+import './changelog.css';
+import { entryDate, useChangelog, type ChangelogEntry } from './changelogEntries';
 
 export function ChangelogListPage() {
-    const { isAuthenticated } = useSession();
+    const { user } = useSession();
+    // The same rule as the blog's Write button: the editor needs posts:update, being signed in is not enough
+    const canWrite = hasGrantedPermission(user?.permissions, 'posts:update');
+    const [page, setPage] = useState(1);
+    const list = useRef<HTMLDivElement>(null);
+    const { data, isLoading, isPlaceholderData, error, refetch } = useChangelog(page);
 
-    // Use the blog API with contentType filter for changelogs
-    const { data: listResponse, isLoading } = useApiQuery<ChangelogListResponse>({
-        entity: 'posts',
-        queryKey: ['changelog-list', { perPage: PER_PAGE }],
-        endpoint: `/api/blog/posts?contentType=changelog&perPage=${PER_PAGE}`,
-        queryOptions: BLOG_LIST_QUERY_CONFIG,
-    });
-
-    const entries = listResponse?.data ?? [];
-
+    const entries = useMemo(() => data?.data ?? [], [data]);
+    // The newest release leads the first page; the pages after it are only the list
+    const lead = page === 1 ? entries[0] : undefined;
+    const months = useMemo(() => monthsOf(lead ? entries.slice(1) : entries), [entries, lead]);
+    const lastPage = data?.pagination.totalPages ?? 1;
+    const write = (
+        <Button asChild>
+            <Link to="/admin/content/blog/new" search={{ contentType: 'changelog' }}>
+                <PenLine />
+                Write an entry
+            </Link>
+        </Button>
+    );
     return (
-        <div className="min-h-screen bg-background dark:bg-background">
+        <ReadingSheet>
             <SEOHead
-                title="What's New"
-                description="Product updates and improvements."
+                title="What’s new"
+                description="Every release, the newest first."
                 ogType="website"
                 twitterCard="summary_large_image"
             />
-
-            <div className="mx-auto max-w-3xl px-4 py-12 sm:px-6 lg:px-8">
-                <header className="mb-12 border-b border-border pb-8 dark:border-border">
-                    <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                        <div>
-                            <h1 className="text-3xl font-bold tracking-tight text-foreground dark:text-foreground sm:text-4xl">
-                                What&apos;s New
-                            </h1>
-                            <p className="mt-2 text-muted-foreground dark:text-muted-foreground">
-                                Updates, fixes, and improvements to the product.
-                            </p>
-                        </div>
-                        {isAuthenticated && (
-                            <Button asChild>
-                                <Link to="/admin/content/blog/new" search={{ contentType: 'changelog' }}>
-                                    <IconPlus className="mr-2 h-4 w-4" />
-                                    New Entry
-                                </Link>
-                            </Button>
-                        )}
+            <div className="blog-page">
+                <header className="blog-masthead" data-long="">
+                    <h1>What’s new</h1>
+                    <div className="flex flex-col items-start gap-4">
+                        <p>Every release, the newest first.</p>
+                        {canWrite && entries.length > 0 && write}
                     </div>
                 </header>
 
-                {isLoading && (
-                    <div className="flex justify-center py-24">
-                        <div className="h-9 w-9 animate-spin rounded-full border-2 border-primary border-t-transparent dark:border-primary" />
+                <div ref={list} className="scroll-mt-[calc(var(--header-h)+1rem)]" aria-busy={isLoading}>
+                    {isLoading ? (
+                        <ReleasesSkeleton />
+                    ) : error && entries.length === 0 ? (
+                        <Empty variant="plain" tone="red" className="border-t border-input py-24">
+                            <EmptyTitle>The releases did not load</EmptyTitle>
+                            <EmptyDescription>Check your connection and ask again.</EmptyDescription>
+                            <EmptyContent>
+                                <Button variant="outline" onClick={() => refetch()}>
+                                    Try again
+                                </Button>
+                            </EmptyContent>
+                        </Empty>
+                    ) : entries.length === 0 ? (
+                        <Empty variant="plain" className="border-t border-input py-24">
+                            <EmptyIcon>
+                                <Rocket />
+                            </EmptyIcon>
+                            <EmptyTitle>The first release is on its way</EmptyTitle>
+                            <EmptyDescription>
+                                {canWrite
+                                    ? 'Say what changed and who it helps. Two sentences are enough.'
+                                    : 'It will be the first thing on this page.'}
+                            </EmptyDescription>
+                            {canWrite && <EmptyContent>{write}</EmptyContent>}
+                        </Empty>
+                    ) : (
+                        <>
+                            {lead && <LeadRelease entry={lead} />}
+                            {months.length > 0 && (
+                                <div className="releases" data-months={months.length > 1 ? '' : undefined}>
+                                    {months.length > 1 && (
+                                        <TableOfContents
+                                            unstyled
+                                            aria-label="Months"
+                                            className="releases__index"
+                                            selector=".releases__month > h2"
+                                            rescanKey={months}
+                                            offset={140}
+                                            items={months.map((month) => ({
+                                                id: `m-${month.key}`,
+                                                label: (
+                                                    <>
+                                                        <span>{monthName(month.date)}</span>
+                                                        <span className="tabular-nums">{month.posts.length}</span>
+                                                    </>
+                                                ),
+                                            }))}
+                                        />
+                                    )}
+                                    <div className="releases__months">
+                                        {months.map((month) => (
+                                            <section key={month.key} className="releases__month">
+                                                <h2 id={`m-${month.key}`}>{monthName(month.date)}</h2>
+                                                <ol>
+                                                    {month.posts.map((entry) => (
+                                                        <Release key={entry.id} entry={entry} />
+                                                    ))}
+                                                </ol>
+                                            </section>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+                            {lastPage > 1 ? (
+                                <div className="[&>nav]:border-0">
+                                    <BlogPagination
+                                        page={page}
+                                        lastPage={lastPage}
+                                        isLoading={isPlaceholderData}
+                                        onPageChange={(next) => {
+                                            setPage(next);
+                                            list.current?.scrollIntoView({ block: 'start' });
+                                        }}
+                                    />
+                                </div>
+                            ) : (
+                                <p className="releases__end">
+                                    {entries.length === 1
+                                        ? 'And that is where it starts.'
+                                        : 'That is where it started.'}
+                                </p>
+                            )}
+                        </>
+                    )}
+                </div>
+            </div>
+        </ReadingSheet>
+    );
+}
+
+const monthName = (date: Date | null) =>
+    date ? formatDate(date, { month: 'long', year: 'numeric', timeZone: 'UTC' }) : 'Undated';
+
+/** When it came out, who wrote it and what it is about, in one quiet line. */
+function About({ entry, whole = false }: { entry: ChangelogEntry; whole?: boolean }) {
+    const date = entryDate(entry.publishedAt);
+    const tags = (entry.tags ?? []).map((tag) => tag.name).join(', ');
+    return (
+        <p className="release__about">
+            {date && (
+                <time dateTime={date.iso} aria-label={date.label}>
+                    {whole ? date.label : date.short}
+                </time>
+            )}
+            {tags && <span>{tags}</span>}
+        </p>
+    );
+}
+
+/** The newest one: its picture as wide as the page, its title under it, and all of it is the link. */
+function LeadRelease({ entry }: { entry: ChangelogEntry }) {
+    const image = safeImageProps(entry.heroImage?.image, '(min-width: 82rem) 77rem, 100vw');
+    return (
+        <article>
+            <Link
+                to="/changelog/$slug"
+                params={{ slug: entry.slug }}
+                className="release release--lead"
+                data-picture={image ? '' : undefined}
+            >
+                {image && (
+                    <div className="release__picture">
+                        <img {...image} alt="" decoding="async" fetchPriority="high" />
                     </div>
                 )}
+                <div className="release__words">
+                    <h2 className="release__title">
+                        <span>{entry.title}</span>
+                    </h2>
+                    <div>
+                        {entry.excerpt && <p className="release__lead">{entry.excerpt}</p>}
+                        <About entry={entry} whole />
+                    </div>
+                </div>
+            </Link>
+        </article>
+    );
+}
 
-                {!isLoading && entries.length === 0 && (
-                    <p className="text-center text-muted-foreground dark:text-muted-foreground">
-                        No published entries yet.
-                    </p>
+function Release({ entry }: { entry: ChangelogEntry }) {
+    const image = safeImageProps(
+        entry.heroImage?.image,
+        entry.isFeatured ? '(min-width: 64rem) 30rem, 92vw' : '(min-width: 64rem) 17rem, 92vw',
+    );
+    return (
+        <li>
+            <Link
+                to="/changelog/$slug"
+                params={{ slug: entry.slug }}
+                className="release"
+                data-picture={image ? '' : undefined}
+                data-featured={entry.isFeatured ? '' : undefined}
+            >
+                <div>
+                    <h3 className="release__title">
+                        <span>{entry.title}</span>
+                    </h3>
+                    {entry.excerpt && <p className="release__lead">{entry.excerpt}</p>}
+                    <About entry={entry} />
+                </div>
+                {image && (
+                    <div className="release__picture">
+                        <img {...image} alt="" loading="lazy" decoding="async" />
+                    </div>
                 )}
+            </Link>
+        </li>
+    );
+}
 
-                <ol className="relative space-y-14 border-l border-border pl-8 dark:border-border">
-                    {entries.map((entry) => {
-                        const isHighlighted = entry.isFeatured === true;
-                        // The timeline column, inset from the max-w-3xl page by its rail.
-                        const hero = safeImageProps(entry.heroImage?.image, '(min-width: 48rem) 42rem, 100vw');
-                        return (
-                            <li key={entry.id} className="relative">
-                                {/* Timeline dot — golden star for highlighted, green dot otherwise */}
-                                {isHighlighted ? (
-                                    <span
-                                        className="absolute -left-[11px] top-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 border-yellow-400 bg-yellow-50 ring-4 ring-background dark:border-yellow-500 dark:bg-yellow-900/40 dark:ring-background"
-                                        aria-hidden
-                                    >
-                                        <IconStarFilled className="size-2.5 text-yellow-500 dark:text-yellow-400" />
-                                    </span>
-                                ) : (
-                                    <span
-                                        className="absolute -left-[9px] top-1 h-3 w-3 rounded-full bg-primary ring-4 ring-background dark:bg-primary dark:ring-background"
-                                        aria-hidden
-                                    />
-                                )}
-
-                                {/* Date + Read more — vertically centered with the dot */}
-                                <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-                                    <span className="font-mono text-xs uppercase tracking-wide text-muted-foreground dark:text-muted-foreground">
-                                        /
-                                    </span>
-                                    <time
-                                        className="font-mono text-xs uppercase tracking-wide text-muted-foreground dark:text-muted-foreground"
-                                        dateTime={entry.publishedAt ?? undefined}
-                                    >
-                                        {formatChangelogDate(entry.publishedAt)}
-                                    </time>
-                                    <span className="font-mono text-xs uppercase tracking-wide text-muted-foreground dark:text-muted-foreground">
-                                        /
-                                    </span>
-                                    <Link
-                                        to="/changelog/$slug"
-                                        params={{ slug: entry.slug }}
-                                        className="font-mono text-xs uppercase tracking-wide text-primary hover:underline dark:text-primary"
-                                    >
-                                        Read more
-                                        <IconArrowRight
-                                            className="ml-0.5 inline size-3 align-text-bottom"
-                                            aria-hidden
-                                        />
-                                    </Link>
-                                </div>
-
-                                {/* Title */}
-                                <Link
-                                    to="/changelog/$slug"
-                                    params={{ slug: entry.slug }}
-                                    className="group block rounded-xl focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                                >
-                                    <h2 className="text-xl font-semibold text-foreground transition-colors group-hover:text-primary dark:text-foreground dark:group-hover:text-primary sm:text-2xl">
-                                        {entry.title}
-                                    </h2>
-                                </Link>
-
-                                {/* Excerpt */}
-                                {entry.excerpt && (
-                                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground dark:text-muted-foreground sm:text-base">
-                                        {entry.excerpt}
-                                    </p>
-                                )}
-
-                                {/* Hero image — placed after title and excerpt for easier click-through */}
-                                <Link
-                                    to="/changelog/$slug"
-                                    params={{ slug: entry.slug }}
-                                    className="group block rounded-xl focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                                >
-                                    {entry.heroImage && hero && (
-                                        <div className="mt-4 overflow-hidden rounded-2xl bg-muted/40 ring-1 ring-border dark:bg-muted/30 dark:ring-border">
-                                            <img
-                                                {...hero}
-                                                alt={entry.heroImage.alt ?? ''}
-                                                className="aspect-video w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-                                                loading="lazy"
-                                                decoding="async"
-                                            />
-                                        </div>
-                                    )}
-                                </Link>
-
-                                {/* Author */}
-                                {entry.author && (
-                                    <div className="mt-4 flex items-center gap-2">
-                                        {entry.author.image ? (
-                                            <img
-                                                src={entry.author.image}
-                                                alt=""
-                                                className="h-8 w-8 rounded-full object-cover ring-1 ring-border dark:ring-border"
-                                            />
-                                        ) : (
-                                            <div className="h-8 w-8 rounded-full bg-muted dark:bg-muted" />
-                                        )}
-                                        <span className="text-sm font-medium text-foreground dark:text-foreground">
-                                            {entry.author.name ?? 'Team'}
-                                        </span>
-                                    </div>
-                                )}
-                            </li>
-                        );
-                    })}
-                </ol>
+function ReleasesSkeleton() {
+    return (
+        <div className="flex flex-col gap-8">
+            <span className="sr-only">Loading releases</span>
+            <Skeleton className="aspect-[2/1] w-full rounded-2xl md:aspect-[5/2]" />
+            <div className="grid gap-6 md:grid-cols-2">
+                <Skeleton className="h-12 w-4/5" />
+                <div className="flex flex-col gap-3">
+                    <Skeleton className="h-4 w-full" />
+                    <Skeleton className="h-4 w-1/2" />
+                </div>
             </div>
         </div>
     );

@@ -42,6 +42,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       fallback; it now shows "This page broke" with a way to try again (`components/BrokenPage`), and an unknown address
       keeps the area it is in. Pages about one record put its name at the end of the trail (`hooks/usePageName`).
     - **The organization switcher can be searched** and lists up to 100 organizations; it stopped at 15.
+    - **Docs have a front page.** `/docs` opens on a landing page with every guide and package in named groups
+      (`pages/docs/docs-outline.ts`), the README and quickstart are readable there, relative links between documents
+      work, and Markdown is drawn as React elements without passing through an HTML string.
+    - **The blog, What's new and the policies are set for reading.** Every content block of `@ottabase/ottarenderer` is
+      redrawn, the five archives share one frame, and legal clauses are numbered and print cleanly. What's new opens
+      with the newest release across the page and lists the ones before it by month, all of them (it stopped at 12).
     - **One conversation component** (`components/comments`) draws comments everywhere: replies in place, reactions,
       guests, and moderation where the comment is. `@ottabase/comments/types` carries the package's rules without the
       ORM.
@@ -125,6 +131,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   packages, demos and blog posts, in groups. The list of docs loads when it opens. For your own app,
   `@ottabase/spotlight` gained `useSpotlightSource`, `alsoSearch` for a second source such as an endpoint, and
   `fallback` on an entry. `emptyMessage` may be a function and `renderEmpty` gets the query.
+- **One way to read.** The docs, the policies, the blog and What's new take their text, links, code and lists from the
+  `--reading-*` tokens in `components/reading.css`, and the editor shows the same while you write. Standard text is
+  17px, articles stay at 18px.
 - **`@ottabase/docs`**: `notFound` on `DocsLayout`. It no longer renders a `<main>`, because the app around it has one.
 - **`@ottabase/legal`**: a value that is still a placeholder counts as missing. Its clause is left out, and one line
   under the title says that the document is a draft and what is not set. `missingFromLegalConfig()` gives the list.
@@ -1332,6 +1341,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ottaupload`**: a file that uploads on the second try is reported through `onUploadComplete`.
 - **A kit's light or dark default is no longer stored as the visitor's own choice**, so a change of the kit reaches
   people who never picked one. `<html lang>` follows the chosen language, and the language button has a name.
+- **The blog’s set-up no longer runs on every page of otta-web.** The renderer, about 100 KB of styles and one request
+  load with the first page that draws a post. The built-in "content was injected" note is gone.
 - **`@ottabase/ottablog`**: a plugin with two callbacks on one hook left the first one running after it was switched
   off, and a priority of 0 counted as 10. The guides to hooks, themes, plugins and Blog Studio are rewritten from the
   code; the old one taught a plugin that does not exist.

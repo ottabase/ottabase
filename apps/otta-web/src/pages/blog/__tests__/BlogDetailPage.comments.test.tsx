@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { api, session } = vi.hoisted(() => ({ api: vi.fn(), session: { user: null as { id: string } | null } }));
 
+vi.mock('@/hooks/useAppBrand', () => ({ useAppBrand: () => ({ name: 'Test App' }) }));
 vi.mock('@/lib/api', () => ({ api, isApiError: () => false }));
 vi.mock('@/lib/auth', () => ({ useSession: () => ({ user: session.user }) }));
 vi.mock('@tanstack/react-router', () => ({
@@ -29,6 +30,7 @@ vi.mock('@tanstack/react-router', () => ({
     useParams: () => ({ slug: 'hello-world' }),
     useSearch: () => ({}),
     useNavigate: () => vi.fn(),
+    useLocation: () => ({ pathname: '/blog/hello-world', href: '/blog/hello-world', state: {} }),
 }));
 vi.mock('@ottabase/ui/turnstile', () => ({
     useTurnstile: () => ({ enabled: false, widget: null, error: null, headers: async () => ({}) }),
@@ -220,11 +222,13 @@ describe('BlogDetailPage comment thread', () => {
         renderPage();
         expect(await screen.findByText('Comment 50')).toBeInTheDocument();
 
+        // The name is asked for once there is something to sign
+        fireEvent.change(screen.getByLabelText('Write a comment'), { target: { value: 'The newest one' } });
         fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Ada' } });
-        fireEvent.change(screen.getByPlaceholderText('Write a comment...'), { target: { value: 'The newest one' } });
         fireEvent.click(screen.getByRole('button', { name: 'Post comment' }));
 
-        expect(await screen.findByText('The newest one')).toBeInTheDocument();
+        // The words stay in the box until the thread has them, so look for the comment itself
+        expect(await screen.findByText('The newest one', { selector: 'article p' })).toBeInTheDocument();
         expect(screen.getByText('54 comments')).toBeInTheDocument();
     });
 
@@ -241,18 +245,20 @@ describe('BlogDetailPage comment thread', () => {
             release = resolve;
         });
         try {
+            // The name is asked for once there is something to sign
+            fireEvent.change(screen.getByLabelText('Write a comment'), { target: { value: 'One more' } });
             fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Ada' } });
-            fireEvent.change(screen.getByPlaceholderText('Write a comment...'), { target: { value: 'One more' } });
             fireEvent.click(screen.getByRole('button', { name: 'Post comment' }));
 
             // The reload of the pages on screen is waiting on the gate: a click now would cancel it.
-            await waitFor(() => expect(showMore()).toBeDisabled());
+            // (A role query over 53 comments is slow in jsdom, so it gets more than the default second.)
+            await waitFor(() => expect(showMore()).toBeDisabled(), { timeout: 8000 });
         } finally {
             commentsGate = null;
             release();
         }
         expect(await screen.findByText('Comment 53')).toBeInTheDocument();
-    });
+    }, 20_000);
 });
 
 /** One comment row as the comments routes store it (a deleted one already has its body blanked). */

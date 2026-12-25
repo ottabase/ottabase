@@ -1,61 +1,38 @@
-/**
- * Public changelog detail — blog-style article with OttaRenderer for EditorJS body.
- *
- * Uses the unified ottablog Post model with contentType='changelog'.
- */
+/** One release note: drawn like any other article, with the releases either side of it at the end. */
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { NotFound } from '@/components/NotFoundPage';
+import { ContentsLine, ReadingSheet, useHeadings } from '@/components/ReadingSheet';
 import { SEOHead } from '@/components/SEOHead';
 import { BLOG_DETAIL_QUERY_CONFIG } from '@/config/queryConfig';
 import { useSession } from '@/lib/auth';
-import type { PostAuthor } from '@/types/blog';
 import { MediaLightboxProvider } from '@ottabase/medialibrary/react';
-import type { HeroImage } from '@ottabase/ottablog';
-import { safeImageProps } from '@ottabase/utils/sanitize';
-import type { OutputData } from '@ottabase/ottaeditor';
+import { formatDate } from '@ottabase/ottablog';
+import { BlogRenderer } from '@ottabase/ottablog/renderer';
+import { ShareButton } from '@ottabase/ottablog/share';
 import { useApiQuery } from '@ottabase/ottaorm/client';
-import { OttaRenderer } from '@ottabase/ottarenderer';
-import '@ottabase/ottarenderer/styles';
-import { Badge, Button } from '@ottabase/ui';
-import { IconArrowLeft, IconEdit } from '@tabler/icons-react';
+import { Button, Skeleton } from '@ottabase/ui';
 import { Link, useParams } from '@tanstack/react-router';
+import { ArrowLeft, ArrowRight, Pencil } from 'lucide-react';
+import { useRef } from 'react';
+import { isMissing } from '../blog/ArchiveFrame';
+import '../blog/blog.css';
+import { SheetTrail } from '@/components/SheetTrail';
+import { useChangelog, type ChangelogEntry } from './changelogEntries';
 
-interface ChangelogPostDetail {
-    id: string;
-    title: string;
-    slug: string;
-    excerpt: string | null;
-    content: OutputData | null;
-    heroImage: HeroImage | null;
-    status: string;
-    isFeatured: boolean;
-    authorId: string | null;
-    author?: PostAuthor | null;
-    readingTimeMinutes: number | null;
-    publishedAt: string | null;
-}
-
-function formatLongDate(iso: string | null): string {
-    if (!iso) return '';
-    try {
-        return new Date(iso).toLocaleDateString('en-US', {
-            month: 'long',
-            day: 'numeric',
-            year: 'numeric',
-        });
-    } catch {
-        return '';
-    }
-}
+const SECTIONS = '.blog-article__body h2.otta-heading[id], .blog-article__body h3.otta-heading[id]';
 
 export function ChangelogDetailPage() {
     const { slug } = useParams({ from: '/changelog/$slug' });
     const { user } = useSession();
+    const article = useRef<HTMLDivElement>(null);
 
     // Use the blog API with contentType filter for changelogs
     const {
         data: entry,
         isLoading,
-        isError,
-    } = useApiQuery<ChangelogPostDetail>({
+        error,
+        refetch,
+    } = useApiQuery<ChangelogEntry>({
         entity: 'posts',
         queryKey: ['changelog-by-slug', slug],
         endpoint: `/api/blog/posts/by-slug/${encodeURIComponent(slug)}?contentType=changelog`,
@@ -63,145 +40,177 @@ export function ChangelogDetailPage() {
             enabled: !!slug,
             throwOnError: false,
             ...BLOG_DETAIL_QUERY_CONFIG,
+            // The page says it itself
+            meta: { errorPresentation: 'inline' },
         },
     });
+    // The list page's own request, so coming from there costs nothing. An entry past its first page has no neighbours
+    // here, and the way back stands alone.
+    const { data: list } = useChangelog();
+    const entries = list?.data ?? [];
+    const at = entries.findIndex((item) => item.slug === slug);
+    const sections = useHeadings(article, SECTIONS, entry?.id);
+    const hasContents = sections.length >= 3;
 
     if (isLoading) {
         return (
-            <div className="flex min-h-[400px] items-center justify-center bg-background dark:bg-background">
-                <div className="h-9 w-9 animate-spin rounded-full border-2 border-primary border-t-transparent dark:border-primary" />
-            </div>
+            <ReadingSheet>
+                <div className="blog-page" aria-busy="true">
+                    <SheetTrail root="changelog" />
+                    <span className="sr-only">Loading release</span>
+                    <div className="article-page">
+                        <div className="article-after flex flex-col gap-4">
+                            <Skeleton className="h-14 w-11/12" />
+                            <Skeleton className="h-14 w-1/2" />
+                            <Skeleton className="mt-3 h-5 w-full" />
+                            <Skeleton className="h-5 w-3/4" />
+                        </div>
+                    </div>
+                </div>
+            </ReadingSheet>
         );
     }
 
-    if (isError || !entry) {
+    if (!entry && error && !isMissing(error)) {
         return (
-            <div className="mx-auto max-w-2xl px-4 py-16 text-center">
-                <h1 className="text-2xl font-semibold text-foreground dark:text-foreground">Not found</h1>
-                <p className="mt-2 text-muted-foreground dark:text-muted-foreground">
-                    This changelog entry does not exist or is not published.
-                </p>
-                <Button asChild variant="outline" className="mt-6">
-                    <Link to="/changelog">
-                        <IconArrowLeft className="mr-2 size-4" aria-hidden />
-                        Back to changelog
-                    </Link>
-                </Button>
-            </div>
+            <ReadingSheet>
+                <div className="blog-page">
+                    <SheetTrail root="changelog" />
+                    <ApiErrorDisplay
+                        what="The release"
+                        error={error}
+                        onRetry={() => void refetch()}
+                        className="mt-10"
+                    />
+                </div>
+            </ReadingSheet>
         );
     }
 
-    // entry is guaranteed to be defined after the above checks
-    const description = entry.excerpt ?? undefined;
-    // The article column (max-w-3xl less its gutters and the frame's padding).
-    const hero = safeImageProps(entry.heroImage?.image, '(min-width: 48rem) 43rem, calc(100vw - 3rem)');
-    const currentUserId = user?.id;
-    const isAuthor = currentUserId && entry.authorId && currentUserId === entry.authorId;
+    if (!entry) {
+        return (
+            <ReadingSheet>
+                <SEOHead title="Release not found" noIndex />
+                <div className="blog-page">
+                    <SheetTrail root="changelog" />
+                    <NotFound
+                        title="No release at this address"
+                        text="It may not be published yet, or its address changed."
+                        className="py-16 md:py-24"
+                    >
+                        <Button asChild>
+                            <Link to="/changelog">See every release</Link>
+                        </Button>
+                        <Button asChild variant="outline">
+                            <Link to="/">Back home</Link>
+                        </Button>
+                    </NotFound>
+                </div>
+            </ReadingSheet>
+        );
+    }
 
     return (
-        <div className="min-h-screen bg-background dark:bg-background">
+        <ReadingSheet>
             <SEOHead
                 title={entry.title}
-                description={description}
+                description={entry.excerpt ?? undefined}
                 ogType="article"
                 twitterCard="summary_large_image"
                 ogImage={entry.heroImage?.image}
-                publishedTime={entry.publishedAt ?? undefined}
+                publishedTime={entry.publishedAt ? new Date(entry.publishedAt).toISOString() : undefined}
                 author={entry.author?.name ?? undefined}
             />
-
-            <article className="mx-auto max-w-3xl px-4 py-10 sm:px-6 lg:px-8">
-                <div className="mb-8 flex items-center justify-between">
-                    <Button variant="ghost" size="sm" asChild className="-ml-2">
-                        <Link to="/changelog">
-                            <IconArrowLeft className="mr-1.5 size-4" aria-hidden />
-                            What&apos;s New
-                        </Link>
-                    </Button>
-                    {isAuthor && (
-                        <Button variant="outline" size="sm" asChild>
+            <div className="blog-page">
+                <SheetTrail root="changelog">
+                    <ShareButton
+                        url={typeof window !== 'undefined' ? window.location.href : ''}
+                        title={entry.title}
+                        description={entry.excerpt ?? undefined}
+                    />
+                    {user?.id && entry.authorId && user.id === entry.authorId && (
+                        <Button variant="ghost" size="sm" className="text-muted-foreground" asChild>
                             <Link to="/admin/content/blog/$postId/edit" params={{ postId: entry.id }}>
-                                <IconEdit className="mr-1.5 size-4" aria-hidden />
+                                <Pencil className="draw-line" />
                                 Edit
                             </Link>
                         </Button>
                     )}
-                </div>
+                </SheetTrail>
 
-                <header className="mb-8">
-                    <p className="text-sm text-muted-foreground dark:text-muted-foreground">
-                        {formatLongDate(entry.publishedAt)}
-                        {entry.readingTimeMinutes != null && entry.readingTimeMinutes > 0 && (
-                            <span className="before:mx-2 before:content-['·']">
-                                {entry.readingTimeMinutes} min read
-                            </span>
-                        )}
-                    </p>
-                    <h1 className="mt-2 text-3xl font-bold tracking-tight text-foreground dark:text-foreground sm:text-4xl">
-                        {entry.title}
-                    </h1>
-                    {entry.author && (
-                        <div className="mt-6 flex items-center gap-3">
-                            {entry.author.image ? (
-                                <img
-                                    src={entry.author.image}
-                                    alt=""
-                                    className="h-10 w-10 rounded-full object-cover ring-1 ring-border dark:ring-border"
-                                />
-                            ) : (
-                                <div className="h-10 w-10 rounded-full bg-muted dark:bg-muted" />
-                            )}
-                            <span className="text-sm font-medium text-foreground dark:text-foreground">
-                                {entry.author.name}
-                            </span>
-                        </div>
+                <div className="article-page" data-contents={hasContents ? '' : undefined}>
+                    {hasContents && (
+                        <aside className="article-page__contents">
+                            <ContentsLine items={sections} selector={SECTIONS} title="In this release" />
+                        </aside>
                     )}
-                </header>
-
-                {entry.heroImage && hero && (
-                    <div className="mb-8 overflow-hidden rounded-2xl bg-muted/30 p-2 ring-1 ring-border dark:bg-muted/20 dark:ring-border sm:p-3">
-                        <img
-                            {...hero}
-                            alt={entry.heroImage.alt ?? ''}
-                            className="w-full rounded-xl object-cover"
-                            decoding="async"
-                        />
-                        {entry.heroImage.caption && (
-                            <p className="mt-2 text-center text-sm text-muted-foreground dark:text-muted-foreground">
-                                {entry.heroImage.caption}
-                            </p>
-                        )}
+                    <div ref={article}>
+                        <MediaLightboxProvider variant="immersive">
+                            {/* No hooks: what a plugin adds to blog posts does not belong in a release note */}
+                            <BlogRenderer
+                                post={{ ...entry, contentType: 'blog' }}
+                                showExcerpt
+                                showSeries={false}
+                                formatDate={formatDate}
+                                disableHooks
+                            />
+                        </MediaLightboxProvider>
+                        <div className="article-after">
+                            <Neighbours newer={entries[at - 1]} older={at < 0 ? undefined : entries[at + 1]} />
+                        </div>
                     </div>
-                )}
-
-                {entry.excerpt && (
-                    <p className="mb-8 text-lg leading-relaxed text-muted-foreground dark:text-muted-foreground">
-                        {entry.excerpt}
-                    </p>
-                )}
-
-                <div className="mb-6 flex flex-wrap gap-2">
-                    <Badge variant="outline" className="rounded-full font-normal">
-                        Changelog
-                    </Badge>
                 </div>
+            </div>
+        </ReadingSheet>
+    );
+}
 
-                {entry.content && entry.content.blocks?.length > 0 && (
-                    <MediaLightboxProvider variant="immersive">
-                        <OttaRenderer data={entry.content} />
-                    </MediaLightboxProvider>
-                )}
-
-                <footer className="mt-14 border-t border-border pt-8 dark:border-border">
-                    <Button variant="outline" asChild>
-                        <Link to="/changelog">
-                            <IconArrowLeft className="mr-2 size-4" aria-hidden />
-                            All updates
-                        </Link>
-                    </Button>
-                </footer>
-            </article>
-        </div>
+function Neighbours({ newer, older }: { newer?: ChangelogEntry; older?: ChangelogEntry }) {
+    const title = 'font-heading text-lg font-semibold leading-snug tracking-[-0.035em] text-balance';
+    const label = 'flex items-center gap-1.5 text-sm text-muted-foreground';
+    if (!newer && !older) {
+        return (
+            <p className="mt-16 border-t border-input pt-6">
+                <Link to="/changelog" className="link-line font-medium">
+                    See every release
+                </Link>
+            </p>
+        );
+    }
+    return (
+        <nav
+            aria-label="Other releases"
+            className="mt-16 grid gap-3 border-t border-input pt-6 sm:grid-cols-2 sm:gap-8"
+        >
+            {newer ? (
+                <Link
+                    to="/changelog/$slug"
+                    params={{ slug: newer.slug }}
+                    className="group flex flex-col gap-1 rounded-lg py-2"
+                >
+                    <span className={label}>
+                        <ArrowLeft className="size-4 transition duration-normal ease-theme group-hover:-translate-x-1" />
+                        Newer
+                    </span>
+                    <span className={title}>{newer.title}</span>
+                </Link>
+            ) : (
+                <span className="max-sm:hidden" />
+            )}
+            {older && (
+                <Link
+                    to="/changelog/$slug"
+                    params={{ slug: older.slug }}
+                    className="group flex flex-col gap-1 rounded-lg py-2 sm:items-end sm:text-right"
+                >
+                    <span className={label}>
+                        Older
+                        <ArrowRight className="size-4 transition duration-normal ease-theme group-hover:translate-x-1" />
+                    </span>
+                    <span className={title}>{older.title}</span>
+                </Link>
+            )}
+        </nav>
     );
 }
 
