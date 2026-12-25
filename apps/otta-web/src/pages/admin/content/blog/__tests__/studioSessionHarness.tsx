@@ -9,6 +9,7 @@ import { AuthSessionBootstrap } from '@/components/AuthSessionBootstrap';
 import { api } from '@/lib/api';
 import { appIdAtom, globalStore, organizationIdAtom, userAtom } from '@/ottabase/state/appState';
 import { router as appRouter } from '@/router';
+import { BrandProvider } from '@ottabase/brand-engine-react';
 import { OttaQueryProvider } from '@ottabase/ottaorm/client';
 import {
     createMemoryHistory,
@@ -53,6 +54,8 @@ export function stubNetwork(
                 body = init.body;
             }
         }
+        // No brand here: the provider falls back to its own theme. Not one of the calls a test counts
+        if (url.includes('/api/brand')) return json(404, { error: 'No brand in this test', code: 'NOT_FOUND' });
         const call = { url, method, body };
         fetchCalls.push(call);
         if (url.includes('/api/auth/session')) {
@@ -119,9 +122,11 @@ export function renderStudio(paths: string[], initialUrl: string, components: Re
     return render(
         <Provider store={globalStore}>
             <AuthSessionBootstrap />
-            <QueryLayer>
-                <RouterProvider router={router as any} />
-            </QueryLayer>
+            <BrandProvider appId="test">
+                <QueryLayer>
+                    <RouterProvider router={router as any} />
+                </QueryLayer>
+            </BrandProvider>
         </Provider>,
     );
 }

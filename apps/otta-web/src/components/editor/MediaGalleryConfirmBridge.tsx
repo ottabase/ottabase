@@ -69,8 +69,7 @@ export function MediaGalleryConfirmBridge() {
             onOpenChange={(open) => {
                 if (!open) respond(false);
             }}
-            title="Are you sure?"
-            description={pending?.message}
+            title={pending?.message ?? 'Remove this?'}
             tone="destructive"
             secondaryActionText="Cancel"
             primaryActionText={pending?.confirmLabel ?? 'Remove'}

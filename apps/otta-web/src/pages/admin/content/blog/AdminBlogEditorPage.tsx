@@ -1,33 +1,63 @@
 /**
- * Admin Blog Editor Page
+ * Writing an article (and every other post with a title and a text: news, docs, changelog entries).
  *
- * Full-featured blog post editor with OttaEditor integration,
- * hero image upload, SEO settings, and all post fields.
+ * The title, the cover, the summary and the text are the page, in the type and the measure the reader gets. The bar says
+ * how the post stands and holds its one next step; everything else about the post is in the details panel, one row per
+ * question with its answer on it.
  */
-import { cleanCrossposts, CrosspostsField, crosspostsKey } from '@/components/editor/CrosspostsField';
+import { toast } from 'sonner';
+import { SAID_HERE } from '@/components/editor/reasonOf';
+import { cleanCrossposts, CrosspostsField, crosspostsAnswer, crosspostsKey } from '@/components/editor/CrosspostsField';
+import { CoverField } from '@/components/editor/CoverField';
+import {
+    AddressField,
+    PublishFields,
+    SEARCH_DESCRIPTION_MAX,
+    SEARCH_TITLE_MAX,
+    SearchFields,
+    SwitchField,
+    TagsField,
+} from '@/components/editor/EditorFields';
+import {
+    DetailRow,
+    DetailSection,
+    EditorFrame,
+    TitleField,
+    useDetailsPanel,
+    useSaveShortcut,
+    type SaveStatus,
+    focusText,
+    LeadField,
+} from '@/components/editor/EditorFrame';
+import { SaveActions } from '@/components/editor/SaveActions';
 import { UnsavedChangesDialog } from '@/components/editor/UnsavedChangesDialog';
 import { AdminBlurbEditor } from './AdminBlurbEditor';
 import { AdminPhotoJournalEditor } from './AdminPhotoJournalEditor';
 import { AdminBlogTranslationsPanel } from './AdminBlogTranslationsPanel';
 import { heroFromPick, heroFromUpload, PRIVATE_IMAGE_MESSAGE, typedImageAddress } from './blogImages';
 import { getPublicContentPath, useBlogSurface } from './blogAdminPaths';
-import { offersPostStatus } from './blogStatuses';
 import { useCanEditBlogVocabulary, useCanPublishBlogPosts, whoPublishesNote } from './blogVocabulary';
-import { MediaLibraryBrowser } from '@/components/media-library/MediaLibraryBrowser';
-import { SERIES_LIST_QUERY_CONFIG, VERSION_HISTORY_QUERY_CONFIG } from '@/config/queryConfig';
+import { fromLocalInput, toLocalInput } from './dateInputs';
+import { PostStatusChip } from './postKind';
+import { readerType } from './readerType';
+import { saveProblem } from './saveProblem';
+import { useEveryRow } from './useEveryRow';
+import { useWordCount } from './useWordCount';
+import { VersionHistory, type BlogPostVersion } from './VersionHistory';
+import { VERSION_HISTORY_QUERY_CONFIG } from '@/config/queryConfig';
+import { usePageName } from '@/hooks/usePageName';
 import { useEditorLeaveGuard } from '@/hooks/useEditorLeaveGuard';
 import { api, isApiError } from '@/lib/api';
 import { useSession } from '@/lib/auth';
+import { useBlogStudio } from '@/ottabase/blog/studio';
 import type { MediaLibraryItemLike, MediaSelectionPayload } from '@ottabase/medialibrary';
-import { MediaLightboxProvider } from '@ottabase/medialibrary/react';
 import {
-    CONTENT_TYPES,
     type BlogLanguageConfig,
-    formatDate,
+    CONTENT_TYPES,
+    type ContentType,
+    contentTypeLabel,
     formatShortDate,
     generateSlug,
-    POST_STATUSES,
-    type ContentType,
     type HeroImage,
     type OriginalDate,
     type PhotoJournalItem,
@@ -36,10 +66,8 @@ import {
     type SeoMeta,
 } from '@ottabase/ottablog';
 import { parseFuzzyInput, type FuzzyDateTime } from '@ottabase/ottadate';
-import { fileUrl, storedFileOf } from '@ottabase/utils/media';
-import { sanitizeUrl } from '@ottabase/utils/sanitize';
+import { storedFileOf } from '@ottabase/utils/media';
 import {
-    AdvancedImageTool,
     BlockPalette,
     MediaLibraryTool,
     useOttaEditor,
@@ -48,7 +76,6 @@ import {
     type ToolSettings,
 } from '@ottabase/ottaeditor';
 import { createModelHooks, useApiClient, useApiQuery } from '@ottabase/ottaorm/client';
-import { OttaRenderer } from '@ottabase/ottarenderer';
 import '@ottabase/ottarenderer/styles';
 import { OttaSelect, type OttaSelectItem } from '@ottabase/ottaselect';
 import { JsonEditor, type JsonValue } from '@ottabase/ui/json-editor';
@@ -60,70 +87,38 @@ import {
     AlertDialogFooter,
     AlertDialogHeader,
     AlertDialogTitle,
+    BrandScope,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
+    cn,
     ConfirmDialog,
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogHeader,
-    DialogTitle,
-    DiffView,
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
+    DropdownMenuSeparator,
     DropdownMenuTrigger,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    Field,
+    FieldDescription,
+    FieldError,
+    FieldLabel,
     Input,
-    NumberInput,
-    PasswordInput,
-    Label,
     NativeSelect,
     NativeSelectOption,
+    NumberInput,
+    PasswordInput,
     Popover,
     PopoverContent,
     PopoverTrigger,
-    Tabs,
-    TabsContent,
-    TabsList,
-    TabsTrigger,
-    Textarea,
+    RollingNumber,
+    Skeleton,
 } from '@ottabase/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
-// Word-level diff for the version compare (Myers, fast on long posts); DiffView renders its parts as they are
-import * as Diff from 'diff';
-import {
-    ArrowLeft,
-    Languages,
-    Braces,
-    Calendar,
-    Download,
-    Eye,
-    FileText,
-    FolderTree,
-    History,
-    Image as ImageIcon,
-    KeyRound,
-    Layers,
-    Loader2,
-    Plus,
-    Redo2,
-    Save,
-    Search,
-    Send,
-    Settings,
-    SplitSquareHorizontal,
-    StickyNote,
-    Tag,
-    Trash2,
-    Undo2,
-    User,
-    X,
-} from 'lucide-react';
+import { Download, Ellipsis, ExternalLink, FileX2, Languages, Plus, Redo2, Save, Trash2, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 interface BlogPost {
@@ -198,23 +193,6 @@ interface BlogCategory {
     parentId: string | null;
 }
 
-interface BlogPostVersion {
-    id: string;
-    postId: string;
-    versionNumber: number;
-    title: string;
-    content: OutputData | null;
-    excerpt: string | null;
-    privateNotes: OutputData | null;
-    footnotes: OutputData | null;
-    changedBy?: string | null;
-    changeNote?: string | null;
-    createdAt: string;
-    wordCount: number | null;
-    organizationId: string | null;
-    appId: string | null;
-}
-
 const blogPostHooks = createModelHooks<BlogPost>({ entityName: 'posts' });
 const blogSeriesHooks = createModelHooks<BlogSeries>({ entityName: 'series' });
 const blogPostVersionHooks = createModelHooks<BlogPostVersion>({ entityName: 'post_versions' });
@@ -223,13 +201,12 @@ const blogTagLinkHooks = createModelHooks<BlogTagLink>({ entityName: 'post_tag_l
 const blogCategoryHooks = createModelHooks<BlogCategory>({ entityName: 'categories' });
 const blogCategoryLinkHooks = createModelHooks<BlogCategoryLink>({ entityName: 'post_category_links' });
 
-/** Status dot colors for the header status chip (semantic tokens only). */
-const STATUS_DOT_CLASS: Record<PostStatus, string> = {
-    published: 'bg-success',
-    draft: 'bg-muted-foreground/40',
-    scheduled: 'bg-warning',
-    archived: 'bg-destructive',
-};
+const ADDRESS_RULE = 'Use letters, numbers, hyphens and underscores.';
+
+/** The same choices in any order. */
+function sameIds(a: string[], b: string[]): boolean {
+    return a.length === b.length && [...a].sort().join() === [...b].sort().join();
+}
 
 /** Triggers a browser download for a text string as a file. */
 function downloadText(content: string, filename: string): void {
@@ -242,20 +219,12 @@ function downloadText(content: string, filename: string): void {
     URL.revokeObjectURL(url);
 }
 
-// Editor configuration with image upload
+// Editor configuration: every block, and a pick from the media library
 const getEditorConfig = (placeholder: string) => ({
     defaultPlugins: 'all' as const,
     placeholder,
     minHeight: 200,
     additionalPlugins: [
-        {
-            name: 'image',
-            tool: AdvancedImageTool as unknown as BlockToolConstructable,
-            config: {
-                uploadEndpoint: '/api/files',
-                purpose: 'media',
-            } as ToolSettings,
-        },
         {
             name: 'mediaLibrary',
             tool: MediaLibraryTool as unknown as BlockToolConstructable,
@@ -264,80 +233,8 @@ const getEditorConfig = (placeholder: string) => ({
     ],
 });
 
-// Wrapper component that handles data loading
-// Helper to extract raw text for diff comparison
-function extractTextFromBlocks(data: OutputData | null | undefined): string {
-    if (!data?.blocks) return '';
-    let textResult = '';
-
-    for (const block of data.blocks) {
-        const blockText = getTextFromData(block.data);
-        if (blockText) {
-            if (block.type === 'header') {
-                textResult += '# ' + blockText + '\n\n';
-            } else if (block.type === 'list') {
-                const items = block.data?.items;
-                if (Array.isArray(items)) {
-                    for (const item of items) {
-                        textResult += '- ' + (typeof item === 'string' ? item : getTextFromData(item)) + '\n';
-                    }
-                    textResult += '\n';
-                }
-            } else {
-                textResult += blockText + '\n\n';
-            }
-        }
-    }
-    return textResult.trim();
-}
-
-// Helper to extract text from a single block's data
-function getTextFromData(value: unknown): string {
-    if (!value) return '';
-    if (typeof value === 'string') return value;
-    if (typeof value === 'number') return value.toString();
-    if (typeof value !== 'object') return '';
-    const data = value as Record<string, unknown>;
-
-    let text = '';
-    // Common EditorJS fields
-    if (data.text && typeof data.text === 'string') text += ' ' + data.text;
-    if (data.title && typeof data.title === 'string') text += ' ' + data.title;
-    if (data.message && typeof data.message === 'string') text += ' ' + data.message;
-    if (data.caption && typeof data.caption === 'string') text += ' ' + data.caption;
-
-    if (data.items && Array.isArray(data.items)) {
-        for (const item of data.items) {
-            if (typeof item === 'string') text += ' ' + item;
-            else if (item && typeof item === 'object') text += ' ' + getTextFromData(item);
-        }
-    }
-
-    if (data.content && Array.isArray(data.content)) {
-        // Table data
-        for (const row of data.content) {
-            if (Array.isArray(row)) {
-                for (const cell of row) {
-                    text += ' ' + (typeof cell === 'string' ? cell : getTextFromData(cell));
-                }
-            }
-        }
-    }
-
-    // Support for layout blocks (nested columns)
-    if (data.columns && Array.isArray(data.columns)) {
-        for (const col of data.columns) {
-            if (col.content) {
-                // Recursive call to extract text from nested blocks
-                text += ' ' + extractTextFromBlocks(col.content);
-            }
-        }
-    }
-
-    return text.trim();
-}
-
 export function AdminBlogEditorPage() {
+    useBlogStudio();
     const params = useParams({ strict: false });
     const search = useSearch({ strict: false }) as { contentType?: string };
     const postId = (params as { postId?: string }).postId;
@@ -346,24 +243,47 @@ export function AdminBlogEditorPage() {
     const isEditMode = Boolean(postId);
 
     // Fetch data in the wrapper
-    const { data: existingPost, isLoading: isLoadingPost } = blogPostHooks.useDetail(postId || '');
+    const {
+        data: existingPost,
+        isLoading: isLoadingPost,
+        error: loadError,
+        refetch,
+    } = blogPostHooks.useDetail(postId || '');
+    const { contentPath } = useBlogSurface();
+    usePageName(isEditMode ? existingPost?.title : 'New post');
 
-    // Show loading state until data is ready (for edit mode)
-    if (isEditMode && (isLoadingPost || !existingPost)) {
+    if (isEditMode && !isLoadingPost && !existingPost) {
+        const gone = !loadError || (isApiError(loadError) && loadError.status === 404);
         return (
-            <div className="space-y-6" aria-busy="true">
-                <span className="sr-only">Loading post...</span>
-                <div className="h-9 w-64 animate-pulse rounded-xl bg-muted/40" />
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-                    <div className="space-y-6 lg:col-span-2">
-                        <div className="h-40 animate-pulse rounded-xl bg-muted/40" />
-                        <div className="h-96 animate-pulse rounded-xl bg-muted/40" />
-                    </div>
-                    <div className="space-y-6">
-                        <div className="h-64 animate-pulse rounded-xl bg-muted/40" />
-                        <div className="h-48 animate-pulse rounded-xl bg-muted/40" />
-                    </div>
-                </div>
+            <Empty className="mt-16">
+                <EmptyIcon>
+                    <FileX2 />
+                </EmptyIcon>
+                <EmptyTitle level={1}>{gone ? 'This post is not here' : 'The post could not be opened'}</EmptyTitle>
+                <EmptyDescription>
+                    {gone ? 'It may have been deleted, or the link is not complete.' : loadError?.message}
+                </EmptyDescription>
+                <EmptyContent>
+                    {!gone && <Button onClick={() => void refetch()}>Try again</Button>}
+                    <Button variant="outline" asChild>
+                        <Link to={contentPath}>See every post</Link>
+                    </Button>
+                </EmptyContent>
+            </Empty>
+        );
+    }
+
+    // Show the page's own shape until the post is here (edit mode)
+    if (isEditMode && !existingPost) {
+        return (
+            <div className="mx-auto flex w-full max-w-[46rem] flex-col gap-6 pt-20" aria-busy="true">
+                <span className="sr-only">Loading the post</span>
+                <Skeleton className="h-12 w-4/5" />
+                <Skeleton className="h-4 w-1/3" />
+                <Skeleton className="mt-6 aspect-[16/9] w-full rounded-lg" />
+                <Skeleton className="h-4 w-full" />
+                <Skeleton className="h-4 w-11/12" />
+                <Skeleton className="h-4 w-3/5" />
             </div>
         );
     }
@@ -423,9 +343,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
     const [isProtected, setIsProtected] = useState(initialData?.isProtected ?? false);
     const [passwordHint, setPasswordHint] = useState(initialData?.passwordHint ?? '');
     const [password, setPassword] = useState(''); // transient: only sent when setting/changing
-    const [publishAt, setPublishAt] = useState(
-        initialData?.publishAt ? new Date(initialData.publishAt).toISOString().slice(0, 16) : '',
-    );
+    const [publishAt, setPublishAt] = useState(toLocalInput(initialData?.publishAt));
 
     useEffect(() => {
         if (!initialData && studioState?.languageConfig.defaultLanguage)
@@ -444,10 +362,6 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
     // Hero image state
     const [heroImage, setHeroImage] = useState<HeroImage | null>(initialData?.heroImage || null);
     const [isUploadingHero, setIsUploadingHero] = useState(false);
-    const [heroAddress, setHeroAddress] = useState('');
-    const [isHeroMediaPickerOpen, setIsHeroMediaPickerOpen] = useState(false);
-    const [isHeroDropActive, setIsHeroDropActive] = useState(false);
-
     // SEO state - initialized from props
     const [seoTitle, setSeoTitle] = useState(initialData?.seoMeta?.title || '');
     const [seoDescription, setSeoDescription] = useState(initialData?.seoMeta?.description || '');
@@ -468,18 +382,12 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
 
     // Tag state
     const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
-    const [newTagName, setNewTagName] = useState('');
-    const [isCreatingTag, setIsCreatingTag] = useState(false);
 
     // Category state (many-to-many via PostCategoryLink)
     const [selectedCategoryIds, setSelectedCategoryIds] = useState<string[]>([]);
 
     // Fetch all available tags
-    const { data: allTagsData } = blogTagHooks.useList(undefined, { staleTime: 30_000 });
-    const allTags: BlogTag[] = useMemo(() => {
-        if (Array.isArray(allTagsData)) return allTagsData;
-        return (allTagsData as { data?: BlogTag[] } | undefined)?.data ?? [];
-    }, [allTagsData]);
+    const { rows: allTags } = useEveryRow<BlogTag>(blogTagHooks as never);
 
     // OttaSelect tag value: derive from selectedTagIds + allTags
     const selectedTagItems = useMemo<OttaSelectItem[]>(() => {
@@ -490,11 +398,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
     }, [selectedTagIds, allTags]);
 
     // Fetch categories
-    const { data: allCategoriesData } = blogCategoryHooks.useList(undefined, { staleTime: 30_000 });
-    const allCategories: BlogCategory[] = useMemo(() => {
-        if (Array.isArray(allCategoriesData)) return allCategoriesData;
-        return (allCategoriesData as { data?: BlogCategory[] } | undefined)?.data ?? [];
-    }, [allCategoriesData]);
+    const { rows: allCategories } = useEveryRow<BlogCategory>(blogCategoryHooks as never);
 
     // Build category tree label (e.g. "Parent > Child")
     const categoryLabel = useCallback(
@@ -520,22 +424,18 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
     }, [selectedCategoryIds, allCategories, categoryLabel]);
 
     // Fetch tag links for this post (edit mode)
-    const { data: tagLinksData, refetch: refetchTagLinks } = blogTagLinkHooks.useList(
-        { where: postId ? { postId } : undefined },
-        { enabled: isEditMode && !!postId, staleTime: 30_000 },
-    );
-    const tagLinks: BlogTagLink[] = useMemo(() => {
-        if (!isEditMode) return [];
-        if (Array.isArray(tagLinksData)) return tagLinksData;
-        return (tagLinksData as { data?: BlogTagLink[] } | undefined)?.data ?? [];
-    }, [isEditMode, tagLinksData]);
+    const {
+        rows: tagLinks,
+        loaded: tagLinksLoaded,
+        refetch: refetchTagLinks,
+    } = useEveryRow<BlogTagLink>(blogTagLinkHooks, { where: { postId } }, { enabled: isEditMode && !!postId });
 
     // Sync selectedTagIds from server on load (clears local state when server returns empty)
     useEffect(() => {
-        if (isEditMode && tagLinksData !== undefined) {
+        if (tagLinksLoaded) {
             setSelectedTagIds(tagLinks.map((tl) => tl.tagId));
         }
-    }, [tagLinks, tagLinksData, isEditMode]);
+    }, [tagLinks, tagLinksLoaded]);
 
     const canEditVocabulary = useCanEditBlogVocabulary();
     const canPublish = useCanPublishBlogPosts();
@@ -544,36 +444,32 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
     const deleteTagLink = blogTagLinkHooks.useDelete();
 
     // Fetch category links for this post (edit mode)
-    const { data: categoryLinksData, refetch: refetchCategoryLinks } = blogCategoryLinkHooks.useList(
-        { where: postId ? { postId } : undefined },
-        { enabled: isEditMode && !!postId, staleTime: 30_000 },
+    const {
+        rows: categoryLinks,
+        loaded: categoryLinksLoaded,
+        refetch: refetchCategoryLinks,
+    } = useEveryRow<BlogCategoryLink>(
+        blogCategoryLinkHooks,
+        { where: { postId } },
+        { enabled: isEditMode && !!postId },
     );
-    const categoryLinks: BlogCategoryLink[] = useMemo(() => {
-        if (!isEditMode) return [];
-        if (Array.isArray(categoryLinksData)) return categoryLinksData;
-        return (categoryLinksData as { data?: BlogCategoryLink[] } | undefined)?.data ?? [];
-    }, [isEditMode, categoryLinksData]);
 
     // Sync selectedCategoryIds from server on load (clears local state when server returns empty)
     useEffect(() => {
-        if (isEditMode && categoryLinksData !== undefined) {
+        if (categoryLinksLoaded) {
             setSelectedCategoryIds(categoryLinks.map((cl) => cl.categoryId));
         }
-    }, [categoryLinks, categoryLinksData, isEditMode]);
+    }, [categoryLinks, categoryLinksLoaded]);
 
     const createCategoryLink = blogCategoryLinkHooks.useCreate();
     const deleteCategoryLink = blogCategoryLinkHooks.useDelete();
 
     // Fetch series list for dropdown
-    const { data: seriesListData } = blogSeriesHooks.useList(undefined, SERIES_LIST_QUERY_CONFIG);
-    const seriesList: BlogSeries[] = useMemo(() => {
-        if (Array.isArray(seriesListData)) return seriesListData;
-        return (seriesListData as { data?: BlogSeries[] } | undefined)?.data ?? [];
-    }, [seriesListData]);
+    const { rows: seriesList } = useEveryRow<BlogSeries>(blogSeriesHooks as never);
 
     // Build series items for OttaSelect
     const seriesItems = useMemo<OttaSelectItem[]>(() => {
-        return seriesList.map((s) => ({ id: s.id, name: `${s.title}${s.isComplete ? ' ✓' : ''}` }));
+        return seriesList.map((s) => ({ id: s.id, name: s.isComplete ? `${s.title} (complete)` : s.title }));
     }, [seriesList]);
 
     const selectedSeriesItem = useMemo<OttaSelectItem | null>(() => {
@@ -590,6 +486,8 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
             where: postId ? { postId } : undefined,
             orderBy: 'versionNumber',
             orderDirection: 'desc',
+            // The API answers with 15 unless asked: older versions could not be reached, nor pruned
+            limit: 100,
         },
         {
             enabled: isEditMode && !!postId,
@@ -608,19 +506,28 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
     const createPost = blogPostHooks.useCreate();
     const updatePost = blogPostHooks.useUpdate();
     const deletePost = blogPostHooks.useDelete();
-    const createVersion = blogPostVersionHooks.useCreate();
+    const createVersion = blogPostVersionHooks.useCreate(SAID_HERE);
     const deleteVersion = blogPostVersionHooks.useDelete();
 
-    const isSaving = createPost.isPending || updatePost.isPending;
     const queryClient = useQueryClient();
     const apiClient = useApiClient();
     const slugCheckSequence = useRef(0);
 
-    // Active tab
-    const [activeTab, setActiveTab] = useState('content');
+    // One flag for the whole save: the version, the post, its links and the read that follows. A mutation's own
+    // isPending goes quiet between those steps, and the button would come back halfway.
+    const [isSaving, setIsSaving] = useState(false);
+    // Reading an editor clears its "unsaved" flag, so a save that then fails has to say so itself.
+    const [saveFailed, setSaveFailed] = useState(false);
+    // The text was replaced from outside the canvas (a version brought back, a block from the palette).
+    const [textReplaced, setTextReplaced] = useState(false);
+
+    const [detailsOpen, setDetailsOpen] = useDetailsPanel();
+    const [paletteOpen, setPaletteOpen] = useState(false);
     const [writingLanguage, setWritingLanguage] = useState<string | null>(null);
     const [translationDirty, setTranslationDirty] = useState(false);
+    const [translationSave, setTranslationSave] = useState<SaveStatus>('saved');
     const [translationActionsTarget, setTranslationActionsTarget] = useState<HTMLDivElement | null>(null);
+    const [translationDetailsTarget, setTranslationDetailsTarget] = useState<HTMLDivElement | null>(null);
     const [pendingWritingLanguage, setPendingWritingLanguage] = useState<string | null>(null);
     const baseLanguage = initialData?.language ?? language;
     const isWritingTranslation = writingLanguage !== null && writingLanguage !== baseLanguage;
@@ -632,15 +539,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
         }
         setWritingLanguage(next === baseLanguage ? null : next);
     };
-    const [previewVersion, setPreviewVersion] = useState<BlogPostVersion | null>(null);
-    const [compareVersion, setCompareVersion] = useState<BlogPostVersion | null>(null);
     const [slugStatus, setSlugStatus] = useState<'idle' | 'checking' | 'available' | 'taken'>('idle');
-    const [loadVersionDialog, setLoadVersionDialog] = useState<{ open: boolean; versionNumber?: number } | null>(null);
-    const [deleteVersionDialog, setDeleteVersionDialog] = useState<{
-        open: boolean;
-        versionId?: string;
-        versionNumber?: number;
-    } | null>(null);
     const [deletePostDialog, setDeletePostDialog] = useState(false);
     const [alertDialog, setAlertDialog] = useState<{ open: boolean; title: string; message: string }>({
         open: false,
@@ -649,50 +548,91 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
     });
     const [pendingSavedPostId, setPendingSavedPostId] = useState<string | null>(null);
     const [slugError, setSlugError] = useState<string | null>(null);
-    const justSavedRef = useRef(false);
+    const [titleError, setTitleError] = useState<string | null>(null);
+    const titleRef = useRef<HTMLTextAreaElement>(null);
+    // What the fields hold now, and what the last save sent. Writing goes on while a save is under way, so when the
+    // stored post comes back a field takes its value only if nobody has touched that field since.
+    const fields = {
+        language,
+        title,
+        slug,
+        excerpt,
+        contentType,
+        status,
+        isFeatured,
+        allowComments,
+        isProtected,
+        password,
+        passwordHint,
+        publishAt,
+        originalDate,
+        originalDateInput,
+        crossposts,
+        heroImage,
+        seoTitle,
+        seoDescription,
+        seoKeywords,
+        seoNoIndex,
+        meta,
+        seriesId,
+        seriesOrder,
+        maxVersionsToKeep,
+    };
+    const fieldsRef = useRef(fields);
+    fieldsRef.current = fields;
+    const sentRef = useRef<typeof fields | null>(null);
 
-    // After save we invalidate; when initialData refreshes, sync form state so isDirty stays false
     useEffect(() => {
-        if (!justSavedRef.current || !initialData) return;
-        justSavedRef.current = false;
-        setLanguage(initialData.language ?? studioState?.languageConfig.defaultLanguage ?? 'en');
-        setTitle(initialData.title ?? '');
-        setSlug(initialData.slug ?? '');
-        setExcerpt(initialData.excerpt ?? '');
-        setContentType(initialData.contentType ?? 'blog');
-        setStatus(initialData.status ?? 'draft');
-        setIsFeatured(initialData.isFeatured ?? false);
-        setAllowComments(initialData.allowComments ?? true);
-        setIsProtected(initialData.isProtected ?? false);
-        setPasswordHint(initialData.passwordHint ?? '');
-        setPublishAt(initialData.publishAt ? new Date(initialData.publishAt).toISOString().slice(0, 16) : '');
-        setOriginalDate((initialData.originalDate as FuzzyDateTime | null) ?? null);
-        setOriginalDateInput(initialData.originalDate?.label ?? '');
-        setCrossposts(initialData.crossposts ?? []);
-        setHeroImage(initialData.heroImage ?? null);
-        setSeoTitle(initialData.seoMeta?.title ?? '');
-        setSeoDescription(initialData.seoMeta?.description ?? '');
-        setSeoKeywords(initialData.seoMeta?.keywords?.join(', ') ?? '');
-        setSeoNoIndex(initialData.seoMeta?.noIndex ?? false);
-        setMeta((initialData.meta as Record<string, unknown> | null) ?? {});
-        setSeriesId(initialData.seriesId ?? null);
-        setSeriesOrder(initialData.seriesOrder ?? null);
-        setMaxVersionsToKeep(initialData.maxVersionsToKeep ?? null);
-    }, [initialData, user, studioState?.languageConfig.defaultLanguage]);
+        const sent = sentRef.current;
+        if (!sent || !initialData) return;
+        sentRef.current = null;
+        const stored: { [K in keyof typeof fields]: [(value: (typeof fields)[K]) => void, (typeof fields)[K]] } = {
+            language: [setLanguage, initialData.language ?? studioState?.languageConfig.defaultLanguage ?? 'en'],
+            title: [setTitle, initialData.title ?? ''],
+            slug: [setSlug, initialData.slug ?? ''],
+            excerpt: [setExcerpt, initialData.excerpt ?? ''],
+            contentType: [setContentType, initialData.contentType ?? 'blog'],
+            status: [setStatus, initialData.status ?? 'draft'],
+            isFeatured: [setIsFeatured, initialData.isFeatured ?? false],
+            allowComments: [setAllowComments, initialData.allowComments ?? true],
+            isProtected: [setIsProtected, initialData.isProtected ?? false],
+            // The password is never read back: the field empties, and "Unchanged" stands in for it
+            password: [setPassword, ''],
+            passwordHint: [setPasswordHint, initialData.passwordHint ?? ''],
+            publishAt: [setPublishAt, toLocalInput(initialData.publishAt)],
+            originalDate: [setOriginalDate, (initialData.originalDate as FuzzyDateTime | null) ?? null],
+            originalDateInput: [setOriginalDateInput, initialData.originalDate?.label ?? ''],
+            crossposts: [setCrossposts, initialData.crossposts ?? []],
+            heroImage: [setHeroImage, initialData.heroImage ?? null],
+            seoTitle: [setSeoTitle, initialData.seoMeta?.title ?? ''],
+            seoDescription: [setSeoDescription, initialData.seoMeta?.description ?? ''],
+            seoKeywords: [setSeoKeywords, initialData.seoMeta?.keywords?.join(', ') ?? ''],
+            seoNoIndex: [setSeoNoIndex, initialData.seoMeta?.noIndex ?? false],
+            meta: [setMeta, (initialData.meta as Record<string, unknown> | null) ?? {}],
+            seriesId: [setSeriesId, initialData.seriesId ?? null],
+            seriesOrder: [setSeriesOrder, initialData.seriesOrder ?? null],
+            maxVersionsToKeep: [setMaxVersionsToKeep, initialData.maxVersionsToKeep ?? null],
+        };
+        for (const key of Object.keys(stored) as (keyof typeof fields)[]) {
+            if (JSON.stringify(fieldsRef.current[key]) !== JSON.stringify(sent[key])) continue;
+            const [set, value] = stored[key] as [(value: unknown) => void, unknown];
+            set(value);
+        }
+    }, [initialData, studioState?.languageConfig.defaultLanguage]);
 
     // Content editors - initialData is guaranteed to be available in edit mode
     const mainEditor = useOttaEditor({
-        ...getEditorConfig('Start writing your post...'),
+        ...getEditorConfig('Start writing, or press / for a block'),
         data: initialData?.content ?? undefined,
     });
 
     const notesEditor = useOttaEditor({
-        ...getEditorConfig('Private notes (not shown publicly)...'),
+        ...getEditorConfig('Loose ends, sources, things to cut'),
         data: initialData?.privateNotes ?? undefined,
     });
 
     const footnotesEditor = useOttaEditor({
-        ...getEditorConfig('Add footnotes and references...'),
+        ...getEditorConfig('Add a source or an aside'),
         data: initialData?.footnotes ?? undefined,
     });
 
@@ -712,8 +652,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
             isProtected === (initialData.isProtected ?? false) &&
             (passwordHint ?? '') === (initialData.passwordHint ?? '') &&
             !password &&
-            (publishAt || '') ===
-                (initialData.publishAt ? new Date(initialData.publishAt).toISOString().slice(0, 16) : '') &&
+            (publishAt || '') === toLocalInput(initialData.publishAt) &&
             JSON.stringify(originalDate) === JSON.stringify(initialData.originalDate ?? null) &&
             (seriesId ?? '') === (initialData.seriesId ?? '') &&
             (seriesOrder ?? '') === (initialData.seriesOrder ?? '') &&
@@ -772,27 +711,33 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
         footnotesEditor.hasUnsavedChanges,
     ]);
 
-    const saveDisabled = isSaving || (isEditMode && !isDirty);
+    const vocabularyDirty =
+        isEditMode &&
+        tagLinksLoaded &&
+        categoryLinksLoaded &&
+        (!sameIds(
+            selectedTagIds,
+            tagLinks.map((link) => link.tagId),
+        ) ||
+            !sameIds(
+                selectedCategoryIds,
+                categoryLinks.map((link) => link.categoryId),
+            ));
+    const needsSave = isDirty || vocabularyDirty || saveFailed || textReplaced;
+    const saveDisabled = isSaving || (isEditMode && !needsSave);
 
     // Navigation guard: warn on leave only when there's actual user input to lose.
     // New post mode: warn if title typed or any editor has content.
-    // Edit mode: warn if isDirty (form or editor diverges from saved data).
-    const shouldWarnOnLeave = useMemo(() => {
-        if (isEditMode) return isDirty;
-        return (
-            title.trim() !== '' ||
-            mainEditor.hasUnsavedChanges ||
-            notesEditor.hasUnsavedChanges ||
-            footnotesEditor.hasUnsavedChanges
-        );
-    }, [
-        isEditMode,
-        isDirty,
-        title,
-        mainEditor.hasUnsavedChanges,
-        notesEditor.hasUnsavedChanges,
-        footnotesEditor.hasUnsavedChanges,
-    ]);
+    // Edit mode: warn if the form, its tags or an editor differ from the saved data.
+    const hasWork =
+        title.trim() !== '' ||
+        excerpt.trim() !== '' ||
+        saveFailed ||
+        textReplaced ||
+        mainEditor.hasUnsavedChanges ||
+        notesEditor.hasUnsavedChanges ||
+        footnotesEditor.hasUnsavedChanges;
+    const shouldWarnOnLeave = isEditMode ? needsSave : hasWork;
 
     const { blocker, allowNavigateRef } = useEditorLeaveGuard(shouldWarnOnLeave || translationDirty);
 
@@ -820,43 +765,8 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
             await footnotesEditor.clear();
         }
 
-        setActiveTab('content');
+        setTextReplaced(true);
     };
-
-    const previewPublishedAt = publishAt ? new Date(publishAt).getTime() : (initialData?.publishedAt ?? null);
-
-    const previewPost = previewVersion
-        ? {
-              title: previewVersion.title,
-              excerpt: previewVersion.excerpt,
-              content: previewVersion.content,
-              footnotes: previewVersion.footnotes,
-              publishedAt: previewPublishedAt,
-              // Author comes from post or logged-in user
-              author: initialData?.author || (user ? { id: user.id, name: user.name, image: user.image } : null),
-              heroImage,
-              contentType,
-              isFeatured,
-          }
-        : null;
-
-    const hasPreviewContent = previewPost?.content?.blocks && previewPost.content.blocks.length > 0;
-    const hasPreviewFootnotes = previewPost?.footnotes?.blocks && previewPost.footnotes.blocks.length > 0;
-
-    // Calculate diffs when a version is selected for comparison
-    const compareDiffs = useMemo(() => {
-        if (!compareVersion) return null;
-
-        const oldTitle = compareVersion.title || '';
-        const newTitle = title || '';
-        const titleDiff = Diff.diffWordsWithSpace(oldTitle, newTitle);
-
-        const oldContentText = extractTextFromBlocks(compareVersion.content);
-        const newContentText = extractTextFromBlocks(initialData?.content); // Compare historical against LAST SAVED so it matches Editor contents on load
-        const contentDiff = Diff.diffWordsWithSpace(oldContentText, newContentText);
-
-        return { titleDiff, contentDiff };
-    }, [compareVersion, title, initialData]);
 
     // Slug availability check: run only on Title or Slug blur (not on every keystroke)
     const doSlugCheck = useCallback(
@@ -871,7 +781,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
             const isSlugValid = /^[A-Za-z0-9_-]+$/.test(toCheck);
             if (!isSlugValid) {
                 setSlugStatus('idle');
-                setSlugError('Slug can only contain letters, numbers, hyphens, and underscores.');
+                setSlugError(ADDRESS_RULE);
                 return;
             }
             setSlugError(null);
@@ -902,7 +812,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                 .catch(() => {
                     if (sequence === slugCheckSequence.current) {
                         setSlugStatus('idle');
-                        setSlugError('Could not check slug availability. Try again.');
+                        setSlugError('The address could not be checked. It is checked again when you save.');
                     }
                 });
         },
@@ -957,61 +867,35 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
         }
     };
 
-    // Handle hero image drop zone interactions
-    const handleHeroDrop = async (e: React.DragEvent<HTMLElement>) => {
-        e.preventDefault();
-        e.stopPropagation();
-        setIsHeroDropActive(false);
-
-        const file = e.dataTransfer.files?.[0];
-        if (!file) return;
-
+    const handleHeroFile = async (file: File) => {
         if (!file.type.startsWith('image/')) {
-            setAlertDialog({ open: true, title: 'Invalid file', message: 'Please drop an image file.' });
-            return;
-        }
-
-        await uploadHeroFile(file);
-    };
-
-    const handleHeroMediaSelect = (item: MediaSelectionPayload) => {
-        const next = heroFromPick(item, heroImage);
-        if (!next) {
-            setAlertDialog({ open: true, title: 'Private file', message: PRIVATE_IMAGE_MESSAGE });
-            return;
-        }
-        setHeroImage(next);
-        setIsHeroMediaPickerOpen(false);
-    };
-
-    // A typed address is an outside image, kept as typed. Only https: a post page is served over it.
-    const handleHeroAddress = (value: string) => {
-        if (!value.trim()) return;
-        const address = typedImageAddress(value);
-        if (!address) {
             setAlertDialog({
                 open: true,
-                title: 'Invalid address',
-                message: 'Enter an image address that starts with https://',
+                title: 'That is not a picture',
+                message: 'Drop an image file for the cover.',
             });
             return;
         }
+        await uploadHeroFile(file);
+    };
+
+    /** Says whether the pick could be used. */
+    const handleHeroMediaSelect = (item: MediaSelectionPayload): boolean => {
+        const next = heroFromPick(item, heroImage);
+        if (!next) {
+            setAlertDialog({ open: true, title: 'Private file', message: PRIVATE_IMAGE_MESSAGE });
+            return false;
+        }
+        setHeroImage(next);
+        return true;
+    };
+
+    // A typed address is an outside image, kept as typed. Only https: a post page is served over it.
+    const handleHeroAddress = (value: string): boolean => {
+        const address = typedImageAddress(value);
+        if (!address) return false;
         setHeroImage({ ...heroImage, image: address });
-        setHeroAddress('');
-    };
-
-    // Update hero image alt
-    const handleHeroAltChange = (alt: string) => {
-        if (heroImage) {
-            setHeroImage({ ...heroImage, alt });
-        }
-    };
-
-    // Update hero image max height (the NumberInput keeps it within 100–3000 px)
-    const handleHeroMaxHeightChange = (maxHeight: number | null) => {
-        if (heroImage) {
-            setHeroImage({ ...heroImage, maxHeight: maxHeight ?? undefined });
-        }
+        return true;
     };
 
     // Get next version number
@@ -1035,46 +919,78 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
         }
     };
 
+    // Where the post lives, up to its own words: /blog/, /changelog/ or /docs/
+    const addressPrefix = getPublicContentPath('', contentType);
+
     // Save post
     const handleSave = async (publishNow = false) => {
+        if (isSaving) return;
         if (!title.trim()) {
-            setAlertDialog({ open: true, title: 'Validation Error', message: 'Title is required' });
+            setTitleError('Give it a title first. The address comes from it.');
+            titleRef.current?.focus();
             return;
         }
 
         const baseSlug = (slug || generateSlug(title)).trim();
         if (!/^[A-Za-z0-9_-]+$/.test(baseSlug)) {
-            setAlertDialog({
-                open: true,
-                title: 'Validation Error',
-                message: 'Slug can only contain letters, numbers, hyphens, and underscores.',
-            });
+            setAlertDialog({ open: true, title: 'The address needs a change', message: ADDRESS_RULE });
             return;
         }
 
         if (slugStatus === 'taken') {
             setAlertDialog({
                 open: true,
-                title: 'Validation Error',
-                message: 'Slug already in use. Please choose a different slug.',
+                title: 'That address is taken',
+                message: `Another post already lives at ${addressPrefix}${baseSlug}. Change a word in the address under the title.`,
             });
             return;
         }
 
         if (isProtected && !initialData?.isProtected && !password.trim()) {
+            setDetailsOpen(true);
             setAlertDialog({
                 open: true,
-                title: 'Validation Error',
-                message: 'Please set a password to protect this post.',
+                title: 'Set the password first',
+                message: 'This post is set to ask readers for a password. Write one under Readers in the details.',
             });
             return;
         }
 
+        const publishAtValue = fromLocalInput(publishAt);
+        // A draft with a publish date becomes scheduled, which puts it live later. Someone who may
+        // not publish keeps a draft: the server would refuse the schedule and save nothing.
+        const shouldAutoSchedule =
+            canPublish && Boolean(publishAtValue) && (status === 'draft' || status === 'scheduled');
+        const resolvedStatus: PostStatus = publishNow ? 'published' : shouldAutoSchedule ? 'scheduled' : status;
+
+        // Before an editor is read: reading one clears its "unsaved" flag
+        if (resolvedStatus === 'scheduled' && !publishAtValue) {
+            setDetailsOpen(true);
+            setAlertDialog({
+                open: true,
+                title: 'Pick a time',
+                message: 'A scheduled post needs a date and a time. Set it under Publishing in the details.',
+            });
+            return;
+        }
+
+        setIsSaving(true);
         try {
             // Get editor content
             const content = await mainEditor.save();
             const privateNotes = await notesEditor.save();
             const footnotes = await footnotesEditor.save();
+            // A ready editor that returns nothing failed to read its own text. Saving the rest would look like a
+            // success and quietly keep the old text, so stop and say so.
+            if (mainEditor.isReady && !content) {
+                setSaveFailed(true);
+                setAlertDialog({
+                    open: true,
+                    title: 'The text could not be read',
+                    message: 'Nothing was saved. Copy your recent changes, reload the page and try again.',
+                });
+                return;
+            }
 
             // Build SEO meta
             const seoMeta: SeoMeta = {
@@ -1095,22 +1011,6 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
 
             if (baseSlug !== slug) {
                 setSlug(baseSlug);
-            }
-
-            const publishAtValue = publishAt ? new Date(publishAt).getTime() : null;
-            // A draft with a publish date becomes scheduled, which puts it live later. Someone who may
-            // not publish keeps a draft: the server would refuse the schedule and save nothing.
-            const shouldAutoSchedule =
-                canPublish && Boolean(publishAtValue) && (status === 'draft' || status === 'scheduled');
-            const resolvedStatus: PostStatus = publishNow ? 'published' : shouldAutoSchedule ? 'scheduled' : status;
-
-            if (resolvedStatus === 'scheduled' && !publishAtValue) {
-                setAlertDialog({
-                    open: true,
-                    title: 'Validation Error',
-                    message: 'Scheduled posts must include a publish date.',
-                });
-                return;
             }
 
             const publishAtPayload = publishNow || resolvedStatus !== 'scheduled' ? null : publishAtValue;
@@ -1148,6 +1048,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
             };
 
             // Create version snapshot before saving (edit mode only)
+            let versionKept = true;
             if (isEditMode && postId && initialData) {
                 try {
                     await createVersion.mutateAsync({
@@ -1163,16 +1064,22 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                     });
                 } catch (error) {
                     console.error('Failed to create version:', error);
-                    // Continue with save even if version creation fails
+                    // Continue with save even if version creation fails; said once the save is through
+                    versionKept = false;
                 }
             }
 
             if (isEditMode && postId) {
                 await updatePost.mutateAsync({ id: postId, data: postData });
+                if (!versionKept) {
+                    toast.warning('Saved, without a version to go back to', {
+                        description: 'The text from before this save was not kept.',
+                    });
+                }
                 setStatus(resolvedStatus);
-                justSavedRef.current = true;
+                sentRef.current = { ...fields, slug: baseSlug, status: resolvedStatus };
                 // Invalidate post detail; when initialData refreshes we sync form state so isDirty stays false
-                queryClient.invalidateQueries({ queryKey: ['posts'] });
+                await queryClient.invalidateQueries({ queryKey: ['posts'] });
 
                 /*
                  * The post is saved by this point. Its tag and category links are separate writes,
@@ -1219,7 +1126,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                     setAlertDialog({
                         open: true,
                         title: 'Saved, but some links did not stick',
-                        message: `The post was saved. ${tagFailures + categoryFailures} tag or category change${tagFailures + categoryFailures === 1 ? '' : 's'} could not be applied — the selections below now show what the server holds. Adjust them and save again.`,
+                        message: `The post was saved. ${tagFailures + categoryFailures} tag or category change${tagFailures + categoryFailures === 1 ? '' : 's'} could not be applied. The details now show what is stored. Adjust them and save again.`,
                     });
                 }
 
@@ -1229,10 +1136,12 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                     const latestVersions = ((refreshed.data || []) as BlogPostVersion[]) ?? [];
                     await pruneOldVersions(latestVersions, maxVersionsToKeep);
                 }
+                setSaveFailed(false);
+                setTextReplaced(false);
                 // Stay on same editor page after save
             } else {
                 const created = await createPost.mutateAsync(postData);
-                justSavedRef.current = true;
+                setSaveFailed(false);
 
                 // Links for the new post, best-effort for the reason above — and it matters most
                 // here: the post EXISTS now, so letting a failed tag link reach the catch below
@@ -1254,7 +1163,7 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                     setAlertDialog({
                         open: true,
                         title: 'Saved, but some links did not stick',
-                        message: `The post was created. ${linkFailures} tag or category change${linkFailures === 1 ? '' : 's'} could not be applied — check them on the editor and save again.`,
+                        message: `The post was created. ${linkFailures} tag or category change${linkFailures === 1 ? '' : 's'} could not be applied. Check them in the details and save again.`,
                     });
                 }
 
@@ -1271,20 +1180,11 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
             }
         } catch (error) {
             console.error('Failed to save post:', error);
-            if (isApiError(error) && error.status === 409) {
-                setAlertDialog({
-                    open: true,
-                    title: 'Update conflict',
-                    message: 'This post was updated elsewhere. Refresh to load the latest version and try again.',
-                });
-                return;
-            }
-            // A refusal (403) is not fixed by trying again: show the server's reason instead.
-            if (isApiError(error) && error.status === 403 && error.message) {
-                setAlertDialog({ open: true, title: 'Not saved', message: error.message });
-                return;
-            }
-            setAlertDialog({ open: true, title: 'Error', message: 'Failed to save post. Please try again.' });
+            setSaveFailed(true);
+            const problem = saveProblem(error);
+            if (problem) setAlertDialog({ open: true, ...problem });
+        } finally {
+            setIsSaving(false);
         }
     };
 
@@ -1297,54 +1197,33 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
         navigate({ to: surface.editPath(savedPostId) });
     };
 
-    const handleLoadVersion = async () => {
-        if (loadVersionDialog?.open && loadVersionDialog.versionNumber !== undefined) {
-            try {
-                // Find the version object by versionNumber (fixed: use 'versions' not 'allVersions')
-                const version = versions?.find((v) => v.versionNumber === loadVersionDialog.versionNumber);
-                if (version) {
-                    await applyVersionToEditor(version);
-                }
-            } catch (error) {
-                console.error('Failed to load version:', error);
-            } finally {
-                setLoadVersionDialog(null);
-            }
-        }
-    };
-
-    const handleDeleteVersion = async () => {
-        if (deleteVersionDialog?.open && deleteVersionDialog.versionId) {
-            try {
-                await deleteVersion.mutateAsync(deleteVersionDialog.versionId);
-                refetchVersions();
-            } catch (error) {
-                console.error('Failed to delete version:', error);
-                setAlertDialog({
-                    open: true,
-                    title: 'Error',
-                    message: error instanceof Error ? error.message : 'Failed to delete version',
-                });
-            } finally {
-                setDeleteVersionDialog(null);
-            }
+    const handleDeleteVersion = async (version: BlogPostVersion) => {
+        try {
+            await deleteVersion.mutateAsync(version.id);
+            await refetchVersions();
+        } catch (error) {
+            console.error('Failed to delete version:', error);
+            setAlertDialog({
+                open: true,
+                title: 'The version was not deleted',
+                message: isApiError(error) ? error.message : 'Try again in a moment.',
+            });
         }
     };
 
     const handleDeletePost = async () => {
         if (deletePostDialog && postId) {
             try {
-                // Use OttaORM delete hook (same as list page) instead of non-existent /api/admin/blog/:id
                 await deletePost.mutateAsync(postId);
-                // Post is gone — no unsaved changes to warn about.
+                // The post is gone: no unsaved changes to warn about.
                 allowNavigateRef.current = true;
                 navigate({ to: surface.contentPath });
             } catch (error) {
                 console.error('Failed to delete post:', error);
                 setAlertDialog({
                     open: true,
-                    title: 'Error',
-                    message: error instanceof Error ? error.message : 'Failed to delete post. Please try again.',
+                    title: 'The post was not deleted',
+                    message: isApiError(error) ? error.message : 'Try again in a moment.',
                 });
             } finally {
                 setDeletePostDialog(false);
@@ -1352,1141 +1231,649 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
         }
     };
 
-    return (
-        <div className="space-y-6 pb-16">
-            {/* Header */}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-4">
-                    <Button variant="ghost" size="icon" asChild>
-                        <Link to={surface.contentPath}>
-                            <ArrowLeft className="h-4 w-4" />
-                        </Link>
-                    </Button>
-                    <div className="space-y-1">
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">
-                            {isEditMode ? 'Edit Post' : 'New Post'}
-                        </h1>
-                        <p className="text-sm text-muted-foreground">
-                            {isEditMode ? 'Update your blog post' : 'Create a new blog post'}
-                        </p>
-                    </div>
-                </div>
+    const words = useWordCount(mainEditor.editorRef, mainEditor.isReady);
+    const reader = readerType();
+    const kind = contentTypeLabel(contentType).toLowerCase();
+    const languageName = (code: string) => supportedLanguages.find((item) => item.code === code)?.name ?? code;
+    const canTranslate = isEditMode && supportedLanguages.some((item) => item.code !== baseLanguage);
+    const saveStatus: SaveStatus = isSaving
+        ? 'saving'
+        : saveFailed
+          ? 'failed'
+          : isEditMode
+            ? needsSave
+                ? 'dirty'
+                : 'saved'
+            : hasWork
+              ? 'dirty'
+              : 'new';
 
-                <div
-                    ref={setTranslationActionsTarget}
-                    className={isWritingTranslation ? 'flex flex-wrap items-center gap-2' : 'hidden'}
-                />
-                <div className={isWritingTranslation ? 'hidden' : 'flex flex-wrap items-center gap-2'}>
-                    <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-background px-2.5 py-1 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                        <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT_CLASS[status]}`} />
-                        {POST_STATUSES[status].label}
-                    </span>
-                    {isEditMode && initialData && status === 'published' && (
-                        <Button variant="ghost" asChild>
-                            <a
-                                href={getPublicContentPath(initialData.slug, initialData.contentType)}
-                                target="_blank"
-                                rel="noreferrer"
-                            >
-                                <Eye className="mr-2 h-4 w-4" /> View post
-                            </a>
-                        </Button>
-                    )}
+    // A draft with a time on it publishes itself, so its button says so
+    const schedules =
+        canPublish && Boolean(fromLocalInput(publishAt)) && (status === 'draft' || status === 'scheduled');
+    useSaveShortcut(() => void handleSave(false), !saveDisabled && !isWritingTranslation);
+
+    // A category and a tag can share a name; it is said once
+    const tagNames = [...new Set([...selectedCategoryItems, ...selectedTagItems].map((item) => item.name))].join(', ');
+    const metaCount = Object.keys(meta ?? {}).length;
+    const searchTooLong =
+        (seoTitle || title).length > SEARCH_TITLE_MAX || seoDescription.length > SEARCH_DESCRIPTION_MAX;
+
+    const details = (
+        <>
+            <div ref={setTranslationDetailsTarget} className={isWritingTranslation ? 'border-b' : 'hidden'} />
+            {isWritingTranslation && (
+                <div className="flex flex-col gap-3 border-b py-5">
+                    <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
+                        These belong to the post in every language. Saving them also saves your changes to the original,
+                        not this translation.
+                    </p>
                     <Button
-                        variant={status === 'published' ? 'default' : 'outline'}
+                        variant="outline"
                         onClick={() => handleSave(false)}
                         disabled={saveDisabled}
+                        loading={isSaving}
                     >
-                        {isSaving ? (
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        ) : (
-                            <Save className="mr-2 h-4 w-4" />
-                        )}
-                        {isSaving ? 'Saving…' : status === 'draft' ? 'Save draft' : 'Save changes'}
+                        <Save className="draw-line" />
+                        Save the original
                     </Button>
-                    {!canPublish && (
-                        <p className="w-full text-xs text-muted-foreground sm:w-auto">{whoPublishesNote()}</p>
-                    )}
-                    {canPublish && status !== 'published' && (
-                        <Button onClick={() => handleSave(true)} disabled={isSaving}>
-                            {isSaving ? (
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            ) : (
-                                <Send className="mr-2 h-4 w-4" />
-                            )}
-                            Publish now
-                        </Button>
-                    )}
                 </div>
+            )}
+            <div className={isWritingTranslation ? 'hidden' : undefined}>
+                <DetailSection title="Publishing">
+                    <PublishFields
+                        status={status}
+                        onStatusChange={setStatus}
+                        statusLabel="Post status"
+                        canPublish={canPublish}
+                        storedStatus={initialData?.status}
+                        publishAt={publishAt}
+                        onPublishAtChange={setPublishAt}
+                        dateSchedules
+                        note={canPublish ? undefined : whoPublishesNote()}
+                    >
+                        {initialData?.publishedAt && (
+                            <p className="text-[0.8125rem] text-muted-foreground">
+                                First published {formatShortDate(initialData.publishedAt)}
+                            </p>
+                        )}
+                    </PublishFields>
+                </DetailSection>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-muted/40 p-4">
-                <div className="space-y-1">
-                    <Label htmlFor="writing-language" className="flex items-center gap-2">
-                        <Languages className="h-4 w-4" /> Writing language
-                    </Label>
-                    <p className="text-sm text-muted-foreground">
-                        {isWritingTranslation
-                            ? 'Editing a translation. Save and publish this language independently.'
-                            : 'Editing the original post. Choose a language to write a translation.'}
-                    </p>
-                    {!isEditMode && (
-                        <p className="text-xs text-muted-foreground">Save your post once to start translating.</p>
-                    )}
-                    {isWritingTranslation && isDirty && (
-                        <p className="text-xs text-muted-foreground">
-                            Your unsaved original is kept while you translate.
-                        </p>
-                    )}
-                </div>
-                <NativeSelect
-                    id="writing-language"
-                    value={writingLanguage ?? baseLanguage}
-                    onChange={(event) => changeWritingLanguage(event.target.value)}
-                    disabled={!isEditMode}
-                    className="w-full sm:w-64"
-                >
-                    <NativeSelectOption value={baseLanguage}>
-                        {supportedLanguages.find((item) => item.code === baseLanguage)?.name ?? baseLanguage} (Original)
-                    </NativeSelectOption>
-                    {supportedLanguages
-                        .filter((item) => item.code !== baseLanguage)
-                        .map((item) => (
+            <DetailRow title="Topics" answer={tagNames || 'None yet'}>
+                <Field>
+                    <FieldLabel>Categories</FieldLabel>
+                    <OttaSelect
+                        mode="multiple"
+                        items={categoryItems}
+                        value={selectedCategoryItems}
+                        onChange={(value) => setSelectedCategoryIds((value as OttaSelectItem[]).map((item) => item.id))}
+                        searchable
+                        clearable
+                        placeholder="Choose categories"
+                        emptyMessage="No category by that name"
+                        showChips
+                    />
+                </Field>
+                <TagsField
+                    tags={allTags}
+                    value={selectedTagItems}
+                    onChange={setSelectedTagIds}
+                    onCreate={
+                        canEditVocabulary
+                            ? async (input) => (await createTag.mutateAsync(input)) as { id?: string }
+                            : undefined
+                    }
+                />
+            </DetailRow>
+
+            <DetailRow
+                title="Series"
+                answer={
+                    selectedSeriesItem
+                        ? `${seriesOrder ? `Part ${seriesOrder} of ` : ''}${selectedSeriesItem.name}`
+                        : 'On its own'
+                }
+            >
+                <Field>
+                    <FieldLabel>Series</FieldLabel>
+                    <OttaSelect
+                        mode="single"
+                        items={seriesItems}
+                        value={selectedSeriesItem}
+                        onChange={(value) => setSeriesId((value as OttaSelectItem | null)?.id ?? null)}
+                        searchable
+                        clearable
+                        placeholder="Choose a series"
+                        emptyMessage="No series by that name"
+                    />
+                </Field>
+                {seriesId && (
+                    <Field>
+                        <FieldLabel htmlFor="series-part">Part</FieldLabel>
+                        <NumberInput
+                            id="series-part"
+                            min={1}
+                            decimalScale={0}
+                            value={seriesOrder}
+                            onChange={setSeriesOrder}
+                            placeholder="1"
+                        />
+                    </Field>
+                )}
+            </DetailRow>
+
+            <DetailRow
+                title="Search and sharing"
+                answer={
+                    seoNoIndex
+                        ? 'Hidden from search engines'
+                        : searchTooLong
+                          ? 'Too long, a result will cut it off'
+                          : seoTitle || seoDescription
+                            ? 'Its own title and description'
+                            : 'Uses the title and summary'
+                }
+                attention={!seoNoIndex && searchTooLong}
+            >
+                <SearchFields
+                    value={{ title: seoTitle, description: seoDescription, keywords: seoKeywords, noIndex: seoNoIndex }}
+                    onChange={(changes) => {
+                        if (changes.title !== undefined) setSeoTitle(changes.title);
+                        if (changes.description !== undefined) setSeoDescription(changes.description);
+                        if (changes.keywords !== undefined) setSeoKeywords(changes.keywords);
+                        if (changes.noIndex !== undefined) setSeoNoIndex(changes.noIndex);
+                    }}
+                    fallbackTitle={title}
+                    fallbackDescription={excerpt}
+                    path={`${addressPrefix}${slug}`}
+                />
+            </DetailRow>
+
+            <DetailRow
+                title="Readers"
+                answer={[
+                    isProtected ? 'Needs a password' : 'Anyone',
+                    allowComments ? 'comments on' : 'comments off',
+                    ...(isFeatured ? ['featured'] : []),
+                ].join(', ')}
+            >
+                <SwitchField
+                    label="Featured"
+                    description="Shown first on the blog."
+                    checked={isFeatured}
+                    onChange={setIsFeatured}
+                />
+                <SwitchField label="Comments" checked={allowComments} onChange={setAllowComments} />
+                <SwitchField
+                    label="Ask for a password"
+                    description="Only the title and summary show without it."
+                    checked={isProtected}
+                    onChange={(next) => {
+                        setIsProtected(next);
+                        if (!next) setPassword('');
+                    }}
+                />
+                {isProtected && (
+                    <>
+                        <Field>
+                            <FieldLabel htmlFor="postPassword">Password</FieldLabel>
+                            <PasswordInput
+                                id="postPassword"
+                                autoComplete="new-password"
+                                value={password}
+                                onChange={(event) => setPassword(event.target.value)}
+                                placeholder={initialData?.isProtected ? 'Unchanged' : 'Set a password'}
+                            />
+                            {initialData?.isProtected && (
+                                <FieldDescription>Leave it empty to keep the one it has.</FieldDescription>
+                            )}
+                        </Field>
+                        <Field>
+                            <FieldLabel htmlFor="passwordHint">Hint</FieldLabel>
+                            <Input
+                                id="passwordHint"
+                                value={passwordHint}
+                                onChange={(event) => setPasswordHint(event.target.value)}
+                                placeholder="The year we met"
+                            />
+                            <FieldDescription>Shown to readers on the lock screen.</FieldDescription>
+                        </Field>
+                    </>
+                )}
+            </DetailRow>
+
+            <DetailRow title="Kind and language" answer={`${contentTypeLabel(contentType)}, ${languageName(language)}`}>
+                <Field>
+                    <FieldLabel htmlFor="contentType">Kind</FieldLabel>
+                    <NativeSelect
+                        id="contentType"
+                        value={contentType}
+                        onChange={(event) => setContentType(event.target.value as ContentType)}
+                        wrapperClassName="w-full"
+                        className="w-full"
+                    >
+                        {Object.keys(CONTENT_TYPES)
+                            .filter((value) => value !== 'blurb' && value !== 'photo')
+                            .map((value) => (
+                                <NativeSelectOption key={value} value={value}>
+                                    {contentTypeLabel(value)}
+                                </NativeSelectOption>
+                            ))}
+                    </NativeSelect>
+                    <FieldDescription>{CONTENT_TYPES[contentType as ContentType]?.description}</FieldDescription>
+                </Field>
+                <Field>
+                    <FieldLabel htmlFor="postLanguage">Written in</FieldLabel>
+                    <NativeSelect
+                        id="postLanguage"
+                        value={language}
+                        onChange={(event) => setLanguage(event.target.value)}
+                        wrapperClassName="w-full"
+                        className="w-full"
+                    >
+                        {supportedLanguages.map((item) => (
                             <NativeSelectOption key={item.code} value={item.code}>
                                 {item.name}
                             </NativeSelectOption>
                         ))}
-                </NativeSelect>
-            </div>
-            {/* Keep the original editors mounted so switching languages preserves their draft. */}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                {/* Left Column - Main Content */}
-                <div className="lg:col-span-2 space-y-6">
-                    {isWritingTranslation && postId && initialData && (
-                        <AdminBlogTranslationsPanel
-                            key={writingLanguage}
-                            postId={postId}
-                            basePost={initialData}
-                            selectedLanguage={writingLanguage ?? baseLanguage}
-                            onDirtyChange={setTranslationDirty}
-                            actionsTarget={translationActionsTarget}
-                            publishNote={canPublish ? undefined : whoPublishesNote()}
-                        />
+                    </NativeSelect>
+                    <FieldDescription>
+                        {supportedLanguages.length < 2
+                            ? 'Add languages in Settings to translate it.'
+                            : isEditMode
+                              ? 'Translations are written from the language menu at the top.'
+                              : 'Save it once, then translate it from the top of the page.'}
+                    </FieldDescription>
+                </Field>
+                <Field data-invalid={!originalDate && originalDateInput.trim() ? true : undefined}>
+                    <FieldLabel htmlFor="originalDate">First written</FieldLabel>
+                    <Input
+                        id="originalDate"
+                        placeholder="Late May 2010"
+                        value={originalDateInput}
+                        aria-invalid={!originalDate && originalDateInput.trim() ? true : undefined}
+                        onChange={(event) => {
+                            setOriginalDateInput(event.target.value);
+                            const trimmed = event.target.value.trim();
+                            if (!trimmed) {
+                                setOriginalDate(null);
+                                return;
+                            }
+                            // Only a date that parses replaces the stored one: half-typed words must not erase it
+                            const parsed = parseFuzzyInput(trimmed);
+                            if (parsed) setOriginalDate(parsed);
+                        }}
+                    />
+                    {originalDate ? (
+                        <FieldDescription>
+                            Readers see “{originalDate.label}”. Empty the field to remove it.
+                        </FieldDescription>
+                    ) : originalDateInput.trim() ? (
+                        <FieldError>Not a date yet. Try “May 2010” or “early 1990s”.</FieldError>
+                    ) : (
+                        <FieldDescription>For older writing. A season or a decade is enough.</FieldDescription>
                     )}
-                    <div className={isWritingTranslation ? 'hidden' : 'space-y-6'}>
-                        {/* Title & Slug */}
-                        <Card>
-                            <CardContent className="pt-6 space-y-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="title">Title</Label>
-                                    <Input
-                                        id="title"
-                                        value={title}
-                                        onChange={(e) => handleTitleChange(e.target.value)}
-                                        onBlur={handleTitleBlur}
-                                        placeholder="Enter post title..."
-                                        className="text-lg font-semibold"
-                                    />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="slug">Slug</Label>
-                                    <Input
-                                        id="slug"
-                                        value={slug}
-                                        onChange={(e) => {
-                                            slugCheckSequence.current++;
-                                            setSlug(e.target.value);
-                                            setSlugStatus('idle');
-                                        }}
-                                        onBlur={handleSlugBlur}
-                                        placeholder="url-friendly-slug"
-                                        aria-invalid={slugStatus === 'taken' || !!slugError}
-                                        className={
-                                            slugStatus === 'taken' || slugError
-                                                ? 'border-destructive focus-visible:ring-destructive'
-                                                : undefined
-                                        }
-                                    />
-                                    {slugError && <p className="text-xs text-destructive">{slugError}</p>}
-                                    {slugStatus === 'checking' && (
-                                        <p className="text-xs text-muted-foreground">Checking slug...</p>
-                                    )}
-                                    {slugStatus === 'taken' && (
-                                        <p className="text-xs text-destructive">Slug already in use.</p>
-                                    )}
-                                    {slugStatus === 'available' && (
-                                        <p className="text-xs text-muted-foreground">Slug is available.</p>
-                                    )}
-                                </div>
-                            </CardContent>
-                        </Card>
+                </Field>
+            </DetailRow>
 
-                        {/* Content Tabs */}
-                        <Tabs value={activeTab} onValueChange={setActiveTab}>
-                            <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
-                                <TabsTrigger value="content" className="flex items-center gap-2">
-                                    <FileText className="h-4 w-4" />
-                                    Content
-                                </TabsTrigger>
-                                <TabsTrigger value="notes" className="flex items-center gap-2">
-                                    <StickyNote className="h-4 w-4" />
-                                    Notes
-                                </TabsTrigger>
-                                <TabsTrigger value="footnotes" className="flex items-center gap-2">
-                                    <FileText className="h-4 w-4" />
-                                    Footnotes
-                                </TabsTrigger>
-                                <TabsTrigger value="seo" className="flex items-center gap-2">
-                                    <Search className="h-4 w-4" />
-                                    SEO
-                                </TabsTrigger>
-                                <TabsTrigger value="meta" className="flex items-center gap-2">
-                                    <Braces className="h-4 w-4" />
-                                    Custom Meta
-                                </TabsTrigger>
-                            </TabsList>
+            <DetailRow title="Also posted on" answer={crosspostsAnswer(crossposts)}>
+                <CrosspostsField value={crossposts} onChange={setCrossposts} noun="post" />
+            </DetailRow>
 
-                            <TabsContent value="content" className="mt-4 data-[state=inactive]:hidden" forceMount>
-                                <Card>
-                                    <CardHeader>
-                                        <CardTitle className="text-[0.9375rem] font-semibold">Main Content</CardTitle>
-                                        <CardDescription>
-                                            Write your post content using the rich text editor
-                                        </CardDescription>
-                                    </CardHeader>
-                                    <CardContent>
-                                        {/* Add block, undo/redo and export toolbar */}
-                                        <div className="flex items-center gap-1 mb-3">
-                                            <Popover>
-                                                <PopoverTrigger asChild>
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
-                                                        title="Add a block after the current one"
-                                                    >
-                                                        <Plus className="h-4 w-4 mr-1" />
-                                                        Add block
-                                                    </Button>
-                                                </PopoverTrigger>
-                                                <PopoverContent
-                                                    align="start"
-                                                    className="w-80 max-h-[70vh] overflow-y-auto p-3"
-                                                >
-                                                    <BlockPalette editor={mainEditor.editor} />
-                                                </PopoverContent>
-                                            </Popover>
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => mainEditor.undo()}
-                                                disabled={!mainEditor.canUndo}
-                                                title="Undo (Ctrl+Z)"
-                                            >
-                                                <Undo2 className="h-4 w-4 mr-1" />
-                                                Undo
-                                            </Button>
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => mainEditor.redo()}
-                                                disabled={!mainEditor.canRedo}
-                                                title="Redo (Ctrl+Shift+Z)"
-                                            >
-                                                <Redo2 className="h-4 w-4 mr-1" />
-                                                Redo
-                                            </Button>
-                                            <div className="ml-auto">
-                                                <DropdownMenu>
-                                                    <DropdownMenuTrigger asChild>
-                                                        <Button variant="ghost" size="sm">
-                                                            <Download className="h-4 w-4 mr-1" />
-                                                            Export
-                                                        </Button>
-                                                    </DropdownMenuTrigger>
-                                                    <DropdownMenuContent align="end">
-                                                        <DropdownMenuItem
-                                                            onClick={async () => {
-                                                                const json = await mainEditor.exportJSON();
-                                                                downloadText(json ?? '', 'post-content.json');
-                                                            }}
-                                                        >
-                                                            Export JSON
-                                                        </DropdownMenuItem>
-                                                        <DropdownMenuItem
-                                                            onClick={async () => {
-                                                                const md = await mainEditor.exportMarkdown();
-                                                                downloadText(md ?? '', 'post-content.md');
-                                                            }}
-                                                        >
-                                                            Export Markdown
-                                                        </DropdownMenuItem>
-                                                    </DropdownMenuContent>
-                                                </DropdownMenu>
-                                            </div>
-                                        </div>
-                                        {/* The canvas styles itself (typography, toolbar): no prose wrapper, no inner padding */}
-                                        <div
-                                            ref={mainEditor.editorRef}
-                                            className="min-h-[400px] rounded-xl border border-border/60 bg-background py-3"
-                                        />
-                                    </CardContent>
-                                </Card>
+            <DetailRow
+                title="Versions"
+                answer={
+                    versions.length === 0
+                        ? 'This is the first'
+                        : versions.length === 1
+                          ? '1 earlier version'
+                          : `${versions.length} earlier versions`
+                }
+            >
+                <VersionHistory
+                    versions={versions}
+                    loading={isEditMode && isLoadingVersions}
+                    saved={isEditMode}
+                    keep={maxVersionsToKeep}
+                    onKeepChange={setMaxVersionsToKeep}
+                    current={{ title, content: initialData?.content }}
+                    heroImage={heroImage}
+                    titleClass={reader.title}
+                    onRestore={async (version) => {
+                        try {
+                            await applyVersionToEditor(version);
+                        } catch (error) {
+                            console.error('Failed to load version:', error);
+                        }
+                    }}
+                    onDelete={handleDeleteVersion}
+                />
+            </DetailRow>
 
-                                <Card className="mt-6">
-                                    <CardHeader>
-                                        <CardTitle className="text-[0.9375rem] font-semibold">Excerpt</CardTitle>
-                                        <CardDescription>
-                                            Short summary shown in listings (auto-generated if empty)
-                                        </CardDescription>
-                                    </CardHeader>
-                                    <CardContent>
-                                        <Textarea
-                                            value={excerpt}
-                                            onChange={(e) => setExcerpt(e.target.value)}
-                                            placeholder="Brief summary of the post..."
-                                            rows={3}
-                                        />
-                                    </CardContent>
-                                </Card>
-                            </TabsContent>
+            <DetailRow
+                title="Custom fields"
+                answer={metaCount === 0 ? 'None' : metaCount === 1 ? '1 field' : `${metaCount} fields`}
+            >
+                <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
+                    Your own data on the post, for themes and plugins to read. The blog itself ignores it.
+                </p>
+                <JsonEditor
+                    value={(meta ?? {}) as JsonValue}
+                    onChange={(next) =>
+                        setMeta(
+                            next && typeof next === 'object' && !Array.isArray(next)
+                                ? (next as Record<string, unknown>)
+                                : {},
+                        )
+                    }
+                    rootLabel="meta"
+                    collapseAtDepth={3}
+                />
+            </DetailRow>
 
-                            <TabsContent value="notes" className="mt-4 data-[state=inactive]:hidden" forceMount>
-                                <Card>
-                                    <CardHeader>
-                                        <CardTitle className="text-[0.9375rem] font-semibold">Private Notes</CardTitle>
-                                        <CardDescription>
-                                            Personal notes for the author (not shown publicly)
-                                        </CardDescription>
-                                    </CardHeader>
-                                    <CardContent>
-                                        <div
-                                            ref={notesEditor.editorRef}
-                                            className="min-h-[300px] rounded-xl border border-warning/30 bg-warning/5 py-3"
-                                        />
-                                    </CardContent>
-                                </Card>
-                            </TabsContent>
+            {isEditMode && (
+                <Button
+                    variant="ghost"
+                    size="sm"
+                    className="-ml-3 mt-4 text-destructive-text hover:text-destructive-text"
+                    onClick={() => setDeletePostDialog(true)}
+                >
+                    <Trash2 className="draw-line" />
+                    Delete post
+                </Button>
+            )}
+        </>
+    );
 
-                            <TabsContent value="footnotes" className="mt-4 data-[state=inactive]:hidden" forceMount>
-                                <Card>
-                                    <CardHeader>
-                                        <CardTitle className="text-[0.9375rem] font-semibold">
-                                            Footnotes & References
-                                        </CardTitle>
-                                        <CardDescription>
-                                            Add footnotes, citations, and references (shown at the end of the post)
-                                        </CardDescription>
-                                    </CardHeader>
-                                    <CardContent>
-                                        <div
-                                            ref={footnotesEditor.editorRef}
-                                            className="min-h-[200px] rounded-xl border border-border/60 bg-background py-3"
-                                        />
-                                    </CardContent>
-                                </Card>
-                            </TabsContent>
-
-                            <TabsContent value="seo" className="mt-4 data-[state=inactive]:hidden">
-                                <Card>
-                                    <CardHeader>
-                                        <CardTitle className="text-[0.9375rem] font-semibold">SEO Settings</CardTitle>
-                                        <CardDescription>Optimize your post for search engines</CardDescription>
-                                    </CardHeader>
-                                    <CardContent className="space-y-4">
-                                        <div className="space-y-2">
-                                            <Label htmlFor="seoTitle">SEO Title</Label>
-                                            <Input
-                                                id="seoTitle"
-                                                value={seoTitle}
-                                                onChange={(e) => setSeoTitle(e.target.value)}
-                                                placeholder={title || 'Defaults to post title'}
-                                            />
-                                            <p className="text-xs text-muted-foreground">
-                                                {seoTitle.length}/60 characters
-                                            </p>
-                                        </div>
-                                        <div className="space-y-2">
-                                            <Label htmlFor="seoDescription">Meta Description</Label>
-                                            <Textarea
-                                                id="seoDescription"
-                                                value={seoDescription}
-                                                onChange={(e) => setSeoDescription(e.target.value)}
-                                                placeholder="Brief description for search results..."
-                                                rows={3}
-                                            />
-                                            <p className="text-xs text-muted-foreground">
-                                                {seoDescription.length}/160 characters
-                                            </p>
-                                        </div>
-                                        <div className="space-y-2">
-                                            <Label htmlFor="seoKeywords">Keywords</Label>
-                                            <Input
-                                                id="seoKeywords"
-                                                value={seoKeywords}
-                                                onChange={(e) => setSeoKeywords(e.target.value)}
-                                                placeholder="keyword1, keyword2, keyword3"
-                                            />
-                                        </div>
-                                        <div className="flex items-center gap-2">
-                                            <input
-                                                type="checkbox"
-                                                id="seoNoIndex"
-                                                aria-label="Hide from search engines"
-                                                checked={seoNoIndex}
-                                                onChange={(e) => setSeoNoIndex(e.target.checked)}
-                                                className="rounded"
-                                            />
-                                            <Label htmlFor="seoNoIndex">Hide from search engines (noindex)</Label>
-                                        </div>
-                                    </CardContent>
-                                </Card>
-                            </TabsContent>
-
-                            <TabsContent value="meta" className="mt-4 data-[state=inactive]:hidden">
-                                <Card>
-                                    <CardHeader>
-                                        <CardTitle className="text-[0.9375rem] font-semibold">Custom Meta</CardTitle>
-                                        <CardDescription>
-                                            Free-form key/value metadata stored on the post. Not used by the blog engine
-                                            itself &mdash; available to themes, plugins, and custom renderers.
-                                        </CardDescription>
-                                    </CardHeader>
-                                    <CardContent>
-                                        <JsonEditor
-                                            value={(meta ?? {}) as JsonValue}
-                                            onChange={(next) =>
-                                                setMeta(
-                                                    next && typeof next === 'object' && !Array.isArray(next)
-                                                        ? (next as Record<string, unknown>)
-                                                        : {},
-                                                )
-                                            }
-                                            rootLabel="meta"
-                                            collapseAtDepth={3}
-                                        />
-                                        <p className="mt-2 text-xs text-muted-foreground">
-                                            Add custom keys &amp; values (strings, numbers, booleans, arrays, objects).
-                                            Saved as JSON on the post&apos;s <code>meta</code> column.
-                                        </p>
-                                    </CardContent>
-                                </Card>
-                            </TabsContent>
-                        </Tabs>
-
-                        <CrosspostsField value={crossposts} onChange={setCrossposts} noun="post" />
-                    </div>
-                </div>
-
-                {/* Right Column - Settings */}
-                <div className="space-y-6">
-                    {isWritingTranslation && (
-                        <div className="space-y-2 rounded-xl border bg-muted/40 p-4">
-                            <h2 className="text-sm font-semibold">Post settings</h2>
-                            <p className="text-xs text-muted-foreground">
-                                Hero image, tags, categories, and series are shared across languages.
-                            </p>
-                            <p className="text-xs text-muted-foreground">
-                                Save these with the original post. This also saves any pending edits to the original; it
-                                does not save this translation.
-                            </p>
-                            <Button
-                                variant="outline"
-                                className="w-full"
-                                onClick={() => handleSave(false)}
-                                disabled={saveDisabled}
-                            >
-                                <Save className="mr-2 h-4 w-4" />
-                                {isSaving ? 'Saving…' : 'Save original & shared settings'}
-                            </Button>
-                        </div>
-                    )}
-                    {/* Hero Image */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                                <ImageIcon className="h-4 w-4 text-muted-foreground" />
-                                Hero Image
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            {heroImage ? (
-                                <div
-                                    className={`relative rounded-lg transition-colors ${
-                                        isHeroDropActive ? 'ring-2 ring-primary ring-offset-2' : ''
-                                    }`}
-                                    onDragEnter={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        setIsHeroDropActive(true);
-                                    }}
-                                    onDragOver={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        setIsHeroDropActive(true);
-                                    }}
-                                    onDragLeave={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        setIsHeroDropActive(false);
-                                    }}
-                                    onDrop={handleHeroDrop}
-                                >
-                                    <img
-                                        src={sanitizeUrl(fileUrl(heroImage.image, 'card'))}
-                                        alt={heroImage.alt || 'Hero image'}
-                                        className="w-full rounded-lg object-cover aspect-video"
-                                    />
-                                    <Button
-                                        variant="secondary"
-                                        size="sm"
-                                        className="absolute top-2 left-2"
-                                        onClick={() => setIsHeroMediaPickerOpen(true)}
-                                    >
-                                        Replace
-                                    </Button>
-                                    <Button
-                                        variant="destructive"
-                                        size="icon"
-                                        className="absolute top-2 right-2"
-                                        onClick={() => setHeroImage(null)}
-                                    >
-                                        <X className="h-4 w-4" />
-                                    </Button>
-                                </div>
-                            ) : (
-                                <button
-                                    type="button"
-                                    className={`w-full rounded-lg border-2 border-dashed p-6 text-center outline-hidden transition-colors duration-normal focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
-                                        isHeroDropActive
-                                            ? 'border-primary bg-primary/5'
-                                            : 'border-border bg-background hover:bg-muted/40'
-                                    }`}
-                                    onClick={() => setIsHeroMediaPickerOpen(true)}
-                                    onDragEnter={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        setIsHeroDropActive(true);
-                                    }}
-                                    onDragOver={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        setIsHeroDropActive(true);
-                                    }}
-                                    onDragLeave={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        setIsHeroDropActive(false);
-                                    }}
-                                    onDrop={handleHeroDrop}
-                                    disabled={isUploadingHero}
-                                >
-                                    <ImageIcon className="mx-auto h-12 w-12 text-muted-foreground/50" />
-                                    <p className="mt-2 text-sm text-muted-foreground">No hero image set</p>
-                                    <p className="mt-1 text-xs text-muted-foreground">
-                                        Click to choose from Media Library or drag and drop an image here
-                                    </p>
-                                </button>
-                            )}
-
-                            {isUploadingHero && (
-                                <p className="text-sm text-muted-foreground flex items-center gap-2">
-                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                    Uploading...
-                                </p>
-                            )}
-
-                            <div className="space-y-2">
-                                <Label htmlFor="heroAddress">Or an image address</Label>
-                                <Input
-                                    id="heroAddress"
-                                    type="url"
-                                    inputMode="url"
-                                    value={heroAddress}
-                                    onChange={(e) => setHeroAddress(e.target.value)}
-                                    onBlur={(e) => handleHeroAddress(e.target.value)}
-                                    onKeyDown={(e) => {
-                                        if (e.key === 'Enter') {
-                                            e.preventDefault();
-                                            handleHeroAddress(e.currentTarget.value);
-                                        }
-                                    }}
-                                    placeholder="https://example.com/photo.jpg"
+    return (
+        <>
+            <EditorFrame
+                heading={isEditMode ? `Edit ${kind}` : `New ${kind}`}
+                detailsOpen={detailsOpen}
+                onDetailsOpenChange={setDetailsOpen}
+                details={details}
+                save={
+                    isWritingTranslation
+                        ? { status: translationSave }
+                        : { status: saveStatus, at: initialData?.updatedAt }
+                }
+                status={
+                    <>
+                        {!isWritingTranslation && <PostStatusChip status={status} />}
+                        {canTranslate && (
+                            <div className="relative flex items-center">
+                                <Languages
+                                    aria-hidden="true"
+                                    className="pointer-events-none absolute left-2 z-10 size-4 text-muted-foreground"
                                 />
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label>Alt Text</Label>
-                                <Input
-                                    value={heroImage?.alt || ''}
-                                    onChange={(e) => handleHeroAltChange(e.target.value)}
-                                    placeholder="Describe the image..."
-                                />
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label>Max Height (px)</Label>
-                                <NumberInput
-                                    min={100}
-                                    max={3000}
-                                    decimalScale={0}
-                                    suffix="px"
-                                    value={heroImage?.maxHeight ?? null}
-                                    onChange={handleHeroMaxHeightChange}
-                                    placeholder="Default (natural height)"
-                                    disabled={!heroImage}
-                                />
-                                <p className="text-xs text-muted-foreground">
-                                    100–3000 px. Leave blank to use natural height.
-                                </p>
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    <Dialog open={isHeroMediaPickerOpen} onOpenChange={setIsHeroMediaPickerOpen}>
-                        <DialogContent className="max-w-7xl max-h-[95vh] overflow-y-auto">
-                            <MediaLibraryBrowser
-                                title="Media gallery"
-                                description="Search existing uploads or add a new one and pick it as the hero image."
-                                emptyTitle="No matching media yet"
-                                emptyDescription="Upload a file here to add it to your media library."
-                                acceptKinds={['image']}
-                                mode="picker"
-                                onSelectItem={(payload) => handleHeroMediaSelect(payload)}
-                            />
-                        </DialogContent>
-                    </Dialog>
-
-                    {/* Post Settings */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                                <Settings className="h-4 w-4 text-muted-foreground" />
-                                Settings
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="postLanguage">Canonical language</Label>
                                 <NativeSelect
-                                    id="postLanguage"
-                                    aria-label="Canonical language"
-                                    value={language}
-                                    onChange={(e) => setLanguage(e.target.value)}
-                                    wrapperClassName="w-full"
+                                    id="writing-language"
+                                    aria-label="Writing language"
+                                    value={writingLanguage ?? baseLanguage}
+                                    onChange={(event) => changeWritingLanguage(event.target.value)}
+                                    className="h-8 max-w-28 truncate border-transparent bg-transparent py-0 pl-8 shadow-none hover:bg-muted sm:max-w-none"
                                 >
-                                    {supportedLanguages.map((item) => (
-                                        <NativeSelectOption key={item.code} value={item.code}>
-                                            {item.name} ({item.code})
-                                        </NativeSelectOption>
-                                    ))}
-                                </NativeSelect>
-                                <p className="text-xs text-muted-foreground">
-                                    The original post language. Use Writing language above to edit localized versions.
-                                </p>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="contentType">Content Type</Label>
-                                <NativeSelect
-                                    id="contentType"
-                                    aria-label="Content type"
-                                    value={contentType}
-                                    onChange={(e) => setContentType(e.target.value as ContentType)}
-                                    wrapperClassName="w-full"
-                                >
-                                    {Object.entries(CONTENT_TYPES)
-                                        .filter(([value]) => value !== 'blurb' && value !== 'photo')
-                                        .map(([value, { label }]) => (
-                                            <NativeSelectOption key={value} value={value}>
-                                                {label}
+                                    <NativeSelectOption value={baseLanguage}>
+                                        {languageName(baseLanguage)}
+                                    </NativeSelectOption>
+                                    {supportedLanguages
+                                        .filter((item) => item.code !== baseLanguage)
+                                        .map((item) => (
+                                            <NativeSelectOption key={item.code} value={item.code}>
+                                                {item.name}
                                             </NativeSelectOption>
                                         ))}
                                 </NativeSelect>
                             </div>
-
-                            <div className="space-y-2">
-                                <Label htmlFor="postStatus">Original post status</Label>
-                                <NativeSelect
-                                    id="postStatus"
-                                    aria-label="Post status"
-                                    value={status}
-                                    onChange={(e) => setStatus(e.target.value as PostStatus)}
-                                    wrapperClassName="w-full"
-                                >
-                                    {Object.entries(POST_STATUSES)
-                                        .filter(([value]) => offersPostStatus(value, canPublish, initialData?.status))
-                                        .map(([value, { label }]) => (
-                                            <NativeSelectOption key={value} value={value}>
-                                                {label}
-                                            </NativeSelectOption>
-                                        ))}
-                                </NativeSelect>
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label>Original post schedule</Label>
-                                {/* A schedule puts the post live, so only someone who may publish sets one. */}
-                                <Input
-                                    type="datetime-local"
-                                    value={publishAt}
-                                    onChange={(e) => setPublishAt(e.target.value)}
-                                    disabled={!canPublish}
-                                />
-                                {initialData?.publishedAt && (
-                                    <p className="text-xs text-muted-foreground">
-                                        Published {formatShortDate(initialData.publishedAt)}
-                                    </p>
-                                )}
-                            </div>
-
-                            <div className="space-y-2">
-                                <Label>Originally Written</Label>
-                                <Input
-                                    placeholder='e.g. "Late May 2010", "Summer 1998", "1990s"'
-                                    value={originalDateInput}
-                                    onChange={(e) => {
-                                        setOriginalDateInput(e.target.value);
-                                        const trimmed = e.target.value.trim();
-                                        if (!trimmed) {
-                                            // Cleared — erase the date
-                                            setOriginalDate(null);
-                                        } else {
-                                            const parsed = parseFuzzyInput(trimmed);
-                                            // Only update when the parse succeeds — an invalid mid-edit
-                                            // string must not erase an existing valid date on save.
-                                            if (parsed) setOriginalDate(parsed);
-                                        }
+                        )}
+                    </>
+                }
+                tools={
+                    <div className={cn('flex items-center gap-1', isWritingTranslation && 'hidden')}>
+                        {words !== null && words > 0 && (
+                            <span className="mr-3 text-sm tabular-nums text-muted-foreground max-lg:hidden">
+                                <RollingNumber value={words.toLocaleString()} /> {words === 1 ? 'word' : 'words'}
+                            </span>
+                        )}
+                        <Popover open={paletteOpen} onOpenChange={setPaletteOpen}>
+                            <PopoverTrigger asChild>
+                                <Button variant="ghost" size="sm" className="max-sm:hidden">
+                                    <Plus className="draw-line" />
+                                    Block
+                                </Button>
+                            </PopoverTrigger>
+                            <PopoverContent align="end" className="max-h-[min(34rem,70dvh)] w-80 overflow-y-auto p-3">
+                                <BlockPalette
+                                    editor={mainEditor.editor}
+                                    onInsert={() => {
+                                        setTextReplaced(true);
+                                        setPaletteOpen(false);
                                     }}
                                 />
-                                {originalDate ? (
-                                    <div className="flex items-center gap-2">
-                                        <p className="text-xs text-muted-foreground">{originalDate.label}</p>
-                                        <button
-                                            type="button"
-                                            className="text-xs text-muted-foreground hover:text-foreground"
-                                            onClick={() => {
-                                                setOriginalDate(null);
-                                                setOriginalDateInput('');
-                                            }}
-                                        >
-                                            <X className="h-3 w-3" />
-                                        </button>
-                                    </div>
-                                ) : originalDateInput.trim() ? (
-                                    <p className="text-xs text-destructive">
-                                        Could not parse — try &quot;May 2010&quot; or &quot;early 1990s&quot;
-                                    </p>
-                                ) : null}
-                            </div>
-
-                            <div className="space-y-3 pt-2">
-                                <div className="flex items-center gap-2">
-                                    <input
-                                        type="checkbox"
-                                        id="isFeatured"
-                                        aria-label="Featured post"
-                                        checked={isFeatured}
-                                        onChange={(e) => setIsFeatured(e.target.checked)}
-                                        className="rounded"
-                                    />
-                                    <Label htmlFor="isFeatured">Featured Post</Label>
-                                </div>
-
-                                <div className="flex items-center gap-2">
-                                    <input
-                                        type="checkbox"
-                                        id="allowComments"
-                                        aria-label="Allow comments"
-                                        checked={allowComments}
-                                        onChange={(e) => setAllowComments(e.target.checked)}
-                                        className="rounded"
-                                    />
-                                    <Label htmlFor="allowComments">Allow Comments</Label>
-                                </div>
-
-                                <div className="flex items-center gap-2">
-                                    <input
-                                        type="checkbox"
-                                        id="isProtected"
-                                        aria-label="Password protect post"
-                                        checked={isProtected}
-                                        onChange={(e) => {
-                                            const next = e.target.checked;
-                                            setIsProtected(next);
-                                            if (!next) {
-                                                setPassword('');
-                                            }
-                                        }}
-                                        className="rounded"
-                                    />
-                                    <Label htmlFor="isProtected" className="flex items-center gap-1.5">
-                                        <KeyRound className="h-4 w-4" />
-                                        Password protect post
-                                    </Label>
-                                </div>
-                                {isProtected && (
+                            </PopoverContent>
+                        </Popover>
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="max-sm:hidden"
+                            onClick={() => mainEditor.undo()}
+                            disabled={!mainEditor.canUndo}
+                            aria-label="Undo (Ctrl+Z)"
+                        >
+                            <Undo2 className="draw-line" />
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            className="max-sm:hidden"
+                            onClick={() => mainEditor.redo()}
+                            disabled={!mainEditor.canRedo}
+                            aria-label="Redo (Ctrl+Shift+Z)"
+                        >
+                            <Redo2 className="draw-line" />
+                        </Button>
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button variant="ghost" size="icon-sm" aria-label="More">
+                                    <Ellipsis />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                                {initialData && status === 'published' && (
                                     <>
-                                        <div className="space-y-2">
-                                            <Label htmlFor="postPassword">Password</Label>
-                                            <PasswordInput
-                                                id="postPassword"
-                                                autoComplete="new-password"
-                                                value={password}
-                                                onChange={(e) => setPassword(e.target.value)}
-                                                placeholder={
-                                                    initialData?.isProtected
-                                                        ? 'Leave blank to keep current'
-                                                        : 'Set password'
-                                                }
-                                            />
-                                            <p className="text-xs text-muted-foreground">
-                                                {initialData?.isProtected
-                                                    ? 'Enter a new password to change it.'
-                                                    : 'Readers will need this password to view the full post.'}
-                                            </p>
-                                        </div>
-                                        <div className="space-y-2">
-                                            <Label htmlFor="passwordHint">Password hint (optional)</Label>
-                                            <Input
-                                                id="passwordHint"
-                                                type="text"
-                                                value={passwordHint}
-                                                onChange={(e) => setPasswordHint(e.target.value)}
-                                                placeholder="e.g. Our wedding date"
-                                            />
-                                            <p className="text-xs text-muted-foreground">
-                                                Shown on the lock screen to help readers.
-                                            </p>
-                                        </div>
+                                        <DropdownMenuItem asChild>
+                                            <a
+                                                href={getPublicContentPath(initialData.slug, initialData.contentType)}
+                                                target="_blank"
+                                                rel="noreferrer"
+                                            >
+                                                <ExternalLink />
+                                                View post
+                                            </a>
+                                        </DropdownMenuItem>
+                                        <DropdownMenuSeparator />
                                     </>
                                 )}
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    {/* Series */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                                <Layers className="h-4 w-4 text-muted-foreground" />
-                                Series
-                            </CardTitle>
-                            <CardDescription>Group this post with related content</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="seriesSelect">Series</Label>
-                                <OttaSelect
-                                    mode="single"
-                                    items={seriesItems}
-                                    value={selectedSeriesItem}
-                                    onChange={(value) => {
-                                        setSeriesId((value as OttaSelectItem | null)?.id ?? null);
+                                <DropdownMenuItem
+                                    className="sm:hidden"
+                                    disabled={!mainEditor.canUndo}
+                                    onClick={() => mainEditor.undo()}
+                                >
+                                    <Undo2 />
+                                    Undo
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    className="sm:hidden"
+                                    disabled={!mainEditor.canRedo}
+                                    onClick={() => mainEditor.redo()}
+                                >
+                                    <Redo2 />
+                                    Redo
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    onClick={async () => {
+                                        const md = await mainEditor.exportMarkdown();
+                                        downloadText(md ?? '', `${slug || 'post'}.md`);
                                     }}
-                                    searchable
-                                    clearable
-                                    placeholder="Select series..."
-                                    emptyMessage="No series found"
-                                />
-                            </div>
-
-                            {seriesId && (
-                                <div className="space-y-2">
-                                    <Label>Order in Series</Label>
-                                    <NumberInput
-                                        min={1}
-                                        decimalScale={0}
-                                        value={seriesOrder}
-                                        onChange={setSeriesOrder}
-                                        placeholder="1, 2, 3..."
-                                    />
-                                    <p className="text-xs text-muted-foreground">
-                                        Position within the series (e.g., Part 1, Part 2)
-                                    </p>
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    {/* Tags */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                                <Tag className="h-4 w-4 text-muted-foreground" />
-                                Tags
-                            </CardTitle>
-                            <CardDescription>Categorize your post with tags</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-3">
-                            {/* OttaSelect search-ahead multi-select */}
-                            <OttaSelect
-                                mode="multiple"
-                                items={allTags}
-                                value={selectedTagItems}
-                                onChange={(value) => {
-                                    const items = (value as OttaSelectItem[]) ?? [];
-                                    setSelectedTagIds(items.map((i) => i.id));
-                                }}
-                                searchable
-                                placeholder="Search tags..."
-                                emptyMessage="No tags found"
-                                clearable
-                            />
-
-                            {/* Create new tag inline: only for someone who may add to the vocabulary */}
-                            {canEditVocabulary && (
-                                <div className="flex gap-2">
-                                    <Input
-                                        value={newTagName}
-                                        onChange={(e) => setNewTagName(e.target.value)}
-                                        placeholder="New tag name..."
-                                        className="text-sm"
-                                        onKeyDown={(e) => {
-                                            if (e.key === 'Enter') {
-                                                e.preventDefault();
-                                                if (newTagName.trim() && !isCreatingTag) {
-                                                    setIsCreatingTag(true);
-                                                    createTag
-                                                        .mutateAsync({
-                                                            name: newTagName.trim(),
-                                                            slug: generateSlug(newTagName.trim()),
-                                                        })
-                                                        .then((created) => {
-                                                            const newId = (created as { id?: string })?.id;
-                                                            if (newId) setSelectedTagIds((prev) => [...prev, newId]);
-                                                            setNewTagName('');
-                                                        })
-                                                        .catch(() => {})
-                                                        .finally(() => setIsCreatingTag(false));
-                                                }
-                                            }
-                                        }}
-                                    />
-                                    <Button
-                                        variant="outline"
-                                        size="icon"
-                                        disabled={!newTagName.trim() || isCreatingTag}
-                                        onClick={() => {
-                                            if (newTagName.trim() && !isCreatingTag) {
-                                                setIsCreatingTag(true);
-                                                createTag
-                                                    .mutateAsync({
-                                                        name: newTagName.trim(),
-                                                        slug: generateSlug(newTagName.trim()),
-                                                    })
-                                                    .then((created) => {
-                                                        const newId = (created as { id?: string })?.id;
-                                                        if (newId) setSelectedTagIds((prev) => [...prev, newId]);
-                                                        setNewTagName('');
-                                                    })
-                                                    .catch(() => {})
-                                                    .finally(() => setIsCreatingTag(false));
-                                            }
-                                        }}
-                                    >
-                                        {isCreatingTag ? (
-                                            <Loader2 className="h-4 w-4 animate-spin" />
-                                        ) : (
-                                            <Plus className="h-4 w-4" />
-                                        )}
-                                    </Button>
-                                </div>
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    {/* Category */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                                <FolderTree className="h-4 w-4 text-muted-foreground" />
-                                Categories
-                            </CardTitle>
-                            <CardDescription>Assign categories to this post</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <OttaSelect
-                                mode="multiple"
-                                items={categoryItems}
-                                value={selectedCategoryItems}
-                                onChange={(value) => {
-                                    const items = value as OttaSelectItem[];
-                                    setSelectedCategoryIds(items.map((i) => i.id));
-                                }}
-                                searchable
-                                clearable
-                                placeholder="Select categories..."
-                                emptyMessage="No categories found"
-                                showChips
-                            />
-                        </CardContent>
-                    </Card>
-
-                    {/* Version History */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                                <History className="h-4 w-4 text-muted-foreground" />
-                                Version History
-                            </CardTitle>
-                            <CardDescription>Track changes and restore previous versions</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="maxVersionsToKeep">Keep Previous Versions</Label>
-                                <NativeSelect
-                                    id="maxVersionsToKeep"
-                                    aria-label="Keep previous versions"
-                                    value={maxVersionsToKeep || ''}
-                                    onChange={(e) =>
-                                        setMaxVersionsToKeep(e.target.value ? parseInt(e.target.value, 10) : null)
-                                    }
-                                    wrapperClassName="w-full"
                                 >
-                                    <NativeSelectOption value="">Keep all versions</NativeSelectOption>
-                                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => (
-                                        <NativeSelectOption key={n} value={n}>
-                                            Keep last {n} version{n > 1 ? 's' : ''}
-                                        </NativeSelectOption>
-                                    ))}
-                                </NativeSelect>
-                                <p className="text-xs text-muted-foreground">
-                                    Older versions will be automatically deleted on save
-                                </p>
-                                {isEditMode &&
-                                    maxVersionsToKeep != null &&
-                                    maxVersionsToKeep > 0 &&
-                                    versions.length > maxVersionsToKeep && (
-                                        <p className="text-xs font-medium text-warning">
-                                            {versions.length - maxVersionsToKeep} version
-                                            {versions.length - maxVersionsToKeep === 1 ? '' : 's'} in the database would
-                                            be deleted on next save.
-                                        </p>
-                                    )}
-                            </div>
-
-                            {isEditMode && isLoadingVersions && (
-                                <div className="space-y-2" aria-busy="true">
-                                    <span className="sr-only">Loading version history...</span>
-                                    <div className="h-9 animate-pulse rounded-lg bg-muted/70" />
-                                    <div className="h-9 animate-pulse rounded-lg bg-muted/70" />
-                                </div>
-                            )}
-
-                            {isEditMode && !isLoadingVersions && versions.length > 0 && (
-                                <div className="space-y-2">
-                                    <Label>All Versions ({versions.length})</Label>
-                                    <div className="max-h-[200px] divide-y divide-border/60 overflow-y-auto rounded-lg bg-background ring-1 ring-border">
-                                        {versions.map((version) => (
-                                            <div
-                                                key={version.id}
-                                                className="flex items-center justify-between p-2 text-sm transition-colors duration-normal hover:bg-muted/40"
-                                            >
-                                                <div>
-                                                    <span className="font-medium">v{version.versionNumber}</span>
-                                                    <span className="text-muted-foreground ml-2">
-                                                        {new Date(version.createdAt).toLocaleDateString()}
-                                                    </span>
-                                                    {version.wordCount && (
-                                                        <span className="text-muted-foreground ml-2">
-                                                            {version.wordCount} words
-                                                        </span>
-                                                    )}
-                                                    {version.changeNote && (
-                                                        <div className="text-xs text-muted-foreground mt-1">
-                                                            {version.changeNote}
-                                                        </div>
-                                                    )}
-                                                </div>
-                                                <div className="flex items-center gap-2">
-                                                    <Button
-                                                        variant="secondary"
-                                                        size="sm"
-                                                        className="h-6 px-2"
-                                                        onClick={() => setPreviewVersion(version)}
-                                                    >
-                                                        Preview
-                                                    </Button>
-                                                    <Button
-                                                        variant="secondary"
-                                                        size="sm"
-                                                        className="h-6 px-2 flex items-center gap-1"
-                                                        onClick={() => setCompareVersion(version)}
-                                                    >
-                                                        <SplitSquareHorizontal className="h-3 w-3" />
-                                                        <span className="sr-only">Compare</span>
-                                                    </Button>
-                                                    <Button
-                                                        variant="outline"
-                                                        size="sm"
-                                                        className="h-6 px-2"
-                                                        onClick={() =>
-                                                            setLoadVersionDialog({
-                                                                open: true,
-                                                                versionNumber: version.versionNumber,
-                                                            })
-                                                        }
-                                                    >
-                                                        Load
-                                                    </Button>
-                                                    <Button
-                                                        variant="ghost"
-                                                        size="sm"
-                                                        className="h-6 px-2 text-destructive hover:text-destructive"
-                                                        onClick={() =>
-                                                            setDeleteVersionDialog({
-                                                                open: true,
-                                                                versionId: version.id,
-                                                                versionNumber: version.versionNumber,
-                                                            })
-                                                        }
-                                                    >
-                                                        <Trash2 className="h-3 w-3" />
-                                                    </Button>
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-                            )}
-
-                            {isEditMode && versions.length === 0 && (
-                                <p className="text-sm text-muted-foreground">
-                                    No version history yet. Versions are created when you save changes.
-                                </p>
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    {/* Danger Zone */}
-                    {isEditMode && (
-                        <Card>
-                            <CardHeader>
-                                <CardTitle className="text-[0.9375rem] font-semibold text-destructive">
-                                    Danger Zone
-                                </CardTitle>
-                            </CardHeader>
-                            <CardContent>
-                                <Button
-                                    variant="destructive"
-                                    className="w-full"
-                                    onClick={() => setDeletePostDialog(true)}
+                                    <Download />
+                                    Download as Markdown
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                    onClick={async () => {
+                                        const json = await mainEditor.exportJSON();
+                                        downloadText(json ?? '', `${slug || 'post'}.json`);
+                                    }}
                                 >
-                                    <Trash2 className="mr-2 h-4 w-4" />
-                                    Delete Post
-                                </Button>
-                            </CardContent>
-                        </Card>
-                    )}
-                </div>
-            </div>
+                                    <Download />
+                                    Download as JSON
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </div>
+                }
+                actions={
+                    <>
+                        <div
+                            ref={setTranslationActionsTarget}
+                            className={isWritingTranslation ? 'flex items-center gap-2' : 'hidden'}
+                        />
+                        <div className={isWritingTranslation ? 'hidden' : 'flex items-center gap-2'}>
+                            <SaveActions
+                                status={status}
+                                storedStatus={initialData?.status}
+                                schedules={schedules}
+                                canPublish={canPublish}
+                                canSave={!saveDisabled}
+                                canPublishNow={!isSaving}
+                                onSave={() => void handleSave(false)}
+                                onPublish={() => void handleSave(true)}
+                            />
+                        </div>
+                    </>
+                }
+            >
+                {isWritingTranslation && postId && initialData && (
+                    <AdminBlogTranslationsPanel
+                        key={writingLanguage}
+                        postId={postId}
+                        basePost={initialData}
+                        selectedLanguage={writingLanguage ?? baseLanguage}
+                        onDirtyChange={setTranslationDirty}
+                        onSaveStatusChange={setTranslationSave}
+                        actionsTarget={translationActionsTarget}
+                        detailsTarget={translationDetailsTarget}
+                        publishNote={canPublish ? undefined : whoPublishesNote()}
+                    />
+                )}
+
+                {/* Keep the original editors mounted so switching languages preserves their draft. */}
+                <BrandScope name="blog" className={cn(reader.page, isWritingTranslation && 'hidden')}>
+                    <div className={reader.words}>
+                        <TitleField
+                            ref={titleRef}
+                            value={title}
+                            onValueChange={(next) => {
+                                handleTitleChange(next);
+                                setTitleError(null);
+                            }}
+                            onBlur={handleTitleBlur}
+                            onDone={() => focusText(mainEditor.editorRef.current)}
+                            error={titleError}
+                            className={reader.title}
+                        />
+                        <LeadField
+                            value={excerpt}
+                            onChange={(event) => setExcerpt(event.target.value)}
+                            aria-label="Summary"
+                            placeholder="A summary, or let the first lines stand in"
+                            className={cn(reader.lead, 'mt-5')}
+                        />
+                        <div className="mt-6">
+                            <AddressField
+                                value={slug}
+                                onChange={(next) => {
+                                    slugCheckSequence.current++;
+                                    setSlug(next);
+                                    setSlugStatus('idle');
+                                }}
+                                onBlur={handleSlugBlur}
+                                prefix={addressPrefix}
+                                status={slugStatus}
+                                error={slugError}
+                            />
+                        </div>
+                    </div>
+                    <div className={heroImage ? 'mt-10' : cn(reader.words, 'mt-1')}>
+                        <CoverField
+                            value={heroImage}
+                            onChange={setHeroImage}
+                            onPick={handleHeroMediaSelect}
+                            onFile={handleHeroFile}
+                            onAddress={handleHeroAddress}
+                            uploading={isUploadingHero}
+                        />
+                    </div>
+
+                    <div className={reader.words}>
+                        {/* The canvas hangs its + and grip in the margin, so the text lines up with the title */}
+                        <div
+                            ref={mainEditor.editorRef}
+                            data-slot="writing-canvas"
+                            onClick={(event) => {
+                                // The empty page under the last line is still the page
+                                if (event.target === event.currentTarget) focusText(event.currentTarget, 'last');
+                            }}
+                            className={cn(
+                                reader.canvas,
+                                'min-h-[40vh] cursor-text min-[651px]:-ml-14',
+                                heroImage ? 'mt-10' : 'mt-8',
+                            )}
+                        />
+
+                        <section aria-labelledby="footnotes-title" className="border-t pt-6">
+                            <h2
+                                id="footnotes-title"
+                                className="mb-3 font-heading text-[0.9375rem] font-semibold tracking-[-0.02em]"
+                            >
+                                Footnotes
+                            </h2>
+                            <div
+                                ref={footnotesEditor.editorRef}
+                                className="text-muted-foreground [--oe-end:1.5rem] [--oe-flow:0.875rem] [--oe-leading:1.65] [--oe-text:0.875rem] min-[651px]:-ml-14"
+                            />
+                        </section>
+
+                        <section
+                            aria-labelledby="notes-title"
+                            className="mt-10 rounded-lg border border-dashed border-input px-5 py-4 min-[651px]:-mx-5"
+                        >
+                            <div className="mb-2 flex flex-wrap items-baseline gap-x-3">
+                                <h2
+                                    id="notes-title"
+                                    className="font-heading text-[0.9375rem] font-semibold tracking-[-0.02em]"
+                                >
+                                    Private notes
+                                </h2>
+                                <p className="text-[0.8125rem] text-muted-foreground">Never shown to readers.</p>
+                            </div>
+                            <div
+                                ref={notesEditor.editorRef}
+                                className="[--oe-end:1.5rem] [--oe-flow:0.875rem] [--oe-leading:1.65] [--oe-text:0.9375rem] min-[651px]:-ml-14"
+                            />
+                        </section>
+                    </div>
+                </BrandScope>
+            </EditorFrame>
 
             <ConfirmDialog
                 open={pendingWritingLanguage !== null}
-                title="Unsaved changes"
-                description="Save this translation before switching, or discard its unsaved changes."
+                title="Leave this translation?"
+                description="It has changes that are not saved. Save them first, or drop them and switch."
                 tone="unsaved-changes"
-                primaryActionText="Discard and switch"
+                primaryActionText="Drop them and switch"
                 secondaryActionText="Keep editing"
                 onConfirm={() => {
                     setTranslationDirty(false);
@@ -2495,182 +1882,23 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                 }}
                 onCancel={() => setPendingWritingLanguage(null)}
             />
-            <Dialog
-                open={!!previewVersion}
-                onOpenChange={(open) => {
-                    if (!open) setPreviewVersion(null);
-                }}
-            >
-                <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
-                    <DialogHeader>
-                        <DialogTitle>Preview - Version {previewVersion?.versionNumber}</DialogTitle>
-                        <DialogDescription>This is a read-only preview of the selected version.</DialogDescription>
-                    </DialogHeader>
 
-                    {previewPost && (
-                        <article className="max-w-3xl mx-auto">
-                            {/* Hero Image */}
-                            {previewPost.heroImage && (
-                                <figure className="mb-8">
-                                    <img
-                                        src={sanitizeUrl(fileUrl(previewPost.heroImage.image, 'card'))}
-                                        alt={previewPost.heroImage.alt || previewPost.title}
-                                        className="w-full rounded-lg object-cover aspect-video"
-                                    />
-                                    {previewPost.heroImage.caption && (
-                                        <figcaption className="mt-2 text-center text-sm text-muted-foreground">
-                                            {previewPost.heroImage.caption}
-                                        </figcaption>
-                                    )}
-                                </figure>
-                            )}
-
-                            {/* Content Type Badge */}
-                            {previewPost.contentType !== 'blog' && (
-                                <span className="inline-block mb-4 px-3 py-1 bg-secondary text-secondary-foreground text-sm rounded-full capitalize">
-                                    {previewPost.contentType}
-                                </span>
-                            )}
-
-                            {/* Title */}
-                            <h1 className="text-4xl font-bold mb-4 leading-tight">{previewPost.title}</h1>
-
-                            {/* Metadata */}
-                            <div className="flex flex-wrap items-center gap-4 mb-8 text-sm text-muted-foreground">
-                                {previewPost.author?.name && (
-                                    <div className="flex items-center gap-2">
-                                        <User className="h-4 w-4" />
-                                        <span className="font-medium text-foreground">{previewPost.author.name}</span>
-                                    </div>
-                                )}
-                                {previewPost.publishedAt && (
-                                    <div className="flex items-center gap-1">
-                                        <Calendar className="h-4 w-4" />
-                                        <time dateTime={new Date(previewPost.publishedAt).toISOString()}>
-                                            {formatDate(previewPost.publishedAt)}
-                                        </time>
-                                    </div>
-                                )}
-                                {previewPost.isFeatured && (
-                                    <span className="bg-primary/10 text-primary px-2 py-0.5 rounded text-xs font-medium">
-                                        Featured
-                                    </span>
-                                )}
-                            </div>
-
-                            {/* Excerpt */}
-                            {previewPost.excerpt && (
-                                <p className="text-xl text-muted-foreground mb-8 leading-relaxed">
-                                    {previewPost.excerpt}
-                                </p>
-                            )}
-
-                            {/* Main Content */}
-                            {hasPreviewContent && (
-                                <div className="mb-12">
-                                    <MediaLightboxProvider>
-                                        <OttaRenderer data={previewPost.content} />
-                                    </MediaLightboxProvider>
-                                </div>
-                            )}
-
-                            {/* Footnotes */}
-                            {hasPreviewFootnotes && (
-                                <aside className="border-t pt-8 mt-12">
-                                    <h2 className="text-xl font-semibold mb-4">Footnotes</h2>
-                                    <MediaLightboxProvider>
-                                        <OttaRenderer
-                                            className="ottarenderer--sm text-muted-foreground"
-                                            data={previewPost.footnotes}
-                                        />
-                                    </MediaLightboxProvider>
-                                </aside>
-                            )}
-                        </article>
-                    )}
-                </DialogContent>
-            </Dialog>
-
-            <Dialog
-                open={!!compareVersion}
-                onOpenChange={(open) => {
-                    if (!open) setCompareVersion(null);
-                }}
-            >
-                <DialogContent className="max-w-4xl max-h-[90vh] overflow-y-auto">
-                    <DialogHeader>
-                        <DialogTitle>Compare current with Version {compareVersion?.versionNumber}</DialogTitle>
-                        <DialogDescription>
-                            Comparing the selected historical version with the current saved content.
-                            <span className="ml-2 font-medium text-success">Green</span> is newly added,
-                            <span className="ml-2 font-medium text-destructive">Red</span> is removed.
-                        </DialogDescription>
-                    </DialogHeader>
-
-                    {compareVersion && compareDiffs && (
-                        <div className="space-y-8 mt-4">
-                            <div>
-                                <h3 className="mb-2 text-[0.9375rem] font-semibold">Title Changes</h3>
-                                <DiffView
-                                    parts={compareDiffs.titleDiff}
-                                    className="rounded-lg bg-muted/40 p-4 text-lg"
-                                />
-                            </div>
-
-                            <div>
-                                <h3 className="mb-2 text-[0.9375rem] font-semibold">
-                                    Content Changes (Text Extraction)
-                                </h3>
-                                <DiffView
-                                    parts={compareDiffs.contentDiff}
-                                    emptyMessage="No text content changes detected."
-                                    className="rounded-lg bg-muted/40 p-4 font-mono text-sm"
-                                />
-                            </div>
-                        </div>
-                    )}
-                </DialogContent>
-            </Dialog>
-
-            {/* Load Version Confirmation Dialog */}
-            <ConfirmDialog
-                open={loadVersionDialog?.open ?? false}
-                onOpenChange={(open) => !open && setLoadVersionDialog(null)}
-                title="Load Version?"
-                description={`Load version ${loadVersionDialog?.versionNumber} into the editor?`}
-                secondaryActionText="Cancel"
-                primaryActionText="Load"
-                onConfirm={handleLoadVersion}
-            />
-
-            {/* Delete Version Confirmation Dialog */}
-            <ConfirmDialog
-                open={deleteVersionDialog?.open ?? false}
-                onOpenChange={(open) => !open && setDeleteVersionDialog(null)}
-                title="Delete Version?"
-                description={`Delete version ${deleteVersionDialog?.versionNumber}?`}
-                tone="destructive"
-                secondaryActionText="Cancel"
-                primaryActionText="Delete"
-                onConfirm={handleDeleteVersion}
-            />
-
-            {/* Delete Post Confirmation Dialog */}
             <ConfirmDialog
                 open={deletePostDialog}
                 onOpenChange={setDeletePostDialog}
-                title="Delete Post?"
-                description="Are you sure you want to delete this post?"
+                title="Delete this post?"
+                description={`“${title || 'Untitled'}” goes, with its translations. This cannot be undone.`}
                 tone="destructive"
                 secondaryActionText="Cancel"
                 primaryActionText="Delete"
                 onConfirm={handleDeletePost}
+                confirmProps={{ disabled: deletePost.isPending }}
+                cancelProps={{ disabled: deletePost.isPending }}
             />
 
             {/* Unsaved changes — navigation blocker dialog */}
             <UnsavedChangesDialog blocker={blocker} />
 
-            {/* General Alert Dialog */}
             <AlertDialog open={alertDialog.open} onOpenChange={(open) => !open && dismissAlertDialog()}>
                 <AlertDialogContent>
                     <AlertDialogHeader>
@@ -2682,6 +1910,6 @@ function BlogEditorForm({ postId, isEditMode, initialData, defaultContentType }:
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
-        </div>
+        </>
     );
 }

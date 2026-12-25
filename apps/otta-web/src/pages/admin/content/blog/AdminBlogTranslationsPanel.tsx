@@ -1,5 +1,18 @@
+/**
+ * Writing a post in another language: the same page as the original, with its own title, address, text, summary and
+ * status. What the languages share (cover, topics, series) stays in the details panel beside it.
+ */
+import { SAID_HERE } from '@/components/editor/reasonOf';
+import { AddressField, PublishFields } from '@/components/editor/EditorFields';
 import {
-    POST_STATUSES,
+    DetailSection,
+    TitleField,
+    useSaveShortcut,
+    type SaveStatus,
+    focusText,
+    LeadField,
+} from '@/components/editor/EditorFrame';
+import {
     type BlogLanguageConfig,
     type ContentType,
     type HeroImage,
@@ -10,28 +23,25 @@ import {
 import { useOttaEditor, type OutputData } from '@ottabase/ottaeditor';
 import { useApiMutation, useApiQuery } from '@ottabase/ottaorm/client';
 import {
+    Alert,
+    AlertDescription,
+    BrandScope,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
+    cn,
     ConfirmDialog,
-    Input,
-    Label,
+    Field,
+    FieldLabel,
     NativeSelect,
     NativeSelectOption,
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
+    Skeleton,
     Textarea,
 } from '@ottabase/ui';
-import { Eye, Languages, Loader2, Save, Trash2 } from 'lucide-react';
+import { ExternalLink, Save, Trash2 } from 'lucide-react';
 import { sanitizeUrl } from '@ottabase/utils/sanitize';
 import { getPublicContentPath } from './blogAdminPaths';
-import { offersPostStatus } from './blogStatuses';
+import { fromLocalInput, toLocalInput } from './dateInputs';
+import { PostStatusChip } from './postKind';
+import { readerType } from './readerType';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -101,6 +111,10 @@ interface Props {
      * offered, except the one a translation already has, and this note says who publishes.
      */
     publishNote?: string;
+    /** Where the translation's own status goes: the details panel. Without one it sits under the text. */
+    detailsTarget?: HTMLElement | null;
+    /** Saved, unsaved, saving or failed, for the bar. */
+    onSaveStatusChange?: (status: SaveStatus) => void;
 }
 
 interface TranslationFormValues {
@@ -126,6 +140,8 @@ function TranslationEditor({
     onDirtyChange,
     languageLabel,
     actionsTarget,
+    detailsTarget,
+    onSaveStatusChange,
     publishNote,
 }: {
     postId: string;
@@ -135,6 +151,8 @@ function TranslationEditor({
     onDirtyChange: (dirty: boolean) => void;
     languageLabel?: string;
     actionsTarget?: HTMLElement | null;
+    detailsTarget?: HTMLElement | null;
+    onSaveStatusChange?: (status: SaveStatus) => void;
     publishNote?: string;
 }) {
     const canPublish = !publishNote;
@@ -146,7 +164,7 @@ function TranslationEditor({
             slug: existing?.slug ?? `${basePost.slug}-${language.toLowerCase()}`,
             excerpt: existing?.excerpt ?? basePost.excerpt ?? '',
             status: existing?.status ?? 'draft',
-            publishAt: existing?.publishAt ? new Date(existing.publishAt).toISOString().slice(0, 16) : '',
+            publishAt: toLocalInput(existing?.publishAt),
             blurbText: existing?.blurbText ?? basePost.blurbText ?? '',
             photoNote: existing?.photoNote ?? basePost.photoNote ?? '',
         }),
@@ -180,9 +198,12 @@ function TranslationEditor({
     const [savedValues, setSavedValues] = useState(initialValues);
     const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    // Reading the editor clears its "unsaved" flag, so a save that then fails has to be remembered here
+    const [saveFailed, setSaveFailed] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
     const editor = useOttaEditor({
         defaultPlugins: 'all',
-        placeholder: `Translate “${basePost.title}”…`,
+        placeholder: `Write it in ${languageName}`,
         minHeight: 300,
         data: existing?.content ?? basePost.content ?? undefined,
     });
@@ -192,11 +213,13 @@ function TranslationEditor({
             : `/api/blog/posts/${postId}/translations`,
         method: existing ? 'PATCH' : 'POST',
         invalidateEntities: ['blog_translations', 'blog_translation_detail'],
+        mutationOptions: SAID_HERE,
     });
     const deleteMutation = useApiMutation<unknown, Record<string, never>>({
         endpoint: `/api/blog/posts/${postId}/translations/${encodeURIComponent(language)}`,
         method: 'DELETE',
         invalidateEntities: ['blog_translations', 'blog_translation_detail'],
+        mutationOptions: SAID_HERE,
     });
 
     useEffect(() => {
@@ -217,6 +240,7 @@ function TranslationEditor({
         [blurbText, excerpt, photoNote, publishAt, slug, status, title],
     );
     const isDirty =
+        saveFailed ||
         editor.hasUnsavedChanges ||
         (Object.keys(currentValues) as Array<keyof TranslationFormValues>).some(
             (key) => currentValues[key] !== savedValues[key],
@@ -226,8 +250,22 @@ function TranslationEditor({
         onDirtyChange(isDirty);
     }, [isDirty, onDirtyChange]);
 
+    const saveStatus: SaveStatus = isSaving
+        ? 'saving'
+        : saveFailed
+          ? 'failed'
+          : isDirty
+            ? 'dirty'
+            : existing || savedValues !== initialValues
+              ? 'saved'
+              : 'new';
+    useEffect(() => {
+        onSaveStatusChange?.(saveStatus);
+    }, [saveStatus, onSaveStatusChange]);
+
     const save = async () => {
         setError(null);
+        setIsSaving(true);
         try {
             const content = await editor.save();
             await saveMutation.mutateAsync({
@@ -237,18 +275,18 @@ function TranslationEditor({
                 excerpt: excerpt || null,
                 content,
                 status,
-                publishAt: publishAt || null,
+                publishAt: fromLocalInput(publishAt),
                 blurbText: blurbText || null,
                 photoNote: photoNote || null,
             });
             setSavedValues(currentValues);
+            setSaveFailed(false);
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : 'Could not save this translation.');
+            setSaveFailed(true);
+            setError(cause instanceof Error ? cause.message : 'The translation was not saved. Try again in a moment.');
+        } finally {
+            setIsSaving(false);
         }
-    };
-    const remove = async () => {
-        if (!existing) return;
-        setDeleteDialogOpen(true);
     };
     const confirmRemove = async () => {
         if (!existing) return;
@@ -257,178 +295,144 @@ function TranslationEditor({
         try {
             await deleteMutation.mutateAsync({});
         } catch (cause) {
-            setError(cause instanceof Error ? cause.message : 'Could not delete this translation.');
+            setError(
+                cause instanceof Error ? cause.message : 'The translation was not deleted. Try again in a moment.',
+            );
         }
     };
 
+    const reader = readerType();
+    const canSave = !isSaving && isDirty && Boolean(title.trim()) && Boolean(slugSuffix.trim());
+    useSaveShortcut(() => void save(), canSave);
+
     const saveAction = (
-        <Button
-            type="button"
-            onClick={save}
-            disabled={saveMutation.isPending || !isDirty || !title.trim() || !slugSuffix.trim()}
-        >
-            <Save className="mr-2 h-4 w-4" />
-            {saveMutation.isPending ? 'Saving…' : 'Save translation'}
+        <Button type="button" onClick={save} disabled={!canSave} title="Ctrl+S">
+            <Save className="draw-line max-sm:hidden" />
+            Save translation
         </Button>
+    );
+    const settings = (
+        <DetailSection title={`${languageName} version`}>
+            <PublishFields
+                status={status}
+                onStatusChange={setStatus}
+                statusLabel="Translation status"
+                canPublish={canPublish}
+                storedStatus={existing?.status}
+                publishAt={publishAt}
+                onPublishAtChange={setPublishAt}
+                note={publishNote}
+            />
+            {existing && (
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="-ml-3 w-fit text-destructive-text hover:text-destructive-text"
+                    onClick={() => setDeleteDialogOpen(true)}
+                    disabled={deleteMutation.isPending}
+                >
+                    <Trash2 className="draw-line" />
+                    Delete translation
+                </Button>
+            )}
+        </DetailSection>
     );
 
     return (
-        <Card>
-            {actionsTarget &&
-                createPortal(
-                    <>
-                        <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-background px-2.5 py-1 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                            {languageName} · {POST_STATUSES[status].label}
-                        </span>
-                        {existing?.status === 'published' && basePost.status === 'published' && (
-                            <Button variant="ghost" asChild>
-                                <a
-                                    href={sanitizeUrl(
-                                        `${getPublicContentPath(basePost.slug, basePost.contentType)}?lang=${encodeURIComponent(language)}`,
-                                    )}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                >
-                                    <Eye className="mr-2 h-4 w-4" />
-                                    View translation
-                                </a>
-                            </Button>
-                        )}
-                        {saveAction}
-                    </>,
-                    actionsTarget,
-                )}
-            <CardHeader>
-                <CardTitle className="text-base">
+        <BrandScope name="blog" className={reader.page}>
+            <div className={reader.words}>
+                {actionsTarget &&
+                    createPortal(
+                        <>
+                            <PostStatusChip status={status} className="max-sm:hidden" />
+                            {existing?.status === 'published' && basePost.status === 'published' && (
+                                <Button variant="ghost" size="icon-sm" asChild>
+                                    <a
+                                        href={sanitizeUrl(
+                                            `${getPublicContentPath(basePost.slug, basePost.contentType)}?lang=${encodeURIComponent(language)}`,
+                                        )}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        aria-label="View translation"
+                                    >
+                                        <ExternalLink className="draw-line" />
+                                    </a>
+                                </Button>
+                            )}
+                            {saveAction}
+                        </>,
+                        actionsTarget,
+                    )}
+                <h2 className="mb-3 text-sm font-medium text-muted-foreground">
                     {existing ? `Edit ${languageName} translation` : `Add ${languageName} translation`}
-                </CardTitle>
-                <CardDescription>
-                    Write this language's title, content, and excerpt below. Publishing and scheduling apply only to
-                    this language. Shared post settings remain in the sidebar.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-5">
-                <div className="space-y-4">
-                    <div className="space-y-2">
-                        <Label htmlFor="translation-title">Title</Label>
-                        <Input
-                            id="translation-title"
-                            value={title}
-                            onChange={(event) => setTitle(event.target.value)}
-                        />
-                    </div>
-                    <div className="space-y-2">
-                        <Label htmlFor="translation-slug-suffix">URL slug</Label>
-                        <div className="flex min-w-0 rounded-md border bg-background focus-within:ring-2 focus-within:ring-ring">
-                            <span className="flex shrink-0 items-center border-r bg-muted px-3 text-sm text-muted-foreground">
-                                {slugPrefix}
-                            </span>
-                            <Input
-                                id="translation-slug-suffix"
-                                value={slugSuffix}
-                                onChange={(event) => setSlugSuffix(event.target.value)}
-                                className="min-w-0 border-0 shadow-none focus-visible:ring-0"
-                                aria-label="Translation slug suffix"
-                            />
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                            Full slug: <code>{slug}</code>. Edit only the language suffix.
-                        </p>
-                    </div>
-                </div>
-                <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-2">
-                        <Label htmlFor="translation-status">Status</Label>
-                        <Select value={status} onValueChange={(value) => setStatus(value as PostStatus)}>
-                            <SelectTrigger id="translation-status" className="w-full">
-                                <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                                {Object.entries(POST_STATUSES)
-                                    .filter(([value]) => offersPostStatus(value, canPublish, existing?.status))
-                                    .map(([value, option]) => (
-                                        <SelectItem key={value} value={value}>
-                                            {option.label}
-                                        </SelectItem>
-                                    ))}
-                            </SelectContent>
-                        </Select>
-                        {publishNote && <p className="text-xs text-muted-foreground">{publishNote}</p>}
-                    </div>
-                    <div className="space-y-2">
-                        <Label htmlFor="translation-publish-at">Publish at (for scheduled)</Label>
-                        <Input
-                            id="translation-publish-at"
-                            type="datetime-local"
-                            value={publishAt}
-                            onChange={(event) => setPublishAt(event.target.value)}
-                        />
-                    </div>
+                </h2>
+                <TitleField
+                    value={title}
+                    onValueChange={setTitle}
+                    className={reader.title}
+                    onDone={() => focusText(editor.editorRef.current)}
+                />
+                <LeadField
+                    id="translation-excerpt"
+                    aria-label="Summary"
+                    value={excerpt}
+                    onChange={(event) => setExcerpt(event.target.value)}
+                    placeholder="A summary, or let the first lines stand in"
+                    className={cn(reader.lead, 'mt-5')}
+                />
+                <div className="mt-6">
+                    <AddressField
+                        label="Translation slug suffix"
+                        prefix={`${getPublicContentPath(basePost.slug, basePost.contentType)}-`}
+                        value={slugSuffix}
+                        onChange={setSlugSuffix}
+                        status="idle"
+                        error={slugSuffix.trim() ? null : 'Add an ending, such as the language code.'}
+                    />
                 </div>
                 {(basePost.contentType === 'blurb' || basePost.blurbText) && (
-                    <div className="space-y-2">
-                        <Label htmlFor="translation-blurb">Blurb text</Label>
+                    <Field className="mt-6">
+                        <FieldLabel htmlFor="translation-blurb">The thought</FieldLabel>
                         <Textarea
                             id="translation-blurb"
                             value={blurbText}
                             onChange={(event) => setBlurbText(event.target.value)}
                             rows={3}
                         />
-                    </div>
+                    </Field>
                 )}
                 {(basePost.contentType === 'photo' || basePost.photoNote) && (
-                    <div className="space-y-2">
-                        <Label htmlFor="translation-photo-note">Photo note</Label>
+                    <Field className="mt-6">
+                        <FieldLabel htmlFor="translation-photo-note">Field note</FieldLabel>
                         <Textarea
                             id="translation-photo-note"
                             value={photoNote}
                             onChange={(event) => setPhotoNote(event.target.value)}
                             rows={3}
                         />
-                    </div>
+                    </Field>
                 )}
-                <div className="space-y-2">
-                    <Label>Main Content</Label>
-                    <div
-                        ref={editor.editorRef}
-                        className="min-h-[300px] rounded-lg border bg-background p-4 prose prose-slate dark:prose-invert max-w-none"
-                    />
-                </div>
-                <div className="space-y-2">
-                    <Label htmlFor="translation-excerpt">Excerpt</Label>
-                    <Textarea
-                        id="translation-excerpt"
-                        value={excerpt}
-                        onChange={(event) => setExcerpt(event.target.value)}
-                        placeholder="Brief summary of the post..."
-                        rows={3}
-                    />
-                    <p className="text-xs text-muted-foreground">Short summary shown in listings.</p>
-                </div>
                 {error && (
-                    <p className="text-sm text-destructive" role="alert">
-                        {error}
-                    </p>
+                    <Alert variant="destructive" className="mt-6">
+                        <AlertDescription>{error}</AlertDescription>
+                    </Alert>
                 )}
-                <div className="flex flex-wrap justify-end gap-2">
-                    <Button
-                        type="button"
-                        variant="ghost"
-                        className="mr-auto text-destructive"
-                        onClick={remove}
-                        disabled={!existing || deleteMutation.isPending}
-                    >
-                        <Trash2 className="mr-2 h-4 w-4" />
-                        Delete translation
-                    </Button>
-                    {!actionsTarget && saveAction}
-                </div>
-            </CardContent>
+                <div
+                    ref={editor.editorRef}
+                    onClick={(event) => {
+                        if (event.target === event.currentTarget) focusText(event.currentTarget, 'last');
+                    }}
+                    className={cn(reader.canvas, 'mt-8 min-h-[40vh] cursor-text min-[651px]:-ml-14')}
+                />
+                {detailsTarget ? createPortal(settings, detailsTarget) : settings}
+                {!actionsTarget && <div className="flex justify-end">{saveAction}</div>}
+            </div>
             <ConfirmDialog
                 open={deleteDialogOpen}
                 onOpenChange={(open) => !open && setDeleteDialogOpen(false)}
-                title={`Delete ${languageName} translation?`}
-                description="This translation and its saved content will be permanently deleted. This cannot be undone."
+                title={`Delete the ${languageName} translation?`}
+                description="Readers who chose this language get the original instead. This cannot be undone."
                 tone="destructive"
                 primaryActionText="Delete translation"
                 secondaryActionText="Cancel"
@@ -437,7 +441,7 @@ function TranslationEditor({
                 confirmProps={{ disabled: deleteMutation.isPending }}
                 cancelProps={{ disabled: deleteMutation.isPending }}
             />
-        </Card>
+        </BrandScope>
     );
 }
 
@@ -447,6 +451,8 @@ export function AdminBlogTranslationsPanel({
     selectedLanguage,
     onDirtyChange,
     actionsTarget,
+    detailsTarget,
+    onSaveStatusChange,
     publishNote,
 }: Props) {
     // Saving shared settings must not reinitialize an in-progress translation from the refreshed original.
@@ -507,71 +513,56 @@ export function AdminBlogTranslationsPanel({
         if (!language && languages[0]) setLanguage(languages[0].code);
         if (language && !languages.some((item) => item.code === language)) setLanguage(languages[0]?.code ?? null);
     }, [language, languages, selectedLanguage]);
-    if (isLoading)
-        return (
-            <Card>
-                <CardContent className="flex items-center gap-2 p-6 text-sm text-muted-foreground">
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                    Loading translations…
-                </CardContent>
-            </Card>
-        );
+    const waiting = (
+        <div className="flex flex-col gap-5" aria-busy="true">
+            <span className="sr-only">Loading the translation</span>
+            <Skeleton className="h-12 w-4/5" />
+            <Skeleton className="h-4 w-1/3" />
+            <Skeleton className="mt-6 h-4 w-full" />
+            <Skeleton className="h-4 w-3/5" />
+        </div>
+    );
+    if (isLoading) return waiting;
     if (isError)
         return (
-            <Card className="rounded-xl border-destructive/40 bg-destructive/10 shadow-none">
-                <CardContent className="p-6 text-sm text-destructive">
-                    Translations could not be loaded. Refresh the page and try again.
-                </CardContent>
-            </Card>
+            <Alert variant="destructive">
+                <AlertDescription>The translations could not be loaded. Reload the page to try again.</AlertDescription>
+            </Alert>
         );
     if (!languages.length)
         return (
-            <Card>
-                <CardContent className="p-6 text-sm text-muted-foreground">
-                    No additional languages are enabled yet. Add languages in Settings.
-                </CardContent>
-            </Card>
+            <p className="text-sm text-muted-foreground">
+                This blog has one language. Add another in Settings to translate its posts.
+            </p>
         );
     return (
-        <div className="space-y-4">
+        <div className="flex flex-col gap-8">
             {!selectedLanguage && (
-                <div className="flex flex-wrap items-end justify-between gap-4">
-                    <div>
-                        <h2 className="flex items-center gap-2 text-lg font-semibold">
-                            <Languages className="h-5 w-5" />
-                            Translations
-                        </h2>
-                        <p className="text-sm text-muted-foreground">
-                            Create independent localized versions. Unpublished translations fall back to the canonical
-                            post when fallback is enabled.
-                        </p>
-                    </div>
-                    <div className="min-w-52 space-y-2">
-                        <Label htmlFor="translation-language">Language</Label>
-                        <NativeSelect
-                            id="translation-language"
-                            value={language ?? ''}
-                            onChange={(event) => requestLanguageChange(event.target.value)}
-                        >
-                            {languages.map((item) => (
-                                <NativeSelectOption key={item.code} value={item.code}>
-                                    {item.name} ({item.code})
-                                </NativeSelectOption>
-                            ))}
-                        </NativeSelect>
-                    </div>
-                </div>
+                <Field className="max-w-60">
+                    <FieldLabel htmlFor="translation-language">Language</FieldLabel>
+                    <NativeSelect
+                        id="translation-language"
+                        value={language ?? ''}
+                        onChange={(event) => requestLanguageChange(event.target.value)}
+                        wrapperClassName="w-full"
+                        className="w-full"
+                    >
+                        {languages.map((item) => (
+                            <NativeSelectOption key={item.code} value={item.code}>
+                                {item.name}
+                            </NativeSelectOption>
+                        ))}
+                    </NativeSelect>
+                </Field>
             )}
             {isLoadingExistingTranslation ? (
-                <Card>
-                    <CardContent className="p-6 text-sm text-muted-foreground">Loading translation…</CardContent>
-                </Card>
+                waiting
             ) : isSelectedTranslationError ? (
-                <Card className="rounded-xl border-destructive/40 bg-destructive/10 shadow-none">
-                    <CardContent className="p-6 text-sm text-destructive">
-                        This translation could not be loaded. Refresh the page and try again.
-                    </CardContent>
-                </Card>
+                <Alert variant="destructive">
+                    <AlertDescription>
+                        This translation could not be loaded. Reload the page to try again.
+                    </AlertDescription>
+                </Alert>
             ) : language ? (
                 <TranslationEditor
                     key={language + (existing?.id ?? existingSummary?.id ?? 'new')}
@@ -581,19 +572,18 @@ export function AdminBlogTranslationsPanel({
                     languageLabel={languages.find((item) => item.code === language)?.name}
                     existing={existing}
                     onDirtyChange={setTranslationDirty}
+                    onSaveStatusChange={onSaveStatusChange}
                     actionsTarget={actionsTarget}
+                    detailsTarget={detailsTarget}
                     publishNote={publishNote}
                 />
             ) : null}
             <ConfirmDialog
                 open={pendingLanguage !== null}
-                title="Unsaved changes"
-                description="You have unsaved changes that will be lost if you switch languages."
+                onOpenChange={(open) => !open && setPendingLanguage(null)}
+                description="Your changes to this translation will be lost."
                 tone="unsaved-changes"
-                primaryActionText="Leave without saving"
-                secondaryActionText="Stay and keep editing"
                 onConfirm={leaveTranslation}
-                onCancel={() => setPendingLanguage(null)}
             />
         </div>
     );

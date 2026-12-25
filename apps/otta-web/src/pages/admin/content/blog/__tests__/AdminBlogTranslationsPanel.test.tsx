@@ -1,5 +1,4 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { editorSave, mutateAsync, mutationOptions } = vi.hoisted(() => ({
@@ -36,77 +35,40 @@ vi.mock('@ottabase/ottaorm/client', () => ({
     },
 }));
 
-vi.mock('@ottabase/ui', () => {
-    const Box = ({ children, ...props }: any) => <div {...props}>{children}</div>;
-    return {
-        AlertDialog: ({ open, children }: any) => (open ? <div>{children}</div> : null),
-        AlertDialogAction: (props: any) => <button {...props} />,
-        AlertDialogCancel: (props: any) => <button {...props} />,
-        AlertDialogContent: ({ children, ...props }: any) => (
-            <div role="dialog" {...props}>
-                {children}
-            </div>
-        ),
-        AlertDialogDescription: ({ children }: any) => <p>{children}</p>,
-        AlertDialogFooter: ({ children }: any) => <div>{children}</div>,
-        AlertDialogHeader: ({ children }: any) => <div>{children}</div>,
-        AlertDialogTitle: ({ children }: any) => <h2>{children}</h2>,
-        buttonVariants: () => '',
-        Button: (props: any) => <button {...props} />,
-        Card: Box,
-        CardContent: Box,
-        CardDescription: Box,
-        CardHeader: Box,
-        CardTitle: Box,
-        Input: (props: any) => <input {...props} />,
-        Label: ({ children, ...props }: any) => <label {...props}>{children}</label>,
-        NativeSelect: (props: any) => <select {...props} />,
-        NativeSelectOption: (props: any) => <option {...props} />,
-        Select: ({ children }: any) => <div>{children}</div>,
-        SelectContent: ({ children }: any) => <div>{children}</div>,
-        SelectItem: ({ children }: any) => <div>{children}</div>,
-        SelectTrigger: ({ children, ...props }: any) => (
-            <button type="button" {...props}>
-                {children}
-            </button>
-        ),
-        SelectValue: () => <span />,
-        Textarea: (props: any) => <textarea {...props} />,
-        cn: (...classes: any[]) => classes.filter(Boolean).join(' '),
-        ConfirmDialog: ({
-            open,
-            title,
-            description,
-            primaryActionText,
-            secondaryActionText,
-            onConfirm,
-            onCancel,
-        }: any) =>
-            open ? (
-                <div role="dialog">
-                    <h2>{title}</h2>
-                    <p>{description}</p>
-                    <button onClick={onConfirm}>{primaryActionText}</button>
-                    <button onClick={onCancel}>{secondaryActionText}</button>
-                </div>
-            ) : null,
-    };
-});
-
-vi.mock('lucide-react', () => ({
-    Languages: () => null,
-    Loader2: () => null,
-    Save: () => null,
-    Trash2: () => null,
-    Eye: () => null,
-}));
-
 import { AdminBlogTranslationsPanel } from '../AdminBlogTranslationsPanel';
 
 describe('AdminBlogTranslationsPanel', () => {
     beforeEach(() => {
         vi.clearAllMocks();
         mutationOptions.clear();
+    });
+
+    it('keeps what was typed when a save fails, says why, and a second press saves it', async () => {
+        mutateAsync.mockRejectedValueOnce(new Error('The database did not answer.'));
+        render(
+            <AdminBlogTranslationsPanel
+                postId="post-1"
+                basePost={{
+                    id: 'post-1',
+                    language: 'en',
+                    title: 'Hello',
+                    slug: 'hello',
+                    excerpt: null,
+                    content: null,
+                    contentType: 'blog',
+                    status: 'draft',
+                }}
+                selectedLanguage="hi"
+            />,
+        );
+        fireEvent.change(await screen.findByLabelText('Title'), { target: { value: 'Namaste' } });
+        fireEvent.click(screen.getByRole('button', { name: /save translation/i }));
+        expect(await screen.findByText('The database did not answer.')).toBeTruthy();
+        expect(screen.getByLabelText('Title')).toHaveValue('Namaste');
+        fireEvent.click(screen.getByRole('button', { name: /save translation/i }));
+        await waitFor(() => expect(screen.queryByText('The database did not answer.')).toBeNull());
+        expect(mutateAsync).toHaveBeenCalledTimes(2);
+        expect(mutateAsync).toHaveBeenLastCalledWith(expect.objectContaining({ title: 'Namaste' }));
     });
 
     it('keeps the header save scoped to the translation when shared settings refresh', async () => {
@@ -301,11 +263,11 @@ describe('AdminBlogTranslationsPanel', () => {
         fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Edited Malayalam title' } });
         fireEvent.change(screen.getByLabelText('Language'), { target: { value: 'hi' } });
 
-        expect(await screen.findByRole('dialog')).toBeTruthy();
-        expect(screen.getByRole('button', { name: /stay and keep editing/i })).toBeTruthy();
+        expect(await screen.findByRole('alertdialog')).toBeTruthy();
+        expect(screen.getByRole('button', { name: /keep editing/i })).toBeTruthy();
         expect(screen.getByLabelText('Language')).toHaveValue('ml');
 
-        fireEvent.click(screen.getByRole('button', { name: /leave without saving/i }));
+        fireEvent.click(screen.getByRole('button', { name: /^leave$/i }));
         await waitFor(() => expect(screen.getByLabelText('Language')).toHaveValue('hi'));
     });
 });

@@ -1,22 +1,22 @@
 /**
- * Admin Content List Page
- *
- * Unified content management for all content types (blog, changelog, docs, news, announcements).
- * Lists all posts with filtering, status management, and CRUD operations.
+ * The writing desk. What someone comes here to do is first: say something now, or go back to what is unfinished. Every
+ * post, of every kind, is listed under it.
  */
+import { SAID_HERE } from '@/components/editor/reasonOf';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { RelativeTime } from '@/components/RelativeTime';
 import { ADMIN_LIST_QUERY_CONFIG } from '@/config/queryConfig';
 import type { PaginatedResponse } from '@/lib/api-types';
 import {
-    BLURB_MAX_LENGTH,
     CONTENT_TYPES,
-    contentTypeLabel,
-    formatShortDate,
-    POST_STATUSES,
     type ContentType,
+    contentTypeLabel,
+    type HeroImage,
     type PhotoJournalItem,
+    POST_STATUSES,
     type PostStatus,
 } from '@ottabase/ottablog';
-import { createModelHooks, useApiMutation, useApiQuery } from '@ottabase/ottaorm/client';
+import { createModelHooks, useApiQuery } from '@ottabase/ottaorm/client';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -26,12 +26,17 @@ import {
     AlertDialogHeader,
     AlertDialogTitle,
     Button,
+    cn,
     ConfirmDialog,
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuItem,
     DropdownMenuTrigger,
-    Input,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
     NativeSelect,
     NativeSelectOption,
     Table,
@@ -40,32 +45,25 @@ import {
     TableHead,
     TableHeader,
     TableRow,
-    Textarea,
+    ToggleGroup,
+    ToggleGroupItem,
     useDebouncedCallback,
+    SearchField,
+    SkeletonRows,
+    Pager,
 } from '@ottabase/ui';
+import { fileUrl } from '@ottabase/utils/media';
+import { sanitizeUrl } from '@ottabase/utils/sanitize';
 import { useQueryClient } from '@tanstack/react-query';
-import { Link } from '@tanstack/react-router';
-import {
-    ChevronDown,
-    ChevronLeft,
-    ChevronRight,
-    Clock,
-    Edit,
-    Eye,
-    FileText,
-    Filter,
-    Loader2,
-    Plus,
-    Search,
-    Send,
-    Star,
-    Trash2,
-} from 'lucide-react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { ArrowDown, ChevronDown, Ellipsis, ExternalLink, PenLine, Star, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { BlogAdminNav } from './BlogAdminNav';
+import { BlogHeader } from './BlogAdminNav';
 import { BlogImportExport } from './BlogImportExport';
 import { getPublicContentPath, useBlogSurface } from './blogAdminPaths';
-import { useCanPublishBlogPosts, whoPublishesNote } from './blogVocabulary';
+import { useCanPublishBlogPosts } from './blogVocabulary';
+import { postKindIcon, PostStatusChip } from './postKind';
+import { ThoughtBox } from './ThoughtBox';
 
 /** Debounce delay for search input (ms) */
 const SEARCH_DEBOUNCE_MS = 300;
@@ -78,12 +76,15 @@ interface BlogPost {
     blurbText: string | null;
     photoNote: string | null;
     photoAlbum: PhotoJournalItem[] | null;
+    heroImage?: HeroImage | null;
     contentType: ContentType;
+    language?: string | null;
     status: PostStatus;
     authorId: string | null;
     author?: { id: string; name: string | null; image: string | null } | null;
     isFeatured: boolean;
     readingTimeMinutes: number | null;
+    viewCount?: number | null;
     publishAt: number | null;
     publishedAt: number | null;
     createdAt: number;
@@ -93,24 +94,78 @@ interface BlogPost {
 const blogPostHooks = createModelHooks<BlogPost>({ entityName: 'posts' });
 
 const POSTS_PER_PAGE = 20;
+/** How many unfinished posts of each status sit beside the thought box. */
+const UNFINISHED_SHOWN = 3;
 
-/** Content type tabs - all singular for consistency */
-// Derived, never hand-listed: the package owns the taxonomy, so a new content type
-// gets a tab for free and a tab can never disagree with the badge or the New menu.
-const CONTENT_TYPE_TABS: Array<{ value: ContentType | 'all'; label: string }> = [
-    { value: 'all', label: 'All' },
-    ...Object.entries(CONTENT_TYPES).map(([value, { label }]) => ({ value: value as ContentType, label })),
-];
+type SortKey = 'updatedAt' | 'publishedAt' | 'viewCount';
+type StatusFilter = PostStatus | 'all';
+/** In the order a post moves through them. */
+const STATUS_FILTERS: StatusFilter[] = ['all', 'draft', 'scheduled', 'published', 'archived'];
+
+/** One page of posts. The key sits under ['posts', 'list'], the family the posts model hooks refresh, so a delete, a
+ *  highlight or an editor's save brings every list here back in step with the server. */
+function usePosts(params: string) {
+    return useApiQuery<PaginatedResponse<BlogPost>>({
+        entity: 'posts',
+        queryKey: ['list', 'admin', params],
+        endpoint: `/api/ottaorm/posts?${params}`,
+        // Five of these fail together: the list says it, once
+        queryOptions: { ...ADMIN_LIST_QUERY_CONFIG, meta: { errorPresentation: 'inline' } },
+    });
+}
+
+const statusPage = (status: PostStatus, perPage: number, orderBy: string, orderDirection: 'asc' | 'desc') =>
+    new URLSearchParams({
+        page: '1',
+        perPage: String(perPage),
+        orderBy,
+        orderDirection,
+        where: JSON.stringify({ status }),
+    }).toString();
+
+/** What a post is called in a list. A thought has no title, so its words stand in. */
+const nameOf = (post: BlogPost) =>
+    (post.contentType === 'blurb' ? post.blurbText || post.excerpt || post.title : post.title) || 'Untitled';
+
+const languageNames =
+    typeof Intl.DisplayNames === 'function' ? new Intl.DisplayNames(undefined, { type: 'language' }) : null;
+
+/** The picture a post leads with, or the mark of its kind. */
+function PostThumb({ post, className }: { post: BlogPost; className?: string }) {
+    const image = post.contentType === 'photo' ? post.photoAlbum?.[0]?.image : post.heroImage?.image;
+    const url = image ? sanitizeUrl(fileUrl(image, 'thumb')) : '#';
+    const Icon = postKindIcon(post.contentType);
+    return (
+        <span
+            aria-hidden="true"
+            className={cn(
+                'grid size-10 shrink-0 place-items-center overflow-hidden rounded-md bg-muted text-muted-foreground',
+                className,
+            )}
+        >
+            {url !== '#' ? (
+                <img src={url} alt="" loading="lazy" className="size-full object-cover" />
+            ) : (
+                <Icon className="size-4" />
+            )}
+        </span>
+    );
+}
 
 export function AdminBlogListPage() {
     const surface = useBlogSurface();
+    const navigate = useNavigate();
     const canPublish = useCanPublishBlogPosts();
     const [searchInput, setSearchInput] = useState('');
     const [debouncedSearch, setDebouncedSearch] = useState('');
-    const [statusFilter, setStatusFilter] = useState<PostStatus | 'all'>('all');
+    const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
     const [contentTypeFilter, setContentTypeFilter] = useState<ContentType | 'all'>('all');
+    const [sort, setSort] = useState<{ key: SortKey; direction: 'asc' | 'desc' }>({
+        key: 'updatedAt',
+        direction: 'desc',
+    });
     const [currentPage, setCurrentPage] = useState(1);
-    const [blurbText, setBlurbText] = useState('');
+    const [writing, setWriting] = useState(false);
     const [deleteDialog, setDeleteDialog] = useState<{ id: string; title: string } | null>(null);
     const [alertDialog, setAlertDialog] = useState<{ open: boolean; title: string; message: string }>({
         open: false,
@@ -125,51 +180,42 @@ export function AdminBlogListPage() {
     }, SEARCH_DEBOUNCE_MS);
 
     const queryParams = useMemo(() => {
-        const whereClause: Record<string, unknown> = {};
-        if (statusFilter !== 'all') whereClause.status = statusFilter;
-        if (contentTypeFilter !== 'all') whereClause.contentType = contentTypeFilter;
+        const where: Record<string, unknown> = {};
+        if (statusFilter !== 'all') where.status = statusFilter;
+        if (contentTypeFilter !== 'all') where.contentType = contentTypeFilter;
 
-        const params = new URLSearchParams();
-        params.set('page', String(currentPage));
-        params.set('perPage', String(POSTS_PER_PAGE));
-        params.set('orderBy', 'updatedAt');
-        params.set('orderDirection', 'desc');
-        if (debouncedSearch) {
-            params.set('search', debouncedSearch);
-        }
-        if (Object.keys(whereClause).length > 0) {
-            params.set('where', JSON.stringify(whereClause));
-        }
+        const params = new URLSearchParams({
+            page: String(currentPage),
+            perPage: String(POSTS_PER_PAGE),
+            orderBy: sort.key,
+            orderDirection: sort.direction,
+        });
+        if (debouncedSearch) params.set('search', debouncedSearch);
+        if (Object.keys(where).length > 0) params.set('where', JSON.stringify(where));
         return params.toString();
-    }, [currentPage, debouncedSearch, statusFilter, contentTypeFilter]);
+    }, [currentPage, debouncedSearch, statusFilter, contentTypeFilter, sort]);
 
-    // Fetch posts with pagination and server-side filtering + search. The key sits under
-    // ['posts', 'list'], the family the posts model hooks refresh, so a delete, a highlight or an
-    // editor's save brings this list back in step with the server.
-    const {
-        data: postsResponse,
-        isLoading,
-        error,
-    } = useApiQuery<PaginatedResponse<BlogPost>>({
-        entity: 'posts',
-        queryKey: ['list', 'admin', queryParams],
-        endpoint: `/api/ottaorm/posts?${queryParams}`,
-        queryOptions: ADMIN_LIST_QUERY_CONFIG,
-    });
+    const { data: postsResponse, isLoading, error, refetch } = usePosts(queryParams);
+    const drafts = usePosts(statusPage('draft', UNFINISHED_SHOWN, 'updatedAt', 'desc'));
+    const scheduled = usePosts(statusPage('scheduled', UNFINISHED_SHOWN, 'publishAt', 'asc'));
+    const published = usePosts(statusPage('published', 1, 'updatedAt', 'desc'));
+    const archived = usePosts(statusPage('archived', 1, 'updatedAt', 'desc'));
+
+    const counts: Partial<Record<StatusFilter, number>> = {
+        published: published.data?.pagination?.total,
+        draft: drafts.data?.pagination?.total,
+        scheduled: scheduled.data?.pagination?.total,
+        archived: archived.data?.pagination?.total,
+    };
+    if (Object.values(counts).every((count) => count !== undefined)) {
+        counts.all = Object.values(counts).reduce<number>((sum, count) => sum + (count ?? 0), 0);
+    }
 
     const posts = postsResponse?.data ?? [];
     const pagination = postsResponse?.pagination ?? null;
-    const totalCount = pagination?.total ?? posts.length;
-    const pageStart = pagination
-        ? pagination.total === 0
-            ? 0
-            : (pagination.page - 1) * pagination.perPage + 1
-        : posts.length === 0
-          ? 0
-          : (currentPage - 1) * POSTS_PER_PAGE + 1;
-    const pageEnd = pagination
-        ? Math.min(pagination.page * pagination.perPage, pagination.total)
-        : Math.min(currentPage * POSTS_PER_PAGE, posts.length);
+    const filtered = statusFilter !== 'all' || contentTypeFilter !== 'all' || debouncedSearch !== '';
+    const unfinished = [...(drafts.data?.data ?? []), ...(scheduled.data?.data ?? [])];
+    const languages = new Set(posts.map((post) => post.language).filter(Boolean));
 
     const queryClient = useQueryClient();
     // The highlight button stays disabled until the list has been read again, so a second press
@@ -178,462 +224,461 @@ export function AdminBlogListPage() {
         onSuccess: () =>
             queryClient.invalidateQueries({ queryKey: ['posts', 'list', 'admin'] }, { cancelRefetch: false }),
     });
-    const deletePost = blogPostHooks.useDelete();
-    const createBlurb = useApiMutation<BlogPost, { text: string; status: 'draft' | 'published' }>({
-        endpoint: '/api/blog/blurbs',
-        method: 'POST',
-        invalidateEntities: ['posts'],
-    });
-
-    const handleCreateBlurb = async (status: 'draft' | 'published') => {
-        const text = blurbText.trim();
-        if (!text) return;
-        try {
-            await createBlurb.mutateAsync({ text, status });
-            setBlurbText('');
-            setCurrentPage(1);
-        } catch (error) {
-            setAlertDialog({
-                open: true,
-                title: 'Could not save blurb',
-                message: error instanceof Error ? error.message : 'Please try again.',
-            });
-        }
-    };
+    const deletePost = blogPostHooks.useDelete(SAID_HERE);
 
     useEffect(() => {
         if (!pagination) return;
         const totalPages = Math.max(1, pagination.totalPages);
-        if (currentPage > totalPages) {
-            setCurrentPage(totalPages);
-        }
+        if (currentPage > totalPages) setCurrentPage(totalPages);
     }, [pagination, currentPage]);
 
-    // Toggle highlight/featured status
-    const handleToggleFeatured = (id: string, currentValue: boolean) => {
-        updatePost.mutate({ id, data: { isFeatured: !currentValue } });
-    };
-
-    // Reset to page 1 when filters change
-    const handleFilterChange = (callback: () => void) => {
-        callback();
-        setCurrentPage(1);
-    };
-
-    const handleDelete = (id: string, title: string) => {
-        setDeleteDialog({ id, title });
-    };
+    const handleToggleFeatured = (post: BlogPost) =>
+        updatePost.mutate({ id: post.id, data: { isFeatured: !post.isFeatured } });
 
     const handleConfirmDelete = async () => {
         if (!deleteDialog) return;
-
         try {
             await deletePost.mutateAsync(deleteDialog.id);
         } catch (err) {
             console.error('Failed to delete blog post:', err);
-            const failedTitle = deleteDialog.title;
             setAlertDialog({
                 open: true,
-                title: 'Error',
-                message: `Failed to delete "${failedTitle}". Please try again.`,
+                title: 'The post was not deleted',
+                message: err instanceof Error ? err.message : 'Try again in a moment.',
             });
         } finally {
             setDeleteDialog(null);
         }
     };
 
-    const getStatusBadge = (status: PostStatus) => {
-        const dots: Record<PostStatus, string> = {
-            published: 'bg-success',
-            draft: 'bg-muted-foreground/40',
-            scheduled: 'bg-warning',
-            archived: 'bg-destructive',
-        };
-        return (
-            <span className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full bg-background px-2.5 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dots[status]}`} />
-                {POST_STATUSES[status].label}
-            </span>
-        );
+    const clearFilters = () => {
+        setSearchInput('');
+        setDebouncedSearch('');
+        setStatusFilter('all');
+        setContentTypeFilter('all');
+        setCurrentPage(1);
     };
 
-    const getContentTypeBadge = (contentType: ContentType) => {
-        return (
-            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-background px-2.5 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                {contentTypeLabel(contentType)}
-            </span>
-        );
-    };
+    const sortHead = (key: SortKey, label: string, className?: string, numeric = false) => (
+        <TableHead
+            // Over a column of numbers the label ends where they end, so its arrow comes first
+            data-numeric={numeric || undefined}
+            aria-sort={sort.key === key ? (sort.direction === 'desc' ? 'descending' : 'ascending') : undefined}
+            className={className}
+        >
+            <button
+                type="button"
+                onClick={() => {
+                    setSort({
+                        key,
+                        direction: sort.key === key && sort.direction === 'desc' ? 'asc' : 'desc',
+                    });
+                    setCurrentPage(1);
+                }}
+                className={cn(
+                    'group/sort inline-flex h-8 items-center gap-1 whitespace-nowrap transition-colors duration-fast ease-theme hover:text-foreground [[data-numeric]>&]:flex-row-reverse',
+                    sort.key === key && 'text-foreground',
+                )}
+            >
+                {label}
+                <ArrowDown
+                    aria-hidden="true"
+                    className={cn(
+                        'size-3 transition duration-normal ease-theme',
+                        sort.key === key
+                            ? sort.direction === 'asc' && 'rotate-180'
+                            : 'opacity-0 group-hover/sort:opacity-50',
+                    )}
+                />
+            </button>
+        </TableHead>
+    );
 
     return (
-        <div className="space-y-8">
-            <BlogAdminNav />
+        <div className="flex flex-col gap-8">
+            <BlogHeader
+                title="Posts"
+                description="A line, a photograph or a long read. Unfinished ones wait here until they are out."
+                actions={
+                    <>
+                        <BlogImportExport />
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button variant={writing ? 'outline' : 'default'} className="max-md:order-first">
+                                    <PenLine className="draw-line" />
+                                    New post
+                                    <ChevronDown />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end" className="w-80 max-w-[calc(100vw-2rem)]">
+                                {(Object.keys(CONTENT_TYPES) as ContentType[]).map((type) => {
+                                    const Icon = postKindIcon(type);
+                                    return (
+                                        <DropdownMenuItem key={type} asChild className="items-start gap-3 py-2">
+                                            <Link to={surface.newPath} search={{ contentType: type }}>
+                                                <Icon className="mt-0.5" />
+                                                <span className="flex flex-col gap-0.5">
+                                                    <span className="font-medium">{contentTypeLabel(type)}</span>
+                                                    <span className="text-[0.8125rem] leading-snug text-muted-foreground">
+                                                        {CONTENT_TYPES[type as ContentType]?.description}
+                                                    </span>
+                                                </span>
+                                            </Link>
+                                        </DropdownMenuItem>
+                                    );
+                                })}
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                    </>
+                }
+            />
 
-            {/* Header */}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                <div className="space-y-1.5">
-                    <h1 className="text-2xl font-semibold tracking-[-0.015em]">Content</h1>
-                    <p className="max-w-3xl text-muted-foreground">
-                        Publish articles, quick thoughts, photo journals, changelogs, documentation, news, and
-                        announcements.
-                    </p>
-                </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-2">
-                    <BlogImportExport />
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                            <Button>
-                                <Plus className="mr-2 h-4 w-4" />
-                                New
-                                <ChevronDown className="ml-1 h-4 w-4" />
-                            </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                            {Object.entries(CONTENT_TYPES).map(([value, { label }]) => (
-                                <DropdownMenuItem key={value} asChild>
-                                    <Link to={surface.newPath} search={{ contentType: value }}>
-                                        {label}
+            <div
+                className={cn(
+                    'grid grid-cols-[minmax(0,1fr)] gap-x-14 gap-y-10',
+                    unfinished.length > 0 && 'lg:grid-cols-[minmax(0,1fr)_22rem]',
+                )}
+            >
+                <ThoughtBox
+                    canPublish={canPublish}
+                    onWritingChange={setWriting}
+                    onSaved={() => setCurrentPage(1)}
+                    onFailed={(message) => setAlertDialog({ open: true, title: 'Not saved', message })}
+                />
+                {unfinished.length > 0 && (
+                    <section aria-labelledby="unfinished-title">
+                        <h2
+                            id="unfinished-title"
+                            className="font-heading text-[0.9375rem] font-semibold tracking-[-0.02em]"
+                        >
+                            Not out yet
+                        </h2>
+                        <ul className="mt-2">
+                            {unfinished.map((post) => (
+                                <li key={post.id} className="border-b last:border-b-0">
+                                    <Link
+                                        to={surface.editPath(post.id)}
+                                        aria-label={`Continue with ${nameOf(post)}`}
+                                        className="group/next flex items-center gap-3 py-3"
+                                    >
+                                        <PostThumb post={post} className="size-9" />
+                                        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                            <span className="link-line w-fit max-w-full truncate text-sm font-medium">
+                                                {nameOf(post)}
+                                            </span>
+                                            <span className="text-[0.8125rem] text-muted-foreground">
+                                                {post.status === 'scheduled' ? (
+                                                    <>
+                                                        Goes live <RelativeTime value={post.publishAt} />
+                                                    </>
+                                                ) : (
+                                                    <>
+                                                        Draft, saved <RelativeTime value={post.updatedAt} />
+                                                    </>
+                                                )}
+                                            </span>
+                                        </span>
+                                        <PenLine className="draw-line size-4 shrink-0 text-faint-foreground group-hover/next:text-accent-foreground" />
                                     </Link>
-                                </DropdownMenuItem>
+                                </li>
                             ))}
-                        </DropdownMenuContent>
-                    </DropdownMenu>
-                </div>
+                        </ul>
+                    </section>
+                )}
             </div>
 
-            {/* Content Type Tabs */}
-            <div className="flex w-fit max-w-full flex-wrap items-center gap-1 rounded-lg bg-muted/40 p-1">
-                {CONTENT_TYPE_TABS.map(({ value, label }) => (
-                    <button
-                        key={value}
-                        onClick={() => handleFilterChange(() => setContentTypeFilter(value))}
-                        aria-pressed={contentTypeFilter === value}
-                        className={`inline-flex h-8 items-center whitespace-nowrap rounded-md px-3 text-sm font-medium outline-hidden transition-colors duration-normal focus-visible:ring-2 focus-visible:ring-ring ${
-                            contentTypeFilter === value
-                                ? 'bg-background text-foreground ring-1 ring-border'
-                                : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                    >
-                        {label}
-                    </button>
-                ))}
-            </div>
-
-            {(contentTypeFilter === 'all' || contentTypeFilter === 'blurb') && (
-                <section className="rounded-xl bg-muted/40 p-4 sm:p-5" aria-labelledby="quick-blurb-title">
-                    <div className="mb-3 flex items-start justify-between gap-4">
-                        <div>
-                            <h2 id="quick-blurb-title" className="text-[0.9375rem] font-semibold">
-                                Share a thought
-                            </h2>
-                            <p className="mt-1 text-sm text-muted-foreground">
-                                Short-form text that appears directly in the blog timeline.
-                            </p>
-                        </div>
-                        <span
-                            className={`text-xs tabular-nums ${blurbText.length > BLURB_MAX_LENGTH ? 'text-destructive' : 'text-muted-foreground'}`}
-                        >
-                            {blurbText.length}/{BLURB_MAX_LENGTH}
-                        </span>
-                    </div>
-                    <Textarea
-                        value={blurbText}
-                        onChange={(event) => setBlurbText(event.target.value)}
-                        placeholder="Watched xyz movie today. It left me thinking about..."
-                        rows={4}
-                        maxLength={BLURB_MAX_LENGTH + 1}
-                        className="resize-y bg-background text-base leading-relaxed"
+            <section aria-label="Every post" className="flex flex-col gap-4 border-t pt-8">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-3">
+                    <SearchField
+                        label="Search posts"
+                        value={searchInput}
+                        onChange={(next) => {
+                            setSearchInput(next);
+                            applySearch(next);
+                        }}
                     />
-                    <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-                        {/* Someone who may not publish is offered drafts only (the server refuses the rest). */}
-                        {!canPublish && <p className="mr-auto text-xs text-muted-foreground">{whoPublishesNote()}</p>}
-                        <Button
-                            variant="outline"
-                            onClick={() => void handleCreateBlurb('draft')}
-                            disabled={!blurbText.trim() || blurbText.length > BLURB_MAX_LENGTH || createBlurb.isPending}
-                        >
-                            Save draft
-                        </Button>
-                        {canPublish && (
-                            <Button
-                                onClick={() => void handleCreateBlurb('published')}
-                                disabled={
-                                    !blurbText.trim() || blurbText.length > BLURB_MAX_LENGTH || createBlurb.isPending
-                                }
-                            >
-                                {createBlurb.isPending ? (
-                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                ) : (
-                                    <Send className="mr-2 h-4 w-4" />
-                                )}
-                                Publish
-                            </Button>
-                        )}
-                    </div>
-                </section>
-            )}
-
-            {/* Filters */}
-            <div className="rounded-xl bg-muted/40 p-4">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
-                    {/* Search */}
-                    <div className="relative flex-1">
-                        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            placeholder="Search articles, thoughts, and photo journals..."
-                            value={searchInput}
-                            onChange={(e) => {
-                                setSearchInput(e.target.value);
-                                applySearch(e.target.value);
-                            }}
-                            className="h-9 pl-9"
-                        />
-                        {isLoading && debouncedSearch && (
-                            <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
-                        )}
-                    </div>
-
-                    {/* Status Filter */}
-                    <div className="flex items-center gap-2">
-                        <Filter className="h-4 w-4 text-muted-foreground" />
-                        <NativeSelect
+                    <div className="min-w-0 max-w-full overflow-x-auto rounded-md [scrollbar-width:none]">
+                        <ToggleGroup
+                            type="single"
+                            aria-label="Filter by state"
                             value={statusFilter}
-                            onChange={(e) =>
-                                handleFilterChange(() => setStatusFilter(e.target.value as PostStatus | 'all'))
-                            }
-                            aria-label="Filter by status"
+                            onValueChange={(value) => {
+                                if (!value) return;
+                                setStatusFilter(value as StatusFilter);
+                                setCurrentPage(1);
+                            }}
                         >
-                            <NativeSelectOption value="all">All Status</NativeSelectOption>
-                            {Object.entries(POST_STATUSES).map(([value, { label }]) => (
-                                <NativeSelectOption key={value} value={value}>
-                                    {label}
-                                </NativeSelectOption>
+                            {STATUS_FILTERS.map((value) => (
+                                <ToggleGroupItem key={value} value={value} className="group/state shrink-0 gap-1.5">
+                                    {value === 'all'
+                                        ? 'All'
+                                        : value === 'draft'
+                                          ? 'Drafts'
+                                          : POST_STATUSES[value].label}
+                                    {counts[value] !== undefined && value !== 'all' && (
+                                        <span className="text-xs font-normal tabular-nums text-muted-foreground">
+                                            {counts[value]}
+                                        </span>
+                                    )}
+                                </ToggleGroupItem>
                             ))}
-                        </NativeSelect>
+                        </ToggleGroup>
                     </div>
-                </div>
-            </div>
-
-            {/* Error State */}
-            {error && (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                    {error.message}
-                </div>
-            )}
-
-            {/* Posts List */}
-            <section className="space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h2 className="text-[0.9375rem] font-semibold">
-                        {contentTypeFilter === 'all' ? 'Content' : contentTypeLabel(contentTypeFilter)}
-                    </h2>
-                    <span className="inline-flex items-center rounded-full bg-background px-2.5 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                        {totalCount} item{totalCount !== 1 ? 's' : ''}
-                    </span>
-                </div>
-                {isLoading ? (
-                    <div className="space-y-2" aria-busy="true">
-                        <span className="sr-only">Loading posts...</span>
-                        {Array.from({ length: 6 }, (_, index) => (
-                            <div key={index} className="h-16 animate-pulse rounded-xl bg-muted/40" />
+                    <NativeSelect
+                        value={contentTypeFilter}
+                        onChange={(event) => {
+                            setContentTypeFilter(event.target.value as ContentType | 'all');
+                            setCurrentPage(1);
+                        }}
+                        aria-label="Filter by kind"
+                        wrapperClassName="shrink-0"
+                    >
+                        <NativeSelectOption value="all">Every kind</NativeSelectOption>
+                        {Object.keys(CONTENT_TYPES).map((value) => (
+                            <NativeSelectOption key={value} value={value}>
+                                {contentTypeLabel(value)}
+                            </NativeSelectOption>
                         ))}
-                    </div>
-                ) : posts.length === 0 ? (
-                    <div className="rounded-xl bg-muted/40 py-12 text-center">
-                        <FileText className="mx-auto h-10 w-10 text-muted-foreground/50" />
-                        <h3 className="mt-4 text-[0.9375rem] font-semibold">No posts found</h3>
-                        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                            {totalCount === 0
-                                ? 'Get started by creating your first one.'
-                                : 'Try adjusting your search or filters.'}
+                    </NativeSelect>
+                    {pagination && pagination.total > 0 && (
+                        <p role="status" className="ml-auto text-sm tabular-nums text-muted-foreground">
+                            {pagination.total.toLocaleString()} {pagination.total === 1 ? 'post' : 'posts'}
                         </p>
-                        {totalCount === 0 && (
-                            <Button asChild className="mt-4">
-                                <Link
-                                    to={surface.newPath}
-                                    search={
-                                        contentTypeFilter !== 'all' ? { contentType: contentTypeFilter } : undefined
-                                    }
-                                >
-                                    <Plus className="mr-2 h-4 w-4" />
-                                    {contentTypeFilter === 'all'
-                                        ? 'Create Post'
-                                        : `Create ${contentTypeLabel(contentTypeFilter)}`}
-                                </Link>
-                            </Button>
-                        )}
-                    </div>
-                ) : (
-                    <div className="overflow-x-auto rounded-xl border border-border/60">
+                    )}
+                </div>
+                {error && <ApiErrorDisplay what="The posts" error={error} onRetry={() => void refetch()} />}
+
+                {isLoading ? (
+                    <SkeletonRows label="Loading posts" />
+                ) : posts.length === 0 && !error ? (
+                    <Empty>
+                        <EmptyIcon>
+                            <PenLine />
+                        </EmptyIcon>
+                        <EmptyTitle>{filtered ? 'Nothing matches' : 'Nothing written yet'}</EmptyTitle>
+                        <EmptyDescription>
+                            {filtered
+                                ? 'No post has all of that. Loosen a filter or try another word.'
+                                : 'The first post can be one line. Say it in the box above.'}
+                        </EmptyDescription>
+                        <EmptyContent>
+                            {filtered ? (
+                                <Button variant="outline" onClick={clearFilters}>
+                                    Show every post
+                                </Button>
+                            ) : (
+                                <Button variant="outline" asChild>
+                                    <Link to={surface.newPath}>Write a longer one</Link>
+                                </Button>
+                            )}
+                        </EmptyContent>
+                    </Empty>
+                ) : posts.length > 0 ? (
+                    <div className="overflow-hidden rounded-xl border">
                         <Table>
-                            <TableHeader className="bg-muted/40">
-                                <TableRow className="border-border/60 hover:bg-transparent">
-                                    <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Content
-                                    </TableHead>
-                                    <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Status
-                                    </TableHead>
-                                    <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Type
-                                    </TableHead>
-                                    <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Author
-                                    </TableHead>
-                                    <TableHead className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Publish
-                                    </TableHead>
-                                    <TableHead className="text-right text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Actions
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead className="w-full">Post</TableHead>
+                                    {sortHead('viewCount', 'Views', 'text-right max-lg:hidden', true)}
+                                    {sortHead('publishedAt', 'Published', 'max-sm:hidden')}
+                                    {sortHead('updatedAt', 'Edited', 'max-md:hidden')}
+                                    <TableHead>
+                                        <span className="sr-only">Actions</span>
                                     </TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
-                                {posts.map((post) => (
-                                    <TableRow
-                                        key={post.id}
-                                        className="border-border/60 transition-colors duration-normal hover:bg-muted/40"
-                                    >
-                                        <TableCell className="max-w-[360px]">
-                                            <div className="flex items-start gap-3">
-                                                {post.contentType !== 'blurb' && (
-                                                    <button
-                                                        type="button"
-                                                        title={
-                                                            post.isFeatured ? 'Remove highlight' : 'Highlight this post'
-                                                        }
-                                                        className="mt-1 shrink-0 text-muted-foreground transition-colors duration-normal hover:text-warning"
-                                                        onClick={() => handleToggleFeatured(post.id, post.isFeatured)}
-                                                        disabled={updatePost.isPending}
-                                                    >
-                                                        {post.isFeatured ? (
-                                                            <Star className="h-4 w-4 fill-warning text-warning" />
-                                                        ) : (
-                                                            <Star className="h-4 w-4" />
+                                {posts.map((post) => {
+                                    const name = nameOf(post);
+                                    const views = post.viewCount ?? 0;
+                                    const frames = post.photoAlbum?.length ?? 0;
+                                    const facts = [
+                                        contentTypeLabel(post.contentType),
+                                        post.contentType === 'photo'
+                                            ? `${frames} ${frames === 1 ? 'photograph' : 'photographs'}`
+                                            : post.contentType !== 'blurb' && post.readingTimeMinutes
+                                              ? `${post.readingTimeMinutes} min read`
+                                              : '',
+                                        languages.size > 1 && post.language
+                                            ? (languageNames?.of(post.language) ?? post.language)
+                                            : '',
+                                        post.author?.name ?? '',
+                                    ].filter(Boolean);
+                                    return (
+                                        <TableRow
+                                            key={post.id}
+                                            interactive
+                                            className="group/post"
+                                            onClick={(event) => {
+                                                if ((event.target as HTMLElement).closest('a, button')) return;
+                                                navigate({ to: surface.editPath(post.id) });
+                                            }}
+                                        >
+                                            <TableCell className="max-w-0">
+                                                <div className="flex items-center gap-3">
+                                                    <PostThumb post={post} />
+                                                    <div className="min-w-0 flex-1">
+                                                        <Link
+                                                            to={surface.editPath(post.id)}
+                                                            className="block truncate font-medium"
+                                                        >
+                                                            {name}
+                                                        </Link>
+                                                        <p className="mt-0.5 truncate text-[0.8125rem] text-muted-foreground">
+                                                            {facts.join(', ')}
+                                                        </p>
+                                                        {post.status !== 'published' && (
+                                                            <PostStatusChip
+                                                                status={post.status}
+                                                                className="mt-1.5 sm:hidden"
+                                                            />
                                                         )}
-                                                    </button>
-                                                )}
-                                                <div className="min-w-0">
-                                                    <Link
-                                                        to={surface.editPath(post.id)}
-                                                        className="font-medium hover:underline line-clamp-1"
-                                                    >
-                                                        {post.contentType === 'blurb'
-                                                            ? post.blurbText || post.excerpt || post.title
-                                                            : post.title}
-                                                    </Link>
-                                                    {post.contentType === 'photo' ? (
-                                                        <p className="mt-1 text-xs text-muted-foreground line-clamp-2">
-                                                            {post.photoAlbum?.length ?? 0}{' '}
-                                                            {(post.photoAlbum?.length ?? 0) === 1
-                                                                ? 'photograph'
-                                                                : 'photographs'}
-                                                            {post.photoNote ? ` · ${post.photoNote}` : ''}
-                                                        </p>
-                                                    ) : post.contentType !== 'blurb' && post.excerpt ? (
-                                                        <p className="text-xs text-muted-foreground line-clamp-2 mt-1">
-                                                            {post.excerpt}
-                                                        </p>
-                                                    ) : null}
-                                                    <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
-                                                        <Clock className="h-3 w-3" />
-                                                        {post.contentType === 'blurb'
-                                                            ? 'Short thought'
-                                                            : post.contentType === 'photo'
-                                                              ? 'Photo-first story'
-                                                              : post.readingTimeMinutes
-                                                                ? `${post.readingTimeMinutes} min read`
-                                                                : '—'}
                                                     </div>
                                                 </div>
-                                            </div>
-                                        </TableCell>
-                                        <TableCell>{getStatusBadge(post.status)}</TableCell>
-                                        <TableCell>{getContentTypeBadge(post.contentType)}</TableCell>
-                                        <TableCell className="text-sm text-muted-foreground">
-                                            {post.author?.name || '—'}
-                                        </TableCell>
-                                        <TableCell className="text-sm text-muted-foreground">
-                                            {post.status === 'published'
-                                                ? `Published ${formatShortDate(post.publishedAt)}`
-                                                : post.status === 'scheduled'
-                                                  ? `Scheduled ${formatShortDate(post.publishAt)}`
-                                                  : `Updated ${formatShortDate(post.updatedAt)}`}
-                                        </TableCell>
-                                        <TableCell className="text-right">
-                                            <div className="flex items-center justify-end gap-2">
-                                                <Button variant="ghost" size="icon" asChild>
-                                                    <a
-                                                        href={getPublicContentPath(post.slug, post.contentType)}
-                                                        target="_blank"
-                                                        rel="noreferrer"
-                                                        aria-label="View"
+                                            </TableCell>
+                                            <TableCell className="text-right text-sm tabular-nums max-lg:hidden">
+                                                {views > 0 && views.toLocaleString()}
+                                            </TableCell>
+                                            <TableCell className="whitespace-nowrap text-sm text-muted-foreground max-sm:hidden">
+                                                {post.status === 'published' ? (
+                                                    <RelativeTime value={post.publishedAt} />
+                                                ) : (
+                                                    <span className="flex flex-col items-start gap-1">
+                                                        <PostStatusChip status={post.status} />
+                                                        {post.status === 'scheduled' && (
+                                                            <RelativeTime value={post.publishAt} className="text-xs" />
+                                                        )}
+                                                    </span>
+                                                )}
+                                            </TableCell>
+                                            <TableCell className="whitespace-nowrap text-sm text-muted-foreground max-md:hidden">
+                                                <RelativeTime value={post.updatedAt} />
+                                            </TableCell>
+                                            <TableCell className="w-px">
+                                                <div className="flex items-center justify-end gap-0.5">
+                                                    <DropdownMenu>
+                                                        <DropdownMenuTrigger asChild>
+                                                            <Button
+                                                                variant="ghost"
+                                                                size="icon-sm"
+                                                                aria-label={`More for ${name}`}
+                                                                className="sm:hidden"
+                                                            >
+                                                                <Ellipsis />
+                                                            </Button>
+                                                        </DropdownMenuTrigger>
+                                                        <DropdownMenuContent align="end">
+                                                            <DropdownMenuItem asChild>
+                                                                <a
+                                                                    href={getPublicContentPath(
+                                                                        post.slug,
+                                                                        post.contentType,
+                                                                    )}
+                                                                    target="_blank"
+                                                                    rel="noreferrer"
+                                                                >
+                                                                    <ExternalLink />
+                                                                    View
+                                                                </a>
+                                                            </DropdownMenuItem>
+                                                            {post.contentType !== 'blurb' && (
+                                                                <DropdownMenuItem
+                                                                    disabled={updatePost.isPending}
+                                                                    onClick={() => handleToggleFeatured(post)}
+                                                                >
+                                                                    <Star />
+                                                                    {post.isFeatured ? 'Remove highlight' : 'Highlight'}
+                                                                </DropdownMenuItem>
+                                                            )}
+                                                            <DropdownMenuItem
+                                                                variant="destructive"
+                                                                onClick={() =>
+                                                                    setDeleteDialog({ id: post.id, title: name })
+                                                                }
+                                                            >
+                                                                <Trash2 />
+                                                                Delete
+                                                            </DropdownMenuItem>
+                                                        </DropdownMenuContent>
+                                                    </DropdownMenu>
+                                                    {post.contentType !== 'blurb' && (
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon-sm"
+                                                            aria-label={
+                                                                post.isFeatured
+                                                                    ? 'Remove highlight'
+                                                                    : 'Highlight this post'
+                                                            }
+                                                            aria-pressed={post.isFeatured}
+                                                            onClick={() => handleToggleFeatured(post)}
+                                                            disabled={updatePost.isPending}
+                                                            className={cn(
+                                                                'max-sm:hidden',
+                                                                post.isFeatured
+                                                                    ? 'text-warning'
+                                                                    : 'text-faint-foreground group-hover/post:text-muted-foreground',
+                                                            )}
+                                                        >
+                                                            <Star
+                                                                className={cn(
+                                                                    'draw-line',
+                                                                    post.isFeatured && 'fill-warning',
+                                                                )}
+                                                            />
+                                                        </Button>
+                                                    )}
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon-sm"
+                                                        asChild
+                                                        className="text-faint-foreground group-hover/post:text-muted-foreground max-sm:hidden"
                                                     >
-                                                        <Eye className="h-4 w-4" />
-                                                    </a>
-                                                </Button>
-                                                <Button variant="ghost" size="icon" asChild>
-                                                    <Link to={surface.editPath(post.id)}>
-                                                        <Edit className="h-4 w-4" />
-                                                    </Link>
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    onClick={() => handleDelete(post.id, post.title)}
-                                                    disabled={deletePost.isPending}
-                                                >
-                                                    <Trash2 className="h-4 w-4 text-destructive" />
-                                                </Button>
-                                            </div>
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
+                                                        <a
+                                                            href={getPublicContentPath(post.slug, post.contentType)}
+                                                            target="_blank"
+                                                            rel="noreferrer"
+                                                            aria-label={`View ${name} on the site`}
+                                                        >
+                                                            <ExternalLink className="draw-line" />
+                                                        </a>
+                                                    </Button>
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="icon-sm"
+                                                        className="text-faint-foreground group-hover/post:text-muted-foreground max-sm:hidden"
+                                                        aria-label={`Delete ${name}`}
+                                                        onClick={() => setDeleteDialog({ id: post.id, title: name })}
+                                                        disabled={deletePost.isPending}
+                                                    >
+                                                        <Trash2 className="draw-line" />
+                                                    </Button>
+                                                </div>
+                                            </TableCell>
+                                        </TableRow>
+                                    );
+                                })}
                             </TableBody>
                         </Table>
                     </div>
+                ) : null}
+
+                {pagination && pagination.totalPages > 1 && (
+                    <Pager
+                        page={pagination.page}
+                        totalPages={pagination.totalPages}
+                        total={pagination.total}
+                        noun="posts"
+                        onPage={setCurrentPage}
+                    />
                 )}
             </section>
-
-            {/* Pagination Controls */}
-            {!isLoading && pagination && pagination.total > 0 && (
-                <div className="flex items-center justify-between">
-                    <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                        Showing {pageStart} to {pageEnd} of {pagination.total} results
-                    </p>
-                    <div className="flex items-center gap-2">
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-muted-foreground"
-                            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                            disabled={pagination.page <= 1}
-                        >
-                            <ChevronLeft className="h-4 w-4 mr-1" />
-                            Previous
-                        </Button>
-                        <span className="px-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Page {pagination.page} of {pagination.totalPages}
-                        </span>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-muted-foreground"
-                            onClick={() => setCurrentPage((p) => p + 1)}
-                            disabled={pagination.page >= pagination.totalPages}
-                        >
-                            Next
-                            <ChevronRight className="h-4 w-4 ml-1" />
-                        </Button>
-                    </div>
-                </div>
-            )}
 
             <ConfirmDialog
                 open={deleteDialog !== null}
                 onOpenChange={(open) => !open && setDeleteDialog(null)}
-                title="Delete Post?"
-                description={`Are you sure you want to delete "${deleteDialog?.title}"?`}
+                title="Delete this post?"
+                description={`“${deleteDialog?.title}” goes, with its translations. This cannot be undone.`}
                 tone="destructive"
                 secondaryActionText="Cancel"
                 primaryActionText="Delete"
@@ -644,7 +689,7 @@ export function AdminBlogListPage() {
 
             <AlertDialog
                 open={alertDialog.open}
-                onOpenChange={(open) => !open && setAlertDialog({ ...alertDialog, open: false })}
+                onOpenChange={(open) => !open && setAlertDialog((current) => ({ ...current, open: false }))}
             >
                 <AlertDialogContent>
                     <AlertDialogHeader>
@@ -652,9 +697,7 @@ export function AdminBlogListPage() {
                         <AlertDialogDescription>{alertDialog.message}</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                        <AlertDialogAction onClick={() => setAlertDialog({ ...alertDialog, open: false })}>
-                            OK
-                        </AlertDialogAction>
+                        <AlertDialogAction>OK</AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>

@@ -21,13 +21,10 @@ export function UnsavedChangesDialog({ blocker }: UnsavedChangesDialogProps) {
     return (
         <ConfirmDialog
             open={blocker.status === 'blocked'}
-            title="Unsaved changes"
-            description="You have unsaved changes that will be lost if you leave this page."
+            // Escape is a way of staying
+            onOpenChange={(open) => !open && blocker.reset?.()}
             tone="unsaved-changes"
-            primaryActionText="Leave without saving"
-            secondaryActionText="Stay and keep editing"
-            onConfirm={blocker.proceed}
-            onCancel={blocker.reset}
+            onConfirm={() => blocker.proceed?.()}
         />
     );
 }

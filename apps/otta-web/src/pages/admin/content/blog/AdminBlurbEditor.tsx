@@ -1,17 +1,26 @@
-import { cleanCrossposts, CrosspostsField, crosspostsKey } from '@/components/editor/CrosspostsField';
+/**
+ * Writing a thought: a few lines with no title. The page is one field in the type the timeline uses, and under it the
+ * thought as it will sit in the timeline.
+ */
+import { cleanCrossposts, CrosspostsField, crosspostsAnswer, crosspostsKey } from '@/components/editor/CrosspostsField';
+import { LengthLine, PublishFields, SwitchField, TagsField } from '@/components/editor/EditorFields';
+import {
+    DetailRow,
+    DetailSection,
+    EditorFrame,
+    useDetailsPanel,
+    useSaveShortcut,
+    type SaveStatus,
+} from '@/components/editor/EditorFrame';
+import { SaveActions } from '@/components/editor/SaveActions';
 import { UnsavedChangesDialog } from '@/components/editor/UnsavedChangesDialog';
+import { blogPostHooks } from '@/hooks/blogHooks';
 import { useEditorLeaveGuard } from '@/hooks/useEditorLeaveGuard';
 import { useSession } from '@/lib/auth';
-import {
-    BLURB_MAX_LENGTH,
-    createBlurbTitle,
-    POST_STATUSES,
-    type PostCrosspost,
-    type PostStatus,
-} from '@ottabase/ottablog';
+import { useBlogStudio } from '@/ottabase/blog/studio';
+import { BLURB_MAX_LENGTH, createBlurbTitle, type PostCrosspost, type PostStatus } from '@ottabase/ottablog';
 import { BlurbRenderer } from '@ottabase/ottablog/renderer';
-import { createModelHooks, useApiMutation } from '@ottabase/ottaorm/client';
-import { OttaSelect, type OttaSelectItem } from '@ottabase/ottaselect';
+import { useApiMutation } from '@ottabase/ottaorm/client';
 import {
     AlertDialog,
     AlertDialogAction,
@@ -20,26 +29,19 @@ import {
     AlertDialogFooter,
     AlertDialogHeader,
     AlertDialogTitle,
+    BrandScope,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
     ConfirmDialog,
-    Input,
-    Label,
-    NativeSelect,
-    NativeSelectOption,
-    Textarea,
 } from '@ottabase/ui';
-import { Link, useNavigate } from '@tanstack/react-router';
-import { ArrowLeft, Loader2, Save, Send, Tag, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { blogPostHooks, blogTagHooks } from '@/hooks/blogHooks';
-import { useBlogSurface } from './blogAdminPaths';
-import { offersPostStatus } from './blogStatuses';
-import { useCanPublishBlogPosts, whoPublishesNote } from './blogVocabulary';
+import { useNavigate } from '@tanstack/react-router';
+import { ExternalLink, Trash2 } from 'lucide-react';
+import { useState } from 'react';
+import { getPublicContentPath, useBlogSurface } from './blogAdminPaths';
+import { useCanEditBlogVocabulary, useCanPublishBlogPosts, whoPublishesNote } from './blogVocabulary';
+import { fromLocalInput, toLocalInput } from './dateInputs';
+import { PostStatusChip } from './postKind';
+import { tagsMissedMessage, usePostTags } from './usePostTags';
+import { saveProblem } from './saveProblem';
 
 export interface BlurbEditorPost {
     id: string;
@@ -53,6 +55,7 @@ export interface BlurbEditorPost {
     publishAt: number | null;
     publishedAt: number | null;
     createdAt: number;
+    updatedAt?: number;
     authorId: string | null;
     author?: { id: string; name: string | null; image: string | null } | null;
 }
@@ -65,40 +68,29 @@ interface BlurbPayload {
     publishAt: number | null;
 }
 
-interface BlurbTag {
-    id: string;
-    name: string;
-}
-
-interface BlurbTagLink {
-    id: string;
-    postId: string;
-    tagId: string;
-}
-
-const blogTagLinkHooks = createModelHooks<BlurbTagLink>({ entityName: 'post_tag_links' });
-
 export function AdminBlurbEditor({ initialData }: { initialData?: BlurbEditorPost }) {
+    useBlogStudio();
     const surface = useBlogSurface();
     const canPublish = useCanPublishBlogPosts();
+    const canEditVocabulary = useCanEditBlogVocabulary();
     const navigate = useNavigate();
     const { user } = useSession();
-    const isEditMode = Boolean(initialData);
     const [text, setText] = useState(initialData?.blurbText ?? initialData?.excerpt ?? '');
     const [crossposts, setCrossposts] = useState<PostCrosspost[]>(initialData?.crossposts ?? []);
     const [status, setStatus] = useState<PostStatus>(initialData?.status ?? 'draft');
     const [allowComments, setAllowComments] = useState(initialData?.allowComments ?? true);
-    const [publishAt, setPublishAt] = useState(
-        initialData?.publishAt ? new Date(initialData.publishAt).toISOString().slice(0, 16) : '',
-    );
-    const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
+    const [publishAt, setPublishAt] = useState(toLocalInput(initialData?.publishAt));
+    const [detailsOpen, setDetailsOpen] = useDetailsPanel();
     const [deleteOpen, setDeleteOpen] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [saveFailed, setSaveFailed] = useState(false);
     const [alert, setAlert] = useState<{ open: boolean; title: string; message: string }>({
         open: false,
         title: '',
         message: '',
     });
     const [pendingSavedPostId, setPendingSavedPostId] = useState<string | null>(null);
+    const tags = usePostTags(initialData?.id);
 
     const createBlurb = useApiMutation<BlurbEditorPost, BlurbPayload>({
         endpoint: '/api/blog/blurbs',
@@ -111,70 +103,37 @@ export function AdminBlurbEditor({ initialData }: { initialData?: BlurbEditorPos
         invalidateEntities: ['posts'],
     });
     const deletePost = blogPostHooks.useDelete();
-    const { data: allTagsData } = blogTagHooks.useList(undefined, { staleTime: 30_000 });
-    const allTags = useMemo<BlurbTag[]>(() => {
-        if (Array.isArray(allTagsData)) return allTagsData;
-        return (allTagsData as { data?: BlurbTag[] } | undefined)?.data ?? [];
-    }, [allTagsData]);
-    const selectedTagItems = useMemo<OttaSelectItem[]>(
-        () =>
-            selectedTagIds
-                .map((id) => allTags.find((tag) => tag.id === id))
-                .filter(Boolean)
-                .map((tag) => ({ id: tag!.id, name: tag!.name })),
-        [allTags, selectedTagIds],
-    );
-    const { data: tagLinksData, refetch: refetchTagLinks } = blogTagLinkHooks.useList(
-        { where: initialData ? { postId: initialData.id } : undefined },
-        { enabled: Boolean(initialData), staleTime: 30_000 },
-    );
-    const tagLinks = useMemo<BlurbTagLink[]>(() => {
-        if (!initialData) return [];
-        if (Array.isArray(tagLinksData)) return tagLinksData;
-        return (tagLinksData as { data?: BlurbTagLink[] } | undefined)?.data ?? [];
-    }, [initialData, tagLinksData]);
-    const createTagLink = blogTagLinkHooks.useCreate();
-    const deleteTagLink = blogTagLinkHooks.useDelete();
 
-    useEffect(() => {
-        if (initialData && tagLinksData !== undefined) setSelectedTagIds(tagLinks.map((link) => link.tagId));
-    }, [initialData, tagLinks, tagLinksData]);
-    const isSaving = createBlurb.isPending || updateBlurb.isPending;
+    // Compared with what was last saved, not with the stored thought: writing goes on while a save is under way
+    const keyOf = (forStatus: PostStatus) =>
+        JSON.stringify([text, crosspostsKey(crossposts), forStatus, allowComments, publishAt]);
+    const [savedKey, setSavedKey] = useState(() => keyOf(status));
+    const isDirty = keyOf(status) !== savedKey || tags.dirty;
+    const { blocker, allowNavigateRef } = useEditorLeaveGuard(isDirty || saveFailed);
 
-    const crosspostsJson = crosspostsKey(crossposts);
-    const isDirty = useMemo(() => {
-        if (!initialData) return text.trim().length > 0 || crosspostsJson !== '[]' || selectedTagIds.length > 0;
-        return (
-            text !== (initialData.blurbText ?? initialData.excerpt ?? '') ||
-            crosspostsJson !== crosspostsKey(initialData.crossposts) ||
-            status !== initialData.status ||
-            allowComments !== initialData.allowComments ||
-            publishAt !== (initialData.publishAt ? new Date(initialData.publishAt).toISOString().slice(0, 16) : '') ||
-            JSON.stringify([...selectedTagIds].sort()) !== JSON.stringify(tagLinks.map((link) => link.tagId).sort())
-        );
-    }, [allowComments, crosspostsJson, initialData, publishAt, selectedTagIds, status, tagLinks, text]);
-    const { blocker, allowNavigateRef } = useEditorLeaveGuard(isDirty);
+    const previewText = text.trim();
+    const tooLong = text.length > BLURB_MAX_LENGTH;
 
     const handleSave = async (publishNow: boolean) => {
-        const normalized = text.trim();
-        if (!normalized || normalized.length > BLURB_MAX_LENGTH) {
+        if (!previewText || previewText.length > BLURB_MAX_LENGTH) {
             setAlert({
                 open: true,
-                title: 'Check your blurb',
-                message: `Write between 1 and ${BLURB_MAX_LENGTH} characters.`,
+                title: previewText ? 'A little too long' : 'Nothing written yet',
+                message: `A thought is between 1 and ${BLURB_MAX_LENGTH.toLocaleString()} characters. Longer than that is an article.`,
             });
             return;
         }
 
         const resolvedStatus = publishNow ? 'published' : status;
-        const publishAtValue = publishAt ? new Date(publishAt).getTime() : null;
+        const publishAtValue = fromLocalInput(publishAt);
         if (resolvedStatus === 'scheduled' && !publishAtValue) {
-            setAlert({ open: true, title: 'Publish date required', message: 'Choose when this blurb should go live.' });
+            setDetailsOpen(true);
+            setAlert({ open: true, title: 'Pick a time', message: 'A scheduled thought needs a date and a time.' });
             return;
         }
 
         const payload: BlurbPayload = {
-            text: normalized,
+            text: previewText,
             // An empty list clears the links; the server rejects anything that is not a real URL.
             crossposts: cleanCrossposts(crossposts),
             status: resolvedStatus,
@@ -182,41 +141,40 @@ export function AdminBlurbEditor({ initialData }: { initialData?: BlurbEditorPos
             publishAt: resolvedStatus === 'scheduled' ? publishAtValue : null,
         };
 
+        setSaving(true);
         try {
             const saved = initialData
                 ? await updateBlurb.mutateAsync({ id: initialData.id, ...payload })
                 : await createBlurb.mutateAsync(payload);
-            const existingTagIds = tagLinks.map((link) => link.tagId);
-            const toAdd = selectedTagIds.filter((id) => !existingTagIds.includes(id));
-            const toRemove = tagLinks.filter((link) => !selectedTagIds.includes(link.tagId));
-            // Same split as the photo journal editor: the blurb write is the one that must not be
-            // repeated, so a failing tag link no longer reports the whole save as failed and invites
-            // a retry that creates a second blurb. See AdminPhotoJournalEditor for the full reasoning.
-            const tagFailures = (
-                await Promise.allSettled([
-                    ...toAdd.map((tagId) => createTagLink.mutateAsync({ postId: saved.id, tagId })),
-                    ...toRemove.map((link) => deleteTagLink.mutateAsync(link.id)),
-                ])
-            ).filter((result) => result.status === 'rejected').length;
-            if (initialData) await refetchTagLinks();
-
+            setStatus(resolvedStatus);
+            setSavedKey(keyOf(resolvedStatus));
+            setSaveFailed(false);
+            // The thought is written by now and must not be written twice, so a tag that fails is reported on its
+            // own instead of failing the save. See AdminPhotoJournalEditor for the full reasoning.
+            const tagFailures = await tags.sync(saved.id);
             if (tagFailures > 0) {
                 if (!initialData) setPendingSavedPostId(saved.id);
                 setAlert({
                     open: true,
                     title: 'Saved, but the tags did not all stick',
-                    message: `The blurb was saved. ${tagFailures} tag ${tagFailures === 1 ? 'change' : 'changes'} could not be applied — check the tags below and save again.`,
+                    message: tagsMissedMessage('thought', tagFailures),
                 });
                 return;
             }
-            allowNavigateRef.current = true;
-            navigate({ to: surface.contentPath });
+            // Publishing is the end of a thought; saving is a pause in one
+            if (publishNow) {
+                allowNavigateRef.current = true;
+                navigate({ to: surface.contentPath });
+            } else if (!initialData) {
+                allowNavigateRef.current = true;
+                navigate({ to: surface.editPath(saved.id) });
+            }
         } catch (error) {
-            setAlert({
-                open: true,
-                title: 'Could not save blurb',
-                message: error instanceof Error ? error.message : 'Please try again.',
-            });
+            setSaveFailed(true);
+            const problem = saveProblem(error);
+            if (problem) setAlert({ open: true, ...problem });
+        } finally {
+            setSaving(false);
         }
     };
 
@@ -238,92 +196,132 @@ export function AdminBlurbEditor({ initialData }: { initialData?: BlurbEditorPos
         } catch (error) {
             setAlert({
                 open: true,
-                title: 'Could not delete blurb',
-                message: error instanceof Error ? error.message : 'Please try again.',
+                title: 'The thought was not deleted',
+                message: error instanceof Error ? error.message : 'Try again in a moment.',
             });
         } finally {
             setDeleteOpen(false);
         }
     };
 
-    const previewText = text.trim();
+    const saveStatus: SaveStatus = saving
+        ? 'saving'
+        : saveFailed
+          ? 'failed'
+          : isDirty
+            ? 'dirty'
+            : initialData
+              ? 'saved'
+              : 'new';
+    const canSave = !saving && (isDirty || saveFailed) && !tooLong;
+    const live = initialData?.status === 'published';
+    useSaveShortcut(() => void handleSave(false), canSave);
 
     return (
-        <div className="space-y-6 pb-16">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex items-center gap-4">
-                    <Button variant="ghost" size="icon" asChild>
-                        <Link to={surface.contentPath}>
-                            <ArrowLeft className="h-4 w-4" />
-                        </Link>
-                    </Button>
-                    <div>
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">
-                            {isEditMode ? 'Edit blurb' : 'New blurb'}
-                        </h1>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                            Share something without writing an article.
-                        </p>
-                    </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                    {!canPublish && <p className="text-xs text-muted-foreground">{whoPublishesNote()}</p>}
-                    <Button variant="outline" onClick={() => void handleSave(false)} disabled={isSaving || !isDirty}>
-                        {isSaving ? (
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        ) : (
-                            <Save className="mr-2 h-4 w-4" />
-                        )}
-                        Save
-                    </Button>
-                    {canPublish && (
-                        <Button onClick={() => void handleSave(true)} disabled={isSaving || !previewText}>
-                            {isSaving ? (
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                            ) : (
-                                <Send className="mr-2 h-4 w-4" />
-                            )}
-                            Publish
+        <>
+            <EditorFrame
+                heading={initialData ? 'Edit thought' : 'New thought'}
+                status={<PostStatusChip status={status} />}
+                save={{ status: saveStatus, at: initialData?.updatedAt }}
+                detailsOpen={detailsOpen}
+                onDetailsOpenChange={setDetailsOpen}
+                tools={
+                    initialData && live ? (
+                        <Button variant="ghost" size="icon-sm" asChild>
+                            <a
+                                href={getPublicContentPath(initialData.slug, 'blurb')}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label="View thought"
+                            >
+                                <ExternalLink className="draw-line" />
+                            </a>
                         </Button>
-                    )}
-                </div>
-            </div>
-
-            <div className="grid gap-6 lg:grid-cols-3">
-                <div className="space-y-6 lg:col-span-2">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Thought</CardTitle>
-                            <CardDescription>Plain text with line breaks and safe clickable links.</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <Textarea
-                                autoFocus
-                                value={text}
-                                onChange={(event) => setText(event.target.value)}
-                                placeholder="Watched xyz movie today. It left me thinking about..."
-                                rows={10}
-                                maxLength={BLURB_MAX_LENGTH + 1}
-                                className="resize-y bg-background text-lg leading-relaxed"
+                    ) : undefined
+                }
+                actions={
+                    <SaveActions
+                        status={status}
+                        storedStatus={initialData?.status}
+                        schedules={canPublish && status === 'scheduled'}
+                        canPublish={canPublish}
+                        canSave={canSave}
+                        canPublishNow={!saving && Boolean(previewText) && !tooLong}
+                        onSave={() => void handleSave(false)}
+                        onPublish={() => void handleSave(true)}
+                    />
+                }
+                details={
+                    <>
+                        <DetailSection title="Publishing">
+                            <PublishFields
+                                status={status}
+                                onStatusChange={setStatus}
+                                canPublish={canPublish}
+                                storedStatus={initialData?.status}
+                                publishAt={publishAt}
+                                onPublishAtChange={setPublishAt}
+                                note={canPublish ? undefined : whoPublishesNote()}
                             />
-                            <p
-                                className={`mt-2 text-right text-xs tabular-nums ${text.length > BLURB_MAX_LENGTH ? 'text-destructive' : 'text-muted-foreground'}`}
+                            <SwitchField label="Comments" checked={allowComments} onChange={setAllowComments} />
+                        </DetailSection>
+                        <DetailRow
+                            title="Topics"
+                            answer={tags.selected.map((tag) => tag.name).join(', ') || 'None yet'}
+                        >
+                            <TagsField
+                                tags={tags.tags}
+                                value={tags.selected}
+                                onChange={tags.setSelectedIds}
+                                onCreate={canEditVocabulary ? tags.create : undefined}
+                            />
+                        </DetailRow>
+                        <DetailRow title="Also posted on" answer={crosspostsAnswer(crossposts)}>
+                            <CrosspostsField value={crossposts} onChange={setCrossposts} noun="thought" />
+                        </DetailRow>
+                        {initialData && (
+                            <Button
+                                variant="ghost"
+                                size="sm"
+                                className="-ml-3 mt-4 text-destructive-text hover:text-destructive-text"
+                                onClick={() => setDeleteOpen(true)}
                             >
-                                {text.length}/{BLURB_MAX_LENGTH}
-                            </p>
-                        </CardContent>
-                    </Card>
+                                <Trash2 className="draw-line" />
+                                Delete thought
+                            </Button>
+                        )}
+                    </>
+                }
+            >
+                <textarea
+                    autoFocus
+                    value={text}
+                    onChange={(event) => setText(event.target.value)}
+                    aria-label="Your thought"
+                    aria-invalid={tooLong || undefined}
+                    placeholder="The tram was full, so we walked."
+                    rows={4}
+                    className="block min-h-40 w-full resize-none border-0 bg-transparent p-0 font-heading text-2xl font-medium leading-[1.4] tracking-[-0.025em] text-foreground outline-hidden [field-sizing:content] placeholder:text-faint-foreground focus:outline-hidden"
+                />
+                <div className="mt-6">
+                    <LengthLine length={text.length} max={BLURB_MAX_LENGTH} />
+                </div>
+                {tooLong && (
+                    <p role="alert" className="mt-2 text-sm text-warning-text">
+                        {(text.length - BLURB_MAX_LENGTH).toLocaleString()} characters over. Trim it, or write it as an
+                        article.
+                    </p>
+                )}
 
-                    <CrosspostsField value={crossposts} onChange={setCrossposts} noun="thought" />
-
-                    {previewText && (
-                        <section aria-labelledby="blurb-preview-title">
-                            <h2
-                                id="blurb-preview-title"
-                                className="mb-3 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground"
-                            >
-                                Preview
-                            </h2>
+                {previewText && !tooLong && (
+                    <section aria-labelledby="thought-preview" className="mt-12 border-t pt-6">
+                        <h2
+                            id="thought-preview"
+                            className="mb-6 font-heading text-base font-semibold tracking-[-0.02em] text-muted-foreground"
+                        >
+                            In the timeline
+                        </h2>
+                        <BrandScope name="blog">
                             <BlurbRenderer
                                 variant="timeline"
                                 disableHooks
@@ -345,104 +343,16 @@ export function AdminBlurbEditor({ initialData }: { initialData?: BlurbEditorPos
                                     publishedAt: initialData?.publishedAt ?? Date.now(),
                                 }}
                             />
-                        </section>
-                    )}
-                </div>
-
-                <div className="space-y-6">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Publishing</CardTitle>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="blurbStatus">Status</Label>
-                                <NativeSelect
-                                    id="blurbStatus"
-                                    value={status}
-                                    onChange={(event) => setStatus(event.target.value as PostStatus)}
-                                    wrapperClassName="w-full"
-                                >
-                                    {Object.entries(POST_STATUSES)
-                                        .filter(([value]) => offersPostStatus(value, canPublish, initialData?.status))
-                                        .map(([value, option]) => (
-                                            <NativeSelectOption key={value} value={value}>
-                                                {option.label}
-                                            </NativeSelectOption>
-                                        ))}
-                                </NativeSelect>
-                            </div>
-                            {status === 'scheduled' && (
-                                <div className="space-y-2">
-                                    <Label htmlFor="blurbPublishAt">Publish at</Label>
-                                    <Input
-                                        id="blurbPublishAt"
-                                        type="datetime-local"
-                                        value={publishAt}
-                                        onChange={(event) => setPublishAt(event.target.value)}
-                                    />
-                                </div>
-                            )}
-                            <label className="flex items-center gap-2 text-sm font-medium">
-                                <input
-                                    type="checkbox"
-                                    checked={allowComments}
-                                    onChange={(event) => setAllowComments(event.target.checked)}
-                                    className="rounded"
-                                />
-                                Allow comments
-                            </label>
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                                <Tag className="h-4 w-4 text-muted-foreground" />
-                                Tags
-                            </CardTitle>
-                            <CardDescription>Optional topics for discovery and tag archives.</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <OttaSelect
-                                mode="multiple"
-                                items={allTags}
-                                value={selectedTagItems}
-                                onChange={(value) => {
-                                    const items = (value as OttaSelectItem[]) ?? [];
-                                    setSelectedTagIds(items.map((item) => item.id));
-                                }}
-                                searchable
-                                clearable
-                                showChips
-                                placeholder="Select tags..."
-                                emptyMessage="No tags found"
-                            />
-                        </CardContent>
-                    </Card>
-
-                    {initialData && (
-                        <Card>
-                            <CardHeader>
-                                <CardTitle className="text-[0.9375rem] font-semibold text-destructive">
-                                    Danger zone
-                                </CardTitle>
-                            </CardHeader>
-                            <CardContent>
-                                <Button variant="destructive" className="w-full" onClick={() => setDeleteOpen(true)}>
-                                    <Trash2 className="mr-2 h-4 w-4" />
-                                    Delete blurb
-                                </Button>
-                            </CardContent>
-                        </Card>
-                    )}
-                </div>
-            </div>
+                        </BrandScope>
+                    </section>
+                )}
+            </EditorFrame>
 
             <ConfirmDialog
                 open={deleteOpen}
-                title="Delete this blurb?"
-                description="This cannot be undone."
+                title="Delete this thought?"
+                description="It leaves the timeline and its address stops working. This cannot be undone."
+                tone="destructive"
                 primaryActionText="Delete"
                 secondaryActionText="Cancel"
                 onConfirm={() => void handleDelete()}
@@ -460,6 +370,6 @@ export function AdminBlurbEditor({ initialData }: { initialData?: BlurbEditorPos
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
-        </div>
+        </>
     );
 }

@@ -3,10 +3,10 @@ import { MediaLibraryBrowser } from '@/components/media-library/MediaLibraryBrow
 export function AdminMediaLibraryPage() {
     return (
         <MediaLibraryBrowser
-            title="Media Library"
-            description="Browse, upload, and manage the media assets available across this app."
-            emptyTitle="No media uploaded yet"
-            emptyDescription="Upload files to start building the shared media library for your editors and content pages."
+            title="Media library"
+            description="Every file the app can show, with the words that travel with it."
+            emptyTitle="No files yet"
+            emptyDescription="Upload the first ones, or drop them anywhere on this page."
         />
     );
 }

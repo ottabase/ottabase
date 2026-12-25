@@ -8,7 +8,7 @@ import { cardColor, paintShareCard, type ShareDefaults } from './shareImage';
 type ShareCardEditorProps = {
     value: ShareCard | undefined;
     onChange: (next: ShareCard) => void;
-    /** The draft site settings: name, logo, theme and brand color all show in the card. */
+    /** The draft site settings: name, logo, theme and brand colour all show in the card. */
     site: SiteSettings;
     defaults: ShareDefaults;
     errors?: FieldErrors;
@@ -40,7 +40,7 @@ export function ShareCardEditor({
         if (canvas.current) {
             paintShareCard(canvas.current, value, site, { heading: defaultHeading, subtext: defaultSubtext }).then(
                 show,
-                () => show(['The preview couldn’t be drawn.']),
+                () => show(['The picture could not be drawn. Reload the page to try again.']),
             );
         }
         return () => {
@@ -50,27 +50,30 @@ export function ShareCardEditor({
 
     return (
         <div
-            className={layout === 'split' ? 'grid items-start gap-6 lg:grid-cols-[minmax(0,36rem)_18rem]' : 'space-y-5'}
+            className={
+                layout === 'split'
+                    ? 'grid items-start gap-x-10 gap-y-6 lg:grid-cols-[minmax(0,1fr)_19rem]'
+                    : 'flex flex-col gap-6'
+            }
         >
-            {/* Capped: on a wide screen a full-width 1200×630 preview dwarfs everything around it. */}
-            <div className="max-w-xl space-y-2">
+            <figure className="flex min-w-0 max-w-2xl flex-col gap-2.5">
                 <canvas
                     ref={canvas}
                     width={1200}
                     height={630}
                     role="img"
                     aria-label={`Social image: ${heading}`}
-                    className="aspect-[1200/630] w-full rounded-lg border border-border shadow-sm"
+                    className="aspect-[1200/630] w-full rounded-xl border shadow-sm"
                 />
                 {warnings.map((w) => (
-                    <p key={w} role="alert" className="text-sm text-destructive">
+                    <p key={w} role="alert" className="text-sm text-destructive-text">
                         {w}
                     </p>
                 ))}
-                <p className="text-xs text-muted-foreground">
-                    1200 × 630, exactly as it will be shared. Uploaded when you save.
-                </p>
-            </div>
+                <figcaption className="text-xs text-muted-foreground">
+                    This is the picture itself, 1200 × 630. It is drawn again each time you save.
+                </figcaption>
+            </figure>
             <div className="min-w-0">
                 <FieldsForm
                     fields={SHARE_FIELDS}

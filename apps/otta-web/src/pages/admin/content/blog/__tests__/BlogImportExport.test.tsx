@@ -3,7 +3,6 @@
  * report the server's per-post outcome rather than assume every post landed.
  */
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { apiClient, invalidateQueries } = vi.hoisted(() => ({
@@ -13,23 +12,6 @@ const { apiClient, invalidateQueries } = vi.hoisted(() => ({
 
 vi.mock('@ottabase/ottaorm/client', () => ({ useApiClient: () => apiClient }));
 vi.mock('@tanstack/react-query', () => ({ useQueryClient: () => ({ invalidateQueries }) }));
-
-// Passthrough primitives; the dialog renders its children only while open, like Radix.
-vi.mock('@ottabase/ui', () => {
-    const Pass = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
-    return {
-        Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-            <button {...props}>{children}</button>
-        ),
-        Dialog: ({ open, children }: { open: boolean; children?: React.ReactNode }) =>
-            open ? <div>{children}</div> : null,
-        DialogContent: Pass,
-        DialogDescription: Pass,
-        DialogFooter: Pass,
-        DialogHeader: Pass,
-        DialogTitle: Pass,
-    };
-});
 
 import { BlogImportExport } from '../BlogImportExport';
 
@@ -60,14 +42,14 @@ describe('BlogImportExport', () => {
         render(<BlogImportExport />);
         await chooseFiles(Array.from({ length: 12 }, (_, i) => markdownFile(`post-${i}`)));
 
-        expect(screen.getByText(/12 post\(s\) ready — 0 published, 12 not published/)).toBeTruthy();
+        expect(screen.getByText(/0 published, live at once\. 12 not published/)).toBeTruthy();
         expect(apiClient).not.toHaveBeenCalled();
 
         await act(async () => {
-            fireEvent.click(screen.getByText('Import 12 post(s)'));
+            fireEvent.click(screen.getByRole('button', { name: 'Import 12 posts' }));
         });
 
-        await waitFor(() => expect(screen.getByText('12 created, 0 skipped.')).toBeTruthy());
+        await waitFor(() => expect(screen.getByRole('heading', { name: '12 posts came in' })).toBeTruthy());
         expect(apiClient).toHaveBeenCalledTimes(2);
         expect(apiClient.mock.calls.map(([, init]) => init.body.posts.length)).toEqual([10, 2]);
         expect(apiClient.mock.calls[0][0]).toBe('/api/blog/import');
@@ -87,10 +69,11 @@ describe('BlogImportExport', () => {
         expect(screen.getByText(/notes\.txt: only \.json exports and \.md files/)).toBeTruthy();
 
         await act(async () => {
-            fireEvent.click(screen.getByText('Import 1 post(s)'));
+            fireEvent.click(screen.getByRole('button', { name: 'Import 1 post' }));
         });
 
-        await waitFor(() => expect(screen.getByText('0 created, 1 skipped.')).toBeTruthy());
+        await waitFor(() => expect(screen.getByRole('heading', { name: '0 posts came in' })).toBeTruthy());
+        expect(screen.getByText(/1 post stayed out/)).toBeTruthy();
         expect(screen.getByText('post-a: A post with this slug already exists')).toBeTruthy();
     });
 });

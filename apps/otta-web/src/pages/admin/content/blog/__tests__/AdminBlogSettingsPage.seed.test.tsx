@@ -5,7 +5,6 @@
  * behaviour so an org admin never sees a control they cannot use.
  */
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { isPlatformAdminMock, useSessionMock, seedMutate, mutationOptionsFor } = vi.hoisted(() => {
@@ -39,60 +38,11 @@ vi.mock('@ottabase/ottaorm/client', () => ({
     },
 }));
 
-vi.mock('@tanstack/react-router', () => ({
-    Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
-}));
-
-vi.mock('../BlogAdminNav', () => ({ BlogAdminNav: () => null }));
-vi.mock('../blogAdminPaths', () => ({ useBlogSurface: () => ({ contentPath: '/admin/content/blog' }) }));
-
-// Passthrough shadcn primitives — assertions target text and the click handler.
-// `asChild` is a Radix slot hint, never a DOM attribute, so it is dropped.
-vi.mock('@ottabase/ui', () => {
-    const Pass = ({ children }: { children?: React.ReactNode }) => <div>{children}</div>;
-    return {
-        AlertDialog: Pass,
-        AlertDialogAction: Pass,
-        AlertDialogCancel: Pass,
-        AlertDialogContent: Pass,
-        AlertDialogDescription: Pass,
-        AlertDialogFooter: Pass,
-        AlertDialogHeader: Pass,
-        AlertDialogTitle: Pass,
-        Button: ({
-            children,
-            asChild: _asChild,
-            ...props
-        }: React.ButtonHTMLAttributes<HTMLButtonElement> & { asChild?: boolean }) => (
-            <button {...props}>{children}</button>
-        ),
-        Card: Pass,
-        CardContent: Pass,
-        CardDescription: Pass,
-        CardHeader: Pass,
-        CardTitle: Pass,
-        Dialog: Pass,
-        DialogContent: Pass,
-        DialogDescription: Pass,
-        DialogFooter: Pass,
-        DialogHeader: Pass,
-        DialogTitle: Pass,
-        Input: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
-        Label: ({ children }: { children?: React.ReactNode }) => <label>{children}</label>,
-        NativeSelect: (props: React.SelectHTMLAttributes<HTMLSelectElement>) => <select {...props} />,
-        NativeSelectOption: (props: React.OptionHTMLAttributes<HTMLOptionElement>) => <option {...props} />,
-        Select: Pass,
-        SelectContent: Pass,
-        SelectItem: Pass,
-        SelectTrigger: Pass,
-        SelectValue: Pass,
-        Textarea: (props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea {...props} />,
-    };
-});
+vi.mock('../BlogAdminNav', () => ({ BlogHeader: () => null }));
 
 import { AdminBlogSettingsPage } from '../AdminBlogSettingsPage';
 
-const seedButton = () => screen.queryByRole('button', { name: /seed demo content/i });
+const seedButton = () => screen.queryByRole('button', { name: /add the sample posts/i });
 
 describe('Content settings demo seeding', () => {
     beforeEach(() => {
@@ -107,7 +57,7 @@ describe('Content settings demo seeding', () => {
         render(<AdminBlogSettingsPage />);
 
         expect(seedButton()).toBeNull();
-        expect(screen.queryByText('Demo Content')).toBeNull();
+        expect(screen.queryByText('Sample posts')).toBeNull();
     });
 
     it('explains what seeding does before the platform owner runs it', () => {
@@ -115,7 +65,7 @@ describe('Content settings demo seeding', () => {
 
         render(<AdminBlogSettingsPage />);
 
-        expect(screen.getByText('Demo Content')).toBeTruthy();
+        expect(screen.getByText('Sample posts')).toBeTruthy();
         expect(screen.getByText(/kitchensink/i)).toBeTruthy();
         expect(screen.getByText(/never overwritten/i)).toBeTruthy();
         expect(seedButton()).toBeTruthy();
@@ -145,7 +95,7 @@ describe('Content settings demo seeding', () => {
             }),
         );
 
-        expect(screen.getByText('Seeded 1 of 4')).toBeTruthy();
+        expect(screen.getByText('Added 1 of 4')).toBeTruthy();
     });
 
     it('reports an already-seeded run without claiming new rows', () => {
@@ -160,6 +110,6 @@ describe('Content settings demo seeding', () => {
             }),
         );
 
-        expect(screen.getByText('Already seeded')).toBeTruthy();
+        expect(screen.getByText('They were all here already')).toBeTruthy();
     });
 });

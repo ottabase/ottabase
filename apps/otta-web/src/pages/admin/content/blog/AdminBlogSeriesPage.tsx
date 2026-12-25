@@ -1,31 +1,54 @@
 /**
- * Admin Blog Series Page
- *
- * Table view of series with right-panel edit/create Sheet.
+ * Every series as a line with its parts along it, in the order they are read. A filled stop is out; a hollow one is
+ * still being written. Drag a part to move it.
  */
-import { generateSlug } from '@ottabase/ottablog';
-import { createModelHooks } from '@ottabase/ottaorm/client';
+import { reasonOf, SAID_HERE } from '@/components/editor/reasonOf';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { MoveHandle } from '@/components/editor/MoveHandle';
+import { moveItem, useReorder, useSlideOnReorder } from '@/components/editor/useReorder';
+import { RelativeTime } from '@/components/RelativeTime';
+import { blogPostHooks, blogSeriesHooks } from '@/hooks/blogHooks';
+import type { PaginatedResponse } from '@/lib/api-types';
+import { generateSlug, type PostStatus } from '@ottabase/ottablog';
+import { useApiQuery } from '@ottabase/ottaorm/client';
 import {
-    Badge,
+    Alert,
+    AlertDescription,
     Button,
+    cn,
     ConfirmDialog,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    Field,
+    FieldContent,
+    FieldDescription,
+    FieldGroup,
+    FieldLabel,
     Input,
-    NumberInput,
-    Label,
     Sheet,
     SheetContent,
     SheetDescription,
+    SheetFooter,
     SheetHeader,
     SheetTitle,
+    Skeleton,
+    StatusChip,
+    Switch,
     Textarea,
+    SearchField,
 } from '@ottabase/ui';
-import { Edit, Layers, Loader2, Plus, Search, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { BlogAdminNav } from './BlogAdminNav';
+import { Link } from '@tanstack/react-router';
+import { Layers, PenLine, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useBlogSurface } from './blogAdminPaths';
+import { BlogHeader } from './BlogAdminNav';
 import { SHARED_VOCABULARY_NOTE, useCanEditBlogVocabulary } from './blogVocabulary';
-
-const CHIP_CLASS =
-    'rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border';
+import { PostStatusChip } from './postKind';
+import { useEveryRow } from './useEveryRow';
+import { LoadingRows, SlugField } from './vocabulary';
 
 interface BlogSeries {
     id: string;
@@ -34,303 +57,487 @@ interface BlogSeries {
     description: string | null;
     isComplete: boolean;
     sortOrder: number | null;
-    createdAt: string;
 }
 
-const blogSeriesHooks = createModelHooks<BlogSeries>({ entityName: 'series' });
+interface SeriesPart {
+    id: string;
+    title: string;
+    status: PostStatus;
+    seriesOrder: number | null;
+    publishedAt: number | null;
+    publishAt: number | null;
+    updatedAt: number;
+}
 
 export function AdminBlogSeriesPage() {
-    const [searchQuery, setSearchQuery] = useState('');
-    const [editingSeries, setEditingSeries] = useState<BlogSeries | null>(null);
-    const [isCreating, setIsCreating] = useState(false);
-    const [deleteDialog, setDeleteDialog] = useState<{ id: string; title: string } | null>(null);
-
-    // Form state
-    const [formTitle, setFormTitle] = useState('');
-    const [formSlug, setFormSlug] = useState('');
-    const [formDescription, setFormDescription] = useState('');
-    const [formIsComplete, setFormIsComplete] = useState(false);
-    const [formSortOrder, setFormSortOrder] = useState(0);
-
-    const { data: seriesData, isLoading } = blogSeriesHooks.useList(undefined, { staleTime: 30_000 });
-    const seriesList: BlogSeries[] = useMemo(() => {
-        if (Array.isArray(seriesData)) return seriesData;
-        return (seriesData as { data?: BlogSeries[] } | undefined)?.data ?? [];
-    }, [seriesData]);
-
     const canEdit = useCanEditBlogVocabulary();
-    const createSeries = blogSeriesHooks.useCreate();
-    const updateSeries = blogSeriesHooks.useUpdate();
-    const deleteSeries = blogSeriesHooks.useDelete();
-
-    const filteredSeries = searchQuery
-        ? seriesList.filter(
-              (s) =>
-                  s.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                  s.slug.toLowerCase().includes(searchQuery.toLowerCase()),
-          )
-        : seriesList;
-
-    const sheetOpen = isCreating || editingSeries !== null;
-
-    // Populate form when editing
+    const { rows, isLoading, error, refetch } = useEveryRow<BlogSeries>(blogSeriesHooks as never);
+    const [term, setTerm] = useState('');
+    const [editing, setEditing] = useState<BlogSeries | 'new' | null>(null);
+    const [deleting, setDeleting] = useState<BlogSeries | null>(null);
+    // Said in the sheet, where Delete was pressed; it goes when the sheet does
+    const [notDeleted, setNotDeleted] = useState<string | null>(null);
     useEffect(() => {
-        if (editingSeries) {
-            setFormTitle(editingSeries.title);
-            setFormSlug(editingSeries.slug);
-            setFormDescription(editingSeries.description ?? '');
-            setFormIsComplete(editingSeries.isComplete);
-            setFormSortOrder(editingSeries.sortOrder ?? 0);
-        }
-    }, [editingSeries]);
+        if (!editing) setNotDeleted(null);
+    }, [editing]);
+    const [problem, setProblem] = useState<string | null>(null);
+    const [held, setHeld] = useState<string[] | null>(null);
+    const listRef = useRef<HTMLDivElement>(null);
+    const updateSeries = blogSeriesHooks.useUpdate(SAID_HERE);
+    const deleteSeries = blogSeriesHooks.useDelete(SAID_HERE);
 
-    const resetForm = () => {
-        setFormTitle('');
-        setFormSlug('');
-        setFormDescription('');
-        setFormIsComplete(false);
-        setFormSortOrder(0);
-    };
+    const sorted = useMemo(
+        () => [...rows].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.title.localeCompare(b.title)),
+        [rows],
+    );
+    const words = term.trim().toLowerCase();
+    const list = (held ? held.flatMap((id) => sorted.find((item) => item.id === id) ?? []) : sorted).filter(
+        (item) => !words || `${item.title} ${item.slug}`.toLowerCase().includes(words),
+    );
+    const sortable = canEdit && !words && sorted.length > 1;
+    useSlideOnReorder(listRef, list.map((item) => item.id).join());
 
-    const openCreate = () => {
-        resetForm();
-        setEditingSeries(null);
-        setIsCreating(true);
-    };
-
-    const closeSheet = () => {
-        setIsCreating(false);
-        setEditingSeries(null);
-    };
-
-    const handleSave = async () => {
-        if (!formTitle.trim()) return;
-        const slug = formSlug.trim() || generateSlug(formTitle.trim());
-        const payload = {
-            title: formTitle.trim(),
-            slug,
-            description: formDescription.trim() || undefined,
-            isComplete: formIsComplete,
-            sortOrder: formSortOrder,
-        };
-
-        if (editingSeries) {
-            await updateSeries.mutateAsync({ id: editingSeries.id, data: payload });
-        } else {
-            await createSeries.mutateAsync(payload);
-        }
-        closeSheet();
-    };
-
-    const handleConfirmDelete = async () => {
-        if (!deleteDialog) return;
+    const settle = async (ids: string[]) => {
+        setProblem(null);
         try {
-            await deleteSeries.mutateAsync(deleteDialog.id);
-        } catch {
-            // handled
+            for (const [index, id] of ids.entries()) {
+                if (sorted.find((item) => item.id === id)?.sortOrder === index) continue;
+                await updateSeries.mutateAsync({ id, data: { sortOrder: index } as never });
+            }
+        } catch (cause) {
+            setProblem(`The new order was not saved. ${reasonOf(cause)}`);
+        }
+        await refetch();
+        setHeld(null);
+    };
+    const ids = list.map((item) => item.id);
+    const { dragging, itemProps } = useReorder(
+        (from, to) => setHeld(moveItem(ids, ids.indexOf(from), ids.indexOf(to))),
+        () => held && void settle(held),
+    );
+
+    const confirmDelete = async () => {
+        if (!deleting) return;
+        setNotDeleted(null);
+        try {
+            await deleteSeries.mutateAsync(deleting.id);
+            setEditing(null);
+        } catch (cause) {
+            setNotDeleted(`It was not deleted. ${reasonOf(cause)}`);
         } finally {
-            setDeleteDialog(null);
+            setDeleting(null);
         }
     };
-
-    const isSaving = createSeries.isPending || updateSeries.isPending;
 
     return (
-        <div className="space-y-8">
-            <BlogAdminNav />
+        <div className="flex flex-col gap-8">
+            <BlogHeader
+                title="Series"
+                description={
+                    canEdit
+                        ? 'Posts that are read in order. Readers get the way back and the way on.'
+                        : SHARED_VOCABULARY_NOTE
+                }
+                actions={
+                    canEdit &&
+                    sorted.length > 0 && (
+                        <Button onClick={() => setEditing('new')}>
+                            <Plus className="draw-line" />
+                            New series
+                        </Button>
+                    )
+                }
+            />
 
-            {/* Header */}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1.5">
-                    <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Series</h1>
-                    <p className="text-muted-foreground">{canEdit ? 'Manage blog series' : SHARED_VOCABULARY_NOTE}</p>
-                </div>
-                {canEdit && (
-                    <Button onClick={openCreate}>
-                        <Plus className="mr-2 h-4 w-4" />
-                        New Series
-                    </Button>
+            <div className="flex flex-col gap-4">
+                {sorted.length > 5 && <SearchField label="Find a series" value={term} onChange={setTerm} />}
+                {problem && (
+                    <Alert variant="destructive">
+                        <AlertDescription>{problem}</AlertDescription>
+                    </Alert>
+                )}
+                {error ? (
+                    <ApiErrorDisplay what="The series" error={error} onRetry={() => void refetch()} />
+                ) : isLoading ? (
+                    <LoadingRows what="series" rows={3} />
+                ) : list.length === 0 ? (
+                    <Empty>
+                        <EmptyIcon>
+                            <Layers />
+                        </EmptyIcon>
+                        <EmptyTitle>{sorted.length === 0 ? 'No series yet' : 'No series by that name'}</EmptyTitle>
+                        <EmptyDescription>
+                            {sorted.length === 0
+                                ? 'When one post needs a second, start here and add both to it.'
+                                : 'Try another word.'}
+                        </EmptyDescription>
+                        {canEdit && sorted.length === 0 && (
+                            <EmptyContent>
+                                <Button onClick={() => setEditing('new')}>
+                                    <Plus className="draw-line" />
+                                    New series
+                                </Button>
+                            </EmptyContent>
+                        )}
+                    </Empty>
+                ) : (
+                    <div ref={listRef} className="relative">
+                        {list.map((series, index) => (
+                            <div
+                                key={series.id}
+                                {...(sortable ? itemProps(series.id) : undefined)}
+                                className={cn(
+                                    'border-t bg-card pb-10 pt-6 first:border-t-0 first:pt-0',
+                                    dragging === series.id && 'opacity-50',
+                                )}
+                            >
+                                <SeriesBlock
+                                    series={series}
+                                    canEdit={canEdit}
+                                    onEdit={() => setEditing(series)}
+                                    onProblem={setProblem}
+                                    grip={
+                                        sortable && (
+                                            <MoveHandle
+                                                label={series.title}
+                                                first={index === 0}
+                                                last={index === list.length - 1}
+                                                onStep={(by) => {
+                                                    const next = moveItem(ids, index, index + by);
+                                                    setHeld(next);
+                                                    void settle(next);
+                                                }}
+                                                className="absolute -left-8 top-0 max-md:static"
+                                            />
+                                        )
+                                    }
+                                />
+                            </div>
+                        ))}
+                    </div>
                 )}
             </div>
 
-            {/* Series list */}
-            <section className="space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <h2 className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                        <Layers className="h-4 w-4 text-muted-foreground" />
-                        Series
-                        <span className="inline-flex items-center rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border">
-                            {filteredSeries.length} series
-                        </span>
-                    </h2>
-                    <div className="relative w-full sm:w-64">
-                        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            placeholder="Search series..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="h-9 pl-10"
-                        />
-                    </div>
-                </div>
-
-                {isLoading ? (
-                    <div className="space-y-3" aria-busy="true">
-                        <span className="sr-only">Loading series...</span>
-                        {Array.from({ length: 5 }, (_, index) => (
-                            <div key={index} className="h-12 animate-pulse rounded-xl bg-muted/40" />
-                        ))}
-                    </div>
-                ) : filteredSeries.length === 0 ? (
-                    <div className="rounded-xl bg-muted/40 py-12 text-center">
-                        <Layers className="mx-auto h-12 w-12 text-muted-foreground/50" />
-                        <h3 className="mt-4 text-sm font-medium">No series found</h3>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                            {seriesList.length === 0
-                                ? canEdit
-                                    ? 'Get started by creating your first series.'
-                                    : 'Nothing here yet.'
-                                : 'Try adjusting your search.'}
-                        </p>
-                        {canEdit && seriesList.length === 0 && (
-                            <Button className="mt-4" onClick={openCreate}>
-                                <Plus className="mr-2 h-4 w-4" />
-                                Create Series
-                            </Button>
-                        )}
-                    </div>
-                ) : (
-                    <div className="overflow-hidden rounded-xl border border-border/60">
-                        <div className="divide-y divide-border/60">
-                            {filteredSeries.map((series) => (
-                                <div
-                                    key={series.id}
-                                    className={`flex ${canEdit ? 'cursor-pointer ' : ''}items-center justify-between p-3 transition-colors duration-normal hover:bg-muted/40`}
-                                    onClick={canEdit ? () => setEditingSeries(series) : undefined}
-                                >
-                                    <div className="flex items-center gap-3">
-                                        <span className="text-sm font-medium">{series.title}</span>
-                                        <Badge variant="outline" className={CHIP_CLASS}>
-                                            {series.slug}
-                                        </Badge>
-                                        {series.isComplete && (
-                                            <Badge variant="outline" className={`gap-1.5 ${CHIP_CLASS}`}>
-                                                <span
-                                                    className="h-1.5 w-1.5 rounded-full bg-success"
-                                                    aria-hidden="true"
-                                                />
-                                                Complete
-                                            </Badge>
-                                        )}
-                                    </div>
-                                    {canEdit && (
-                                        <div className="flex items-center gap-1">
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setEditingSeries(series);
-                                                }}
-                                            >
-                                                <Edit className="h-4 w-4" />
-                                            </Button>
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                className="h-8 w-8"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setDeleteDialog({ id: series.id, title: series.title });
-                                                }}
-                                            >
-                                                <Trash2 className="h-4 w-4 text-destructive" />
-                                            </Button>
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                )}
-            </section>
-
-            {/* Edit / Create Sheet */}
-            <Sheet open={sheetOpen} onOpenChange={(open) => !open && closeSheet()}>
+            <Sheet open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
                 <SheetContent>
-                    <SheetHeader>
-                        <SheetTitle>{editingSeries ? 'Edit Series' : 'New Series'}</SheetTitle>
-                        <SheetDescription>
-                            {editingSeries ? 'Update this series' : 'Create a new blog series'}
-                        </SheetDescription>
-                    </SheetHeader>
-                    <div className="space-y-4 mt-6">
-                        <div className="space-y-2">
-                            <Label>Title</Label>
-                            <Input
-                                value={formTitle}
-                                onChange={(e) => setFormTitle(e.target.value)}
-                                placeholder="Series title"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label>Slug</Label>
-                            <Input
-                                value={formSlug}
-                                onChange={(e) => setFormSlug(e.target.value)}
-                                placeholder={formTitle ? generateSlug(formTitle) : 'auto-generated'}
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label>Description</Label>
-                            <Textarea
-                                value={formDescription}
-                                onChange={(e) => setFormDescription(e.target.value)}
-                                placeholder="What is this series about?"
-                                rows={3}
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label>Sort Order</Label>
-                            <NumberInput
-                                aria-label="Sort order"
-                                value={formSortOrder}
-                                onChange={(value) => setFormSortOrder(value ?? 0)}
-                                decimalScale={0}
-                                placeholder="0"
-                            />
-                        </div>
-                        <div className="flex items-center gap-2">
-                            <input
-                                type="checkbox"
-                                id="isComplete"
-                                checked={formIsComplete}
-                                onChange={(e) => setFormIsComplete(e.target.checked)}
-                                className="rounded border-input"
-                                aria-label="Mark as complete"
-                            />
-                            <Label htmlFor="isComplete">Mark as complete</Label>
-                        </div>
-                        <Button onClick={handleSave} disabled={!formTitle.trim() || isSaving} className="w-full">
-                            {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                            {editingSeries ? 'Update Series' : 'Create Series'}
-                        </Button>
-                    </div>
+                    {editing && (
+                        <SeriesForm
+                            key={editing === 'new' ? 'new' : editing.id}
+                            series={editing === 'new' ? null : editing}
+                            last={sorted.length}
+                            onDone={() => setEditing(null)}
+                            onDelete={() => editing !== 'new' && setDeleting(editing)}
+                            notDeleted={notDeleted}
+                        />
+                    )}
                 </SheetContent>
             </Sheet>
 
-            {/* Delete Confirmation */}
             <ConfirmDialog
-                open={!!deleteDialog}
-                onOpenChange={(open) => !open && setDeleteDialog(null)}
-                title="Delete Series"
-                description={`Are you sure you want to delete "${deleteDialog?.title}"? Posts in this series will be unlinked. This cannot be undone.`}
+                open={deleting !== null}
+                onOpenChange={(open) => !open && setDeleting(null)}
+                title={`Delete “${deleting?.title}”?`}
+                description="Its posts stay on the blog, on their own again. This cannot be undone."
                 tone="destructive"
                 secondaryActionText="Cancel"
                 primaryActionText="Delete"
-                onConfirm={handleConfirmDelete}
+                onConfirm={confirmDelete}
             />
         </div>
+    );
+}
+
+function SeriesBlock({
+    series,
+    canEdit,
+    grip,
+    onEdit,
+    onProblem,
+}: {
+    series: BlogSeries;
+    canEdit: boolean;
+    grip: React.ReactNode;
+    onEdit: () => void;
+    onProblem: (message: string | null) => void;
+}) {
+    const surface = useBlogSurface();
+    const listRef = useRef<HTMLOListElement>(null);
+    const [held, setHeld] = useState<string[] | null>(null);
+    const updatePost = blogPostHooks.useUpdate(SAID_HERE);
+    const query = new URLSearchParams({
+        page: '1',
+        perPage: '100',
+        orderBy: 'seriesOrder',
+        orderDirection: 'asc',
+        where: JSON.stringify({ seriesId: series.id }),
+    }).toString();
+    const { data, isLoading, error, refetch } = useApiQuery<PaginatedResponse<SeriesPart>>({
+        entity: 'posts',
+        queryKey: ['list', 'series', series.id],
+        endpoint: `/api/ottaorm/posts?${query}`,
+        queryOptions: { meta: { errorPresentation: 'inline' } },
+    });
+    const stored = data?.data ?? [];
+    const parts = held ? held.flatMap((id) => stored.find((part) => part.id === id) ?? []) : stored;
+    const ids = parts.map((part) => part.id);
+    useSlideOnReorder(listRef, ids.join());
+
+    const settle = async (order: string[]) => {
+        onProblem(null);
+        try {
+            for (const [index, id] of order.entries()) {
+                if (stored.find((part) => part.id === id)?.seriesOrder === index + 1) continue;
+                await updatePost.mutateAsync({ id, data: { seriesOrder: index + 1 } as never });
+            }
+        } catch (cause) {
+            onProblem(`The new order of “${series.title}” was not saved. ${reasonOf(cause)}`);
+        }
+        await refetch();
+        setHeld(null);
+    };
+    const { dragging, itemProps } = useReorder(
+        (from, to) => setHeld(moveItem(ids, ids.indexOf(from), ids.indexOf(to))),
+        () => held && void settle(held),
+    );
+    const out = stored.filter((part) => part.status === 'published').length;
+
+    return (
+        <section
+            aria-label={series.title}
+            className="grid grid-cols-1 gap-x-12 gap-y-6 lg:grid-cols-[20rem_minmax(0,1fr)]"
+        >
+            <div>
+                <div className="relative flex items-start gap-1">
+                    {grip}
+                    <h2 className="min-w-0 flex-1 text-balance font-heading text-xl font-semibold leading-snug tracking-[-0.03em]">
+                        {series.title}
+                    </h2>
+                </div>
+                {series.description && (
+                    <p className="mt-2 text-pretty text-sm leading-relaxed text-muted-foreground">
+                        {series.description}
+                    </p>
+                )}
+                <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <StatusChip tone={series.isComplete ? 'green' : 'neutral'}>
+                        {series.isComplete ? 'Complete' : 'Still being written'}
+                    </StatusChip>
+                    {canEdit && (
+                        <Button variant="ghost" size="sm" onClick={onEdit}>
+                            <PenLine className="draw-line" />
+                            Edit
+                        </Button>
+                    )}
+                </div>
+            </div>
+
+            {isLoading ? (
+                <div aria-busy="true" className="flex flex-col gap-6 pl-10">
+                    <span className="sr-only">Loading the parts</span>
+                    <Skeleton className="h-4 w-3/5" />
+                    <Skeleton className="h-4 w-2/5" />
+                </div>
+            ) : error && !data ? (
+                <ApiErrorDisplay what="The parts" error={error} onRetry={() => void refetch()} />
+            ) : parts.length === 0 ? (
+                <p className="max-w-[48ch] text-sm leading-relaxed text-muted-foreground">
+                    No parts yet. Open a post and choose this series under Details.
+                </p>
+            ) : (
+                <ol ref={listRef} className="relative">
+                    {/* The line runs through what is out, and only then goes quiet */}
+                    <span
+                        aria-hidden="true"
+                        className="absolute bottom-6 left-[0.8125rem] top-6 w-0.5 rounded-full bg-secondary"
+                    >
+                        <span
+                            className="block w-full rounded-full bg-primary transition-[height] duration-slow ease-theme"
+                            style={{
+                                height: `${parts.length > 1 ? (Math.max(0, out - 1) / (parts.length - 1)) * 100 : 0}%`,
+                            }}
+                        />
+                    </span>
+                    {parts.map((part, index) => {
+                        const live = part.status === 'published';
+                        return (
+                            <li
+                                key={part.id}
+                                {...(canEdit && parts.length > 1 ? itemProps(part.id) : undefined)}
+                                className={cn(
+                                    'group/part relative flex min-h-12 items-center gap-4 py-1.5',
+                                    dragging === part.id && 'opacity-50',
+                                )}
+                            >
+                                <span
+                                    className={cn(
+                                        'relative z-10 grid size-7 shrink-0 place-items-center rounded-full text-[0.8125rem] font-semibold tabular-nums',
+                                        live
+                                            ? 'bg-primary text-primary-foreground'
+                                            : 'bg-card text-muted-foreground shadow-[inset_0_0_0_1.5px_hsl(var(--input))]',
+                                    )}
+                                >
+                                    {index + 1}
+                                </span>
+                                <Link
+                                    to={surface.editPath(part.id)}
+                                    draggable={false}
+                                    className="link-line min-w-0 font-medium max-sm:line-clamp-2 max-sm:leading-snug sm:truncate"
+                                >
+                                    {part.title}
+                                </Link>
+                                <span className="ml-auto flex shrink-0 items-center gap-3 text-sm text-muted-foreground">
+                                    {live ? (
+                                        <RelativeTime value={part.publishedAt} className="max-sm:hidden" />
+                                    ) : (
+                                        <PostStatusChip status={part.status} />
+                                    )}
+                                    {canEdit && parts.length > 1 && (
+                                        <MoveHandle
+                                            label={`part ${index + 1}`}
+                                            first={index === 0}
+                                            last={index === parts.length - 1}
+                                            onStep={(by) => {
+                                                const next = moveItem(ids, index, index + by);
+                                                setHeld(next);
+                                                void settle(next);
+                                            }}
+                                        />
+                                    )}
+                                </span>
+                            </li>
+                        );
+                    })}
+                </ol>
+            )}
+        </section>
+    );
+}
+
+function SeriesForm({
+    series,
+    last,
+    onDone,
+    onDelete,
+    notDeleted,
+}: {
+    series: BlogSeries | null;
+    /** Where a new one goes: after the ones there are. */
+    last: number;
+    onDone: () => void;
+    onDelete: () => void;
+    /** Why the last delete did not go through. */
+    notDeleted: string | null;
+}) {
+    const [title, setTitle] = useState(series?.title ?? '');
+    const [slug, setSlug] = useState(series?.slug ?? '');
+    const [description, setDescription] = useState(series?.description ?? '');
+    const [isComplete, setIsComplete] = useState(series?.isComplete ?? false);
+    const [problem, setProblem] = useState<string | null>(null);
+    const createSeries = blogSeriesHooks.useCreate(SAID_HERE);
+    const updateSeries = blogSeriesHooks.useUpdate(SAID_HERE);
+    const nextSlug = slug.trim() || generateSlug(title.trim());
+
+    const save = async () => {
+        if (!title.trim()) return;
+        setProblem(null);
+        const data = {
+            title: title.trim(),
+            slug: nextSlug,
+            // Null, not undefined: a description that was taken away has to be sent to be forgotten
+            description: description.trim() || null,
+            isComplete,
+            ...(series ? {} : { sortOrder: last }),
+        };
+        try {
+            if (series) await updateSeries.mutateAsync({ id: series.id, data: data as never });
+            else await createSeries.mutateAsync(data as never);
+            onDone();
+        } catch (cause) {
+            setProblem(reasonOf(cause));
+        }
+    };
+
+    return (
+        <form
+            className="flex min-h-full flex-col gap-6"
+            onSubmit={(event) => {
+                event.preventDefault();
+                void save();
+            }}
+        >
+            <SheetHeader>
+                <SheetTitle>{series ? series.title : 'New series'}</SheetTitle>
+                <SheetDescription>
+                    {series
+                        ? 'Changes show on the blog as soon as you save.'
+                        : 'Name it, then add posts to it from their details.'}
+                </SheetDescription>
+            </SheetHeader>
+            <FieldGroup>
+                <Field>
+                    <FieldLabel htmlFor="series-title">Name</FieldLabel>
+                    <Input
+                        id="series-title"
+                        autoFocus={!series}
+                        value={title}
+                        onChange={(event) => setTitle(event.target.value)}
+                        placeholder="A year of bread"
+                    />
+                </Field>
+                <SlugField
+                    id="series-slug"
+                    value={slug}
+                    onChange={setSlug}
+                    prefix="/blog/series/"
+                    suggestion={generateSlug(title.trim())}
+                    changes={series !== null && nextSlug !== series.slug}
+                />
+                <Field>
+                    <FieldLabel htmlFor="series-description">Description</FieldLabel>
+                    <Textarea
+                        id="series-description"
+                        rows={3}
+                        value={description}
+                        onChange={(event) => setDescription(event.target.value)}
+                        placeholder="One loaf a month, and what each one taught"
+                    />
+                </Field>
+                <Field orientation="horizontal">
+                    <FieldContent>
+                        <FieldLabel htmlFor="series-complete">Complete</FieldLabel>
+                        <FieldDescription>Tells readers there is no next part to wait for.</FieldDescription>
+                    </FieldContent>
+                    <Switch id="series-complete" checked={isComplete} onCheckedChange={setIsComplete} />
+                </Field>
+            </FieldGroup>
+            {(problem ?? notDeleted) && (
+                <Alert variant="destructive">
+                    <AlertDescription>{problem ?? notDeleted}</AlertDescription>
+                </Alert>
+            )}
+            <SheetFooter>
+                {series && (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        className="mr-auto text-destructive-text hover:text-destructive-text"
+                        onClick={onDelete}
+                    >
+                        <Trash2 className="draw-line" />
+                        Delete
+                    </Button>
+                )}
+                <Button type="button" variant="ghost" onClick={onDone}>
+                    Cancel
+                </Button>
+                <Button
+                    type="submit"
+                    disabled={!title.trim()}
+                    loading={createSeries.isPending || updateSeries.isPending}
+                >
+                    {series ? 'Save changes' : 'Create series'}
+                </Button>
+            </SheetFooter>
+        </form>
     );
 }

@@ -1,323 +1,466 @@
 /**
- * Admin Blog Tags Page
- *
- * Table view of all tags with right-panel edit/create Sheet.
+ * Every tag, set like the index at the back of a book: by letter, with how often each is used. One field finds a tag
+ * and, when there is none by that name, makes it: a word and Enter. A tag opens in the same sheet as a category.
  */
+import { reasonOf, SAID_HERE } from '@/components/editor/reasonOf';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { blogTagHooks } from '@/hooks/blogHooks';
 import { generateSlug } from '@ottabase/ottablog';
 import { createModelHooks } from '@ottabase/ottaorm/client';
 import {
-    Badge,
+    Alert,
+    AlertDescription,
     Button,
+    cn,
+    ColorInput,
     ConfirmDialog,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    Field,
+    FieldDescription,
+    FieldGroup,
+    FieldLabel,
     Input,
-    Label,
+    SearchField,
     Sheet,
     SheetContent,
     SheetDescription,
+    SheetFooter,
     SheetHeader,
     SheetTitle,
+    ToggleGroup,
+    ToggleGroupItem,
 } from '@ottabase/ui';
-import { Edit, Loader2, Plus, Search, Tag, Trash2 } from 'lucide-react';
+import { CornerDownLeft, Plus, Tag as TagIcon, Trash2 } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { BlogAdminNav } from './BlogAdminNav';
+import { BlogHeader } from './BlogAdminNav';
 import { SHARED_VOCABULARY_NOTE, useCanEditBlogVocabulary } from './blogVocabulary';
-
-const CHIP_CLASS =
-    'rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border';
+import { groupByLetter } from './groupByLetter';
+import { useEveryRow } from './useEveryRow';
+import { LoadingRows, SlugField } from './vocabulary';
 
 interface BlogTag {
     id: string;
     name: string;
     slug: string;
-    color: string | null;
-    type: string | null;
-    createdAt: string;
+    color?: string | null;
+    type?: string | null;
 }
 
-const blogTagHooks = createModelHooks<BlogTag>({ entityName: 'post_tags' });
+const tagLinkHooks = createModelHooks<{ id: string; tagId: string }>({ entityName: 'post_tag_links' });
 
 export function AdminBlogTagsPage() {
-    const [searchQuery, setSearchQuery] = useState('');
-    const [editingTag, setEditingTag] = useState<BlogTag | null>(null);
-    const [isCreating, setIsCreating] = useState(false);
-    const [deleteDialog, setDeleteDialog] = useState<{ id: string; name: string } | null>(null);
-
-    // Form state for Sheet
-    const [formName, setFormName] = useState('');
-    const [formSlug, setFormSlug] = useState('');
-    const [formColor, setFormColor] = useState('');
-    const [formType, setFormType] = useState('post');
-
-    const { data: tagsData, isLoading } = blogTagHooks.useList(undefined, { staleTime: 30_000 });
-    const tags: BlogTag[] = useMemo(() => {
-        if (Array.isArray(tagsData)) return tagsData;
-        return (tagsData as { data?: BlogTag[] } | undefined)?.data ?? [];
-    }, [tagsData]);
-
     const canEdit = useCanEditBlogVocabulary();
-    const createTag = blogTagHooks.useCreate();
-    const updateTag = blogTagHooks.useUpdate();
-    const deleteTag = blogTagHooks.useDelete();
-
-    const filteredTags = searchQuery
-        ? tags.filter(
-              (tag) =>
-                  tag.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                  tag.slug.toLowerCase().includes(searchQuery.toLowerCase()),
-          )
-        : tags;
-
-    const sheetOpen = isCreating || editingTag !== null;
-
-    // Populate form when editing
+    const { rows: tags, isLoading, error, refetch } = useEveryRow<BlogTag>(blogTagHooks as never);
+    const links = useEveryRow(tagLinkHooks);
+    const [term, setTerm] = useState('');
+    const [order, setOrder] = useState<'name' | 'use'>('name');
+    const [editing, setEditing] = useState<BlogTag | 'new' | null>(null);
+    const [addError, setAddError] = useState<string | null>(null);
+    const [added, setAdded] = useState<string | null>(null);
+    const [deleting, setDeleting] = useState<BlogTag | null>(null);
+    // Said in the sheet, where Delete was pressed; it goes when the sheet does
+    const [notDeleted, setNotDeleted] = useState<string | null>(null);
     useEffect(() => {
-        if (editingTag) {
-            setFormName(editingTag.name);
-            setFormSlug(editingTag.slug);
-            setFormColor(editingTag.color ?? '');
-            setFormType(editingTag.type ?? 'post');
-        }
-    }, [editingTag]);
+        if (!editing) setNotDeleted(null);
+    }, [editing]);
+    const createTag = blogTagHooks.useCreate(SAID_HERE);
+    const deleteTag = blogTagHooks.useDelete(SAID_HERE);
 
-    const resetForm = () => {
-        setFormName('');
-        setFormSlug('');
-        setFormColor('');
-        setFormType('post');
-    };
+    const uses = useMemo(() => {
+        const counts = new Map<string, number>();
+        for (const link of links.rows) counts.set(link.tagId, (counts.get(link.tagId) ?? 0) + 1);
+        return counts;
+    }, [links.rows]);
 
-    const openCreate = () => {
-        resetForm();
-        setEditingTag(null);
-        setIsCreating(true);
-    };
+    const words = term.trim().toLowerCase();
+    const found = useMemo(
+        () => (words ? tags.filter((tag) => `${tag.name} ${tag.slug}`.toLowerCase().includes(words)) : tags),
+        [tags, words],
+    );
+    const exists = tags.some((tag) => tag.name.toLowerCase() === words);
+    const canAdd = canEdit && words !== '' && !exists;
+    const most = Math.max(1, ...found.map((tag) => uses.get(tag.id) ?? 0));
 
-    const closeSheet = () => {
-        setIsCreating(false);
-        setEditingTag(null);
-    };
-
-    const handleSave = async () => {
-        if (!formName.trim()) return;
-        const slug = formSlug.trim() || generateSlug(formName.trim());
-        const payload = {
-            name: formName.trim(),
-            slug,
-            color: formColor.trim() || undefined,
-            type: formType || 'post',
-        };
-
-        if (editingTag) {
-            await updateTag.mutateAsync({ id: editingTag.id, data: payload });
-        } else {
-            await createTag.mutateAsync(payload);
-        }
-        closeSheet();
-    };
-
-    const handleConfirmDelete = async () => {
-        if (!deleteDialog) return;
+    const add = async () => {
+        const name = term.trim();
+        if (!canAdd || createTag.isPending) return;
+        setAddError(null);
         try {
-            await deleteTag.mutateAsync(deleteDialog.id);
-        } catch {
-            // handled
-        } finally {
-            setDeleteDialog(null);
+            const tag = (await createTag.mutateAsync({ name, slug: generateSlug(name), type: 'post' } as never)) as {
+                id?: string;
+            };
+            setAdded(tag?.id ?? null);
+            setTerm('');
+        } catch (cause) {
+            setAddError(reasonOf(cause));
         }
     };
 
-    const isSaving = createTag.isPending || updateTag.isPending;
+    const confirmDelete = async () => {
+        if (!deleting) return;
+        setNotDeleted(null);
+        try {
+            await deleteTag.mutateAsync(deleting.id);
+            setEditing(null);
+        } catch (cause) {
+            setNotDeleted(`It was not deleted. ${reasonOf(cause)}`);
+        } finally {
+            setDeleting(null);
+        }
+    };
+
+    const row = (tag: BlogTag) => (
+        <TagRow
+            key={tag.id}
+            tag={tag}
+            uses={links.loaded ? (uses.get(tag.id) ?? 0) : null}
+            share={order === 'use' ? (uses.get(tag.id) ?? 0) / most : null}
+            fresh={added === tag.id}
+            canEdit={canEdit}
+            onOpen={() => setEditing(tag)}
+        />
+    );
 
     return (
-        <div className="space-y-8">
-            <BlogAdminNav />
+        <div className="flex flex-col gap-8">
+            <BlogHeader
+                title="Tags"
+                description={
+                    canEdit
+                        ? 'What a post touches on. Readers follow them from one post to the next.'
+                        : SHARED_VOCABULARY_NOTE
+                }
+                actions={
+                    canEdit &&
+                    tags.length > 0 && (
+                        <Button onClick={() => setEditing('new')}>
+                            <Plus className="draw-line" />
+                            New tag
+                        </Button>
+                    )
+                }
+            />
 
-            {/* Header */}
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1.5">
-                    <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Tags</h1>
-                    <p className="text-muted-foreground">{canEdit ? 'Manage blog tags' : SHARED_VOCABULARY_NOTE}</p>
+            <div className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center gap-3">
+                    <form
+                        className="contents"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            void add();
+                        }}
+                    >
+                        <SearchField
+                            label={canEdit ? 'Find or create a tag' : 'Find a tag'}
+                            value={term}
+                            onChange={(next) => {
+                                setTerm(next);
+                                setAddError(null);
+                            }}
+                        />
+                        {canAdd && found.length > 0 && (
+                            <Button
+                                type="submit"
+                                variant="outline"
+                                loading={createTag.isPending}
+                                className="min-w-0 max-w-72"
+                            >
+                                <CornerDownLeft className="draw-line" />
+                                <span className="truncate">Create “{term.trim()}”</span>
+                            </Button>
+                        )}
+                    </form>
+                    <ToggleGroup
+                        type="single"
+                        aria-label="Order"
+                        value={order}
+                        onValueChange={(next) => next && setOrder(next as typeof order)}
+                    >
+                        <ToggleGroupItem value="name">A to Z</ToggleGroupItem>
+                        <ToggleGroupItem value="use">Most used</ToggleGroupItem>
+                    </ToggleGroup>
+                    {tags.length > 0 && (
+                        <p role="status" className="ml-auto text-sm tabular-nums text-muted-foreground">
+                            {words
+                                ? `${found.length} of ${tags.length}`
+                                : `${tags.length} ${tags.length === 1 ? 'tag' : 'tags'}`}
+                        </p>
+                    )}
                 </div>
-                {canEdit && (
-                    <Button onClick={openCreate}>
-                        <Plus className="mr-2 h-4 w-4" />
-                        New Tag
-                    </Button>
+                {addError && (
+                    <p role="alert" className="text-sm text-destructive-text">
+                        {addError}
+                    </p>
                 )}
             </div>
 
-            {/* Tags list */}
-            <section className="space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <h2 className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                        <Tag className="h-4 w-4 text-muted-foreground" />
-                        Tags
-                        <span className="inline-flex items-center rounded-full bg-background px-2 py-0.5 text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border">
-                            {filteredTags.length} tag{filteredTags.length !== 1 ? 's' : ''}
-                        </span>
-                    </h2>
-                    <div className="relative w-full sm:w-64">
-                        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            placeholder="Search tags..."
-                            value={searchQuery}
-                            onChange={(e) => setSearchQuery(e.target.value)}
-                            className="h-9 pl-10"
-                        />
-                    </div>
-                </div>
-
-                {isLoading ? (
-                    <div className="space-y-3" aria-busy="true">
-                        <span className="sr-only">Loading tags...</span>
-                        {Array.from({ length: 5 }, (_, index) => (
-                            <div key={index} className="h-12 animate-pulse rounded-xl bg-muted/40" />
-                        ))}
-                    </div>
-                ) : filteredTags.length === 0 ? (
-                    <div className="rounded-xl bg-muted/40 py-12 text-center">
-                        <Tag className="mx-auto h-12 w-12 text-muted-foreground/50" />
-                        <h3 className="mt-4 text-sm font-medium">No tags found</h3>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                            {tags.length === 0
-                                ? canEdit
-                                    ? 'Get started by creating your first tag.'
-                                    : 'Nothing here yet.'
-                                : 'Try adjusting your search.'}
-                        </p>
-                        {canEdit && tags.length === 0 && (
-                            <Button className="mt-4" onClick={openCreate}>
-                                <Plus className="mr-2 h-4 w-4" />
-                                Create Tag
+            {error ? (
+                <ApiErrorDisplay what="The tags" error={error} onRetry={() => void refetch()} />
+            ) : isLoading ? (
+                <LoadingRows what="tags" />
+            ) : found.length === 0 ? (
+                <Empty>
+                    <EmptyIcon>
+                        <TagIcon />
+                    </EmptyIcon>
+                    <EmptyTitle>{tags.length === 0 ? 'No tags yet' : 'No tag by that name'}</EmptyTitle>
+                    <EmptyDescription>
+                        {canAdd
+                            ? 'Press Enter to create it. It is ready for the next post.'
+                            : canEdit
+                              ? 'A tag is a word or two that several posts share.'
+                              : 'Try another word.'}
+                    </EmptyDescription>
+                    {canAdd ? (
+                        <EmptyContent>
+                            <Button onClick={() => void add()} loading={createTag.isPending} className="max-w-full">
+                                <CornerDownLeft className="draw-line" />
+                                <span className="truncate">Create “{term.trim()}”</span>
                             </Button>
-                        )}
-                    </div>
-                ) : (
-                    <div className="overflow-hidden rounded-xl border border-border/60">
-                        <div className="divide-y divide-border/60">
-                            {filteredTags.map((tag) => (
-                                <div
-                                    key={tag.id}
-                                    className={`flex ${canEdit ? 'cursor-pointer ' : ''}items-center justify-between p-3 transition-colors duration-normal hover:bg-muted/40`}
-                                    onClick={canEdit ? () => setEditingTag(tag) : undefined}
-                                >
-                                    <div className="flex items-center gap-3">
-                                        {tag.color && (
-                                            <span
-                                                className="h-4 w-4 rounded-full ring-1 ring-border"
-                                                style={{ backgroundColor: tag.color }}
-                                            />
-                                        )}
-                                        <span className="text-sm font-medium">{tag.name}</span>
-                                        <Badge variant="outline" className={CHIP_CLASS}>
-                                            {tag.slug}
-                                        </Badge>
-                                        {tag.type && tag.type !== 'post' && (
-                                            <Badge
-                                                variant="outline"
-                                                className={`uppercase tracking-wide ${CHIP_CLASS}`}
-                                            >
-                                                {tag.type}
-                                            </Badge>
-                                        )}
-                                    </div>
-                                    {canEdit && (
-                                        <div className="flex items-center gap-1">
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                className="h-8 w-8 text-muted-foreground hover:text-foreground"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setEditingTag(tag);
-                                                }}
-                                            >
-                                                <Edit className="h-4 w-4" />
-                                            </Button>
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                className="h-8 w-8"
-                                                onClick={(e) => {
-                                                    e.stopPropagation();
-                                                    setDeleteDialog({ id: tag.id, name: tag.name });
-                                                }}
-                                            >
-                                                <Trash2 className="h-4 w-4 text-destructive" />
-                                            </Button>
-                                        </div>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                )}
-            </section>
+                        </EmptyContent>
+                    ) : (
+                        canEdit &&
+                        tags.length === 0 && (
+                            <EmptyContent>
+                                <Button onClick={() => setEditing('new')}>
+                                    <Plus className="draw-line" />
+                                    New tag
+                                </Button>
+                            </EmptyContent>
+                        )
+                    )}
+                </Empty>
+            ) : order === 'use' ? (
+                <ul className="flex max-w-2xl flex-col">
+                    {[...found]
+                        .sort((a, b) => (uses.get(b.id) ?? 0) - (uses.get(a.id) ?? 0) || a.name.localeCompare(b.name))
+                        .map(row)}
+                </ul>
+            ) : (
+                <div className="gap-x-12 sm:columns-2 lg:columns-3">
+                    {groupByLetter(found, (tag) => tag.name).map(({ letter, items }) => (
+                        <section key={letter} aria-label={letter} className="mb-7 break-inside-avoid">
+                            <h2 className="border-b pb-1.5 font-heading text-lg font-semibold tracking-[-0.03em]">
+                                {letter}
+                            </h2>
+                            <ul>{items.map(row)}</ul>
+                        </section>
+                    ))}
+                </div>
+            )}
 
-            {/* Edit / Create Sheet */}
-            <Sheet open={sheetOpen} onOpenChange={(open) => !open && closeSheet()}>
+            <Sheet open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
                 <SheetContent>
-                    <SheetHeader>
-                        <SheetTitle>{editingTag ? 'Edit Tag' : 'New Tag'}</SheetTitle>
-                        <SheetDescription>{editingTag ? 'Update this tag' : 'Create a new blog tag'}</SheetDescription>
-                    </SheetHeader>
-                    <div className="space-y-4 mt-6">
-                        <div className="space-y-2">
-                            <Label>Name</Label>
-                            <Input
-                                value={formName}
-                                onChange={(e) => setFormName(e.target.value)}
-                                placeholder="Tag name"
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label>Slug</Label>
-                            <Input
-                                value={formSlug}
-                                onChange={(e) => setFormSlug(e.target.value)}
-                                placeholder={formName ? generateSlug(formName) : 'auto-generated'}
-                            />
-                        </div>
-                        <div className="space-y-2">
-                            <Label>Color</Label>
-                            <div className="flex gap-2">
-                                <Input
-                                    value={formColor}
-                                    onChange={(e) => setFormColor(e.target.value)}
-                                    placeholder="#3b82f6"
-                                    className="flex-1"
-                                />
-                                {formColor && (
-                                    <span
-                                        className="h-10 w-10 rounded-md ring-1 ring-border"
-                                        style={{ backgroundColor: formColor }}
-                                    />
-                                )}
-                            </div>
-                        </div>
-                        <div className="space-y-2">
-                            <Label>Type</Label>
-                            <Input value={formType} onChange={(e) => setFormType(e.target.value)} placeholder="post" />
-                        </div>
-                        <Button onClick={handleSave} disabled={!formName.trim() || isSaving} className="w-full">
-                            {isSaving ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                            {editingTag ? 'Update Tag' : 'Create Tag'}
-                        </Button>
-                    </div>
+                    {editing && (
+                        <TagForm
+                            key={editing === 'new' ? 'new' : editing.id}
+                            tag={editing === 'new' ? null : editing}
+                            onDone={(id) => {
+                                if (editing === 'new') setAdded(id ?? null);
+                                setEditing(null);
+                            }}
+                            onDelete={() => editing !== 'new' && setDeleting(editing)}
+                            notDeleted={notDeleted}
+                        />
+                    )}
                 </SheetContent>
             </Sheet>
 
-            {/* Delete Confirmation */}
             <ConfirmDialog
-                open={!!deleteDialog}
-                onOpenChange={(open) => !open && setDeleteDialog(null)}
-                title="Delete Tag"
-                description={`Are you sure you want to delete "${deleteDialog?.name}"? This cannot be undone.`}
+                open={deleting !== null}
+                onOpenChange={(open) => !open && setDeleting(null)}
+                title={`Delete “${deleting?.name}”?`}
+                description={
+                    deleting && uses.get(deleting.id)
+                        ? `${uses.get(deleting.id)} ${uses.get(deleting.id) === 1 ? 'post loses' : 'posts lose'} this tag. The posts stay. This cannot be undone.`
+                        : 'No post uses it. This cannot be undone.'
+                }
                 tone="destructive"
                 secondaryActionText="Cancel"
                 primaryActionText="Delete"
-                onConfirm={handleConfirmDelete}
+                onConfirm={confirmDelete}
             />
         </div>
+    );
+}
+
+interface TagRowProps {
+    tag: BlogTag;
+    /** How many posts carry it. Null while that is being counted. */
+    uses: number | null;
+    /** Against the most used one, 0 to 1, when the list is in that order. */
+    share: number | null;
+    fresh: boolean;
+    canEdit: boolean;
+    onOpen: () => void;
+}
+
+function TagRow({ tag, uses, share, fresh, canEdit, onOpen }: TagRowProps) {
+    const inside = (
+        <>
+            {tag.color && (
+                <span
+                    aria-hidden="true"
+                    className="size-2.5 shrink-0 rounded-full shadow-[inset_0_0_0_1px_hsl(var(--foreground)/0.12)]"
+                    style={{ backgroundColor: tag.color }}
+                />
+            )}
+            <span
+                className={cn(
+                    'truncate',
+                    share !== null && 'w-36 shrink-0',
+                    canEdit && share === null && 'link-line',
+                    fresh && 'text-accent-foreground',
+                )}
+            >
+                {tag.name}
+            </span>
+            {share !== null && (
+                <span aria-hidden="true" className="ml-2 h-0.5 flex-1">
+                    <span className="block h-full rounded-full bg-input" style={{ width: `${share * 100}%` }} />
+                </span>
+            )}
+            {uses !== null && (
+                <span
+                    title={uses === 1 ? '1 post' : `${uses} posts`}
+                    className="ml-auto min-w-6 shrink-0 text-right text-[0.8125rem] tabular-nums text-muted-foreground"
+                >
+                    {uses === 0 ? '' : uses}
+                </span>
+            )}
+        </>
+    );
+    const line = 'flex min-h-9 w-full items-center gap-2 py-1 text-left text-[0.9375rem]';
+    if (!canEdit) return <li className={line}>{inside}</li>;
+    return (
+        <li>
+            <button
+                type="button"
+                onClick={onOpen}
+                className={cn(line, 'transition-colors duration-fast ease-theme hover:text-accent-foreground')}
+            >
+                {inside}
+            </button>
+        </li>
+    );
+}
+
+function TagForm({
+    tag,
+    onDone,
+    onDelete,
+    notDeleted,
+}: {
+    /** Null for a new one. */
+    tag: BlogTag | null;
+    /** With the id of the tag that was made, when one was. */
+    onDone: (id?: string) => void;
+    onDelete: () => void;
+    /** Why the last delete did not go through. */
+    notDeleted: string | null;
+}) {
+    const [name, setName] = useState(tag?.name ?? '');
+    const [slug, setSlug] = useState(tag?.slug ?? '');
+    const [color, setColor] = useState<string | null>(tag?.color ?? null);
+    const [type, setType] = useState(tag?.type ?? 'post');
+    const [problem, setProblem] = useState<string | null>(null);
+    const createTag = blogTagHooks.useCreate(SAID_HERE);
+    const updateTag = blogTagHooks.useUpdate(SAID_HERE);
+    const nextSlug = slug.trim() || generateSlug(name.trim());
+
+    const save = async () => {
+        if (!name.trim()) return;
+        setProblem(null);
+        // Null, not undefined: a colour that was taken away has to be sent to be forgotten
+        const data = { name: name.trim(), slug: nextSlug, color, type: type.trim() || 'post' } as never;
+        try {
+            if (tag) {
+                await updateTag.mutateAsync({ id: tag.id, data });
+                onDone();
+            } else {
+                onDone(((await createTag.mutateAsync(data)) as { id?: string } | null)?.id);
+            }
+        } catch (cause) {
+            setProblem(reasonOf(cause));
+        }
+    };
+
+    return (
+        <form
+            className="flex min-h-full flex-col gap-6"
+            onSubmit={(event) => {
+                event.preventDefault();
+                void save();
+            }}
+        >
+            <SheetHeader>
+                <SheetTitle>{tag ? tag.name : 'New tag'}</SheetTitle>
+                <SheetDescription>
+                    {tag ? 'Changes show on the blog as soon as you save.' : 'A word or two that several posts share.'}
+                </SheetDescription>
+            </SheetHeader>
+            <FieldGroup>
+                <Field>
+                    <FieldLabel htmlFor="tag-name">Name</FieldLabel>
+                    <Input
+                        id="tag-name"
+                        autoFocus={!tag}
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        placeholder="Sourdough"
+                    />
+                </Field>
+                <SlugField
+                    id="tag-slug"
+                    value={slug}
+                    onChange={setSlug}
+                    prefix="/blog/tag/"
+                    suggestion={generateSlug(name.trim())}
+                    changes={tag !== null && nextSlug !== tag.slug}
+                />
+                <Field>
+                    <FieldLabel htmlFor="tag-color">Colour</FieldLabel>
+                    <ColorInput id="tag-color" value={color} onChange={setColor} clearable placeholder="None" />
+                </Field>
+                <Field>
+                    <FieldLabel htmlFor="tag-type">Kind</FieldLabel>
+                    <Input
+                        id="tag-type"
+                        value={type}
+                        onChange={(event) => setType(event.target.value)}
+                        placeholder="post"
+                    />
+                    <FieldDescription>Leave it on post unless your app tags other things.</FieldDescription>
+                </Field>
+            </FieldGroup>
+            {(problem ?? notDeleted) && (
+                <Alert variant="destructive">
+                    <AlertDescription>{problem ?? notDeleted}</AlertDescription>
+                </Alert>
+            )}
+            <SheetFooter>
+                {tag && (
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        className="mr-auto text-destructive-text hover:text-destructive-text"
+                        onClick={onDelete}
+                    >
+                        <Trash2 className="draw-line" />
+                        Delete
+                    </Button>
+                )}
+                <Button type="button" variant="ghost" onClick={() => onDone()}>
+                    Cancel
+                </Button>
+                <Button type="submit" disabled={!name.trim()} loading={createTag.isPending || updateTag.isPending}>
+                    {tag ? 'Save changes' : 'Create tag'}
+                </Button>
+            </SheetFooter>
+        </form>
     );
 }

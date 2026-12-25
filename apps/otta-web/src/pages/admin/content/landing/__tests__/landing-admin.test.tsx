@@ -2,6 +2,7 @@
  * The landing admin: content is validated in the browser with the same schema the server uses,
  * errors land on the exact field, saves send the whole page, and the theme picker applies at once.
  */
+import { SAVE_NOTICE } from '@/components/editor/reasonOf';
 import { ApiError } from '@ottabase/api';
 import { DEFAULT_SITE, type LandingPageData } from '@ottabase/ottalanding';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -13,7 +14,7 @@ const { api, toast, blockers } = vi.hoisted(() => ({
     api: vi.fn(),
     toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
     // Every useBlocker registration, so tests can ask "would leaving be blocked right now?"
-    blockers: [] as Array<{ shouldBlockFn: () => boolean; enableBeforeUnload: () => boolean }>,
+    blockers: [] as Array<{ shouldBlockFn: () => Promise<boolean>; enableBeforeUnload: boolean }>,
 }));
 const resolver = vi.hoisted(() => ({ status: 'idle' as 'idle' | 'blocked', proceed: vi.fn(), reset: vi.fn() }));
 vi.mock('@/lib/api', async () => {
@@ -30,11 +31,25 @@ vi.mock('@tanstack/react-router', () => ({
         return resolver.status === 'blocked' ? resolver : { status: 'idle' };
     },
 }));
-const wouldBlock = () => blockers.at(-1)!.shouldBlockFn() && blockers.at(-1)!.enableBeforeUnload();
+const wouldBlock = async () => (await blockers.at(-1)!.shouldBlockFn()) && blockers.at(-1)!.enableBeforeUnload;
+type PreviewProps = {
+    site: { theme: string };
+    sections: unknown[];
+    scheme?: string;
+    focusId?: string;
+    width?: number;
+    onPick?: (id: string) => void;
+};
 // The scaled live preview needs layout (ResizeObserver); here it just reports what it would draw.
 vi.mock('@ottabase/ottalanding/react', () => ({
-    LandingPreview: ({ site, sections, scheme }: { site: { theme: string }; sections: unknown[]; scheme?: string }) => (
-        <div data-testid="preview" data-scheme={scheme}>
+    LandingPreview: ({ site, sections, scheme, focusId, width, onPick }: PreviewProps) => (
+        <div
+            data-testid="preview"
+            data-scheme={scheme}
+            data-focus={focusId}
+            data-width={width}
+            onClick={() => onPick?.((sections[0] as { id: string }).id)}
+        >
             {site.theme}:{sections.length}
         </div>
     ),
@@ -93,7 +108,6 @@ vi.mock('@ottabase/ui', async (importOriginal) => {
 import { AdminLandingLeadsPage } from '../AdminLandingLeadsPage';
 import { AdminLandingPageEditorPage } from '../AdminLandingPageEditorPage';
 import { AdminLandingSitePage } from '../AdminLandingSitePage';
-import { UnsavedChangesGuard } from '../UnsavedChangesGuard';
 
 const about: LandingPageData = {
     id: 'p1',
@@ -125,10 +139,16 @@ const openTab = async (name: string) => fireEvent.mouseDown(await screen.findByR
 const openPageSettings = async () => fireEvent.click(await screen.findByRole('button', { name: /Page settings/ }));
 const closePageSettings = () => fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 
+/** The save bar keeps its place while hidden, but nothing in it can be reached then. */
+const offeredSave = () => {
+    const button = screen.queryByRole('button', { name: 'Save changes' });
+    return button?.closest('[inert]') ? null : button;
+};
+
 describe('page editor', () => {
     it('keeps Save disabled until something changes, and previews the draft live', async () => {
         renderWithQuery(<AdminLandingPageEditorPage />);
-        const save = await screen.findByRole('button', { name: 'Save' });
+        const save = await screen.findByRole('button', { name: 'Save changes' });
         expect(save).toBeDisabled();
         expect(screen.getByTestId('preview')).toHaveTextContent('launch:1');
 
@@ -140,7 +160,7 @@ describe('page editor', () => {
     it('validates in the browser and points at the exact field, without calling the server', async () => {
         renderWithQuery(<AdminLandingPageEditorPage />);
         fireEvent.click(await screen.findByRole('menuitem', { name: /Hero/ }));
-        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
         const headline = screen.getByLabelText(/Headline/);
         expect(headline).toHaveAttribute('aria-invalid', 'true');
@@ -152,9 +172,9 @@ describe('page editor', () => {
         renderWithQuery(<AdminLandingPageEditorPage />);
         fireEvent.click(await screen.findByRole('menuitem', { name: /Hero/ }));
         fireEvent.change(screen.getByLabelText(/Headline/), { target: { value: 'Hello there' } });
-        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
-        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Page saved'));
+        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Page saved', SAVE_NOTICE));
         const [url, init] = api.mock.calls.at(-1)!;
         expect(url).toBe('/api/landing/pages/p1');
         expect(init.method).toBe('PUT');
@@ -171,10 +191,10 @@ describe('page editor', () => {
         await openPageSettings();
         fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'About us   ' } });
         closePageSettings();
-        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() => expect(toast.success).toHaveBeenCalled());
         // Clean again, even though the server trimmed the text.
-        expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+        expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled();
         expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
     });
 
@@ -188,7 +208,7 @@ describe('page editor', () => {
             });
         });
         fireEvent.click(await screen.findByRole('menuitem', { name: /FAQ/ }));
-        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         expect(await screen.findByRole('alert')).toHaveTextContent('too much content');
     });
 
@@ -204,7 +224,7 @@ describe('page editor', () => {
         await openPageSettings();
         fireEvent.change(screen.getByLabelText('Path'), { target: { value: '/contact' } });
         closePageSettings();
-        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
 
         expect(await screen.findByLabelText('Path')).toHaveAttribute('aria-invalid', 'true');
         expect(screen.getAllByText('Another page already uses this path.')).not.toHaveLength(0);
@@ -219,14 +239,14 @@ describe('page editor', () => {
         renderWithQuery(<AdminLandingPageEditorPage />);
         expect(await screen.findByRole('button', { name: 'Save draft' })).toBeDisabled();
         fireEvent.click(screen.getByRole('button', { name: 'Publish' }));
-        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Page published'));
+        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Page published', SAVE_NOTICE));
         expect(api.mock.calls.at(-1)![1].body.published).toBe(true);
     });
 
     it('unpublishes a live page without a separate save', async () => {
         renderWithQuery(<AdminLandingPageEditorPage />);
         fireEvent.click(await screen.findByRole('button', { name: 'Unpublish' }));
-        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Page unpublished'));
+        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Page unpublished', SAVE_NOTICE));
         expect(api.mock.calls.at(-1)![1].body.published).toBe(false);
     });
 
@@ -240,38 +260,66 @@ describe('page editor', () => {
         expect(order()).toEqual(['Text', 'FAQ']);
         fireEvent.click(screen.getAllByRole('button', { name: 'Move up' })[1]);
         expect(order()).toEqual(['FAQ', 'Text']);
+        // A section with words in it asks first; Cancel keeps it.
         fireEvent.click(screen.getByRole('button', { name: 'Remove text section' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+        expect(order()).toEqual(['FAQ', 'Text']);
+        fireEvent.click(screen.getByRole('button', { name: 'Remove text section' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Remove section' }));
         expect(order()).toEqual(['FAQ']);
         expect(screen.getByTestId('preview')).toHaveTextContent('launch:1');
+    });
+});
+
+describe('the preview and the form together', () => {
+    it('goes to the section that is opened, and opens the section that is clicked', async () => {
+        renderWithQuery(<AdminLandingPageEditorPage />);
+        const row = await screen.findByRole('button', { name: /^Text/ });
+        expect(screen.getByTestId('preview')).not.toHaveAttribute('data-focus');
+        fireEvent.click(row);
+        expect(screen.getByTestId('preview')).toHaveAttribute('data-focus', 's1');
+        fireEvent.click(row);
+        expect(row).toHaveAttribute('aria-expanded', 'false');
+
+        fireEvent.click(screen.getByTestId('preview'));
+        expect(row).toHaveAttribute('aria-expanded', 'true');
+        expect(screen.getByLabelText('Body')).toHaveValue('We build things.');
+    });
+
+    it('lays the preview out at a phone’s width on request', async () => {
+        renderWithQuery(<AdminLandingPageEditorPage />);
+        expect(await screen.findByTestId('preview')).toHaveAttribute('data-width', '1280');
+        fireEvent.click(screen.getByRole('radio', { name: 'Phone' }));
+        expect(screen.getByTestId('preview')).toHaveAttribute('data-width', '390');
     });
 });
 
 describe('unsaved changes', () => {
     it('guards in-app navigation and reloads only while the page has unsaved edits', async () => {
         renderWithQuery(<AdminLandingPageEditorPage />);
-        await screen.findByRole('button', { name: 'Save' });
-        expect(wouldBlock()).toBe(false);
+        await screen.findByRole('button', { name: 'Save changes' });
+        expect(await wouldBlock()).toBe(false);
         await openPageSettings();
         fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'About the team' } });
         closePageSettings();
-        expect(wouldBlock()).toBe(true);
-        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        expect(await wouldBlock()).toBe(true);
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() => expect(toast.success).toHaveBeenCalled());
-        expect(wouldBlock()).toBe(false);
+        expect(await wouldBlock()).toBe(false);
     });
 
     it('guards the site settings too', async () => {
         renderWithQuery(<AdminLandingSitePage />);
         await openTab('Settings');
         fireEvent.change(await screen.findByLabelText('Site name'), { target: { value: 'Acme' } });
-        expect(wouldBlock()).toBe(true);
+        expect(await wouldBlock()).toBe(true);
     });
 
-    it('asks before leaving, and only leaves when confirmed', () => {
+    it('asks before leaving, and only leaves when confirmed', async () => {
         resolver.status = 'blocked';
         try {
-            render(<UnsavedChangesGuard when />);
-            expect(screen.getByText('Leave without saving?')).toBeInTheDocument();
+            renderWithQuery(<AdminLandingSitePage />);
+            expect(await screen.findByText('Leave without saving?')).toBeInTheDocument();
             fireEvent.click(screen.getByRole('button', { name: 'Leave' }));
             expect(resolver.proceed).toHaveBeenCalled();
         } finally {
@@ -280,14 +328,14 @@ describe('unsaved changes', () => {
     });
 });
 
-describe('preview color scheme', () => {
+describe('preview colour scheme', () => {
     it("starts in the theme's own scheme and switches between light and dark", async () => {
         renderWithQuery(<AdminLandingPageEditorPage />);
         const preview = await screen.findByTestId('preview');
         expect(preview).toHaveAttribute('data-scheme', 'light'); // Launch defaults to light
-        fireEvent.click(screen.getByRole('radio', { name: 'dark' }));
+        fireEvent.click(screen.getByRole('radio', { name: 'Dark' }));
         expect(screen.getByTestId('preview')).toHaveAttribute('data-scheme', 'dark');
-        expect(screen.getByRole('radio', { name: 'dark' })).toHaveAttribute('aria-checked', 'true');
+        expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true');
     });
 });
 
@@ -325,7 +373,7 @@ describe('site page', () => {
         renderWithQuery(<AdminLandingSitePage />);
         await openTab('Design');
         fireEvent.click(await screen.findByRole('radio', { name: /Bold/ }));
-        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Theme changed to Bold'));
+        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Theme changed to Bold', SAVE_NOTICE));
         expect(api).toHaveBeenCalledWith('/api/landing/site', {
             method: 'PUT',
             body: expect.objectContaining({ theme: 'bold' }),
@@ -338,7 +386,7 @@ describe('site page', () => {
         fireEvent.change(await screen.findByLabelText('Site name'), { target: { value: 'Acme Rockets' } });
         await openTab('Design');
         fireEvent.click(await screen.findByRole('radio', { name: /Bold/ }));
-        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Theme changed to Bold'));
+        await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Theme changed to Bold', SAVE_NOTICE));
         await openTab('Settings');
         expect(await screen.findByLabelText('Site name')).toHaveValue('Acme Rockets');
         expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled();
@@ -347,10 +395,10 @@ describe('site page', () => {
     it('saves edits from every tab with one save bar, shown only while something changed', async () => {
         renderWithQuery(<AdminLandingSitePage />);
         await openTab('Settings');
-        expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull();
+        expect(offeredSave()).toBeNull();
         fireEvent.change(await screen.findByLabelText('Site name'), { target: { value: 'Acme' } });
         await openTab('Design');
-        fireEvent.change(await screen.findByLabelText('Brand color'), { target: { value: '#2563eb' } });
+        fireEvent.change(await screen.findByLabelText('Brand colour'), { target: { value: '#2563eb' } });
         fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() =>
             expect(api).toHaveBeenCalledWith('/api/landing/site', {
@@ -358,16 +406,16 @@ describe('site page', () => {
                 body: expect.objectContaining({ name: 'Acme', brandColor: '#2563eb' }),
             }),
         );
-        await waitFor(() => expect(screen.queryByRole('button', { name: 'Save changes' })).toBeNull());
+        await waitFor(() => expect(offeredSave()).toBeNull());
     });
 
     it('takes you to the tab with the field that needs fixing', async () => {
         renderWithQuery(<AdminLandingSitePage />);
         await openTab('Design');
-        fireEvent.change(await screen.findByLabelText('Brand color'), { target: { value: 'blue' } });
+        fireEvent.change(await screen.findByLabelText('Brand colour'), { target: { value: 'blue' } });
         await openTab('Settings');
         fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-        expect(await screen.findByText('Use a hex color like #2563eb')).toBeInTheDocument();
+        expect(await screen.findByText('Use a hex colour like #2563eb')).toBeInTheDocument();
         expect(screen.getByRole('tab', { name: 'Design' })).toHaveAttribute('aria-selected', 'true');
     });
 
@@ -390,7 +438,7 @@ describe('site page', () => {
     });
 });
 
-describe('images and colors', () => {
+describe('images and colours', () => {
     it('picks a logo from the media library, stores the file (not its URL) and saves it with a brand color', async () => {
         const { container } = renderWithQuery(<AdminLandingSitePage />);
         await openTab('Design');
@@ -401,7 +449,7 @@ describe('images and colors', () => {
         expect(
             container.querySelector(`img[src="/api/files/public/otta-web/media/${'c'.repeat(32)}/thumb.webp"]`),
         ).not.toBeNull();
-        fireEvent.change(screen.getByLabelText('Brand color'), { target: { value: '#2563eb' } });
+        fireEvent.change(screen.getByLabelText('Brand colour'), { target: { value: '#2563eb' } });
         fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() =>
             expect(api).toHaveBeenCalledWith('/api/landing/site', {
@@ -437,11 +485,11 @@ describe('images and colors', () => {
     it('rejects a color that is not #rrggbb, and can go back to the theme’s own', async () => {
         renderWithQuery(<AdminLandingSitePage />);
         await openTab('Design');
-        fireEvent.change(await screen.findByLabelText('Brand color'), { target: { value: 'blue' } });
+        fireEvent.change(await screen.findByLabelText('Brand colour'), { target: { value: 'blue' } });
         fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
-        expect(await screen.findByText('Use a hex color like #2563eb')).toBeInTheDocument();
+        expect(await screen.findByText('Use a hex colour like #2563eb')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Reset' }));
-        expect(screen.getByLabelText('Brand color')).toHaveValue('');
+        expect(screen.getByLabelText('Brand colour')).toHaveValue('');
     });
 
     it('fills an empty image description from the library, but never overwrites one', async () => {
@@ -491,7 +539,7 @@ describe('social image', () => {
         fireEvent.change(await screen.findByLabelText('Site name'), { target: { value: 'Acme' } });
         fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('Saved, but…'));
-        expect(toast.success).toHaveBeenCalledWith('Site settings saved');
+        expect(toast.success).toHaveBeenCalledWith('Site settings saved', SAVE_NOTICE);
     });
 
     it('re-renders the image in the new theme’s fonts when the theme changes', async () => {
@@ -510,7 +558,7 @@ describe('social image', () => {
         expect(screen.getByRole('img', { name: 'Social image: About us' })).toBeInTheDocument();
         expect(screen.getByLabelText('Heading')).toHaveAttribute('placeholder', 'About us');
         closePageSettings();
-        fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+        fireEvent.click(screen.getByRole('button', { name: 'Save changes' }));
         await waitFor(() =>
             expect(share.withPageShareImage).toHaveBeenCalledWith(
                 'p1',
@@ -559,7 +607,7 @@ describe('preview links', () => {
 
     it('is not offered for published pages, which are public already', async () => {
         renderWithQuery(<AdminLandingPageEditorPage />);
-        await screen.findByRole('button', { name: 'Save' });
+        await screen.findByRole('button', { name: 'Save changes' });
         expect(screen.queryByRole('button', { name: 'Share preview' })).toBeNull();
     });
 });
@@ -606,6 +654,34 @@ describe('form entries inbox', () => {
         );
     });
 
+    it('leaves every entry unread until someone opens it', async () => {
+        renderWithQuery(<AdminLandingLeadsPage />);
+        await screen.findByText('1 new');
+        expect(screen.getByText('Pick an entry to read it here.')).toBeInTheDocument();
+        expect(api).not.toHaveBeenCalledWith(expect.stringMatching(/leads\/l/), expect.anything());
+    });
+
+    it('closes an entry when it is marked unread, so it stays unread', async () => {
+        renderWithQuery(<AdminLandingLeadsPage />);
+        fireEvent.click(await screen.findByRole('button', { name: /^Grace/ }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Mark unread' }));
+        await waitFor(() =>
+            expect(api).toHaveBeenCalledWith('/api/landing/leads/l3', { method: 'PATCH', body: { read: false } }),
+        );
+        expect(screen.getByText('Pick an entry to read it here.')).toBeInTheDocument();
+        expect(api).not.toHaveBeenCalledWith('/api/landing/leads/l3', { method: 'PATCH', body: { read: true } });
+    });
+
+    it('moves through the list with the arrow keys', async () => {
+        renderWithQuery(<AdminLandingLeadsPage />);
+        const ada = await screen.findByRole('button', { name: /^Ada/ });
+        ada.focus();
+        fireEvent.keyDown(ada, { key: 'ArrowDown' });
+        expect(screen.getByRole('button', { name: /^Grace/ })).toHaveFocus();
+        fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' });
+        expect(ada).toHaveFocus();
+    });
+
     it('filters to signups', async () => {
         renderWithQuery(<AdminLandingLeadsPage />);
         await screen.findByText('1 new');
@@ -616,7 +692,8 @@ describe('form entries inbox', () => {
 
     it('deletes only after confirming', async () => {
         renderWithQuery(<AdminLandingLeadsPage />);
-        fireEvent.click(await screen.findByRole('button', { name: 'Delete entry from ada@example.com' }));
+        fireEvent.click(await screen.findByRole('button', { name: /^Ada/ }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Delete the entry from ada@example.com' }));
         expect(api).not.toHaveBeenCalledWith('/api/landing/leads/l1', { method: 'DELETE' });
         fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
         await waitFor(() => expect(api).toHaveBeenCalledWith('/api/landing/leads/l1', { method: 'DELETE' }));
@@ -626,7 +703,7 @@ describe('form entries inbox', () => {
         const createObjectURL = vi.fn(() => 'blob:csv');
         Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() });
         renderWithQuery(<AdminLandingLeadsPage />);
-        expect(await screen.findByText(/Want an email when someone writes/)).toBeInTheDocument();
+        expect(await screen.findByRole('link', { name: 'Get it by email too' })).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Export CSV' }));
         await waitFor(() => expect(createObjectURL).toHaveBeenCalled());
         expect(api).toHaveBeenCalledWith('/api/landing/leads?format=csv', { responseType: 'blob' });
@@ -634,7 +711,7 @@ describe('form entries inbox', () => {
 
     it('shows the count of new entries on the landing site page', async () => {
         renderWithQuery(<AdminLandingSitePage />);
-        expect(await screen.findByRole('link', { name: /Form entries/ })).toHaveAttribute(
+        expect(await screen.findByRole('link', { name: /Inbox/ })).toHaveAttribute(
             'href',
             '/admin/content/landing/leads',
         );

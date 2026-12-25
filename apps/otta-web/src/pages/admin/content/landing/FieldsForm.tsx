@@ -1,8 +1,25 @@
-// Renders an editing form from @ottabase/ottalanding field descriptors — the same
+// Renders an editing form from @ottabase/ottalanding field descriptors: the same
 // descriptors that type and validate the content, so form, types and validation can't drift.
 
 import type { Fields, ListField, ScalarField } from '@ottabase/ottalanding';
-import { Button, Input, Label, NativeSelect, NativeSelectOption, Switch, Textarea } from '@ottabase/ui';
+import {
+    Button,
+    ConfirmDialog,
+    Field,
+    FieldContent,
+    FieldDescription,
+    FieldError,
+    FieldLabel,
+    Input,
+    InputGroup,
+    InputGroupAddon,
+    InputGroupButton,
+    InputGroupInput,
+    NativeSelect,
+    NativeSelectOption,
+    Switch,
+    Textarea,
+} from '@ottabase/ui';
 import type { FileSource } from '@ottabase/utils/media';
 import { ArrowDown, ArrowUp, ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { createContext, useContext, useId, useState } from 'react';
@@ -48,7 +65,7 @@ export function FieldsForm({
     const full = columns === 2 ? 'sm:col-span-2' : '';
     return (
         <FullWidth.Provider value={full}>
-            <div className={`grid gap-x-4 gap-y-5 ${columns === 2 ? 'sm:grid-cols-2' : ''}`}>
+            <div className={`grid items-start gap-x-4 gap-y-6 ${columns === 2 ? 'sm:grid-cols-2' : ''}`}>
                 {keys.map((key) => {
                     const field = fields[key];
                     if (field.kind === 'list') {
@@ -65,8 +82,8 @@ export function FieldsForm({
                     }
                     if (field.kind === 'group') {
                         return (
-                            <fieldset key={key} className={`space-y-3 ${full}`}>
-                                <legend className="mb-1.5 text-sm font-medium">{field.label}</legend>
+                            <fieldset key={key} className={`min-w-0 ${full}`}>
+                                <legend className="mb-3 text-sm font-medium">{field.label}</legend>
                                 <FieldsForm
                                     fields={field.fields}
                                     value={(value[key] as Value | undefined) ?? {}}
@@ -117,7 +134,7 @@ function ScalarInput({
     error?: string;
 }) {
     const full = useContext(FullWidth);
-    const wide = field.kind === 'textarea' || field.kind === 'lines';
+    const wide = field.kind === 'textarea' || field.kind === 'lines' || field.kind === 'image';
     const describedBy = error ? `${id}-error` : field.help ? `${id}-help` : undefined;
     const required = 'required' in field && field.required ? true : undefined;
     const common = {
@@ -129,17 +146,13 @@ function ScalarInput({
 
     if (field.kind === 'boolean') {
         return (
-            <div className={`flex items-start gap-3 ${full}`}>
+            <Field orientation="horizontal" className={full}>
+                <FieldContent>
+                    <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
+                    {field.help && <FieldDescription id={`${id}-help`}>{field.help}</FieldDescription>}
+                </FieldContent>
                 <Switch {...common} checked={Boolean(value)} onCheckedChange={onChange} />
-                <div className="space-y-0.5">
-                    <Label htmlFor={id}>{field.label}</Label>
-                    {field.help && (
-                        <p id={`${id}-help`} className="text-xs text-muted-foreground">
-                            {field.help}
-                        </p>
-                    )}
-                </div>
-            </div>
+            </Field>
         );
     }
 
@@ -157,33 +170,43 @@ function ScalarInput({
               ? field.placeholder
               : '#888888';
         control = (
-            <div className="flex items-center gap-2">
-                <input
-                    type="color"
-                    aria-label={`${field.label} picker`}
-                    value={shown}
-                    onChange={(e) => onChange(e.target.value)}
-                    className="h-9 w-10 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-1"
-                />
-                <Input
+            <InputGroup className="max-w-60">
+                <InputGroupAddon>
+                    {/* The swatch is the native picker, wearing the color it holds. */}
+                    <span
+                        className="relative size-5 rounded-sm border border-input has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-ring"
+                        style={{ backgroundColor: shown }}
+                    >
+                        <input
+                            type="color"
+                            aria-label={`${field.label} picker`}
+                            value={shown}
+                            onChange={(e) => onChange(e.target.value)}
+                            className="absolute -inset-1.5 size-8 cursor-pointer opacity-0"
+                        />
+                    </span>
+                </InputGroupAddon>
+                <InputGroupInput
                     {...common}
-                    className="w-36"
-                    placeholder="Theme default"
+                    className="font-mono text-sm"
+                    placeholder={`${shown}, the theme’s`}
                     value={hex}
                     onChange={(e) => onChange(e.target.value)}
                 />
                 {hex && (
-                    <Button type="button" variant="ghost" size="sm" onClick={() => onChange('')}>
-                        Reset
-                    </Button>
+                    <InputGroupAddon align="inline-end">
+                        <InputGroupButton onClick={() => onChange('')}>Reset</InputGroupButton>
+                    </InputGroupAddon>
                 )}
-            </div>
+            </InputGroup>
         );
     } else if (field.kind === 'textarea' || field.kind === 'lines') {
         control = (
             <Textarea
                 {...common}
                 rows={field.kind === 'lines' ? 4 : 3}
+                // Grows with the text where the browser can, so a long answer is read whole.
+                className="field-sizing-content max-h-80"
                 placeholder={field.placeholder}
                 value={
                     field.kind === 'lines'
@@ -217,21 +240,16 @@ function ScalarInput({
     }
 
     return (
-        <div className={`space-y-1.5 ${wide ? full : ''}`}>
-            <Label htmlFor={id}>{field.label}</Label>
+        <Field className={`gap-2 ${wide ? full : ''}`} data-invalid={error ? true : undefined}>
+            <FieldLabel htmlFor={id}>{field.label}</FieldLabel>
             {control}
+            {/* The error takes the help text's line, so nothing below it moves. */}
             {error ? (
-                <p id={`${id}-error`} className="text-sm text-destructive">
-                    {error}
-                </p>
+                <FieldError id={`${id}-error`}>{error}</FieldError>
             ) : (
-                field.help && (
-                    <p id={`${id}-help`} className="text-xs text-muted-foreground">
-                        {field.help}
-                    </p>
-                )
+                field.help && <FieldDescription id={`${id}-help`}>{field.help}</FieldDescription>
             )}
-        </div>
+        </Field>
     );
 }
 
@@ -249,11 +267,16 @@ type ListProps = {
 const isRowList = (field: ListField) =>
     Object.values(field.fields).every((f) => f.kind === 'text' || f.kind === 'url' || f.kind === 'email');
 
+/** Whether anything was put into it: an empty item goes without a question. */
+const hasContent = (value: Value) =>
+    Object.values(value).some((v) => (Array.isArray(v) ? v.some(Boolean) : v !== '' && v !== undefined && v !== false));
+
 function ListEditor(props: ListProps) {
     const { field, items, onChange, errors, path } = props;
     const full = useContext(FullWidth);
     // Expanded rich items, by index (moves and removals keep it in step).
     const [open, setOpen] = useState<boolean[]>([]);
+    const [removing, setRemoving] = useState<number | null>(null);
     const move = (from: number, to: number) => {
         const reorder = <T,>(list: T[]) => {
             const next = [...list];
@@ -280,39 +303,41 @@ function ListEditor(props: ListProps) {
             .flatMap(([, v]) => v ?? []);
 
     const actions = (i: number) => (
-        <div className="flex shrink-0 items-center">
+        <div className="flex shrink-0 items-center justify-end">
             <IconAction label={`Move ${item} ${i + 1} up`} disabled={i === 0} onClick={() => move(i, i - 1)}>
-                <ArrowUp className="h-3.5 w-3.5" />
+                <ArrowUp />
             </IconAction>
             <IconAction
                 label={`Move ${item} ${i + 1} down`}
                 disabled={i === items.length - 1}
                 onClick={() => move(i, i + 1)}
             >
-                <ArrowDown className="h-3.5 w-3.5" />
+                <ArrowDown />
             </IconAction>
-            <IconAction label={`Remove ${item} ${i + 1}`} destructive onClick={() => remove(i)}>
-                <Trash2 className="h-3.5 w-3.5" />
+            <IconAction
+                label={`Remove ${item} ${i + 1}`}
+                destructive
+                onClick={() => (hasContent(items[i]) ? setRemoving(i) : remove(i))}
+            >
+                <Trash2 />
             </IconAction>
         </div>
     );
 
     const subFields = Object.entries(field.fields);
     return (
-        <fieldset className={`min-w-0 space-y-2 ${full}`}>
-            <legend className="mb-1.5 text-sm font-medium">{field.label}</legend>
-            {field.help && <p className="-mt-1 text-xs text-muted-foreground">{field.help}</p>}
-
-            {items.length === 0 && <p className="text-sm text-muted-foreground">No {item}s yet.</p>}
+        <fieldset className={`min-w-0 ${full}`}>
+            <legend className="mb-2 text-sm font-medium">{field.label}</legend>
+            {field.help && <p className="-mt-1 mb-2 text-xs text-muted-foreground">{field.help}</p>}
 
             {isRowList(field) ? (
                 // One grid template for the headings and every row, so columns line up exactly:
                 // the first field (a label) narrower than the rest, then the row's actions.
                 <div
-                    className="space-y-2"
+                    className="grid gap-2"
                     style={{ '--cols': `2fr ${'3fr '.repeat(subFields.length - 1)}6rem` } as React.CSSProperties}
                 >
-                    {items.length > 0 && (
+                    {items.length > 0 && full && (
                         <div className="hidden gap-2 text-xs text-muted-foreground sm:grid sm:[grid-template-columns:var(--cols)]">
                             {subFields.map(([k, f]) => (
                                 <span key={k}>{f.label}</span>
@@ -322,9 +347,11 @@ function ListEditor(props: ListProps) {
                     {items.map((value, i) => {
                         const problems = rowErrors(i);
                         return (
-                            <div key={i} className="space-y-1">
-                                <div className="flex flex-col gap-2 rounded-lg border border-border p-2 sm:grid sm:items-center sm:border-0 sm:p-0 sm:[grid-template-columns:var(--cols)]">
-                                    {subFields.map(([k, f]) => {
+                            <div key={i} className="grid gap-1.5">
+                                <div
+                                    className={`grid grid-cols-[minmax(0,1fr)_auto] gap-2 rounded-lg border p-2 ${full ? 'sm:items-center sm:border-0 sm:p-0 sm:[grid-template-columns:var(--cols)]' : ''}`}
+                                >
+                                    {subFields.map(([k, f], at) => {
                                         const error = errors[`${path}.${i}.${k}`]?.[0];
                                         return (
                                             <Input
@@ -332,7 +359,8 @@ function ListEditor(props: ListProps) {
                                                 aria-label={`${field.itemLabel} ${i + 1} ${f.label.toLowerCase()}`}
                                                 aria-invalid={error ? true : undefined}
                                                 aria-required={'required' in f && f.required ? true : undefined}
-                                                className="min-w-0"
+                                                // The first shares its line with the row's actions; the rest take a line each.
+                                                className={`min-w-0 ${at ? 'col-span-2' : 'col-start-1 row-start-1'} ${full ? 'sm:col-auto sm:row-auto' : ''}`}
                                                 inputMode={f.kind === 'url' ? 'url' : undefined}
                                                 placeholder={f.placeholder ?? f.label}
                                                 value={(value[k] as string) ?? ''}
@@ -346,79 +374,103 @@ function ListEditor(props: ListProps) {
                                             />
                                         );
                                     })}
-                                    {actions(i)}
+                                    <div className={`col-start-2 row-start-1 ${full ? 'sm:col-auto sm:row-auto' : ''}`}>
+                                        {actions(i)}
+                                    </div>
                                 </div>
                                 {problems.length > 0 && (
-                                    <p className="text-sm text-destructive">{[...new Set(problems)].join(' ')}</p>
+                                    <p className="text-xs text-destructive-text">{[...new Set(problems)].join(' ')}</p>
                                 )}
                             </div>
                         );
                     })}
                 </div>
             ) : (
-                <div className="divide-y divide-border rounded-lg border border-border">
-                    {items.map((value, i) => {
-                        const problems = rowErrors(i).length > 0;
-                        const expanded = Boolean(open[i]) || problems;
-                        return (
-                            <div key={i}>
-                                <div className="flex items-center gap-1 py-1 pl-2 pr-1">
-                                    <button
-                                        type="button"
-                                        aria-expanded={expanded}
-                                        onClick={() =>
-                                            setOpen((o) => items.map((_, j) => (j === i ? !expanded : Boolean(o[j]))))
-                                        }
-                                        className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1.5 text-left text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                                    >
-                                        <ChevronRight
-                                            className={`h-4 w-4 shrink-0 text-muted-foreground transition-transform ${expanded ? 'rotate-90' : ''}`}
-                                            aria-hidden
-                                        />
-                                        <span className="truncate">
-                                            {summary(field, value) || (
-                                                <span className="text-muted-foreground">
-                                                    {field.itemLabel} {i + 1}
+                items.length > 0 && (
+                    <div className="divide-y overflow-hidden rounded-lg border">
+                        {items.map((value, i) => {
+                            const problems = rowErrors(i).length > 0;
+                            const expanded = Boolean(open[i]) || problems;
+                            return (
+                                <div key={i}>
+                                    <div className="flex items-center gap-1 pr-1.5 transition duration-fast hover:bg-muted/60">
+                                        <button
+                                            type="button"
+                                            aria-expanded={expanded}
+                                            onClick={() =>
+                                                setOpen((o) =>
+                                                    items.map((_, j) => (j === i ? !expanded : Boolean(o[j]))),
+                                                )
+                                            }
+                                            className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-md pl-2.5 pr-1 text-left text-sm -outline-offset-2"
+                                        >
+                                            <ChevronRight
+                                                className={`size-4 shrink-0 text-muted-foreground transition-transform duration-normal ${expanded ? 'rotate-90' : ''}`}
+                                                aria-hidden
+                                            />
+                                            <span className="truncate">
+                                                {summary(field, value) || (
+                                                    <span className="text-muted-foreground">
+                                                        {field.itemLabel} {i + 1}, empty so far
+                                                    </span>
+                                                )}
+                                            </span>
+                                            {problems && (
+                                                <span className="shrink-0 text-xs font-medium text-destructive-text">
+                                                    Needs a look
                                                 </span>
                                             )}
-                                        </span>
-                                        {problems && (
-                                            <span className="shrink-0 text-xs text-destructive">Needs attention</span>
-                                        )}
-                                    </button>
-                                    {actions(i)}
-                                </div>
-                                {expanded && (
-                                    <div className="border-t border-border bg-muted/20 p-4">
-                                        <FieldsForm
-                                            fields={field.fields}
-                                            value={value}
-                                            onChange={(next) => onChange(items.map((it, j) => (j === i ? next : it)))}
-                                            errors={errors}
-                                            path={`${path}.${i}.`}
-                                            columns={full ? 2 : 1}
-                                        />
+                                        </button>
+                                        {actions(i)}
                                     </div>
-                                )}
-                            </div>
-                        );
-                    })}
-                </div>
+                                    {expanded && (
+                                        <div className="border-t bg-muted/40 p-4">
+                                            <FieldsForm
+                                                fields={field.fields}
+                                                value={value}
+                                                onChange={(next) =>
+                                                    onChange(items.map((it, j) => (j === i ? next : it)))
+                                                }
+                                                errors={errors}
+                                                path={`${path}.${i}.`}
+                                                columns={full ? 2 : 1}
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+                            );
+                        })}
+                    </div>
+                )
             )}
 
-            {listError && <p className="text-sm text-destructive">{listError}</p>}
+            {listError && <p className="mt-2 text-xs text-destructive-text">{listError}</p>}
             <Button
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="-ml-2 text-muted-foreground hover:text-foreground"
+                className={items.length ? '-ml-2 mt-1.5' : 'border border-dashed border-input'}
                 disabled={items.length >= field.max}
                 onClick={add}
             >
-                <Plus className="mr-1.5 h-3.5 w-3.5" />
+                <Plus aria-hidden />
                 Add {item}
-                {items.length >= field.max && <span className="ml-1">(up to {field.max})</span>}
+                {items.length >= field.max && <span>(up to {field.max})</span>}
             </Button>
+
+            <ConfirmDialog
+                open={removing !== null}
+                onOpenChange={(next) => !next && setRemoving(null)}
+                title={`Remove ${nameOf(field, items, removing)}?`}
+                description="It goes from this draft. Nothing changes on the site until you save."
+                tone="destructive"
+                secondaryActionText="Cancel"
+                primaryActionText="Remove"
+                onConfirm={() => {
+                    if (removing !== null) remove(removing);
+                    setRemoving(null);
+                }}
+            />
         </fieldset>
     );
 }
@@ -433,6 +485,14 @@ function summary(field: ListField, value: Value): string {
     return '';
 }
 
+/** What a question about removing it calls the item: its own words, else its place in the list. */
+function nameOf(field: ListField, items: Value[], index: number | null): string {
+    const value = index === null ? undefined : items[index];
+    const words = value ? summary(field, value) : '';
+    if (!words) return `${field.itemLabel.toLowerCase()} ${(index ?? 0) + 1}`;
+    return `“${words.length > 48 ? `${words.slice(0, 47).trimEnd()}…` : words}”`;
+}
+
 function IconAction(props: {
     label: string;
     onClick: () => void;
@@ -444,12 +504,11 @@ function IconAction(props: {
         <Button
             type="button"
             variant="ghost"
-            size="icon"
-            className={`h-8 w-8 text-muted-foreground ${props.destructive ? 'hover:text-destructive' : ''}`}
+            size="icon-sm"
+            className={`text-muted-foreground [&_svg]:size-3.5 ${props.destructive ? 'hover:text-destructive-text' : ''}`}
             disabled={props.disabled}
             onClick={props.onClick}
             aria-label={props.label}
-            title={props.label}
         >
             {props.children}
         </Button>

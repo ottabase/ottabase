@@ -7,7 +7,7 @@
  */
 import { ORG_OWNER_PERMISSIONS } from '@ottabase/ottaorm/models';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { getOttabaseConfig } from '@/ottabase/config';
 import { fetchCalls, renderStudio, stubNetwork, type TestSessionUser } from './studioSessionHarness';
 
@@ -30,6 +30,11 @@ const liveStatusOptions = (select: HTMLElement) =>
         .filter((value) => value === 'published' || value === 'scheduled');
 
 describe('Publishing controls in platform-blog mode, for a workspace owner who is not a platform admin', () => {
+    // The editor is a large lazy route. Loaded here, its first import does not eat into the time a test waits for a button
+    beforeAll(async () => {
+        await import('../AdminBlogEditorPage');
+    }, 120_000);
+
     beforeEach(() => {
         localStorage.clear();
         expect(getOttabaseConfig().features.ottablog.mode).toBe('platform');
@@ -56,7 +61,7 @@ describe('Publishing controls in platform-blog mode, for a workspace owner who i
     it('the blurb editor offers no Publish and no live status', async () => {
         stubNetwork(signup);
         renderStudio(['/studio/new'], '/studio/new?contentType=blurb');
-        expect(await screen.findByRole('button', { name: 'Save' }, { timeout: 8000 })).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'Save draft' }, { timeout: 8000 })).toBeInTheDocument();
         expect({
             publish: screen.queryByRole('button', { name: LIVE }) !== null,
             liveStatuses: liveStatusOptions(screen.getByLabelText('Status')),
@@ -66,7 +71,7 @@ describe('Publishing controls in platform-blog mode, for a workspace owner who i
     it('the photo journal editor offers no Publish and no live status', async () => {
         stubNetwork(signup);
         renderStudio(['/studio/new'], '/studio/new?contentType=photo');
-        expect(await screen.findByRole('button', { name: 'Save' }, { timeout: 8000 })).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'Save draft' }, { timeout: 8000 })).toBeInTheDocument();
         expect({
             publish: screen.queryByRole('button', { name: LIVE }) !== null,
             liveStatuses: liveStatusOptions(screen.getByLabelText('Status')),

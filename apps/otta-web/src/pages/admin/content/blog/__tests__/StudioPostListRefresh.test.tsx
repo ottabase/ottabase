@@ -146,7 +146,7 @@ describe('Studio posts list stays in step with the server after row actions', ()
             listReloaded: listGets() > before,
             highlightLabel: within(rowAfter)
                 .getAllByRole('button')
-                .map((b) => b.getAttribute('title'))
+                .map((b) => b.getAttribute('aria-label'))
                 .find((t) => t === 'Highlight this post' || t === 'Remove highlight'),
         }).toEqual({ listReloaded: true, highlightLabel: 'Remove highlight' });
     }, 30_000);
@@ -212,9 +212,9 @@ describe('Studio posts list stays in step with the server after row actions', ()
 describe('Studio posts list after a delete from the editor', () => {
     const cases = [
         {
-            kind: 'blurb',
+            kind: 'thought',
             linkName: 'A passing thought',
-            deleteButton: /delete blurb/i,
+            deleteButton: /delete thought/i,
             post: { ...makePost('p_gone', 'Blurb title'), contentType: 'blurb', blurbText: 'A passing thought' },
         },
         {

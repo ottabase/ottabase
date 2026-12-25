@@ -3,23 +3,28 @@
 // which the server takes from the org switcher: the active org's posts, or in platform scope the
 // platform blog (null org).
 
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { PersonAvatar } from '@/components/Person';
+import { RelativeTime } from '@/components/RelativeTime';
 import type { CommentType } from '@/hooks/commentHooks';
 import { api, getErrorMessage } from '@/lib/api';
 import type { PaginatedResponse } from '@/lib/api-types';
+import { relativeTime } from '@ottabase/utils/timezone';
 import {
     Button,
-    Card,
+    cn,
     ConfirmDialog,
     Empty,
     EmptyDescription,
     EmptyIcon,
     EmptyTitle,
     PageHeader,
-    StatusChip,
+    SkeletonRows,
     Tag,
     toast,
+    ToggleGroup,
+    ToggleGroupItem,
 } from '@ottabase/ui';
-import { formatDateForUser } from '@ottabase/utils/timezone';
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Check, EyeOff, MessageSquare, Trash2 } from 'lucide-react';
 import { useState } from 'react';
@@ -38,7 +43,7 @@ interface QueuePost {
 type QueuePage = PaginatedResponse<CommentType> & { posts: QueuePost[] };
 
 const FILTERS: { status: QueueStatus; label: string }[] = [
-    { status: 'pending', label: 'Awaiting review' },
+    { status: 'pending', label: 'Waiting' },
     { status: 'hidden', label: 'Hidden' },
 ];
 const PER_PAGE = 25;
@@ -85,55 +90,58 @@ export function AdminCommentsPage() {
     const items = pages.flatMap((p) => p.data);
     const postsById = new Map(pages.flatMap((p) => p.posts).map((post) => [post.id, post]));
 
+    const total = pages[0]?.pagination.total ?? 0;
+
     return (
-        <div className="max-w-4xl space-y-8">
+        <div className="flex flex-col gap-8">
             <PageHeader
                 title="Comments"
-                description="A signed-out visitor's comment waits here until you approve it. Hidden comments stay out of sight until you restore them."
+                description="What a signed-out visitor writes waits here until you let it through."
             />
 
-            <div role="radiogroup" aria-label="Show" className="inline-flex rounded-lg border border-border p-1">
-                {FILTERS.map((f) => (
-                    <button
-                        key={f.status}
-                        type="button"
-                        role="radio"
-                        aria-checked={status === f.status}
-                        onClick={() => setStatus(f.status)}
-                        className={`rounded-md px-3 py-1.5 text-sm font-medium focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${status === f.status ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+            <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <ToggleGroup
+                        type="single"
+                        aria-label="Show"
+                        value={status}
+                        onValueChange={(value) => value && setStatus(value as QueueStatus)}
                     >
-                        {f.label}
-                    </button>
-                ))}
-            </div>
+                        {FILTERS.map((filter) => (
+                            <ToggleGroupItem key={filter.status} value={filter.status}>
+                                {filter.label}
+                            </ToggleGroupItem>
+                        ))}
+                    </ToggleGroup>
+                    {items.length > 0 && (
+                        <span className="text-sm tabular-nums text-muted-foreground" aria-live="polite">
+                            {status === 'pending'
+                                ? total === 1
+                                    ? `1 waiting, from ${relativeTime(items[0].createdAt)}`
+                                    : `${total.toLocaleString()} waiting, the oldest from ${relativeTime(items[0].createdAt)}`
+                                : `${total.toLocaleString()} hidden`}
+                        </span>
+                    )}
+                </div>
 
-            {queue.isLoading ? (
-                <div className="h-48 animate-pulse rounded-lg bg-muted/40" aria-busy="true" />
-            ) : queue.error ? (
-                <Empty tone="red">
-                    <EmptyTitle>The comments couldn't be loaded.</EmptyTitle>
-                    <EmptyDescription>{getErrorMessage(queue.error)}</EmptyDescription>
-                    <Button className="mt-2" variant="outline" onClick={() => queue.refetch()}>
-                        Try again
-                    </Button>
-                </Empty>
-            ) : items.length === 0 ? (
-                <Empty tone={status === 'pending' ? 'green' : undefined}>
-                    <EmptyIcon>
-                        <MessageSquare aria-hidden />
-                    </EmptyIcon>
-                    <EmptyTitle>
-                        {status === 'pending' ? 'Nothing waiting for review' : 'No hidden comments'}
-                    </EmptyTitle>
-                    <EmptyDescription>
-                        {status === 'pending'
-                            ? 'When a signed-out visitor comments on a post, the comment shows up here.'
-                            : 'Comments you hide show up here, so you can restore them.'}
-                    </EmptyDescription>
-                </Empty>
-            ) : (
-                <Card>
-                    <ul className="divide-y divide-border">
+                {queue.isLoading ? (
+                    <SkeletonRows label="Loading the comments" rows={3} />
+                ) : queue.error ? (
+                    <ApiErrorDisplay what="The comments" error={queue.error} onRetry={() => void queue.refetch()} />
+                ) : items.length === 0 ? (
+                    <Empty tone={status === 'pending' ? 'green' : undefined}>
+                        <EmptyIcon>
+                            <MessageSquare aria-hidden />
+                        </EmptyIcon>
+                        <EmptyTitle>{status === 'pending' ? 'Nobody is waiting' : 'No hidden comments'}</EmptyTitle>
+                        <EmptyDescription>
+                            {status === 'pending'
+                                ? 'When a signed-out visitor comments on a post, it shows up here first.'
+                                : 'A comment you hide comes here, so you can bring it back.'}
+                        </EmptyDescription>
+                    </Empty>
+                ) : (
+                    <ul className="flex flex-col divide-y rounded-xl border">
                         {items.map((comment) => (
                             <CommentRow
                                 key={comment.id}
@@ -143,16 +151,19 @@ export function AdminCommentsPage() {
                             />
                         ))}
                     </ul>
-                </Card>
-            )}
+                )}
 
-            {queue.hasNextPage && (
-                <div className="text-center">
-                    <Button variant="outline" onClick={() => queue.fetchNextPage()} loading={queue.isFetchingNextPage}>
-                        Load more
+                {queue.hasNextPage && (
+                    <Button
+                        variant="outline"
+                        className="self-center"
+                        onClick={() => queue.fetchNextPage()}
+                        loading={queue.isFetchingNextPage}
+                    >
+                        Show more
                     </Button>
-                </div>
-            )}
+                )}
+            </div>
         </div>
     );
 }
@@ -184,74 +195,81 @@ function CommentRow({
         onError: (err) => toast.error(getErrorMessage(err)),
     });
 
+    // A decided comment leaves at once and comes back only if the server refuses: the next one is what matters now
+    const leaving = setCommentStatus.isPending || setCommentStatus.isSuccess;
+
     return (
-        <li className="flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start">
-            <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                    <span className="font-medium text-foreground">{author}</span>
+        <li
+            className={cn(
+                'grid grid-cols-[2.25rem_minmax(0,1fr)] gap-x-4 gap-y-3 px-5 py-5 transition duration-normal ease-theme',
+                leaving && 'opacity-40',
+            )}
+        >
+            <PersonAvatar person={{ name: author, email: null, image: comment._user?.image ?? null }} />
+            <div className="flex min-w-0 flex-col gap-2">
+                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-sm">
+                    <span className="font-medium">{author}</span>
                     {isGuest && <Tag>Guest</Tag>}
-                    <StatusChip tone={status === 'pending' ? 'amber' : 'smoke'}>
-                        {status === 'pending' ? 'Pending' : 'Hidden'}
-                    </StatusChip>
-                    <span className="text-xs text-muted-foreground">{formatDateForUser(comment.createdAt)}</span>
+                    <span className="text-muted-foreground">
+                        <RelativeTime value={comment.createdAt} /> on{' '}
+                        {post ? (
+                            <a
+                                href={getPublicContentPath(post.slug, post.contentType)}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="link-line font-medium text-foreground"
+                            >
+                                {post.title || 'Untitled post'}
+                            </a>
+                        ) : comment.targetType === 'post' ? (
+                            'a post you cannot open'
+                        ) : (
+                            <Tag mono>{comment.targetType}</Tag>
+                        )}
+                    </span>
                 </div>
                 {/* Plain text: React escapes it, and pre-wrap keeps the commenter's line breaks. */}
-                <p className="whitespace-pre-wrap break-words text-sm text-foreground">{comment.body}</p>
-                <p className="text-xs text-muted-foreground">
-                    On{' '}
-                    {post ? (
-                        <a
-                            href={getPublicContentPath(post.slug, post.contentType)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="font-medium text-foreground underline-offset-4 hover:underline"
-                        >
-                            {post.title || 'Untitled post'}
-                        </a>
-                    ) : comment.targetType === 'post' ? (
-                        'a post you cannot open'
-                    ) : (
-                        <Tag mono>{comment.targetType}</Tag>
-                    )}
+                <p className="max-w-[72ch] whitespace-pre-wrap break-words text-[0.9375rem] leading-relaxed">
+                    {comment.body}
                 </p>
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-                <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={setCommentStatus.isPending}
-                    onClick={() => setCommentStatus.mutate('active')}
-                >
-                    <Check className="mr-1.5 h-4 w-4" aria-hidden />
-                    {status === 'pending' ? 'Approve' : 'Restore'}
-                </Button>
-                {status === 'pending' && (
+                <div className="flex items-center gap-1 pt-1">
                     <Button
                         size="sm"
-                        variant="ghost"
-                        disabled={setCommentStatus.isPending}
-                        onClick={() => setCommentStatus.mutate('hidden')}
+                        variant="outline"
+                        disabled={leaving}
+                        onClick={() => setCommentStatus.mutate('active')}
                     >
-                        <EyeOff className="mr-1.5 h-4 w-4" aria-hidden />
-                        Hide
+                        <Check className="draw-line" aria-hidden />
+                        {status === 'pending' ? 'Approve' : 'Restore'}
                     </Button>
-                )}
-                <Button
-                    size="icon-sm"
-                    variant="ghost"
-                    className="text-muted-foreground hover:text-destructive"
-                    disabled={setCommentStatus.isPending}
-                    onClick={() => setConfirming(true)}
-                    aria-label={`Delete comment from ${author}`}
-                >
-                    <Trash2 className="h-4 w-4" />
-                </Button>
+                    {status === 'pending' && (
+                        <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={leaving}
+                            onClick={() => setCommentStatus.mutate('hidden')}
+                        >
+                            <EyeOff className="draw-line" aria-hidden />
+                            Hide
+                        </Button>
+                    )}
+                    <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        className="ml-auto text-muted-foreground hover:text-destructive-text"
+                        disabled={leaving}
+                        onClick={() => setConfirming(true)}
+                        aria-label={`Delete comment from ${author}`}
+                    >
+                        <Trash2 className="draw-line" />
+                    </Button>
+                </div>
             </div>
             <ConfirmDialog
                 open={confirming}
                 onOpenChange={setConfirming}
                 title="Delete this comment?"
-                description={`The comment from ${author} will be removed for good. Replies to it stay, under a deleted placeholder.`}
+                description={`The comment from ${author} is removed for good. Replies to it stay, under a note that it was deleted.`}
                 tone="destructive"
                 secondaryActionText="Cancel"
                 primaryActionText="Delete"

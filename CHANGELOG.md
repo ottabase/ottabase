@@ -60,6 +60,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     - **The admin's own tools**: a permission check in a sentence, row-level security you can try as someone else, the
       audit log as days of sentences with CSV export, kill switches with what still works in each state, a database grid
       at full width, and migrations that lead with the result.
+    - **Writing looks like the page it becomes.** The post editor's canvas has the size and type of the published
+      article, thoughts and photo journals have editors of their own, and tags, categories and series can be reordered
+      by drag or keys. The media library is a wall of pictures at their own shape, and one picker serves every field
+      that takes a file.
     - **Everything outside the app follows**: setup draws the mark one confirmed step at a time, the operator, lockdown
       and short-link pages share its look, the three landing themes are new, every mail is one table layout with a real
       button and a dark version, and social images carry a large title.
@@ -201,6 +205,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Referrals**: clicks carry their campaign, a link to a name nobody has no longer blocks later ones, `/r/` works in
   development, and the public click route is rate limited.
 - **`toUTC` leaves text that names its own zone alone** (`2026-01-15T14:30:00Z`).
+- **Lists in the studio read every row.** Tags, categories, series, versions and changelog entries stopped at the first
+  15, so saving a post could drop tags it did not show. Publish times no longer drift by the time zone on each save, and
+  a failed save says "Not saved".
 - **`useFileUpload` keeps its limit when the list is full**, and removing a file stops its upload.
 - **Mails keep their links in plain text.** The text part dropped every address, so verify and reset mails had none.
   `renderEmail` takes a `preheader`, and sign-in mails say how many minutes the link works.

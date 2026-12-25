@@ -2,8 +2,15 @@
 // preview and the uploaded PNG come from the same function, so what you see is what gets shared.
 
 import { api, getErrorMessage } from '@/lib/api';
-import { SHARE_CARD_SIZE, themeAccent, themeFonts, type ShareCard, type SiteSettings } from '@ottabase/ottalanding';
-import { drawShareCard } from '@ottabase/ottalanding/react';
+import {
+    getTheme,
+    SHARE_CARD_SIZE,
+    themeAccent,
+    themeFonts,
+    type ShareCard,
+    type SiteSettings,
+} from '@ottabase/ottalanding';
+import { drawShareCard, shareCardFonts } from '@ottabase/ottalanding/react';
 import { fileUrl, type StoredFile } from '@ottabase/utils/media';
 
 /** What an empty heading / supporting text falls back to: the page's title, or the site's name. */
@@ -56,10 +63,9 @@ async function loadFonts(themeId: string) {
     // A slow font network must never block the editor: after 3s, draw with the fallback.
     await Promise.race([
         Promise.all(sheets).then(() =>
-            Promise.all([
-                document.fonts.load(`700 76px "${fonts.heading}"`),
-                document.fonts.load(`400 32px "${fonts.body}"`),
-            ]),
+            Promise.all(
+                shareCardFonts({ theme: getTheme(themeId).id, fonts }).map((font) => document.fonts.load(font)),
+            ),
         ),
         new Promise((resolve) => setTimeout(resolve, 3000)),
     ]);
@@ -111,6 +117,7 @@ export async function paintShareCard(
         siteName: site.name,
         domain: hostOf(site.siteUrl),
         fonts,
+        theme: getTheme(site.theme).id,
     });
     return warnings;
 }

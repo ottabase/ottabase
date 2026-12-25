@@ -1,38 +1,47 @@
+/**
+ * The media library, as a page of its own or as a picker inside a dialog. The files are the page. On the page a file
+ * opens its details beside the wall; in a picker what is chosen collects in a tray along the bottom.
+ */
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
 import { mediaLibraryHooks } from '@/hooks/mediaLibraryHooks';
 import { api, isApiError } from '@/lib/api';
 import { isOrgAdmin, useSession } from '@/lib/auth';
-import { hasGrantedPermission } from '@ottabase/utils/permissions';
 import type { MediaKind, MediaLibraryItemLike } from '@ottabase/medialibrary';
-import { formatMediaFileSize, getMediaDisplayTitle, toMediaSelectionPayload } from '@ottabase/medialibrary';
-import { MediaPreview } from '@ottabase/medialibrary/react';
+import {
+    formatMediaFileSize,
+    getMediaDisplayTitle,
+    toMediaSelectionPayload,
+    toMediaViewerItem,
+} from '@ottabase/medialibrary';
+import { MediaImmersiveLightbox, MediaPreview } from '@ottabase/medialibrary/react';
 import {
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
+    cn,
     ConfirmDialog,
-    CopyButton,
-    Indicator,
-    Input,
-    Textarea,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    PageHeader,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetTitle,
+    ToggleGroup,
+    ToggleGroupItem,
     useDebouncedValue,
+    SearchField,
 } from '@ottabase/ui';
-import {
-    IconCheck,
-    IconDeviceFloppy,
-    IconExternalLink,
-    IconLockOpen,
-    IconLoader2,
-    IconPhotoPlus,
-    IconSearch,
-    IconShieldOff,
-    IconTrash,
-    IconX,
-} from '@tabler/icons-react';
+import { hasGrantedPermission } from '@ottabase/utils/permissions';
+import { Grid2x2, Grid3x3, ImagePlus, ShieldOff, Square, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { MediaDetails, wordsOf, type MediaWords } from './MediaDetails';
+import { MediaGrid, MediaGridSkeleton } from './MediaGrid';
+import { countKinds } from './wallLayout';
+import { useFileDrag, useFileDrop } from './useFileDrag';
+import { useMediaUploads } from './useMediaUploads';
 
 /** A media row as `/api/ottaorm/media` returns it: with the URLs the server computed. */
 type MediaListItem = MediaLibraryItemLike;
@@ -42,6 +51,8 @@ interface MediaLibraryBrowserProps {
     description: string;
     emptyTitle: string;
     emptyDescription: string;
+    /** What the search box says it searches. */
+    searchLabel?: string;
     defaultWhere?: Record<string, unknown>;
     acceptKinds?: MediaKind[];
     showUpload?: boolean;
@@ -55,28 +66,55 @@ interface MediaLibraryBrowserProps {
     onSelectItems?: (items: ReturnType<typeof toMediaSelectionPayload>[]) => void;
 }
 
-interface UploadApiResponse {
-    success?: boolean;
-    error?: string;
-    file?: {
-        id?: string;
+const KINDS: Array<{ value: MediaKind; label: string }> = [
+    { value: 'image', label: 'Images' },
+    { value: 'video', label: 'Videos' },
+    { value: 'audio', label: 'Audio' },
+    { value: 'document', label: 'Documents' },
+    { value: 'archive', label: 'Archives' },
+    { value: 'other', label: 'Other' },
+];
+
+const SIZES = [
+    { value: 's', label: 'Small', row: '7rem', icon: Grid3x3 },
+    { value: 'm', label: 'Medium', row: '11rem', icon: Grid2x2 },
+    { value: 'l', label: 'Large', row: '17rem', icon: Square },
+] as const;
+type Size = (typeof SIZES)[number]['value'];
+const SIZE_KEY = 'ottabase.media.size';
+
+function useTileSize() {
+    const [size, setSize] = useState<Size>(() => {
+        try {
+            const stored = localStorage.getItem(SIZE_KEY);
+            return SIZES.some((item) => item.value === stored) ? (stored as Size) : 'm';
+        } catch {
+            return 'm';
+        }
+    });
+    const change = (next: Size) => {
+        setSize(next);
+        try {
+            localStorage.setItem(SIZE_KEY, next);
+        } catch {
+            // Private windows refuse storage; the size still changes
+        }
     };
+    return [size, change] as const;
 }
 
-const MEDIA_KIND_FILTERS: MediaKind[] = ['image', 'video', 'audio', 'document', 'archive', 'other'];
-
-function formatCreatedAt(value?: string | number | Date | null): string {
-    if (!value) {
-        return 'Unknown';
-    }
-
-    return new Date(value).toLocaleString(undefined, {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-    });
+/** Room for the details beside the wall. Below it they come over it instead. */
+function useRoomBeside() {
+    const query = '(min-width: 1024px)';
+    const [room, setRoom] = useState(() => window.matchMedia?.(query).matches ?? true);
+    useEffect(() => {
+        const media = window.matchMedia?.(query);
+        if (!media) return;
+        const change = () => setRoom(media.matches);
+        media.addEventListener('change', change);
+        return () => media.removeEventListener('change', change);
+    }, []);
+    return room;
 }
 
 export function MediaLibraryBrowser({
@@ -84,28 +122,29 @@ export function MediaLibraryBrowser({
     description,
     emptyTitle,
     emptyDescription,
+    searchLabel = 'Search the library',
     defaultWhere,
     acceptKinds,
     showUpload = true,
     allowDelete = true,
     mode = 'page',
-    confirmLabel = 'Use this media',
+    confirmLabel = 'Use this file',
     allowMultiselect = false,
     onSelectItem,
     onSelectItems,
 }: MediaLibraryBrowserProps) {
-    const rootRef = useRef<HTMLDivElement>(null);
-    const uploadInputRef = useRef<HTMLInputElement>(null);
+    const picker = mode === 'picker';
+    const multiple = picker && allowMultiselect;
+    const inputRef = useRef<HTMLInputElement>(null);
     const [searchValue, setSearchValue] = useState('');
     // Settled search text, so we don't fire a request on every keystroke
     const debouncedSearch = useDebouncedValue(searchValue.trim(), 300);
     const [activeKind, setActiveKind] = useState<MediaKind | 'all'>('all');
-    const [selectedId, setSelectedId] = useState<string | null>(null);
-    // Multi-select: ordered list of selected IDs (preserves pick order for insertion)
-    const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
-    const [isUploading, setIsUploading] = useState(false);
-    // Tracks per-file progress for serial uploads so the overlay can show "X of Y"
-    const [uploadProgress, setUploadProgress] = useState<{ current: number; total: number } | null>(null);
+    const [size, setSize] = useTileSize();
+    /** Selected ids, in the order they were picked. */
+    const [selected, setSelected] = useState<string[]>([]);
+    const [words, setWords] = useState<Record<string, MediaWords>>({});
+    const [viewing, setViewing] = useState<number | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<MediaListItem | null>(null);
     // Moderation is for admins (org admins, `media:manage`, platform admins); the server enforces it.
     const { user } = useSession();
@@ -113,60 +152,7 @@ export function MediaLibraryBrowser({
     const [showQuarantined, setShowQuarantined] = useState(false);
     const [quarantineTarget, setQuarantineTarget] = useState<MediaListItem | null>(null);
     const [isModerating, setIsModerating] = useState(false);
-    const [formValues, setFormValues] = useState({
-        title: '',
-        altText: '',
-        caption: '',
-    });
-
-    const multiSelectedSet = useMemo(() => new Set(multiSelectedIds), [multiSelectedIds]);
-
-    // Toggle an item in/out of the multi-selection set
-    const toggleMultiSelect = useCallback((id: string) => {
-        setMultiSelectedIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
-    }, []);
-
-    // When upload overlay is visible, lock only the nearest local scroll container.
-    // Early-return when not uploading so DOM traversal is skipped entirely.
-    useEffect(() => {
-        if (!isUploading || typeof window === 'undefined') {
-            return;
-        }
-
-        const findScrollableAncestor = (element: HTMLElement | null): HTMLElement | null => {
-            let current = element?.parentElement ?? null;
-            while (current) {
-                const style = window.getComputedStyle(current);
-                const hasScrollableOverflow =
-                    /(auto|scroll)/.test(style.overflowY) || /(auto|scroll)/.test(style.overflow);
-                if (hasScrollableOverflow && current.scrollHeight > current.clientHeight) {
-                    return current;
-                }
-                current = current.parentElement;
-            }
-            return null;
-        };
-
-        const scrollContainer = findScrollableAncestor(rootRef.current);
-        if (!scrollContainer) return;
-
-        const prevOverflow = scrollContainer.style.overflow;
-        const prevOverflowY = scrollContainer.style.overflowY;
-        const prevTouchAction = scrollContainer.style.touchAction;
-        const prevOverscrollBehavior = scrollContainer.style.overscrollBehavior;
-
-        scrollContainer.style.overflow = 'hidden';
-        scrollContainer.style.overflowY = 'hidden';
-        scrollContainer.style.touchAction = 'none';
-        scrollContainer.style.overscrollBehavior = 'contain';
-
-        return () => {
-            scrollContainer.style.overflow = prevOverflow;
-            scrollContainer.style.overflowY = prevOverflowY;
-            scrollContainer.style.touchAction = prevTouchAction;
-            scrollContainer.style.overscrollBehavior = prevOverscrollBehavior;
-        };
-    }, [isUploading]);
+    const beside = useRoomBeside();
 
     const whereClause = useMemo(() => {
         // The library is the `media` purpose: avatars, brand assets and attachments live elsewhere.
@@ -176,13 +162,12 @@ export function MediaLibraryBrowser({
             ...(defaultWhere || {}),
         };
         // Push kind filter to the server when a specific tab is active
-        if (activeKind !== 'all') {
-            clause.mediaKind = activeKind;
-        }
+        if (activeKind !== 'all') clause.mediaKind = activeKind;
+        else if (acceptKinds?.length === 1) clause.mediaKind = acceptKinds[0];
         return clause;
-    }, [activeKind, defaultWhere, showQuarantined]);
+    }, [activeKind, acceptKinds, defaultWhere, showQuarantined]);
 
-    const mediaListQuery = mediaLibraryHooks.useInfiniteList(
+    const list = mediaLibraryHooks.useInfiniteList(
         {
             where: whereClause,
             search: debouncedSearch || undefined,
@@ -190,794 +175,477 @@ export function MediaLibraryBrowser({
             orderDirection: 'desc',
         },
         36,
+        // The wall says it when the files do not come
+        { meta: { errorPresentation: 'inline' } },
     );
-    const [isSavingMetadata, setIsSavingMetadata] = useState(false);
+    const { refetch } = list;
+    const items = useMemo(() => {
+        const rows = (list.data?.pages?.flatMap((page) => page.data) ?? []) as MediaListItem[];
+        return acceptKinds ? rows.filter((item) => acceptKinds.includes(item.mediaKind)) : rows;
+    }, [list.data, acceptKinds]);
+    const total = list.data?.pages?.[0]?.total ?? items.length;
 
-    const items = useMemo(
-        () => (mediaListQuery.data?.pages?.flatMap((page) => page.data) ?? []) as MediaListItem[],
-        [mediaListQuery.data],
-    );
-
-    const allowedKinds = useMemo(() => acceptKinds ?? MEDIA_KIND_FILTERS, [acceptKinds]);
-
-    // Light client-side filter only for acceptKinds (restricts kinds in picker mode)
-    const filteredItems = useMemo(() => {
-        if (!acceptKinds) return items;
-        return items.filter((item) => acceptKinds.includes(item.mediaKind));
-    }, [acceptKinds, items]);
-
-    const selectedItem = useMemo(
-        () => filteredItems.find((item) => item.id === selectedId) ?? filteredItems[0] ?? null,
-        [filteredItems, selectedId],
-    );
-
-    // Ordered list of full item objects for the current multi-selection (capped at 5 for the card stack visual)
-    const multiSelectedItems = useMemo(
-        () =>
-            multiSelectedIds
-                .map((id) => filteredItems.find((item) => item.id === id))
-                .filter(Boolean) as MediaListItem[],
-        [multiSelectedIds, filteredItems],
-    );
-
-    const multiSelectionSummary = useMemo(() => {
-        if (multiSelectedItems.length === 0) return null;
-        const totalSize = multiSelectedItems.reduce((sum, item) => sum + (item.fileSize || 0), 0);
-        // Build a readable kinds breakdown, e.g. "3 images · 1 video"
-        const kindCounts = multiSelectedItems.reduce<Record<string, number>>((acc, item) => {
-            acc[item.mediaKind] = (acc[item.mediaKind] || 0) + 1;
-            return acc;
-        }, {});
-        const kindsSummary = Object.entries(kindCounts)
-            .map(([kind, count]) => `${count} ${kind}${count !== 1 ? 's' : ''}`)
-            .join(' · ');
-        return { totalSize, kindsSummary };
-    }, [multiSelectedItems]);
-
-    // Cards shown in the stack — keep to 5 so the fan stays readable
-    const stackCards = multiSelectedItems.slice(0, 5);
-
+    // What was picked stays picked while the wall under it is searched or filtered
+    const seen = useRef(new Map<string, MediaListItem>());
+    for (const item of items) seen.current.set(item.id, item);
+    const selectedItems = selected.flatMap((id) => seen.current.get(id) ?? []);
+    const current = picker ? null : (items.find((item) => item.id === selected[0]) ?? null);
+    // Kept on screen while the panel slides away
+    const [shown, setShown] = useState<MediaListItem | null>(null);
     useEffect(() => {
-        if (selectedItem && selectedId !== selectedItem.id) {
-            setSelectedId(selectedItem.id);
-        }
-    }, [selectedId, selectedItem]);
+        if (current) setShown(current);
+    }, [current]);
 
+    const refresh = useCallback(async () => {
+        await refetch();
+    }, [refetch]);
+
+    const { uploads, add, retry, dismiss } = useMediaUploads(async (ids) => {
+        await refresh();
+        // A fresh upload is nearly always the one that is wanted
+        if (ids.length > 0) setSelected((before) => (multiple ? [...before, ...ids] : [ids[ids.length - 1]]));
+    });
+    const rootRef = useRef<HTMLDivElement>(null);
+    const takesFiles = showUpload && !showQuarantined;
+    const held = useFileDrag(takesFiles);
+    useFileDrop(add, takesFiles, picker ? rootRef : undefined);
+
+    /** The tile of a file on the wall, once React has drawn it. */
+    const tileOf = (id: string) => rootRef.current?.querySelector<HTMLElement>(`[data-media-id="${CSS.escape(id)}"]`);
+    // The wall makes room for the details and its rows change: what was pressed stays in sight
+    const currentId = current?.id;
     useEffect(() => {
-        setFormValues({
-            title: selectedItem?.title || '',
-            altText: selectedItem?.altText || '',
-            caption: selectedItem?.caption || '',
-        });
-    }, [selectedItem?.altText, selectedItem?.caption, selectedItem?.id, selectedItem?.title]);
+        if (!currentId || !beside) return;
+        const timer = window.setTimeout(() => tileOf(currentId)?.scrollIntoView({ block: 'nearest' }), 360);
+        return () => window.clearTimeout(timer);
+    }, [currentId, beside]);
+    const closeDetails = () => {
+        // The panel goes inert with the focus still in it: hand it back to the file it was about
+        if (currentId) tileOf(currentId)?.focus({ preventScroll: true });
+        setSelected([]);
+    };
 
-    const refetchItems = useCallback(async () => {
-        await mediaListQuery.refetch();
-    }, [mediaListQuery.refetch]);
-
-    const handleUploadFiles = useCallback(
-        async (files: FileList | File[]) => {
-            const list = Array.from(files);
-            if (list.length === 0) {
-                return;
-            }
-
-            setIsUploading(true);
-            setUploadProgress({ current: 0, total: list.length });
-            let lastUploadedId: string | null = null;
-
-            try {
-                for (const file of list) {
-                    setUploadProgress((prev) => (prev ? { ...prev, current: prev.current + 1 } : null));
-                    const formData = new FormData();
-                    formData.append('file', file);
-                    formData.append('purpose', 'media');
-
-                    const payload = await api<UploadApiResponse>('/api/files', {
-                        method: 'POST',
-                        body: formData,
-                    });
-
-                    lastUploadedId = payload?.file?.id ?? lastUploadedId;
-                }
-
-                await refetchItems();
-                if (lastUploadedId) {
-                    setSelectedId(lastUploadedId);
-                }
-                toast.success(list.length === 1 ? 'Upload complete' : `${list.length} files uploaded`);
-            } catch (error) {
-                toast.error(error instanceof Error ? error.message : 'Upload failed');
-            } finally {
-                setIsUploading(false);
-                setUploadProgress(null);
-            }
-        },
-        [refetchItems],
-    );
-
-    const handleMetadataSave = useCallback(async () => {
-        if (!selectedItem) {
-            return;
-        }
-
-        setIsSavingMetadata(true);
-        try {
-            // Media rows change only through the files service; generic CRUD reads them.
-            await api(`/api/files/${encodeURIComponent(selectedItem.id)}`, {
-                method: 'PATCH',
-                body: {
-                    title: formValues.title || null,
-                    altText: formValues.altText || null,
-                    caption: formValues.caption || null,
-                },
-            });
-            await refetchItems();
-            toast.success('Metadata updated');
-        } catch (error) {
-            toast.error(error instanceof Error ? error.message : 'Failed to update media');
-        } finally {
-            setIsSavingMetadata(false);
-        }
-    }, [formValues.altText, formValues.caption, formValues.title, refetchItems, selectedItem]);
+    const pick = (item: MediaListItem) =>
+        setSelected((before) =>
+            multiple
+                ? before.includes(item.id)
+                    ? before.filter((id) => id !== item.id)
+                    : [...before, item.id]
+                : [item.id],
+        );
+    const use = (chosen: MediaListItem[]) => {
+        if (chosen.length === 0) return;
+        if (multiple) onSelectItems?.(chosen.map(toMediaSelectionPayload));
+        else onSelectItem?.(toMediaSelectionPayload(chosen[0]), chosen[0]);
+    };
+    const viewable = items.filter((item) => item.mediaKind === 'image' || item.mediaKind === 'video');
+    const view = (item: MediaListItem) => {
+        const index = viewable.findIndex((other) => other.id === item.id);
+        if (index >= 0) setViewing(index);
+        else window.open(item.url, '_blank', 'noopener,noreferrer');
+    };
 
     /** Quarantine (stop serving) or restore the selected file. Admins only. */
-    const handleModeration = useCallback(
-        async (item: MediaListItem, action: 'quarantine' | 'restore') => {
-            setIsModerating(true);
-            try {
-                const result = await api<{ purge?: 'purged' | 'manual' | 'none'; urls?: string[] }>(
-                    `/api/files/${encodeURIComponent(item.id)}/quarantine`,
-                    { method: action === 'quarantine' ? 'POST' : 'DELETE' },
-                );
-                await refetchItems();
-                setSelectedId(null);
-                if (action === 'restore') {
-                    toast.success('File restored: it is served again');
-                } else if (result?.purge === 'manual') {
-                    // Public files are cached as immutable: until purged, the edge keeps serving them.
-                    toast.warning('File quarantined. Its URLs are still cached: purge them in Cloudflare', {
-                        description: (result.urls ?? []).join('\n'),
-                        duration: 20000,
-                    });
-                } else {
-                    toast.success('File quarantined: it is no longer served');
-                }
-            } catch (error) {
-                toast.error(error instanceof Error ? error.message : 'Moderation failed');
-            } finally {
-                setIsModerating(false);
-                setQuarantineTarget(null);
+    const moderate = async (item: MediaListItem, action: 'quarantine' | 'restore') => {
+        setIsModerating(true);
+        try {
+            const result = await api<{ purge?: 'purged' | 'manual' | 'none'; urls?: string[] }>(
+                `/api/files/${encodeURIComponent(item.id)}/quarantine`,
+                { method: action === 'quarantine' ? 'POST' : 'DELETE' },
+            );
+            await refresh();
+            setSelected([]);
+            if (action === 'restore') {
+                toast.success('Restored. It is served again.');
+            } else if (result?.purge === 'manual') {
+                // Public files are cached as immutable: until purged, the edge keeps serving them.
+                toast.warning('Quarantined, but its addresses are still cached. Purge them in Cloudflare:', {
+                    description: (result.urls ?? []).join('\n'),
+                    duration: 20000,
+                });
+            } else {
+                toast.success('Quarantined. It is no longer served.');
             }
-        },
-        [refetchItems],
+        } catch (error) {
+            toast.error(error instanceof Error ? error.message : 'Nothing changed. Try again in a moment.');
+        } finally {
+            setIsModerating(false);
+            setQuarantineTarget(null);
+        }
+    };
+
+    const confirmDelete = async () => {
+        if (!deleteTarget) return;
+        try {
+            await api(`/api/files/${encodeURIComponent(deleteTarget.id)}`, { method: 'DELETE' });
+            setSelected((before) => before.filter((id) => id !== deleteTarget.id));
+            await refresh();
+        } catch (error) {
+            toast.error(
+                isApiError(error) || error instanceof Error
+                    ? error.message
+                    : 'It was not deleted. Try again in a moment.',
+            );
+        } finally {
+            setDeleteTarget(null);
+        }
+    };
+
+    const filtered = activeKind !== 'all' || debouncedSearch !== '';
+    const kinds = KINDS.filter((kind) => !acceptKinds || acceptKinds.includes(kind.value));
+    const row = SIZES.find((item) => item.value === size)?.row ?? '11rem';
+
+    const uploadButton = (variant: 'default' | 'outline') =>
+        showUpload && (
+            <Button type="button" variant={variant} onClick={() => inputRef.current?.click()}>
+                <Upload className="draw-line" />
+                Upload
+            </Button>
+        );
+
+    const detailsOf = (item: MediaListItem, onClose?: () => void) => (
+        <MediaDetails
+            key={item.id}
+            item={item}
+            words={words[item.id] ?? wordsOf(item)}
+            onWordsChange={(next) => setWords((before) => ({ ...before, [item.id]: next }))}
+            onSaved={async () => {
+                await refresh();
+                setWords(({ [item.id]: _saved, ...rest }) => rest);
+            }}
+            onOpen={() => view(item)}
+            onClose={onClose}
+            canModerate={canModerate}
+            moderating={isModerating}
+            onQuarantine={() => setQuarantineTarget(item)}
+            onRestore={() => void moderate(item, 'restore')}
+            onDelete={allowDelete ? () => setDeleteTarget(item) : undefined}
+        />
     );
 
-    const handleDelete = useCallback(async () => {
-        if (!deleteTarget) {
-            return;
-        }
-
-        try {
-            await api(`/api/files/${encodeURIComponent(deleteTarget.id)}`, {
-                method: 'DELETE',
-            });
-            await refetchItems();
-            setDeleteTarget(null);
-            if (selectedId === deleteTarget.id) {
-                setSelectedId(null);
-            }
-            toast.success('Media deleted');
-        } catch (error) {
-            const message = isApiError(error)
-                ? error.message
-                : error instanceof Error
-                  ? error.message
-                  : 'Delete failed';
-            toast.error(message);
-        }
-    }, [deleteTarget, refetchItems, selectedId]);
-
     return (
-        <div ref={rootRef} className="relative space-y-6">
-            {/* Global upload overlay: blocks the full browser (grid + details panel) during serial uploads */}
-            {isUploading && (
-                <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-background/80 backdrop-blur-xs">
-                    <IconLoader2 className="h-8 w-8 animate-spin text-primary" />
-                    <p className="text-sm font-medium text-foreground">
-                        {uploadProgress && uploadProgress.total > 1
-                            ? `Uploading file ${uploadProgress.current} of ${uploadProgress.total}…`
-                            : 'Uploading…'}
-                    </p>
+        <div
+            ref={rootRef}
+            data-slot="media-library"
+            className={cn('relative flex flex-col', picker ? 'min-h-full gap-4' : 'gap-8')}
+            style={{ '--row': `min(${row}, 32vw)` } as React.CSSProperties}
+        >
+            <input
+                ref={inputRef}
+                type="file"
+                multiple
+                className="hidden"
+                aria-label="Upload files"
+                accept={
+                    acceptKinds?.every((kind) => kind === 'image' || kind === 'video' || kind === 'audio')
+                        ? acceptKinds.map((kind) => `${kind}/*`).join(',')
+                        : undefined
+                }
+                onChange={(event) => {
+                    if (event.target.files) add(event.target.files);
+                    event.target.value = '';
+                }}
+            />
+
+            {picker ? (
+                <div className="flex flex-wrap items-end justify-between gap-3 pr-10">
+                    <div className="min-w-0">
+                        <h2 className="font-heading text-lg font-semibold tracking-[-0.025em]">{title}</h2>
+                        <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>
+                    </div>
+                    {uploadButton('outline')}
                 </div>
+            ) : (
+                <PageHeader
+                    title={title}
+                    description={description}
+                    actions={items.length > 0 || filtered || list.isLoading ? uploadButton('default') : undefined}
+                />
             )}
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-                <div className="space-y-1">
-                    <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
-                    <p className="text-sm leading-relaxed text-muted-foreground">{description}</p>
+
+            <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center gap-3">
+                    <SearchField label={searchLabel} value={searchValue} onChange={setSearchValue} />
+                    {kinds.length > 1 && (
+                        <div className="min-w-0 max-w-full overflow-x-auto rounded-md [scrollbar-width:none]">
+                            <ToggleGroup
+                                type="single"
+                                aria-label="Filter by kind"
+                                value={activeKind}
+                                onValueChange={(next) => next && setActiveKind(next as MediaKind | 'all')}
+                            >
+                                {[{ value: 'all' as const, label: 'All' }, ...kinds].map(({ value, label }) => (
+                                    <ToggleGroupItem key={value} value={value} className="shrink-0">
+                                        {label}
+                                    </ToggleGroupItem>
+                                ))}
+                            </ToggleGroup>
+                        </div>
+                    )}
+                    {canModerate && !picker && (
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-pressed={showQuarantined}
+                            aria-label="Quarantined files"
+                            className={cn(
+                                'text-muted-foreground',
+                                showQuarantined &&
+                                    'bg-warning-soft text-warning-text hover:bg-warning-soft hover:text-warning-text',
+                            )}
+                            onClick={() => {
+                                setShowQuarantined((value) => !value);
+                                setSelected([]);
+                            }}
+                        >
+                            <ShieldOff className="draw-line" />
+                        </Button>
+                    )}
+                    <div className="ml-auto flex items-center gap-4">
+                        {items.length > 0 && (
+                            <p role="status" className="whitespace-nowrap text-sm tabular-nums text-muted-foreground">
+                                {items.length < total
+                                    ? `${items.length} of ${total} files`
+                                    : `${total} ${total === 1 ? 'file' : 'files'}`}
+                            </p>
+                        )}
+                        <ToggleGroup
+                            type="single"
+                            aria-label="Size of the pictures"
+                            value={size}
+                            onValueChange={(next) => next && setSize(next as Size)}
+                            className="max-sm:hidden"
+                        >
+                            {SIZES.map(({ value, label, icon: Icon }) => (
+                                <ToggleGroupItem key={value} value={value} aria-label={label} data-icon-tip="">
+                                    <Icon className="size-4" />
+                                </ToggleGroupItem>
+                            ))}
+                        </ToggleGroup>
+                    </div>
                 </div>
 
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    {showUpload && (
-                        <>
-                            <input
-                                ref={uploadInputRef}
-                                type="file"
-                                multiple
-                                className="hidden"
-                                aria-label="Upload media files"
-                                onChange={(event) => {
-                                    if (event.target.files) {
-                                        handleUploadFiles(event.target.files);
-                                        event.target.value = '';
-                                    }
-                                }}
+                {list.error && (
+                    <ApiErrorDisplay
+                        what={picker ? 'The library' : 'The files'}
+                        error={list.error}
+                        onRetry={() => void refresh()}
+                    />
+                )}
+
+                <div
+                    className="flex items-start"
+                    onKeyDown={(event) => {
+                        if (event.key !== 'Escape' || picker || selected.length === 0 || event.defaultPrevented) return;
+                        closeDetails();
+                    }}
+                >
+                    <div className="min-w-0 flex-1">
+                        {list.isLoading ? (
+                            <MediaGridSkeleton />
+                        ) : items.length === 0 && uploads.length === 0 ? (
+                            !list.error && (
+                                <Empty>
+                                    <EmptyIcon>{showQuarantined ? <ShieldOff /> : <ImagePlus />}</EmptyIcon>
+                                    <EmptyTitle>
+                                        {filtered
+                                            ? 'Nothing matches'
+                                            : showQuarantined
+                                              ? 'Nothing is quarantined'
+                                              : emptyTitle}
+                                    </EmptyTitle>
+                                    <EmptyDescription>
+                                        {filtered
+                                            ? 'Try another word, or look at every kind of file.'
+                                            : showQuarantined
+                                              ? 'Files that are stopped from being served wait here.'
+                                              : emptyDescription}
+                                    </EmptyDescription>
+                                    {filtered ? (
+                                        <EmptyContent>
+                                            <Button
+                                                variant="outline"
+                                                onClick={() => {
+                                                    setSearchValue('');
+                                                    setActiveKind('all');
+                                                }}
+                                            >
+                                                Show everything
+                                            </Button>
+                                        </EmptyContent>
+                                    ) : (
+                                        !showQuarantined &&
+                                        showUpload && <EmptyContent>{uploadButton('default')}</EmptyContent>
+                                    )}
+                                </Empty>
+                            )
+                        ) : (
+                            <MediaGrid
+                                items={items}
+                                uploads={uploads}
+                                label={title}
+                                selected={selected}
+                                multiple={multiple}
+                                onPick={pick}
+                                onOpen={(item) => (picker ? !multiple && use([item]) : view(item))}
+                                onRetry={retry}
+                                onDismiss={dismiss}
                             />
-                            <Button
-                                type="button"
-                                onClick={() => uploadInputRef.current?.click()}
-                                disabled={isUploading}
-                            >
-                                <IconPhotoPlus className="mr-2 h-4 w-4" />
-                                {isUploading ? 'Uploading...' : 'Upload files'}
-                            </Button>
-                        </>
+                        )}
+                        {list.hasNextPage && (
+                            <div className="mt-6 flex justify-center">
+                                <Button
+                                    variant="outline"
+                                    onClick={() => list.fetchNextPage()}
+                                    loading={list.isFetchingNextPage}
+                                >
+                                    Show more
+                                </Button>
+                            </div>
+                        )}
+                    </div>
+
+                    {!picker && beside && (
+                        <aside
+                            aria-label="File details"
+                            inert={!current}
+                            className={cn(
+                                'sticky top-[calc(var(--header-h)+1.5rem)] max-h-[calc(100dvh-var(--header-h)-3rem)] shrink-0 overflow-hidden transition-[width,opacity] duration-slow ease-theme',
+                                current ? 'w-[23rem] opacity-100' : 'w-0 opacity-0',
+                            )}
+                            onTransitionEnd={(event) => {
+                                if (event.target === event.currentTarget && !current) setShown(null);
+                            }}
+                        >
+                            <div className="ml-8 max-h-[inherit] w-[21rem] overflow-y-auto border-l pb-6 pl-8 pr-1">
+                                {shown && detailsOf(current ?? shown, closeDetails)}
+                            </div>
+                        </aside>
                     )}
                 </div>
             </div>
 
-            <div className="flex flex-wrap gap-2">
-                <Button
-                    type="button"
-                    variant={activeKind === 'all' ? 'default' : 'ghost'}
-                    size="sm"
-                    onClick={() => setActiveKind('all')}
-                    className="rounded-full"
-                >
-                    All
-                </Button>
-                {allowedKinds.map((kind) => (
-                    <Button
-                        key={kind}
-                        type="button"
-                        variant={activeKind === kind ? 'default' : 'ghost'}
-                        size="sm"
-                        onClick={() => setActiveKind(kind)}
-                        className="rounded-full capitalize"
-                    >
-                        {kind}
-                    </Button>
-                ))}
-                {canModerate && mode === 'page' && (
-                    <Button
-                        type="button"
-                        variant={showQuarantined ? 'default' : 'ghost'}
-                        size="sm"
-                        aria-pressed={showQuarantined}
-                        onClick={() => {
-                            setShowQuarantined((value) => !value);
-                            setSelectedId(null);
-                        }}
-                        className="ml-auto rounded-full"
-                    >
-                        <IconShieldOff className="mr-1.5 h-4 w-4" />
-                        Quarantined
-                    </Button>
-                )}
-            </div>
+            {!picker && !beside && (
+                <Sheet open={current !== null} onOpenChange={(open) => !open && setSelected([])}>
+                    <SheetContent className="pt-14">
+                        <SheetTitle className="sr-only">File details</SheetTitle>
+                        <SheetDescription className="sr-only">
+                            What the file is and what can be done to it.
+                        </SheetDescription>
+                        {(current ?? shown) && detailsOf((current ?? shown) as MediaListItem)}
+                    </SheetContent>
+                </Sheet>
+            )}
 
-            <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_20rem]">
-                <Card className="min-h-[32rem] rounded-xl border-transparent bg-muted/40">
-                    <CardHeader>
-                        <div className="flex items-center justify-between gap-4">
-                            <div>
-                                <CardTitle className="text-[0.9375rem] font-semibold">Library</CardTitle>
-                                <CardDescription className="text-sm text-muted-foreground">
-                                    {filteredItems.length} item{filteredItems.length === 1 ? '' : 's'} available
-                                </CardDescription>
-                            </div>
-                            <div className="flex items-center gap-3">
-                                {/* Search moved here, next to the Library title */}
-                                <div className="relative min-w-[16rem]">
-                                    <IconSearch className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                                    <Input
-                                        value={searchValue}
-                                        onChange={(event) => setSearchValue(event.target.value)}
-                                        placeholder="Search files, titles, or captions..."
-                                        className={`h-9 bg-background pl-9 ${searchValue ? 'pr-8' : ''}`}
-                                    />
-                                    {searchValue && (
-                                        <button
-                                            type="button"
-                                            aria-label="Clear search"
-                                            onClick={() => setSearchValue('')}
-                                            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded text-muted-foreground transition-colors duration-normal hover:text-foreground focus:outline-hidden"
-                                        >
-                                            <IconX className="h-4 w-4" />
-                                        </button>
-                                    )}
-                                </div>
-                                {mediaListQuery.isLoading && (
-                                    <span className="inline-flex items-center rounded-full bg-background px-2.5 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                                        Refreshing
+            {picker && (
+                <div
+                    data-slot="media-tray"
+                    className="sticky -bottom-6 z-10 -mx-6 -mb-6 mt-auto flex min-h-[4.5rem] items-center gap-4 border-t bg-card px-6 py-3"
+                >
+                    {selectedItems.length === 0 ? (
+                        <p className="mr-auto text-sm text-muted-foreground">
+                            {multiple
+                                ? 'Pick as many as you like, in the order you want them.'
+                                : 'Pick a file, or drop one here.'}
+                        </p>
+                    ) : (
+                        <>
+                            <div aria-hidden="true" className="flex shrink-0 -space-x-5 max-sm:hidden">
+                                {selectedItems.slice(-4).map((item) => (
+                                    <span
+                                        key={item.id}
+                                        className="size-12 animate-in fade-in-0 zoom-in-90 overflow-hidden rounded-md shadow-[0_0_0_2px_hsl(var(--card))] duration-normal"
+                                    >
+                                        <MediaPreview item={item} mode="thumb" className="!rounded-none" />
                                     </span>
-                                )}
-                            </div>
-                        </div>
-                    </CardHeader>
-                    <CardContent>
-                        {mediaListQuery.isLoading && filteredItems.length === 0 ? (
-                            // Skeleton grid — card is muted, so pulse tiles use bg-background/60 to stay visible
-                            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4" aria-busy="true">
-                                <span className="sr-only">Loading media library…</span>
-                                {Array.from({ length: 8 }, (_, index) => (
-                                    <div
-                                        key={index}
-                                        className="aspect-[4/3] animate-pulse rounded-xl bg-background/60"
-                                    />
                                 ))}
                             </div>
-                        ) : filteredItems.length === 0 ? (
-                            <div className="flex min-h-[24rem] flex-col items-center justify-center gap-3 rounded-xl bg-muted/40 text-center">
-                                <div className="rounded-full bg-background p-4 ring-1 ring-border">
-                                    <IconPhotoPlus className="h-8 w-8 text-muted-foreground" />
-                                </div>
-                                <div className="space-y-1">
-                                    <p className="text-base font-medium text-foreground">{emptyTitle}</p>
-                                    <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
-                                        {emptyDescription}
-                                    </p>
-                                </div>
-                            </div>
-                        ) : (
-                            <>
-                                {/* Multi-select action bar — shown when at least one item is selected */}
-                                {allowMultiselect && mode === 'picker' && multiSelectedIds.length > 0 && (
-                                    <div className="mb-4 flex items-center justify-between rounded-lg border border-primary/30 bg-primary/5 px-4 py-2">
-                                        <span className="text-sm text-foreground">
-                                            {multiSelectedIds.length} item{multiSelectedIds.length === 1 ? '' : 's'}{' '}
-                                            selected
-                                        </span>
-                                        <div className="flex items-center gap-2">
-                                            <Button
-                                                type="button"
-                                                variant="ghost"
-                                                size="sm"
-                                                onClick={() => setMultiSelectedIds([])}
-                                            >
-                                                Clear selection
-                                            </Button>
-                                            <Button
-                                                type="button"
-                                                size="sm"
-                                                onClick={() => {
-                                                    // Collect payloads in the order they were selected
-                                                    const ordered = multiSelectedIds
-                                                        .map((id) => filteredItems.find((item) => item.id === id))
-                                                        .filter(Boolean) as MediaListItem[];
-                                                    onSelectItems?.(ordered.map(toMediaSelectionPayload));
-                                                }}
-                                            >
-                                                Insert {multiSelectedIds.length} item
-                                                {multiSelectedIds.length === 1 ? '' : 's'}
-                                            </Button>
-                                        </div>
-                                    </div>
-                                )}
-                                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                                    {filteredItems.map((item) => {
-                                        const itemTitle = getMediaDisplayTitle(item);
-                                        const isSelected = selectedItem?.id === item.id;
-                                        const isMultiSelected = multiSelectedSet.has(item.id);
-
-                                        return (
-                                            <button
-                                                key={item.id}
-                                                type="button"
-                                                onClick={() => {
-                                                    if (allowMultiselect && mode === 'picker') {
-                                                        // In multi-select mode toggling is the primary action;
-                                                        // also update the detail panel to show the last-clicked item
-                                                        toggleMultiSelect(item.id);
-                                                        setSelectedId(item.id);
-                                                    } else {
-                                                        setSelectedId(item.id);
-                                                    }
-                                                }}
-                                                onDoubleClick={() => {
-                                                    if (mode === 'picker' && !allowMultiselect && onSelectItem) {
-                                                        onSelectItem(toMediaSelectionPayload(item), item);
-                                                    }
-                                                }}
-                                                className={`relative overflow-hidden rounded-xl bg-background text-left transition-colors duration-normal ${
-                                                    isMultiSelected || isSelected
-                                                        ? 'ring-2 ring-primary'
-                                                        : 'ring-1 ring-border hover:bg-muted/40'
-                                                }`}
-                                            >
-                                                {/* Checkmark badge for multi-select */}
-                                                {allowMultiselect && mode === 'picker' && isMultiSelected && (
-                                                    <span className="absolute right-2 top-2 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground shadow">
-                                                        <IconCheck className="h-3 w-3" />
-                                                    </span>
-                                                )}
-                                                <div className="aspect-[4/3] overflow-hidden bg-muted/30">
-                                                    <MediaPreview
-                                                        item={item}
-                                                        className="h-full w-full rounded-none border-0"
-                                                    />
-                                                </div>
-                                                <div className="space-y-3 p-4">
-                                                    <div className="flex flex-wrap items-center gap-2">
-                                                        <span className="inline-flex items-center rounded-full bg-muted/40 px-2 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                            {item.mediaKind}
-                                                        </span>
-                                                        <span className="inline-flex items-center rounded-full bg-muted/40 px-2 py-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                            {formatMediaFileSize(item.fileSize)}
-                                                        </span>
-                                                    </div>
-                                                    <div>
-                                                        <p className="truncate text-sm font-medium text-foreground">
-                                                            {itemTitle}
-                                                        </p>
-                                                        <p className="truncate text-xs text-muted-foreground">
-                                                            {item.originalName}
-                                                        </p>
-                                                    </div>
-                                                    <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                        {formatCreatedAt(item.createdAt)}
-                                                    </p>
-                                                </div>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                                {mediaListQuery.hasNextPage && (
-                                    <div className="mt-6 flex justify-center">
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            onClick={() => mediaListQuery.fetchNextPage()}
-                                            disabled={mediaListQuery.isFetchingNextPage}
-                                        >
-                                            {mediaListQuery.isFetchingNextPage ? 'Loading...' : 'Load more'}
-                                        </Button>
-                                    </div>
-                                )}
-                            </>
-                        )}
-                    </CardContent>
-                </Card>
-
-                <Card className="h-fit rounded-xl border-transparent bg-muted/40 xl:sticky xl:top-6">
-                    <CardHeader>
-                        {allowMultiselect && mode === 'picker' && multiSelectedIds.length > 1 ? (
-                            <>
-                                <CardTitle className="text-[0.9375rem] font-semibold">
-                                    {multiSelectedIds.length} files selected
-                                </CardTitle>
-                                <CardDescription>
-                                    Use &ldquo;Insert {multiSelectedIds.length} items&rdquo; above to add them all at
-                                    once.
-                                </CardDescription>
-                            </>
-                        ) : (
-                            <>
-                                <CardTitle className="text-[0.9375rem] font-semibold">
-                                    {mode === 'picker' ? 'Selected asset' : 'File details'}
-                                </CardTitle>
-                                <CardDescription>
-                                    {selectedItem
-                                        ? 'Inspect and manage the selected file.'
-                                        : 'Select a file to inspect it.'}
-                                </CardDescription>
-                            </>
-                        )}
-                    </CardHeader>
-                    <CardContent className="space-y-5">
-                        {/* ── Multi-select stacked-card view ── */}
-                        {allowMultiselect && mode === 'picker' && multiSelectedIds.length > 1 ? (
-                            <>
-                                {/* Fan of up to 5 thumbnails */}
-                                {/* +N on the fan's corner when the selection exceeds the 5-card stack */}
-                                <div className="flex justify-center">
-                                    <Indicator
-                                        label={`+${multiSelectedIds.length - 5}`}
-                                        indicatorLabel={`${multiSelectedIds.length - 5} more selected`}
-                                        disabled={multiSelectedIds.length <= 5}
-                                        position="bottom-end"
-                                        offset={12}
-                                        className="h-[160px] w-[200px] items-center justify-center"
-                                    >
-                                        {stackCards.map((item, i) => {
-                                            const mid = (stackCards.length - 1) / 2;
-                                            const offset = i - mid;
-                                            // Spread cards in a fan: outermost cards are most rotated & offset
-                                            const rotate = offset * 9;
-                                            const translateX = offset * 22;
-                                            return (
-                                                <div
-                                                    key={item.id}
-                                                    className="absolute overflow-hidden rounded-xl border-2 border-background bg-muted/30 shadow-md"
-                                                    style={{
-                                                        width: '100px',
-                                                        height: '130px',
-                                                        transform: `rotate(${rotate}deg) translateX(${translateX}px)`,
-                                                        zIndex: i + 1,
-                                                    }}
-                                                >
-                                                    <MediaPreview
-                                                        item={item}
-                                                        className="h-full w-full rounded-none border-0"
-                                                        fit="cover"
-                                                    />
-                                                </div>
-                                            );
-                                        })}
-                                    </Indicator>
-                                </div>
-
-                                {/* Selection summary metadata */}
-                                {multiSelectionSummary && (
-                                    <div className="grid gap-3 text-sm">
-                                        <div className="grid grid-cols-2 gap-3">
-                                            <div>
-                                                <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                    Files
-                                                </p>
-                                                <p className="mt-1 font-medium text-foreground">
-                                                    {multiSelectedIds.length}
-                                                </p>
-                                            </div>
-                                            <div>
-                                                <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                    Total size
-                                                </p>
-                                                <p className="mt-1 text-foreground">
-                                                    {formatMediaFileSize(multiSelectionSummary.totalSize)}
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <div>
-                                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Breakdown
-                                            </p>
-                                            <p className="mt-1 text-foreground">{multiSelectionSummary.kindsSummary}</p>
-                                        </div>
-                                    </div>
-                                )}
-
-                                <Button
-                                    type="button"
-                                    className="w-full"
-                                    onClick={() => {
-                                        onSelectItems?.(multiSelectedItems.map(toMediaSelectionPayload));
-                                    }}
-                                >
-                                    Insert {multiSelectedIds.length} items
-                                </Button>
-                            </>
-                        ) : selectedItem ? (
-                            <>
-                                <div className="overflow-hidden rounded-xl bg-background ring-1 ring-border">
-                                    <div className="aspect-[4/3]">
-                                        <MediaPreview item={selectedItem} mode="detail" fit="contain" />
-                                    </div>
-                                </div>
-
-                                <div className="grid gap-3 text-sm">
-                                    <div>
-                                        <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                            File name
-                                        </p>
-                                        <p className="mt-1 break-all text-foreground">{selectedItem.originalName}</p>
-                                    </div>
-                                    <div>
-                                        <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                            Storage
-                                        </p>
-                                        <p className="mt-1 break-all text-foreground">{selectedItem.storageKey}</p>
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <div>
-                                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Type
-                                            </p>
-                                            <p className="mt-1 text-foreground">{selectedItem.mimeType}</p>
-                                        </div>
-                                        <div>
-                                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Audience
-                                            </p>
-                                            <p className="mt-1 capitalize text-foreground">{selectedItem.audience}</p>
-                                        </div>
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-3">
-                                        <div>
-                                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Size
-                                            </p>
-                                            <p className="mt-1 text-foreground">
-                                                {formatMediaFileSize(selectedItem.fileSize)}
-                                            </p>
-                                        </div>
-                                        <div>
-                                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Uploaded
-                                            </p>
-                                            <p className="mt-1 text-foreground">
-                                                {formatCreatedAt(selectedItem.createdAt)}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </div>
-
-                                {mode === 'page' && (
-                                    <div className="space-y-4">
-                                        <div className="space-y-2">
-                                            <label className="text-sm font-medium text-foreground">Title</label>
-                                            <Input
-                                                value={formValues.title}
-                                                onChange={(event) =>
-                                                    setFormValues((currentValues) => ({
-                                                        ...currentValues,
-                                                        title: event.target.value,
-                                                    }))
-                                                }
-                                                placeholder="Homepage hero image"
-                                            />
-                                        </div>
-                                        <div className="space-y-2">
-                                            <label className="text-sm font-medium text-foreground">Alt text</label>
-                                            <Textarea
-                                                value={formValues.altText}
-                                                onChange={(event) =>
-                                                    setFormValues((currentValues) => ({
-                                                        ...currentValues,
-                                                        altText: event.target.value,
-                                                    }))
-                                                }
-                                                placeholder="Describe this media for accessibility"
-                                                rows={3}
-                                            />
-                                        </div>
-                                        <div className="space-y-2">
-                                            <label className="text-sm font-medium text-foreground">Caption</label>
-                                            <Textarea
-                                                value={formValues.caption}
-                                                onChange={(event) =>
-                                                    setFormValues((currentValues) => ({
-                                                        ...currentValues,
-                                                        caption: event.target.value,
-                                                    }))
-                                                }
-                                                placeholder="Optional caption shown below the media"
-                                                rows={3}
-                                            />
-                                        </div>
-                                        <Button
-                                            type="button"
-                                            className="w-full"
-                                            onClick={handleMetadataSave}
-                                            disabled={isSavingMetadata}
-                                        >
-                                            <IconDeviceFloppy className="mr-2 h-4 w-4" />
-                                            {isSavingMetadata ? 'Saving...' : 'Save metadata'}
-                                        </Button>
-                                    </div>
-                                )}
-
-                                <div className="flex flex-col gap-2">
-                                    <Button
-                                        type="button"
-                                        variant={mode === 'picker' ? 'default' : 'outline'}
-                                        className="w-full"
-                                        // In multi-select mode, the action bar handles batch insertion;
-                                        // disable this button when more than one item is already selected
-                                        // so the user isn't confused about which path fires.
-                                        disabled={allowMultiselect && mode === 'picker' && multiSelectedIds.length > 1}
-                                        onClick={() => {
-                                            if (mode === 'picker' && onSelectItem) {
-                                                onSelectItem(toMediaSelectionPayload(selectedItem), selectedItem);
-                                            } else {
-                                                window.open(selectedItem.url, '_blank', 'noopener,noreferrer');
-                                            }
-                                        }}
-                                    >
-                                        {mode === 'picker' ? (
-                                            confirmLabel
-                                        ) : (
-                                            <>
-                                                <IconExternalLink className="mr-2 h-4 w-4" />
-                                                Open file
-                                            </>
-                                        )}
-                                    </Button>
-
-                                    {mode === 'page' && (
-                                        <>
-                                            <CopyButton
-                                                value={selectedItem.url}
-                                                label="media URL"
-                                                notify
-                                                variant="outline"
-                                                size="default"
-                                                className="w-full"
-                                            >
-                                                Copy URL
-                                            </CopyButton>
-
-                                            {canModerate &&
-                                                (selectedItem.status === 'quarantined' ? (
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        className="w-full"
-                                                        disabled={isModerating}
-                                                        onClick={() => handleModeration(selectedItem, 'restore')}
-                                                    >
-                                                        <IconLockOpen className="mr-2 h-4 w-4" />
-                                                        Restore
-                                                    </Button>
-                                                ) : (
-                                                    <Button
-                                                        type="button"
-                                                        variant="outline"
-                                                        className="w-full"
-                                                        disabled={isModerating}
-                                                        onClick={() => setQuarantineTarget(selectedItem)}
-                                                    >
-                                                        <IconShieldOff className="mr-2 h-4 w-4" />
-                                                        Quarantine
-                                                    </Button>
-                                                ))}
-
-                                            {allowDelete && (
-                                                <Button
-                                                    type="button"
-                                                    variant="destructive"
-                                                    className="w-full"
-                                                    onClick={() => setDeleteTarget(selectedItem)}
-                                                >
-                                                    <IconTrash className="mr-2 h-4 w-4" />
-                                                    Delete permanently
-                                                </Button>
-                                            )}
-                                        </>
+                            <div role="status" className="mr-auto min-w-0">
+                                <p className="truncate text-sm font-medium">
+                                    {selectedItems.length === 1
+                                        ? getMediaDisplayTitle(selectedItems[0])
+                                        : countKinds(selectedItems.map((item) => item.mediaKind))}
+                                </p>
+                                <p className="truncate text-[0.8125rem] tabular-nums text-muted-foreground">
+                                    {formatMediaFileSize(
+                                        selectedItems.reduce((sum, item) => sum + (item.fileSize || 0), 0),
                                     )}
-                                </div>
-                            </>
-                        ) : (
-                            <div className="rounded-lg border border-dashed border-border/60 px-4 py-10 text-center text-sm text-muted-foreground">
-                                Select a file from the library to view its preview and metadata.
+                                    {selectedItems.length === 1 && selectedItems[0].width && selectedItems[0].height
+                                        ? `, ${selectedItems[0].width} by ${selectedItems[0].height}`
+                                        : ''}
+                                </p>
                             </div>
-                        )}
-                    </CardContent>
-                </Card>
+                            <Button variant="ghost" onClick={() => setSelected([])} className="max-sm:hidden">
+                                Clear
+                            </Button>
+                        </>
+                    )}
+                    <Button disabled={selectedItems.length === 0} onClick={() => use(selectedItems)}>
+                        {multiple && selectedItems.length > 1
+                            ? `${confirmLabel} (${selectedItems.length})`
+                            : confirmLabel}
+                    </Button>
+                </div>
+            )}
+
+            {/* Wakes while files are held over the window, and takes them wherever they are let go */}
+            <div
+                aria-hidden="true"
+                className={cn(
+                    'pointer-events-none absolute z-20 grid place-items-center rounded-xl bg-card/90 transition-opacity duration-normal ease-theme',
+                    picker ? '-inset-3' : '-inset-4',
+                    held > 0 ? 'opacity-100' : 'opacity-0',
+                )}
+            >
+                <div
+                    className={cn(
+                        'absolute inset-0 rounded-xl border-2 border-dashed border-primary transition-transform duration-slow ease-theme',
+                        held > 0 ? 'scale-100' : 'scale-[0.98]',
+                    )}
+                />
+                <p className="sticky top-1/2 flex flex-col items-center gap-3 font-heading text-xl font-semibold tracking-[-0.03em]">
+                    <Upload className={cn('size-8 text-primary', held > 0 && 'draw-in')} strokeWidth={1.5} />
+                    {held > 1 ? `Drop ${held} files to add them` : 'Drop it to add it'}
+                </p>
             </div>
+
+            <MediaImmersiveLightbox
+                items={viewable.map(toMediaViewerItem)}
+                activeIndex={viewing ?? 0}
+                isOpen={viewing !== null}
+                canGoPrevious={viewable.length > 1}
+                canGoNext={viewable.length > 1}
+                onClose={() => {
+                    // Back on the wall, the last file looked at is the one that is selected
+                    if (viewing !== null && viewable[viewing]) setSelected([viewable[viewing].id]);
+                    setViewing(null);
+                }}
+                onPrevious={() => setViewing((at) => ((at ?? 0) - 1 + viewable.length) % viewable.length)}
+                onNext={() => setViewing((at) => ((at ?? 0) + 1) % viewable.length)}
+                onSelectIndex={setViewing}
+            />
 
             <ConfirmDialog
                 open={Boolean(deleteTarget)}
                 onOpenChange={(open) => !open && setDeleteTarget(null)}
-                a11yTitle="Delete this media item"
-                hideTitle
-                description="This permanently removes the file from storage and the media library. This action cannot be undone."
+                title="Delete this file?"
+                description={`“${deleteTarget ? getMediaDisplayTitle(deleteTarget) : ''}” goes from the library and from storage. Posts that show it will have a gap. This cannot be undone.`}
                 tone="destructive"
                 secondaryActionText="Cancel"
                 primaryActionText="Delete"
-                onConfirm={handleDelete}
+                onConfirm={confirmDelete}
             />
 
             <ConfirmDialog
                 open={Boolean(quarantineTarget)}
                 onOpenChange={(open) => !open && setQuarantineTarget(null)}
-                a11yTitle="Quarantine this file"
-                hideTitle
-                description="The file stops being served everywhere (a public file leaves the public bucket and its URLs are purged from the cache when purging is configured). It stays in storage, and you can restore it."
+                title="Quarantine this file?"
+                description="It stops being served everywhere, and its addresses are cleared from the cache where that is set up. It stays in storage, and you can restore it."
                 tone="destructive"
                 secondaryActionText="Cancel"
                 primaryActionText="Quarantine"
-                onConfirm={() => quarantineTarget && handleModeration(quarantineTarget, 'quarantine')}
+                onConfirm={() => quarantineTarget && void moderate(quarantineTarget, 'quarantine')}
             />
         </div>
     );

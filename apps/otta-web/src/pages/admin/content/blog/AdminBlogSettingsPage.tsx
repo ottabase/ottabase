@@ -1,50 +1,65 @@
 /**
- * Admin Content Settings Page
- *
- * Manage content themes and plugins, and run the one-time demo content seed.
+ * What the blog looks like, which languages it speaks, and what is plugged into it. Everything here takes effect as it is
+ * changed, except the languages, which are saved together.
  */
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
 import { isPlatformAdmin, useSession } from '@/lib/auth';
-import type { BlogLanguageConfig, StudioPluginState, StudioThemeState } from '@ottabase/ottablog';
+import type { PaginatedResponse } from '@/lib/api-types';
+import { useBlogStudio } from '@/ottabase/blog/studio';
+import { getTheme, type BlogLanguageConfig, type StudioPluginState, type StudioThemeState } from '@ottabase/ottablog';
 import { useApiMutation, useApiQuery } from '@ottabase/ottaorm/client';
 import {
     AlertDialog,
     AlertDialogAction,
-    AlertDialogCancel,
     AlertDialogContent,
     AlertDialogDescription,
     AlertDialogFooter,
     AlertDialogHeader,
     AlertDialogTitle,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
+    ChoiceTile,
+    ChoiceTiles,
+    Field,
+    FieldDescription,
+    FieldGroup,
+    FieldLabel,
     Input,
     NumberInput,
-    Label,
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
+    PageSection,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetFooter,
+    SheetHeader,
+    SheetTitle,
+    Skeleton,
+    Switch,
     Textarea,
+    ToggleGroup,
+    ToggleGroupItem,
 } from '@ottabase/ui';
-import { Link } from '@tanstack/react-router';
-import { Loader2, Palette, Puzzle, Settings, Sparkles } from 'lucide-react';
+import { Check, SlidersHorizontal } from 'lucide-react';
 import { useCallback, useState } from 'react';
-import { BlogAdminNav } from './BlogAdminNav';
+import { BlogHeader } from './BlogAdminNav';
 import { BlogLanguageSettingsCard } from './BlogLanguageSettingsCard';
-import { useBlogSurface } from './blogAdminPaths';
+import { ThemePreview, type ThemePreviewProps } from './ThemePreview';
 
 const SETTINGS_ENTITY = 'blog_settings' as const;
+
+/** The newest post with a picture stands in the theme previews, so they show this blog and not a stock one. */
+const PREVIEW_POST_QUERY = new URLSearchParams({
+    page: '1',
+    perPage: '12',
+    orderBy: 'publishedAt',
+    orderDirection: 'desc',
+    where: JSON.stringify({ status: 'published', contentType: 'blog' }),
+}).toString();
+
+const POSITIONS = [
+    { value: 'beginning', label: 'At the start' },
+    { value: 'end', label: 'At the end' },
+    { value: 'random', label: 'Somewhere in it' },
+] as const;
 
 interface StudioStateResponse {
     activeThemeId: string | null;
@@ -101,16 +116,17 @@ function formToPluginConfig(form: ContentInjectorConfigForm): Record<string, unk
 }
 
 export function AdminBlogSettingsPage() {
-    const surface = useBlogSurface();
+    useBlogStudio();
     const {
         data: state,
         isLoading,
-        isError,
         error,
+        refetch,
     } = useApiQuery<StudioStateResponse>({
         entity: SETTINGS_ENTITY,
         queryKey: ['state'],
         endpoint: '/api/blog/studio/state?full=1',
+        queryOptions: { meta: { errorPresentation: 'inline' } },
     });
     const [alertDialog, setAlertDialog] = useState<{ open: boolean; title: string; message: string }>({
         open: false,
@@ -130,7 +146,11 @@ export function AdminBlogSettingsPage() {
         invalidateEntities: [SETTINGS_ENTITY],
         mutationOptions: {
             onError: () =>
-                setAlertDialog({ open: true, title: 'Error', message: 'Failed to activate theme. Please try again.' }),
+                setAlertDialog({
+                    open: true,
+                    title: 'The theme was not changed',
+                    message: 'The blog looks as it did. Try again in a moment.',
+                }),
         },
     });
 
@@ -140,7 +160,11 @@ export function AdminBlogSettingsPage() {
         invalidateEntities: [SETTINGS_ENTITY],
         mutationOptions: {
             onError: () =>
-                setAlertDialog({ open: true, title: 'Error', message: 'Failed to update plugin. Please try again.' }),
+                setAlertDialog({
+                    open: true,
+                    title: 'The plugin was not changed',
+                    message: 'It is as it was. Try again in a moment.',
+                }),
         },
     });
 
@@ -162,8 +186,8 @@ export function AdminBlogSettingsPage() {
                 setDemoSeedResult(null);
                 setAlertDialog({
                     open: true,
-                    title: 'Could not seed demo content',
-                    message: 'Seeding requires the platform owner role. Check your access and try again.',
+                    title: 'No posts were added',
+                    message: 'Only the platform owner can add the sample posts. Check your access and try again.',
                 });
             },
         },
@@ -178,8 +202,8 @@ export function AdminBlogSettingsPage() {
             onError: () =>
                 setAlertDialog({
                     open: true,
-                    title: 'Error',
-                    message: 'Failed to save plugin config. Please try again.',
+                    title: 'The plugin settings were not saved',
+                    message: 'Your changes are still in the form. Try again in a moment.',
                 }),
         },
     });
@@ -188,6 +212,11 @@ export function AdminBlogSettingsPage() {
         (themeId: string) => activateThemeMutation.mutate({ themeId }),
         [activateThemeMutation],
     );
+
+    // The blog changes as a theme is picked: one switch at a time
+    const choose = (themeId: string) => {
+        if (!activateThemeMutation.isPending) activateTheme(themeId);
+    };
 
     const setPluginEnabled = useCallback(
         (pluginId: string, enabled: boolean) => setPluginEnabledMutation.mutate({ pluginId, enabled }),
@@ -222,27 +251,39 @@ export function AdminBlogSettingsPage() {
         );
     }, [configModal.plugin, configForm, savePluginConfigMutation]);
 
-    if (isError && error) {
+    const { data: recent } = useApiQuery<PaginatedResponse<NonNullable<ThemePreviewProps['post']>>>({
+        entity: 'posts',
+        queryKey: ['list', 'theme-preview'],
+        endpoint: `/api/ottaorm/posts?${PREVIEW_POST_QUERY}`,
+        // Without it the previews show a stock post: nothing to tell anyone about
+        queryOptions: { staleTime: 5 * 60_000, meta: { errorPresentation: 'inline' } },
+    });
+    const previewPost = Array.isArray(recent?.data) ? (recent.data.find((post) => post.heroImage) ?? null) : null;
+
+    const head = (
+        <BlogHeader
+            title="Blog settings"
+            description="How the blog looks, what it speaks and what is plugged into it."
+        />
+    );
+
+    if (error && !state) {
         return (
-            <div className="space-y-6">
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                    Failed to load studio state.
-                </div>
-                <Button asChild variant="outline">
-                    <Link to={surface.contentPath}>Back to Blog</Link>
-                </Button>
+            <div className="flex flex-col gap-8">
+                {head}
+                <ApiErrorDisplay what="The blog’s settings" error={error} onRetry={() => void refetch()} />
             </div>
         );
     }
 
-    if (!state) {
+    if (!state || isLoading) {
         return (
-            <div className="space-y-6" aria-busy="true">
-                <span className="sr-only">Loading content studio...</span>
-                <div className="h-8 w-64 animate-pulse rounded-xl bg-muted/40" />
-                <div className="grid gap-6 md:grid-cols-2">
-                    <div className="h-64 animate-pulse rounded-xl bg-muted/40" />
-                    <div className="h-64 animate-pulse rounded-xl bg-muted/40" />
+            <div className="flex flex-col gap-8" aria-busy="true">
+                {head}
+                <span className="sr-only">Loading the settings</span>
+                <div className="grid gap-6 sm:grid-cols-2">
+                    <Skeleton className="aspect-[4/3] rounded-xl" />
+                    <Skeleton className="aspect-[4/3] rounded-xl" />
                 </div>
             </div>
         );
@@ -253,172 +294,111 @@ export function AdminBlogSettingsPage() {
         supportedLanguages: [{ code: 'en', name: 'English', nativeName: 'English' }],
         fallbackToDefault: true,
     };
+    const changingTheme = activateThemeMutation.isPending ? activateThemeMutation.variables?.themeId : null;
+    const changingPlugin = setPluginEnabledMutation.isPending ? setPluginEnabledMutation.variables?.pluginId : null;
+    const plugin = configModal.plugin;
 
     return (
-        <div className="space-y-8">
-            <BlogAdminNav />
+        <div className="flex flex-col gap-8">
+            {head}
 
-            <div className="space-y-1.5">
-                <h1 className="text-2xl font-semibold tracking-[-0.015em]">Content settings</h1>
-                <p className="max-w-3xl text-muted-foreground">
-                    Manage themes, plugins, and the languages your readers can use.
-                </p>
-            </div>
+            {state.themes.length > 0 && (
+                <section aria-labelledby="look-title">
+                    <h2 id="look-title" className="sr-only">
+                        Theme
+                    </h2>
+                    <ChoiceTiles
+                        aria-label="Theme"
+                        className="gap-x-6 sm:grid-cols-2"
+                        value={changingTheme ?? state.themes.find((theme) => theme.isActive)?.themeId ?? ''}
+                        manual
+                        onValueChange={choose}
+                    >
+                        {state.themes.map((theme) => {
+                            const about = getTheme(theme.themeId)?.metadata;
+                            return (
+                                <ChoiceTile
+                                    key={theme.id}
+                                    value={theme.themeId}
+                                    picture={<ThemePreview theme={theme} post={previewPost} className="aspect-[4/3]" />}
+                                    title={about?.name ?? theme.name}
+                                    description={about?.description ?? theme.description}
+                                />
+                            );
+                        })}
+                    </ChoiceTiles>
+                </section>
+            )}
 
             <BlogLanguageSettingsCard config={languageConfig} />
 
-            {isLoading ? (
-                <div className="grid gap-6 md:grid-cols-2" aria-busy="true">
-                    <span className="sr-only">Loading themes and plugins...</span>
-                    <div className="h-64 animate-pulse rounded-xl bg-muted/40" />
-                    <div className="h-64 animate-pulse rounded-xl bg-muted/40" />
-                </div>
-            ) : (
-                <div className="grid gap-6 md:grid-cols-2">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                                <Palette className="h-4 w-4 text-muted-foreground" />
-                                Themes
-                            </CardTitle>
-                            <CardDescription>Choose the active theme for your blog.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-3">
-                            {state?.themes?.length ? (
-                                state.themes.map((theme) => (
-                                    <div
-                                        key={theme.id}
-                                        className="flex items-center justify-between rounded-lg bg-background p-3 ring-1 ring-border"
-                                    >
-                                        <div className="min-w-0 flex-1">
-                                            <p className="text-sm font-medium">{theme.name}</p>
-                                            {theme.description && (
-                                                <p className="text-sm leading-relaxed text-muted-foreground">
-                                                    {theme.description}
-                                                </p>
-                                            )}
-                                            {(theme.version || theme.author) && (
-                                                <p className="mt-0.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                    {[
-                                                        theme.version && `v${theme.version}`,
-                                                        theme.author && `by ${theme.author}`,
-                                                    ]
-                                                        .filter(Boolean)
-                                                        .join(' · ')}
-                                                </p>
-                                            )}
-                                        </div>
-                                        <Button
-                                            variant={theme.isActive ? 'default' : 'outline'}
-                                            size="sm"
-                                            onClick={() => activateTheme(theme.themeId)}
-                                            disabled={theme.isActive}
-                                        >
-                                            {theme.isActive ? 'Active' : 'Activate'}
-                                        </Button>
-                                    </div>
-                                ))
-                            ) : (
-                                <p className="text-muted-foreground text-sm">
-                                    No themes in database. Default theme is used.
-                                </p>
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                                <Puzzle className="h-4 w-4 text-muted-foreground" />
-                                Plugins
-                            </CardTitle>
-                            <CardDescription>Enable or disable plugins.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-3">
-                            {state?.plugins?.length ? (
-                                state.plugins.map((plugin) => (
-                                    <div
-                                        key={plugin.id}
-                                        className="flex items-center justify-between gap-2 rounded-lg bg-background p-3 ring-1 ring-border"
-                                    >
-                                        <div className="min-w-0 flex-1">
-                                            <p className="text-sm font-medium">{plugin.name}</p>
-                                            {plugin.description && (
-                                                <p className="text-sm leading-relaxed text-muted-foreground">
-                                                    {plugin.description}
-                                                </p>
-                                            )}
-                                        </div>
-                                        <div className="flex shrink-0 gap-1">
-                                            {plugin.pluginId === 'content-injector-plugin' && (
-                                                <Button
-                                                    variant="outline"
-                                                    size="sm"
-                                                    onClick={() => openConfigModal(plugin)}
-                                                >
-                                                    <Settings className="h-4 w-4" />
-                                                </Button>
-                                            )}
-                                            <Button
-                                                variant={plugin.enabled ? 'default' : 'outline'}
-                                                size="sm"
-                                                onClick={() => setPluginEnabled(plugin.pluginId, !plugin.enabled)}
-                                            >
-                                                {plugin.enabled ? 'Enabled' : 'Enable'}
-                                            </Button>
-                                        </div>
-                                    </div>
-                                ))
-                            ) : (
-                                <p className="text-muted-foreground text-sm">No plugins in database.</p>
-                            )}
-                        </CardContent>
-                    </Card>
-                </div>
-            )}
+            <PageSection
+                split
+                title="Plugins"
+                description="Small pieces of code that add something to every post. Your app registers them."
+            >
+                {state.plugins.length > 0 ? (
+                    <ul className="divide-y border-y">
+                        {state.plugins.map((item) => (
+                            <li key={item.id} className="flex items-center gap-3 py-4">
+                                <div className="min-w-0 flex-1">
+                                    <p id={`plugin-${item.id}`} className="font-medium">
+                                        {item.name.replace(/ plugin$/i, '')}
+                                    </p>
+                                    {item.description && (
+                                        <p className="text-sm leading-relaxed text-muted-foreground">
+                                            {item.description}
+                                        </p>
+                                    )}
+                                </div>
+                                {item.pluginId === 'content-injector-plugin' && (
+                                    <Button variant="ghost" size="sm" onClick={() => openConfigModal(item)}>
+                                        <SlidersHorizontal className="draw-line" />
+                                        Set up
+                                    </Button>
+                                )}
+                                <Switch
+                                    aria-labelledby={`plugin-${item.id}`}
+                                    checked={changingPlugin === item.pluginId ? !item.enabled : item.enabled}
+                                    disabled={setPluginEnabledMutation.isPending}
+                                    onCheckedChange={(enabled) => setPluginEnabled(item.pluginId, enabled)}
+                                />
+                            </li>
+                        ))}
+                    </ul>
+                ) : (
+                    <p className="text-sm text-muted-foreground">None are registered.</p>
+                )}
+            </PageSection>
 
             {canSeedDemo ? (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                            <Sparkles className="h-4 w-4 text-muted-foreground" />
-                            Demo Content
-                        </CardTitle>
-                        <CardDescription>
-                            Publishes a small set of sample posts so a fresh install has something real to look at — two
-                            articles, two release notes, and a “kitchensink” post that renders every block type the
-                            editor supports. The kitchensink is the quickest way to check a theme end to end.
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                <PageSection
+                    split
+                    title="Sample posts"
+                    description="Something real to look at on a new install. The kitchensink uses every block, the quickest way to check a theme."
+                >
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
                         <Button
                             variant="outline"
-                            size="sm"
                             onClick={() => seedDemoMutation.mutate({})}
-                            disabled={seedDemoMutation.isPending}
+                            loading={seedDemoMutation.isPending}
                         >
-                            {seedDemoMutation.isPending ? (
-                                <>
-                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                    Seeding…
-                                </>
-                            ) : (
-                                'Seed Demo Content'
-                            )}
+                            Add the sample posts
                         </Button>
-                        {demoSeedResult ? (
-                            <span className="inline-flex items-center whitespace-nowrap rounded-full bg-background px-2.5 py-1 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border">
-                                {demoSeedResult.created.length > 0
-                                    ? `Seeded ${demoSeedResult.created.length} of ${demoSeedResult.total}`
-                                    : 'Already seeded'}
-                            </span>
-                        ) : (
-                            <p className="text-sm text-muted-foreground">
-                                Runs once. Existing posts are never overwritten, so it is safe to repeat.
-                            </p>
-                        )}
-                    </CardContent>
-                </Card>
+                        <p role="status" className="text-sm text-muted-foreground">
+                            {demoSeedResult ? (
+                                <span className="inline-flex items-center gap-1.5">
+                                    <Check aria-hidden="true" className="draw-in size-4 text-success-text" />
+                                    {demoSeedResult.created.length > 0
+                                        ? `Added ${demoSeedResult.created.length} of ${demoSeedResult.total}`
+                                        : 'They were all here already'}
+                                </span>
+                            ) : (
+                                'Your own posts are never overwritten.'
+                            )}
+                        </p>
+                    </div>
+                </PageSection>
             ) : null}
 
             <AlertDialog open={alertDialog.open} onOpenChange={(open) => setAlertDialog((d) => ({ ...d, open }))}>
@@ -428,97 +408,96 @@ export function AdminBlogSettingsPage() {
                         <AlertDialogDescription>{alertDialog.message}</AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
-                        <AlertDialogCancel>OK</AlertDialogCancel>
-                        <AlertDialogAction onClick={() => setAlertDialog((d) => ({ ...d, open: false }))}>
-                            Close
-                        </AlertDialogAction>
+                        <AlertDialogAction>OK</AlertDialogAction>
                     </AlertDialogFooter>
                 </AlertDialogContent>
             </AlertDialog>
 
-            <Dialog open={configModal.open} onOpenChange={(open) => !open && closeConfigModal()}>
-                <DialogContent className="max-w-lg">
-                    <DialogHeader>
-                        <DialogTitle>Plugin config: {configModal.plugin?.name ?? 'Plugin'}</DialogTitle>
-                        <DialogDescription>
-                            {configModal.plugin?.pluginId === 'content-injector-plugin'
-                                ? 'Configure injected content, position, and filters.'
-                                : 'Configure plugin options.'}
-                        </DialogDescription>
-                    </DialogHeader>
-                    {configModal.plugin?.pluginId === 'content-injector-plugin' ? (
-                        <div className="grid gap-4 py-4">
-                            <div className="grid gap-2">
-                                <Label htmlFor="config-content">Content (HTML allowed)</Label>
+            <Sheet open={configModal.open} onOpenChange={(open) => !open && closeConfigModal()}>
+                <SheetContent>
+                    <form
+                        className="flex min-h-full flex-col gap-6"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            savePluginConfig();
+                        }}
+                    >
+                        <SheetHeader>
+                            <SheetTitle>{plugin?.name.replace(/ plugin$/i, '') ?? 'Plugin'}</SheetTitle>
+                            <SheetDescription>{plugin?.description ?? 'What it adds, and where.'}</SheetDescription>
+                        </SheetHeader>
+                        <FieldGroup>
+                            <Field>
+                                <FieldLabel htmlFor="config-content">What to add</FieldLabel>
                                 <Textarea
                                     id="config-content"
                                     value={configForm.content}
-                                    onChange={(e) => setConfigForm((f) => ({ ...f, content: e.target.value }))}
-                                    rows={4}
-                                    className="font-mono text-sm"
-                                    placeholder="<p>Injected content here</p>"
+                                    onChange={(event) =>
+                                        setConfigForm((form) => ({ ...form, content: event.target.value }))
+                                    }
+                                    rows={6}
+                                    spellCheck={false}
+                                    className="font-mono text-[0.8125rem]"
+                                    placeholder="<p>Liked this? There is more every Friday.</p>"
                                 />
-                            </div>
-                            <div className="grid gap-2">
-                                <Label htmlFor="config-position">Position</Label>
-                                <Select
+                                <FieldDescription>Text or HTML.</FieldDescription>
+                            </Field>
+                            <Field>
+                                <FieldLabel id="config-position">Where</FieldLabel>
+                                <ToggleGroup
+                                    type="single"
+                                    aria-labelledby="config-position"
                                     value={configForm.position}
-                                    onValueChange={(v: 'beginning' | 'end' | 'random') =>
-                                        setConfigForm((f) => ({ ...f, position: v }))
+                                    onValueChange={(position) =>
+                                        position &&
+                                        setConfigForm((form) => ({
+                                            ...form,
+                                            position: position as ContentInjectorConfigForm['position'],
+                                        }))
                                     }
                                 >
-                                    <SelectTrigger id="config-position">
-                                        <SelectValue />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="beginning">Beginning</SelectItem>
-                                        <SelectItem value="end">End</SelectItem>
-                                        <SelectItem value="random">Random</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                            <div className="grid gap-2">
-                                <Label htmlFor="config-content-types">
-                                    Content types (comma-separated, empty = all)
-                                </Label>
+                                    {POSITIONS.map(({ value, label }) => (
+                                        <ToggleGroupItem key={value} value={value}>
+                                            {label}
+                                        </ToggleGroupItem>
+                                    ))}
+                                </ToggleGroup>
+                            </Field>
+                            <Field>
+                                <FieldLabel htmlFor="config-content-types">In which kinds of post</FieldLabel>
                                 <Input
                                     id="config-content-types"
                                     value={configForm.contentTypes}
-                                    onChange={(e) => setConfigForm((f) => ({ ...f, contentTypes: e.target.value }))}
+                                    onChange={(event) =>
+                                        setConfigForm((form) => ({ ...form, contentTypes: event.target.value }))
+                                    }
                                     placeholder="blog, changelog, docs"
                                 />
-                            </div>
-                            <div className="grid gap-2">
-                                <Label htmlFor="config-priority">Priority</Label>
+                                <FieldDescription>Separated by commas. Empty means all of them.</FieldDescription>
+                            </Field>
+                            <Field>
+                                <FieldLabel htmlFor="config-priority">Priority</FieldLabel>
                                 <NumberInput
                                     id="config-priority"
                                     value={configForm.priority}
-                                    onChange={(value) => setConfigForm((f) => ({ ...f, priority: value || 10 }))}
+                                    onChange={(value) => setConfigForm((form) => ({ ...form, priority: value || 10 }))}
                                 />
-                            </div>
-                        </div>
-                    ) : (
-                        <p className="text-muted-foreground text-sm py-4">
-                            This plugin has no configurable options in the UI.
-                        </p>
-                    )}
-                    <DialogFooter>
-                        <Button variant="outline" onClick={closeConfigModal}>
-                            Cancel
-                        </Button>
-                        <Button onClick={savePluginConfig} disabled={savingConfig}>
-                            {savingConfig ? (
-                                <>
-                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                    Saving…
-                                </>
-                            ) : (
-                                'Save'
-                            )}
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
+                                <FieldDescription>
+                                    When two plugins add to the same place, the lower goes first.
+                                </FieldDescription>
+                            </Field>
+                        </FieldGroup>
+                        <SheetFooter>
+                            <Button type="button" variant="ghost" onClick={closeConfigModal}>
+                                Cancel
+                            </Button>
+                            <Button type="submit" loading={savingConfig}>
+                                Save changes
+                            </Button>
+                        </SheetFooter>
+                    </form>
+                </SheetContent>
+            </Sheet>
         </div>
     );
 }
