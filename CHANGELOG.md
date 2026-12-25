@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   neutrals, Sora headings, 12px cards and a real elevation scale, in `verdant.json`, the engine defaults, `ui.css`, the
   bootstrap pages and the operator page alike. All-caps micro-labels are gone across the app and the package screens.
   See `docs/DESIGN_SYSTEM.md`.
+    - **Charts are redrawn**: names at the end of their lines, gaps shown as gaps, every chart readable by keyboard and
+      as a table, and chart colours that colour-blind readers can tell apart. The analytics page opens with its answer,
+      and shortlinks, referrals, AI keys and premium packages are new pages.
     - In `@ottabase/ui`: `SearchField`, `Pager`, `SaveBar`, `TickLine`, `SkeletonRows`, `useGlide` and `GlideMarker`,
       `PageSection`, `StatGroup`, `RollingNumber`, `Card interactive`, `TableRow interactive`, `Kbd live`, checks that
       draw themselves, a one-line spinner, and a theme switch that opens the new theme from the button where the browser
@@ -1197,6 +1200,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   a square-cornered strip with a line under it that showed behind the first and the last day. In both it is now one band
   with the two days as its ends, lighter while you choose, and today is a ring on it. The kit's `Calendar` also shows
   what the next press would take, and no longer makes its days anew at every render.
+- **`@ottabase/charts`** writes a name that several rows share once, where it begins: a year of days labelled by month
+  has twelve labels. `yTicks` sets the left axis' lines exactly and `indexTickFormatter` the names on the axis alone.
+  The hidden table for screen readers no longer widens a narrow page.
 - **`@ottabase/ottadate`**: a range that was never applied no longer stays in the field after Escape. "Today" and "Now"
   are closed when they lie outside the limits. The keyboard starts on the first day that can be picked, walks the months
   and years with the arrows and stays in the panel after choosing one. The panel has a name and closes when Tab leaves

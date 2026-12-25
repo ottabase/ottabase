@@ -55,7 +55,7 @@ export {
     type LinearScale,
 } from './scale';
 
-export { arcPath, areaPath, linePath, MARK_RADII, segments, type AreaPoint, type Point } from './shape';
+export { arcPath, areaPath, barPath, linePath, MARK_RADII, segments, type AreaPoint, type Point } from './shape';
 
 export {
     BAR_GAP,
@@ -65,6 +65,7 @@ export {
     type CartesianLayout,
     type CartesianOptions,
     type Insets,
+    type Measure,
     type SeriesGeometry,
     type Tick,
 } from './layout/cartesian';
@@ -122,7 +123,10 @@ export { computeWaterfall, type WaterfallLayout, type WaterfallOptions, type Wat
 
 export {
     computeScatter,
+    POINT_SHAPES,
+    pointPath,
     scatterIndex,
+    type PointShape,
     type ScatterGroup,
     type ScatterLayout,
     type ScatterOptions,

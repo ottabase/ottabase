@@ -2,15 +2,24 @@ import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { CHART_CHROME, CHART_SLOTS, resolveColor } from '../color';
 import { toNumber } from '../data';
 import { formatCompact } from '../format';
-import { computeScatter, scatterIndex, type ScatterGroup, type ScatterPoint } from '../layout/scatter';
+import {
+    computeScatter,
+    POINT_SHAPES,
+    pointPath,
+    scatterIndex,
+    type ScatterGroup,
+    type ScatterPoint,
+} from '../layout/scatter';
 import { spreadIndices } from '../sample';
 import type { ChartColor, ChartRow, Formatter } from '../types';
+import { SrTable } from './SrTable';
 import { Axes } from './cartesian/Axes';
 import type { Frame } from './cartesian/frame';
 import { ChartLegend } from './ChartLegend';
+import { ChartEmpty, ChartRegion } from './ChartRegion';
 import { ChartSkeleton } from './ChartSkeleton';
 import { ChartTooltip, TooltipContent, type TooltipItem } from './ChartTooltip';
-import { cx, SR_ROWS, srCaption, useElementWidth, useReveal } from './utils';
+import { cx, SR_ROWS, srCaption, stepIndex, textWidth, useElementWidth, useReveal } from './utils';
 
 export interface ScatterGroupConfig {
     /** The value in the `groupBy` column. */
@@ -118,7 +127,7 @@ export function ScatterChart({
     const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
     const [emphasis, setEmphasis] = useState<string | null>(null);
     const [active, setActive] = useState<number | null>(null);
-    const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
+    const [readout, setReadout] = useState('');
     const revealed = useReveal(animate);
 
     // Groups: given, or discovered; past the slot count the rarest fold into "Other".
@@ -157,7 +166,16 @@ export function ScatterChart({
         const kept = fold;
         return { groups: list, groupOf: kept ? (row: ChartRow) => (kept.has(keyOf(row)) ? keyOf(row) : OTHER) : keyOf };
     }, [data, groupBy, groupsProp, y]);
-    const visible = useMemo(() => groups.filter((g) => !hidden.has(g.key)), [groups, hidden]);
+    // Points sit anywhere beside each other, so colour alone cannot carry more than a few groups: each has its shape.
+    // By position in the full list, so hiding one group never reshapes the others.
+    const shaped = groups.length > 1 && !size;
+    const visible = useMemo(
+        () =>
+            groups
+                .map((g, i) => ({ ...g, shape: shaped ? POINT_SHAPES[i % POINT_SHAPES.length] : undefined }))
+                .filter((g) => !hidden.has(g.key)),
+        [groups, shaped, hidden],
+    );
 
     const layout = useMemo(
         () =>
@@ -183,6 +201,7 @@ export function ScatterChart({
                       showYAxis,
                       xTitle,
                       yTitle,
+                      measure: textWidth,
                   })
                 : null,
         [
@@ -219,7 +238,7 @@ export function ScatterChart({
         [layout],
     );
     const focus = layout && active !== null ? layout.points[active] : undefined;
-    const empty = data.length === 0;
+    const empty = data.length === 0 || (layout !== null && layout.points.length === 0 && hidden.size === 0);
     const legend = showLegend ?? groups.length > 1;
 
     // The marks change with the layout and the legend emphasis, never with hover.
@@ -230,8 +249,8 @@ export function ScatterChart({
                     key={s.key}
                     d={s.path}
                     style={{ fill: s.color, stroke: size ? s.color : undefined }}
-                    fillOpacity={size ? 0.5 : 0.8}
-                    strokeWidth={size ? 1 : 0}
+                    fillOpacity={size ? 0.35 : 0.85}
+                    strokeWidth={size ? 1.5 : 0}
                     opacity={emphasis !== null && emphasis !== s.key ? FADE : 1}
                     className="transition-opacity duration-fast ease-theme"
                 />
@@ -254,17 +273,24 @@ export function ScatterChart({
 
     const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
         if (!order.length) return;
-        const at = active === null ? -1 : order.indexOf(active);
-        const moves: Record<string, number> = {
-            ArrowRight: Math.min(at + 1, order.length - 1),
-            ArrowLeft: Math.max((at < 0 ? order.length : at) - 1, 0),
-            Home: 0,
-            End: order.length - 1,
-        };
-        if (e.key in moves) {
-            e.preventDefault();
-            setPointer(null);
-            setActive(order[moves[e.key] as number] ?? null);
+        const next = stepIndex(e, active === null ? null : order.indexOf(active), order.length, { wrap: false });
+        if (next !== null) {
+            const at = order[next] as number;
+            const p = layout?.points[at];
+            setActive(at);
+            if (p) {
+                const name = label ? String(data[p.row]?.[label] ?? '') : groupBy ? layout.series[p.group]?.label : '';
+                setReadout(
+                    [
+                        name,
+                        `${xTitle ?? x} ${xFormatter(p.xValue)}`,
+                        `${yTitle ?? y} ${valueFormatter(p.yValue)}`,
+                        size && p.sizeValue !== null ? `${sizeTitle ?? size} ${sizeFormatter(p.sizeValue)}` : '',
+                    ]
+                        .filter(Boolean)
+                        .join(', '),
+                );
+            }
         } else if (e.key === 'Escape') setActive(null);
         else if ((e.key === 'Enter' || e.key === ' ') && focus) {
             e.preventDefault();
@@ -276,8 +302,7 @@ export function ScatterChart({
         const rows = spreadIndices(data.length, SR_ROWS);
         const caption = srCaption(title, rows.length, data.length);
         return (
-            <table className="sr-only">
-                {caption && <caption className="sr-only">{caption}</caption>}
+            <SrTable caption={caption}>
                 <thead>
                     <tr>
                         {label && <th scope="col">{label}</th>}
@@ -305,36 +330,47 @@ export function ScatterChart({
                         );
                     })}
                 </tbody>
-            </table>
+            </SrTable>
         );
     }, [data, label, groupBy, x, y, size, xTitle, yTitle, sizeTitle, xFormatter, valueFormatter, sizeFormatter, title]);
 
     const group = focus && layout ? layout.series[focus.group] : undefined;
 
     return (
-        <div data-slot="chart" className={cx('flex w-full min-w-0 flex-col gap-3', className)}>
-            <div
+        <div data-slot="chart" className={cx('flex w-full min-w-0 flex-col gap-2', className)}>
+            {legend && !empty && !loading && (
+                <ChartLegend
+                    items={groups.map((g, i) => ({
+                        key: g.key,
+                        label: g.label,
+                        color: g.color,
+                        shape: shaped ? POINT_SHAPES[i % POINT_SHAPES.length] : 'dot',
+                    }))}
+                    hidden={hidden}
+                    onToggle={toggle}
+                    onHover={setEmphasis}
+                />
+            )}
+            <ChartRegion
                 ref={ref}
-                role="group"
-                aria-roledescription="chart"
-                aria-label={title}
-                aria-busy={loading || undefined}
-                tabIndex={empty || loading ? undefined : 0}
+                title={title}
+                loading={loading}
+                inert={empty || loading}
+                hint={`Use the arrow keys to walk the points from left to right.${onPointClick ? ' Press Enter to open one.' : ''}`}
+                readout={readout}
                 onKeyDown={onKeyDown}
                 onFocus={() => setActive((a) => a ?? order[0] ?? null)}
                 onBlur={() => {
                     setActive(null);
-                    setPointer(null);
+                    setReadout('');
                 }}
-                className="relative w-full rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full"
                 style={{ height }}
             >
                 {loading ? (
                     <ChartSkeleton />
                 ) : empty ? (
-                    <div className="flex h-full items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
-                        {emptyText}
-                    </div>
+                    <ChartEmpty>{emptyText}</ChartEmpty>
                 ) : layout && frame ? (
                     <svg
                         width={measured}
@@ -347,11 +383,9 @@ export function ScatterChart({
                             const py = e.clientY - box.top;
                             const hit = index?.nearest(px, py) ?? -1;
                             setActive(hit >= 0 ? hit : null);
-                            setPointer({ x: px, y: py });
                         }}
-                        onPointerLeave={() => {
-                            setActive(null);
-                            setPointer(null);
+                        onPointerLeave={(e) => {
+                            if (e.pointerType !== 'touch') setActive(null);
                         }}
                         onClick={click}
                     >
@@ -365,66 +399,51 @@ export function ScatterChart({
                             categoryTicks={[]}
                         />
                         {focus && (
-                            <g data-slot="chart-cursor" className="pointer-events-none">
-                                <line
-                                    x1={layout.plot.x}
-                                    x2={focus.x}
-                                    y1={focus.y}
-                                    y2={focus.y}
-                                    stroke={CHART_CHROME.axis}
-                                    strokeDasharray="2 2"
-                                />
-                                <line
-                                    x1={focus.x}
-                                    x2={focus.x}
-                                    y1={focus.y}
-                                    y2={layout.plot.y + layout.plot.height}
-                                    stroke={CHART_CHROME.axis}
-                                    strokeDasharray="2 2"
-                                />
-                            </g>
+                            // One line from the point to each axis: where to read it.
+                            <path
+                                data-slot="chart-cursor"
+                                className="pointer-events-none"
+                                d={`M${layout.plot.x} ${focus.y}H${focus.x}V${layout.plot.y + layout.plot.height}`}
+                                fill="none"
+                                stroke={CHART_CHROME.label}
+                                strokeWidth={1}
+                            />
                         )}
                         <g
                             data-slot="chart-marks"
                             style={{
                                 opacity: revealed || !animate ? 1 : 0,
-                                transition: 'opacity var(--duration-slow, 360ms) var(--ease, ease-out)',
+                                transition: 'opacity calc(var(--duration-slow, 360ms) * 1.6) var(--ease, ease-out)',
                             }}
                         >
                             {marks}
                         </g>
                         {focus && group && (
-                            <circle
-                                cx={focus.x}
-                                cy={focus.y}
-                                r={focus.r + 1.5}
-                                strokeWidth={2}
-                                className="pointer-events-none stroke-background"
-                                style={{ fill: group.color }}
+                            <path
+                                d={pointPath(group.shape, focus.x, focus.y, focus.r + 1.5)}
+                                strokeWidth={size ? 2 : 4}
+                                stroke={CHART_CHROME.surface}
+                                strokeLinejoin="round"
+                                className="pointer-events-none"
+                                style={{ fill: group.color, paintOrder: 'stroke' }}
                             />
                         )}
                     </svg>
                 ) : null}
 
                 {focus && group && (
-                    <ChartTooltip anchor={pointer ?? { x: focus.x, y: focus.y }} bounds={{ width: measured, height }}>
+                    <ChartTooltip anchor={{ x: focus.x + focus.r, y: focus.y }} bounds={{ width: measured, height }}>
                         {renderTooltip ? (
                             renderTooltip({ ...focus, data: data[focus.row] as ChartRow })
                         ) : (
                             <TooltipContent
                                 title={
-                                    label ? String(data[focus.row]?.[label] ?? '') : groupBy ? group.label : undefined
+                                    [label ? String(data[focus.row]?.[label] ?? '') : '', groupBy ? group.label : '']
+                                        .filter(Boolean)
+                                        .join(', ') || undefined
                                 }
                                 items={[
-                                    ...(label && groupBy
-                                        ? [{ key: 'group', label: group.label, color: group.color, value: '' }]
-                                        : []),
-                                    {
-                                        key: 'x',
-                                        label: xTitle ?? x,
-                                        color: label && groupBy ? undefined : group.color,
-                                        value: xFormatter(focus.xValue),
-                                    },
+                                    { key: 'x', label: xTitle ?? x, value: xFormatter(focus.xValue) },
                                     { key: 'y', label: yTitle ?? y, value: valueFormatter(focus.yValue) },
                                     ...(size && focus.sizeValue !== null
                                         ? [
@@ -440,15 +459,7 @@ export function ScatterChart({
                         )}
                     </ChartTooltip>
                 )}
-            </div>
-            {legend && !empty && !loading && (
-                <ChartLegend
-                    items={groups.map((g) => ({ key: g.key, label: g.label, color: g.color, shape: 'dot' }))}
-                    hidden={hidden}
-                    onToggle={toggle}
-                    onHover={setEmphasis}
-                />
-            )}
+            </ChartRegion>
             {table}
         </div>
     );

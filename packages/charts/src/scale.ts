@@ -6,20 +6,22 @@ function clean(n: number): number {
 /**
  * Round tick values covering [min, max] in steps of 1, 2 or 5 × 10ⁿ. The returned
  * first and last ticks are the axis domain, so the data never touches the frame.
+ * `minStep` is the smallest step that means something: 1 for counts, so an axis of
+ * sign-ups never offers half a person.
  */
-export function niceTicks(min: number, max: number, count = 5): number[] {
+export function niceTicks(min: number, max: number, count = 5, minStep = 0): number[] {
     if (!Number.isFinite(min) || !Number.isFinite(max)) return [0, 1];
     if (min > max) [min, max] = [max, min];
     if (min === max) {
         // A flat series still needs a visible range around it.
         if (min === 0) return [0, 1];
         const pad = Math.abs(min) * 0.5;
-        return niceTicks(min - pad, max + pad, count);
+        return niceTicks(min - pad, max + pad, count, minStep);
     }
     const raw = (max - min) / Math.max(count, 1);
     const pow = 10 ** Math.floor(Math.log10(raw));
     const err = raw / pow;
-    const step = pow * (err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1);
+    const step = Math.max(minStep, pow * (err >= 7.5 ? 10 : err >= 3.5 ? 5 : err >= 1.5 ? 2 : 1));
     const start = Math.floor(clean(min / step)) * step;
     const end = Math.ceil(clean(max / step)) * step;
     const ticks: number[] = [];

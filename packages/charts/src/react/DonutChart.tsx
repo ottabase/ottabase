@@ -1,12 +1,15 @@
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { CHART_CHROME, resolveColor } from '../color';
 import { groupOther, toNumber } from '../data';
 import { formatCompact, formatPercent } from '../format';
 import { computeDonut, type DonutSegment } from '../layout/donut';
 import type { ChartColor, ChartRow, Formatter, MarkRadius } from '../types';
+import { SrTable } from './SrTable';
 import { ChartLegend } from './ChartLegend';
+import { ChartRegion } from './ChartRegion';
 import { ChartTooltip, TooltipContent } from './ChartTooltip';
-import { cx, MARK_RADII, useReveal } from './utils';
+import { ringCenterline } from './ProgressCircle';
+import { cx, DRAW, DRAW_EASE, MARK_RADII, stepIndex, useReveal } from './utils';
 
 export interface DonutChartProps {
     data: ChartRow[];
@@ -37,7 +40,7 @@ export interface DonutChartProps {
     showLegend?: boolean;
     /** Legend placement. Default `bottom`. */
     legendPosition?: 'bottom' | 'right';
-    /** Floating tooltip on hover, in addition to the centre readout. Default on. */
+    /** A floating tooltip on hover. Default: only where there is no centre to read in (`pie`), or with `renderTooltip`. */
     showTooltip?: boolean;
     /** Replace the tooltip body. */
     renderTooltip?: (slice: { name: string; value: number; share: number; color: string }) => ReactNode;
@@ -50,7 +53,7 @@ export interface DonutChartProps {
     className?: string;
 }
 
-/** Part of a whole. The centre shows the total, or the hovered slice. */
+/** Part of a whole: a ring drawn in one turn. Its centre shows the total, or the slice being read. */
 export function DonutChart({
     data,
     index = 'name',
@@ -66,8 +69,8 @@ export function DonutChart({
     sort = false,
     showLegend = true,
     legendPosition = 'bottom',
-    showTooltip = true,
     renderTooltip,
+    showTooltip = variant === 'pie' || renderTooltip !== undefined,
     onSliceClick,
     animate = true,
     radius = 'sm',
@@ -77,7 +80,9 @@ export function DonutChart({
 }: DonutChartProps) {
     const [active, setActive] = useState<number | null>(null);
     const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
+    const [readout, setReadout] = useState('');
     const revealed = useReveal(animate);
+    const id = useId();
 
     const items = useMemo(() => {
         const raw = data.map((row) => ({ name: String(row[index] ?? ''), value: toNumber(row[category]) ?? 0 }));
@@ -91,17 +96,19 @@ export function DonutChart({
         });
     }, [data, index, category, colors, maxSlices, sort]);
 
+    const half = variant === 'half';
+    const ring = variant === 'pie' ? size / 2 : (thickness ?? Math.max(8, Math.round(size * 0.13)));
     const layout = useMemo(
         () =>
             computeDonut({
                 items,
                 size,
-                thickness: variant === 'pie' ? size / 2 : thickness,
+                thickness: ring,
                 cornerRadius: MARK_RADII[radius],
-                startAngle: variant === 'half' ? -90 : 0,
-                endAngle: variant === 'half' ? 90 : undefined,
+                startAngle: half ? -90 : 0,
+                endAngle: half ? 90 : undefined,
             }),
-        [items, size, thickness, variant, radius],
+        [items, size, ring, half, radius],
     );
 
     const focus: DonutSegment | undefined = active !== null ? layout.segments[active] : undefined;
@@ -109,16 +116,12 @@ export function DonutChart({
     const boxHeight = layout.height;
 
     const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-        const n = layout.segments.length;
-        if (!n) return;
-        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-            e.preventDefault();
+        const next = stepIndex(e, active, layout.segments.length);
+        if (next !== null) {
+            const s = layout.segments[next];
             setPointer(null);
-            setActive((a) => ((a ?? -1) + 1) % n);
-        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            setPointer(null);
-            setActive((a) => ((a ?? n) - 1 + n) % n);
+            setActive(next);
+            if (s) setReadout(`${s.name}: ${valueFormatter(s.value)}, ${formatPercent(s.share, 0)}`);
         } else if (e.key === 'Escape') setActive(null);
         else if ((e.key === 'Enter' || e.key === ' ') && focus && onSliceClick) {
             e.preventDefault();
@@ -127,24 +130,28 @@ export function DonutChart({
     };
 
     const anchor = pointer ?? (focus ? focus.centroid : { x: 0, y: 0 });
+    const outer = size / 2;
 
     return (
         <div
             data-slot="chart"
             className={cx(
-                'flex gap-4',
-                legendPosition === 'right' ? 'flex-row flex-wrap items-center' : 'flex-col items-center',
+                'flex gap-x-8 gap-y-3',
+                legendPosition === 'right' ? 'flex-row flex-wrap items-center justify-center' : 'flex-col items-center',
                 className,
             )}
         >
-            <div
-                role="group"
-                aria-roledescription="chart"
-                aria-label={title}
-                tabIndex={empty ? undefined : 0}
+            <ChartRegion
+                title={title}
+                inert={empty}
+                hint="Use the arrow keys to read each part."
+                readout={readout}
                 onKeyDown={onKeyDown}
-                onBlur={() => setActive(null)}
-                className="relative shrink-0 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                onBlur={() => {
+                    setActive(null);
+                    setReadout('');
+                }}
+                className="shrink-0"
                 style={{ width: size, height: boxHeight }}
             >
                 <svg
@@ -161,32 +168,46 @@ export function DonutChart({
                         setPointer(null);
                     }}
                 >
-                    {(empty || variant === 'half') && (
-                        <path d={layout.track} fill={CHART_CHROME.grid} opacity={variant === 'half' ? 0.6 : 1} />
+                    {animate && (
+                        <mask
+                            id={`${id}-turn`}
+                            maskUnits="userSpaceOnUse"
+                            x={-8}
+                            y={-8}
+                            width={size + 16}
+                            height={size + 16}
+                        >
+                            {/* The ring is drawn in one turn: a wide stroke runs along its middle and uncovers it. */}
+                            <path
+                                d={ringCenterline(
+                                    layout.cx,
+                                    layout.cy,
+                                    outer,
+                                    outer - ring,
+                                    half ? -Math.PI / 2 : 0,
+                                    half ? Math.PI / 2 : Math.PI * 2,
+                                )}
+                                fill="none"
+                                stroke="#fff"
+                                strokeWidth={ring + 16}
+                                pathLength={1}
+                                strokeDasharray="1 2"
+                                strokeDashoffset={revealed ? 0 : 1.01}
+                                style={{ transition: `stroke-dashoffset ${DRAW} ${DRAW_EASE}` }}
+                            />
+                        </mask>
                     )}
-                    <g
-                        style={{
-                            transformBox: 'fill-box',
-                            transformOrigin: 'center',
-                            transform: revealed || !animate ? 'scale(1)' : 'scale(0.6)',
-                            opacity: revealed || !animate ? 1 : 0,
-                            transition:
-                                'transform var(--duration-slow, 360ms) var(--ease-enter, ease-out), opacity var(--duration-slow, 360ms) ease',
-                        }}
-                    >
+                    {(empty || half) && <path d={layout.track} fill={CHART_CHROME.grid} />}
+                    <g mask={animate ? `url(#${id}-turn)` : undefined}>
                         {layout.segments.map((s, i) => (
                             <path
                                 key={s.name}
                                 d={s.path}
-                                style={{
-                                    fill: s.color,
-                                    transformBox: 'fill-box',
-                                    transformOrigin: `${layout.cx}px ${layout.cy}px`,
-                                }}
+                                style={{ fill: s.color, transformOrigin: `${layout.cx}px ${layout.cy}px` }}
                                 opacity={active !== null && active !== i ? 0.35 : 1}
                                 className={cx(
-                                    'transition-[opacity,transform] duration-fast ease-theme',
-                                    active === i && 'scale-[1.03]',
+                                    'transition-[opacity,transform] duration-normal ease-theme',
+                                    active === i && 'scale-[1.035]',
                                     onSliceClick && 'cursor-pointer',
                                 )}
                                 onPointerEnter={() => setActive(i)}
@@ -199,20 +220,24 @@ export function DonutChart({
                     <div
                         className={cx(
                             'pointer-events-none absolute inset-x-0 flex flex-col items-center text-center',
-                            variant === 'half' ? 'bottom-0 justify-end' : 'inset-y-0 justify-center',
+                            half ? 'bottom-0 justify-end' : 'inset-y-0 justify-center',
                         )}
+                        style={{ paddingInline: ring + 8 }}
                     >
                         {empty ? (
                             <span className="text-sm text-muted-foreground">{emptyText}</span>
                         ) : (
                             <>
-                                <span className="text-2xl font-semibold leading-none tracking-[-0.02em] tabular-nums">
+                                <span
+                                    className="font-semibold leading-none tracking-[-0.03em]"
+                                    style={{ fontSize: Math.max(16, Math.min(34, size / 6)) }}
+                                >
                                     {focus
                                         ? valueFormatter(focus.value)
                                         : (centerValue ?? valueFormatter(layout.total))}
                                 </span>
-                                <span className="mt-1.5 max-w-[70%] truncate text-xs text-muted-foreground">
-                                    {focus ? `${focus.name} · ${formatPercent(focus.share, 0)}` : label}
+                                <span className="mt-1.5 max-w-full truncate text-xs text-muted-foreground">
+                                    {focus ? `${focus.name}, ${formatPercent(focus.share, 0)}` : label}
                                 </span>
                             </>
                         )}
@@ -234,19 +259,21 @@ export function DonutChart({
                                         key: focus.name,
                                         label: focus.name,
                                         color: focus.color,
-                                        value: `${valueFormatter(focus.value)} · ${formatPercent(focus.share)}`,
+                                        shape: 'square',
+                                        value: valueFormatter(focus.value),
+                                        note: formatPercent(focus.share),
                                     },
                                 ]}
                             />
                         )}
                     </ChartTooltip>
                 )}
-            </div>
+            </ChartRegion>
 
             {showLegend && !empty && (
                 <ChartLegend
                     direction={legendPosition === 'right' ? 'column' : 'row'}
-                    className={legendPosition === 'right' ? undefined : 'justify-center'}
+                    className={legendPosition === 'right' ? 'min-w-40 max-w-60 flex-1' : 'justify-center'}
                     items={layout.segments.map((s) => ({
                         key: s.name,
                         label: s.name,
@@ -257,9 +284,7 @@ export function DonutChart({
                 />
             )}
 
-            <table className="sr-only">
-                {/* A caption renders outside the table box, so the table's sr-only clip misses it. */}
-                {title && <caption className="sr-only">{title}</caption>}
+            <SrTable caption={title}>
                 <tbody>
                     {layout.segments.map((s) => (
                         <tr key={s.name}>
@@ -269,7 +294,7 @@ export function DonutChart({
                         </tr>
                     ))}
                 </tbody>
-            </table>
+            </SrTable>
         </div>
     );
 }

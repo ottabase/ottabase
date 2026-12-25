@@ -29,10 +29,11 @@ describe('new charts', () => {
                 width={W}
                 animate={false}
                 title="MRR bridge"
+                showLegend
             />,
         );
-        expect(container.querySelectorAll('[data-slot="chart-marks"] rect')).toHaveLength(3);
-        expect(container.querySelector('svg')).toHaveTextContent('−30');
+        expect(container.querySelectorAll('[data-slot="chart-bar"]')).toHaveLength(3);
+        expect(container.querySelector('[data-slot="chart-values"]')).toHaveTextContent('−30');
         expect(screen.getByRole('table')).toHaveTextContent('MRR bridge');
         expect(screen.getByRole('table')).toHaveTextContent('70');
         expect(screen.getByText('Decrease')).toBeInTheDocument();
@@ -73,6 +74,11 @@ describe('new charts', () => {
         const chart = screen.getByRole('group', { name: 'Latency' });
         fireEvent.focus(chart);
         expect(screen.getByRole('tooltip')).toHaveTextContent('x');
+        // Told apart without colour, and a hidden group does not take its shape along.
+        const triangle = container.querySelectorAll('[data-slot="chart-marks"] path')[1]?.getAttribute('d');
+        expect(triangle).not.toContain('a');
+        fireEvent.click(screen.getByRole('button', { name: 'eu' }));
+        expect(container.querySelector('[data-slot="chart-marks"] path')?.getAttribute('d')).not.toContain('a');
     });
 
     it('ScatterChart folds groups past eight into Other', () => {
@@ -139,7 +145,7 @@ describe('50,000 rows', () => {
 
     it('a BarChart draws one path of bars, not a rect each', () => {
         const { container } = render(<BarChart data={rows} index="t" series={['v']} width={W} animate={false} />);
-        expect(container.querySelectorAll('[data-slot="chart-marks"] rect')).toHaveLength(1); // the reveal clip
+        expect(container.querySelectorAll('[data-slot="chart-bar"]')).toHaveLength(1);
         expect(container.querySelectorAll('[data-slot="chart-marks"] g path')).toHaveLength(1);
     });
 
@@ -182,7 +188,7 @@ describe('50,000 rows', () => {
                 animate={false}
             />,
         );
-        expect(screen.getByText('Other')).toBeInTheDocument();
+        expect(document.querySelector('[data-slot="chart-legend"]')).toHaveTextContent('Other');
         expect(screen.queryByText('s12')).not.toBeInTheDocument();
     });
 });

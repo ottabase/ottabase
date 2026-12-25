@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/charts",
     "version": "1.0.0",
-    "description": "Zero-dependency charts on the Design System tokens: headless geometry engine plus SVG React charts (line, area, bar, combo, donut, sparkline, bar list, calendar heatmap, tracker).",
+    "description": "SVG charts with no other dependency.",
     "sideEffects": false,
     "main": "dist/index.js",
     "module": "dist/index.mjs",

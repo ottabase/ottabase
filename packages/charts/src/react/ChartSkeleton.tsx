@@ -1,43 +1,54 @@
 import { cx } from './utils';
 
-// Fixed heights, not random ones: the placeholder should not jump between renders.
-const BARS = [42, 64, 52, 78, 58, 70, 46, 86, 62, 50, 74, 66];
-
 export interface ChartSkeletonProps {
     /** Px. Default: fill the parent's height. */
     height?: number;
     className?: string;
 }
 
-/** A pulsing placeholder shaped like a chart: axis label stubs, grid lines and bars. Use it while data loads. */
+/* The line runs through the frame while the data is on its way, as the app's spinner does. A still line under reduced
+   motion. The keyframes travel with the component: the package brings no stylesheet. A window over the line moves, not
+   its dashes, because dashes break up when the drawing is stretched to the plot. */
+const MOTION = `
+@keyframes otta-chart-run { 0% { clip-path: inset(-4px 100% -4px 0) } 50%, 60% { clip-path: inset(-4px 0 -4px 0) } 100% { clip-path: inset(-4px 0 -4px 100%) } }
+@media (prefers-reduced-motion: no-preference) {
+    .otta-chart-run { animation: otta-chart-run 2.4s cubic-bezier(0.65, 0, 0.35, 1) infinite }
+}`;
+
+/** The frame of a chart, with a line running through it: the plot, its axis and the room for its labels. Use it while data loads. */
 export function ChartSkeleton({ height, className }: ChartSkeletonProps) {
     return (
         <div
             aria-hidden="true"
             data-slot="chart-skeleton"
-            className={cx('flex h-full w-full animate-pulse flex-col gap-2', className)}
+            className={cx('flex h-full w-full flex-col gap-3', className)}
             style={height === undefined ? undefined : { height }}
         >
-            <div className="flex min-h-0 flex-1 gap-2">
-                <div className="flex w-6 shrink-0 flex-col justify-between py-0.5">
-                    {Array.from({ length: 4 }, (_, i) => (
-                        <div key={i} className="h-2 rounded-[2px] bg-muted" />
+            <style>{MOTION}</style>
+            <div className="relative min-h-0 flex-1">
+                <div className="absolute inset-0 flex flex-col justify-between">
+                    {[0, 1, 2, 3].map((i) => (
+                        <div key={i} className={cx('h-px', i === 3 ? 'bg-chart-axis' : 'bg-chart-grid')} />
                     ))}
                 </div>
-                <div className="relative flex flex-1 items-end gap-[3%] border-b border-muted px-[2%]">
-                    <div className="absolute inset-0 flex flex-col justify-between">
-                        {Array.from({ length: 4 }, (_, i) => (
-                            <div key={i} className="h-px bg-muted/60" />
-                        ))}
-                    </div>
-                    {BARS.map((h, i) => (
-                        <div key={i} className="relative flex-1 rounded-t-[2px] bg-muted" style={{ height: `${h}%` }} />
-                    ))}
-                </div>
+                <svg
+                    viewBox="0 0 100 40"
+                    preserveAspectRatio="none"
+                    className="otta-chart-run absolute inset-0 h-full w-full overflow-visible"
+                >
+                    <path
+                        d="M0 31C8 31 9 22 17 23S28 30 35 26 45 10 53 12s9 13 17 11S84 5 100 8"
+                        fill="none"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        vectorEffect="non-scaling-stroke"
+                        className="stroke-chart-axis"
+                    />
+                </svg>
             </div>
-            <div className="ml-8 flex justify-between">
-                {Array.from({ length: 5 }, (_, i) => (
-                    <div key={i} className="h-2 w-8 rounded-[2px] bg-muted" />
+            <div className="flex justify-between">
+                {[0, 1, 2, 3, 4].map((i) => (
+                    <div key={i} className="h-2 w-8 rounded-full bg-chart-grid" />
                 ))}
             </div>
         </div>

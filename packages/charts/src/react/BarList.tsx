@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from 'react';
 import { resolveColor } from '../color';
 import { formatCompact, formatNumber, formatPercent } from '../format';
 import type { ChartColor, Formatter, MarkRadius } from '../types';
-import { cx, MARK_RADII, useReveal } from './utils';
+import { cx, DRAW_EASE, MARK_RADII, useReveal } from './utils';
 
 export interface BarListItem {
     name: string;
@@ -24,6 +24,8 @@ export interface BarListProps<T extends BarListItem> {
     renderName?: (item: T) => ReactNode;
     /** Makes each row a button. */
     onSelect?: (item: T) => void;
+    /** Name of the row in force: it is marked, and says so to a screen reader. With `onSelect`. */
+    selected?: string | null;
     /** Header row labels, e.g. `['Page', 'Visits']`. */
     labels?: [ReactNode, ReactNode];
     /**
@@ -31,19 +33,24 @@ export interface BarListProps<T extends BarListItem> {
      * Without one, the list shows 100 rows and a "N more not shown" line.
      */
     limit?: number;
-    /** Bars are relative to this instead of the largest row: pass the grand total for shares. */
+    /** Lines are relative to this instead of the largest row: pass the grand total for shares. */
     maxValue?: number;
     /** Print each row's share of `maxValue` (or of the sum) after the value. */
     showPercent?: boolean;
-    /** Corner radius of the bars: `none` 0, `sm` 2px, `md` 4px, `lg` 8px. Default `md`: a full-row bar reads square at 2px. */
+    /** Corner radius of the line ends: `none` 0, `sm` 2px, `md` 4px, `lg` 8px. Default `md`: round. */
     radius?: MarkRadius;
     animate?: boolean;
+    /** Shown in place of the rows when there are none. */
+    emptyText?: ReactNode;
     className?: string;
 }
 
 const MAX_ROWS = 100;
 
-/** A ranked list with an in-row bar: top pages, referrers, countries. Reads like a table, compares like a chart. */
+/**
+ * A ranked list whose rules are the data: under every row runs a hairline, and the coloured part of it is the row's
+ * value. Top pages, referrers, countries. It reads like a table and compares like a chart.
+ */
 export function BarList<T extends BarListItem>({
     data,
     valueFormatter = formatCompact,
@@ -51,12 +58,14 @@ export function BarList<T extends BarListItem>({
     color,
     renderName,
     onSelect,
+    selected,
     labels,
     limit,
     maxValue,
     showPercent = false,
     radius = 'md',
     animate = true,
+    emptyText,
     className,
 }: BarListProps<T>) {
     const revealed = useReveal(animate);
@@ -72,52 +81,65 @@ export function BarList<T extends BarListItem>({
     const max = maxValue ?? rows.reduce((m, r) => Math.max(m, r.value), 0);
     const sum = data.reduce((s, r) => s + Math.max(0, r.value), 0);
     const shareBase = maxValue ?? sum;
+    const picking = selected !== undefined && selected !== null;
 
     return (
-        <div data-slot="bar-list" className={cx('flex flex-col gap-1 text-sm', className)}>
+        <div data-slot="bar-list" className={cx('flex flex-col text-sm', className)}>
             {labels && (
-                <div className="flex justify-between px-2 pb-1 text-xs font-medium text-muted-foreground">
+                <div className="flex justify-between border-b pb-2 text-xs text-muted-foreground">
                     <span>{labels[0]}</span>
                     <span>{labels[1]}</span>
                 </div>
             )}
+            {rows.length === 0 && emptyText !== undefined && <p className="py-3 text-muted-foreground">{emptyText}</p>}
             {rows.map((item, i) => {
-                const width = max > 0 ? Math.max((item.value / max) * 100, item.value > 0 ? 1 : 0) : 0;
+                const width = max > 0 ? Math.min(100, Math.max((item.value / max) * 100, item.value > 0 ? 1 : 0)) : 0;
+                const on = picking && selected === item.name;
                 const body = (
                     <>
-                        <span
-                            aria-hidden="true"
-                            className="absolute inset-y-0 left-0 opacity-20 transition-[width] duration-slow ease-theme"
-                            style={{
-                                borderRadius: MARK_RADII[radius],
-                                width: `${revealed || !animate ? width : 0}%`,
-                                backgroundColor: resolveColor(item.color ?? color, 1),
-                            }}
-                        />
-                        {item.icon ? (
-                            <span className="relative shrink-0 text-muted-foreground">{item.icon}</span>
-                        ) : null}
-                        <span className="relative min-w-0 flex-1 truncate">
+                        {item.icon ? <span className="shrink-0 text-muted-foreground">{item.icon}</span> : null}
+                        <span className={cx('min-w-0 flex-1 truncate', on && 'font-medium')}>
                             {renderName ? renderName(item) : item.name}
                         </span>
                         {showPercent && shareBase > 0 ? (
-                            <span className="relative shrink-0 text-xs tabular-nums text-muted-foreground">
+                            <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                                 {formatPercent(item.value / shareBase, 0)}
                             </span>
                         ) : null}
-                        <span className="relative shrink-0 font-medium tabular-nums">{valueFormatter(item.value)}</span>
+                        <span className="min-w-10 shrink-0 text-right font-medium tabular-nums">
+                            {valueFormatter(item.value)}
+                        </span>
+                        <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-px bg-border" />
+                        <span
+                            aria-hidden="true"
+                            data-slot="bar-list-line"
+                            className={cx(
+                                'absolute bottom-0 left-0 h-0.5 origin-bottom transition-[height,opacity] duration-fast ease-theme group-hover/row:h-1',
+                                on && 'h-1',
+                                picking && !on && 'opacity-40 group-hover/row:opacity-100',
+                            )}
+                            style={{
+                                borderRadius: MARK_RADII[radius],
+                                width: `${width}%`,
+                                backgroundColor: resolveColor(item.color ?? color, 1),
+                                clipPath: revealed || !animate ? 'inset(0 0 0 0)' : 'inset(0 100% 0 0)',
+                                transition: animate
+                                    ? `clip-path calc(var(--duration-slow, 360ms) * 1.6) ${DRAW_EASE} calc(var(--duration-slow, 360ms) * ${Math.min(i, 12) * 0.08}), width var(--duration-slow, 360ms) var(--ease, ease-out), height var(--duration-fast, 120ms) var(--ease, ease-out), opacity var(--duration-fast, 120ms) ease`
+                                    : undefined,
+                            }}
+                        />
                     </>
                 );
-                const rowClass = 'relative flex h-8 w-full items-center gap-3 px-2 text-left';
+                const rowClass = 'group/row relative flex h-10 w-full items-center gap-3 text-left';
                 return onSelect ? (
                     <button
                         key={`${item.name}-${i}`}
                         type="button"
-                        style={{ borderRadius: MARK_RADII[radius] }}
+                        aria-pressed={selected === undefined ? undefined : on}
                         onClick={() => onSelect(item)}
                         className={cx(
                             rowClass,
-                            'outline-none transition-colors duration-fast ease-theme hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring',
+                            'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
                         )}
                     >
                         {body}
@@ -129,7 +151,7 @@ export function BarList<T extends BarListItem>({
                 );
             })}
             {hiddenRows > 0 && (
-                <p className="px-2 pt-1 text-xs text-muted-foreground">{formatNumber(hiddenRows)} more not shown</p>
+                <p className="pt-3 text-xs text-muted-foreground">{formatNumber(hiddenRows)} more not shown</p>
             )}
         </div>
     );

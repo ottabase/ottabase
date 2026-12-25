@@ -155,3 +155,22 @@ export function arcPath(
     if (inner <= 0) return `${outerArc}L${f(cx)} ${f(cy)}Z`;
     return `${outerArc}L${pt(inner, a1)}A${f(inner)} ${f(inner)} 0 ${large} 0 ${pt(inner, a0)}Z`;
 }
+
+/**
+ * SVG path for a bar: square where it stands, rounded where it ends. `up` is a bar that grows towards smaller y (a
+ * positive value on a vertical chart); `rounded` false keeps it square, for the inner segments of a stack.
+ */
+export function barPath(
+    { x, y, width, height }: { x: number; y: number; width: number; height: number },
+    radius: number,
+    up = true,
+    rounded = true,
+): string {
+    const r = rounded ? Math.max(0, Math.min(radius, width / 2, height)) : 0;
+    const x1 = f(x + width);
+    const y1 = f(y + height);
+    if (r < 0.5) return `M${f(x)} ${f(y)}H${x1}V${y1}H${f(x)}Z`;
+    return up
+        ? `M${f(x)} ${y1}V${f(y + r)}A${f(r)} ${f(r)} 0 0 1 ${f(x + r)} ${f(y)}H${f(x + width - r)}A${f(r)} ${f(r)} 0 0 1 ${x1} ${f(y + r)}V${y1}Z`
+        : `M${f(x)} ${f(y)}V${f(y + height - r)}A${f(r)} ${f(r)} 0 0 0 ${f(x + r)} ${y1}H${f(x + width - r)}A${f(r)} ${f(r)} 0 0 0 ${x1} ${f(y + height - r)}V${f(y)}Z`;
+}

@@ -4,14 +4,29 @@ import { toNumber } from '../data';
 import { formatCompact } from '../format';
 import { computeWaterfall, type WaterfallStep } from '../layout/waterfall';
 import { nearestIndex } from '../scale';
+import { barPath } from '../shape';
 import { spreadIndices } from '../sample';
 import type { ChartColor, ChartRow, Formatter, MarkRadius } from '../types';
+import { SrTable } from './SrTable';
 import { Axes } from './cartesian/Axes';
 import type { Frame } from './cartesian/frame';
 import { ChartLegend } from './ChartLegend';
+import { ChartEmpty, ChartRegion } from './ChartRegion';
 import { ChartSkeleton } from './ChartSkeleton';
 import { ChartTooltip, TooltipContent } from './ChartTooltip';
-import { cx, MARK_RADII, SR_ROWS, srCaption, useElementWidth, useReveal, VALUE_LABEL_CLASS } from './utils';
+import {
+    cx,
+    DRAW,
+    DRAW_EASE,
+    MARK_RADII,
+    SR_ROWS,
+    srCaption,
+    stepIndex,
+    textWidth,
+    useElementWidth,
+    useReveal,
+    VALUE_LABEL_CLASS,
+} from './utils';
 
 export interface WaterfallChartProps {
     /** One row per step: a change, or (with `totalKey`) a subtotal. */
@@ -36,6 +51,7 @@ export interface WaterfallChartProps {
     indexFormatter?: (value: string) => string;
     /** Change labels on the bars, where they fit. Default on. */
     showValues?: boolean;
+    /** Default: only where the bars are too narrow to print their signed values, which say the same. */
     showLegend?: boolean;
     showGrid?: boolean;
     showXAxis?: boolean;
@@ -70,7 +86,7 @@ export function WaterfallChart({
     valueFormatter = formatCompact,
     indexFormatter = identity,
     showValues = true,
-    showLegend = true,
+    showLegend,
     showGrid = true,
     showXAxis = true,
     showYAxis = true,
@@ -87,7 +103,7 @@ export function WaterfallChart({
 }: WaterfallChartProps) {
     const [ref, measured] = useElementWidth<HTMLDivElement>(fixedWidth);
     const [active, setActive] = useState<number | null>(null);
-    const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
+    const [readout, setReadout] = useState('');
     const id = useId();
     const revealed = useReveal(animate);
     const { increase, decrease, total } = colors ?? {};
@@ -119,6 +135,7 @@ export function WaterfallChart({
                       showYAxis,
                       xTitle,
                       yTitle,
+                      measure: textWidth,
                   })
                 : null,
         [
@@ -146,6 +163,15 @@ export function WaterfallChart({
     const empty = data.length === 0;
     const focus = layout && active !== null ? layout.steps[active] : undefined;
     const rx = MARK_RADII[radius];
+    const drawn = revealed || !animate;
+    const labelOf = (s: WaterfallStep) =>
+        s.kind === 'total' ? valueFormatter(s.value) : signed(valueFormatter, s.value);
+    // Printed when every label fits its own step.
+    const printed =
+        showValues &&
+        !!layout &&
+        !layout.bucketed &&
+        layout.steps.every((s) => textWidth(labelOf(s)) <= layout.x.step - 2);
 
     const bars = useMemo(() => {
         if (!layout) return null;
@@ -163,12 +189,10 @@ export function WaterfallChart({
                         opacity={0.6}
                     />
                 )}
-                <rect
-                    x={s.x}
-                    y={s.y}
-                    width={s.width}
-                    height={s.height}
-                    rx={many ? 0 : rx}
+                {/* Rounded where the change ends up, square where it started. */}
+                <path
+                    data-slot="chart-bar"
+                    d={barPath(s, many ? 0 : rx, s.end >= s.start)}
                     style={{ fill: palette[s.kind] }}
                 />
             </g>
@@ -176,18 +200,15 @@ export function WaterfallChart({
     }, [layout, rx, palette]);
 
     const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-        if (!layout?.steps.length) return;
-        const last = layout.steps.length - 1;
-        const moves: Record<string, number> = {
-            ArrowRight: Math.min((active ?? -1) + 1, last),
-            ArrowLeft: Math.max((active ?? last + 1) - 1, 0),
-            Home: 0,
-            End: last,
-        };
-        if (e.key in moves) {
-            e.preventDefault();
-            setPointer(null);
-            setActive(moves[e.key] as number);
+        const next = stepIndex(e, active, layout?.steps.length ?? 0, { wrap: false });
+        if (next !== null) {
+            const s = layout?.steps[next];
+            setActive(next);
+            if (s) {
+                setReadout(
+                    `${s.label}: ${labelOf(s)}${s.kind === 'total' ? '' : `, running total ${valueFormatter(s.end)}`}`,
+                );
+            }
         } else if (e.key === 'Escape') setActive(null);
         else if ((e.key === 'Enter' || e.key === ' ') && focus && onStepClick) {
             e.preventDefault();
@@ -210,8 +231,7 @@ export function WaterfallChart({
             return running;
         });
         return (
-            <table className="sr-only">
-                {caption && <caption className="sr-only">{caption}</caption>}
+            <SrTable caption={caption}>
                 <thead>
                     <tr>
                         <th scope="col">{index}</th>
@@ -232,36 +252,46 @@ export function WaterfallChart({
                         );
                     })}
                 </tbody>
-            </table>
+            </SrTable>
         );
     }, [data, index, category, totalKey, indexFormatter, valueFormatter, title]);
 
-    const anchor = pointer ?? (focus ? { x: focus.x + focus.width / 2, y: focus.y } : { x: 0, y: 0 });
+    const anchor = focus ? { x: focus.x + focus.width, y: focus.y + focus.height / 2 } : { x: 0, y: 0 };
+    const legend = (showLegend ?? !printed) && !empty && !loading;
 
     return (
-        <div data-slot="chart" className={cx('flex w-full min-w-0 flex-col gap-3', className)}>
-            <div
+        <div data-slot="chart" className={cx('flex w-full min-w-0 flex-col gap-2', className)}>
+            {legend && (
+                <ChartLegend
+                    items={(['increase', 'decrease', 'total'] as const)
+                        .filter((kind) => layout?.steps.some((s) => s.kind === kind))
+                        .map((kind) => ({
+                            key: kind,
+                            label: kind === 'increase' ? 'Increase' : kind === 'decrease' ? 'Decrease' : 'Total',
+                            color: palette[kind],
+                        }))}
+                />
+            )}
+            <ChartRegion
                 ref={ref}
-                role="group"
-                aria-roledescription="chart"
-                aria-label={title}
-                aria-busy={loading || undefined}
-                tabIndex={empty || loading ? undefined : 0}
+                title={title}
+                loading={loading}
+                inert={empty || loading}
+                hint={`Use the left and right arrow keys to read each step.${onStepClick ? ' Press Enter to open one.' : ''}`}
+                readout={readout}
                 onKeyDown={onKeyDown}
                 onFocus={() => setActive((a) => a ?? 0)}
                 onBlur={() => {
                     setActive(null);
-                    setPointer(null);
+                    setReadout('');
                 }}
-                className="relative w-full rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full"
                 style={{ height }}
             >
                 {loading ? (
                     <ChartSkeleton />
                 ) : empty ? (
-                    <div className="flex h-full items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
-                        {emptyText}
-                    </div>
+                    <ChartEmpty>{emptyText}</ChartEmpty>
                 ) : layout && frame ? (
                     <svg
                         width={measured}
@@ -270,24 +300,24 @@ export function WaterfallChart({
                         className={cx('block select-none overflow-visible', onStepClick && 'cursor-pointer')}
                         onPointerMove={(e) => {
                             const box = e.currentTarget.getBoundingClientRect();
-                            const x = e.clientX - box.left;
-                            setPointer({ x, y: e.clientY - box.top });
-                            setActive(nearestIndex(layout.x.centers, x));
+                            setActive(nearestIndex(layout.x.centers, e.clientX - box.left));
                         }}
-                        onPointerLeave={() => {
-                            setActive(null);
-                            setPointer(null);
+                        onPointerLeave={(e) => {
+                            if (e.pointerType !== 'touch') setActive(null);
                         }}
                         onClick={() => focus && onStepClick?.(focus, data.slice(focus.rows[0], focus.rows[1] + 1))}
                     >
                         {focus && (
                             <rect
-                                x={(layout.x.centers[focus.index] ?? 0) - layout.x.step / 2}
+                                x={0}
                                 y={layout.plot.y}
                                 width={Math.max(layout.x.step, 1)}
                                 height={layout.plot.height}
-                                className="fill-muted"
-                                opacity={0.6}
+                                className="fill-foreground transition-transform duration-fast ease-theme"
+                                style={{
+                                    transform: `translateX(${(layout.x.centers[focus.index] ?? 0) - layout.x.step / 2}px)`,
+                                }}
+                                opacity={0.05}
                             />
                         )}
                         <Axes
@@ -303,24 +333,23 @@ export function WaterfallChart({
                             <clipPath id={`${id}-clip`}>
                                 <rect
                                     x={layout.plot.x - 3}
-                                    y={layout.plot.y - 3}
+                                    y={0}
                                     width={layout.plot.width + 6}
-                                    height={layout.plot.height + 6}
+                                    height={height}
                                     style={
                                         animate
                                             ? {
                                                   transformBox: 'fill-box',
                                                   transformOrigin: 'left',
                                                   transform: revealed ? 'scale(1, 1)' : 'scale(0, 1)',
-                                                  transition:
-                                                      'transform var(--duration-slow, 360ms) var(--ease, ease-out)',
+                                                  transition: `transform ${DRAW} ${DRAW_EASE}`,
                                               }
                                             : undefined
                                     }
                                 />
                             </clipPath>
                         </defs>
-                        <g clipPath={`url(#${id}-clip)`} data-slot="chart-marks">
+                        <g clipPath={animate ? `url(#${id}-clip)` : undefined} data-slot="chart-marks">
                             {layout.connectors.map((c, i) => (
                                 <line
                                     key={i}
@@ -328,28 +357,27 @@ export function WaterfallChart({
                                     x2={c.x2}
                                     y1={c.y}
                                     y2={c.y}
-                                    stroke={CHART_CHROME.axis}
-                                    strokeDasharray="2 2"
+                                    stroke={CHART_CHROME.label}
                                     shapeRendering="crispEdges"
                                 />
                             ))}
                             {bars}
                         </g>
-                        {showValues && layout.x.bandwidth >= 24 && (
+                        {printed && (
                             <g
                                 data-slot="chart-values"
-                                opacity={revealed || !animate ? 1 : 0}
-                                className="transition-opacity duration-slow ease-theme"
+                                clipPath={animate ? `url(#${id}-clip)` : undefined}
+                                opacity={drawn ? 1 : 0}
                             >
                                 {layout.steps.map((s) => (
                                     <text
                                         key={s.index}
                                         x={s.x + s.width / 2}
-                                        y={s.kind === 'decrease' ? s.y + s.height + 12 : s.y - 4}
+                                        y={s.end < s.start ? s.y + s.height + 14 : s.y - 6}
                                         textAnchor="middle"
                                         className={VALUE_LABEL_CLASS}
                                     >
-                                        {s.kind === 'total' ? valueFormatter(s.value) : signed(valueFormatter, s.value)}
+                                        {labelOf(s)}
                                     </text>
                                 ))}
                             </g>
@@ -371,10 +399,8 @@ export function WaterfallChart({
                                               ? `Net of ${focus.rows[1] - focus.rows[0] + 1} steps`
                                               : 'Change',
                                     color: palette[focus.kind],
-                                    value:
-                                        focus.kind === 'total'
-                                            ? valueFormatter(focus.value)
-                                            : signed(valueFormatter, focus.value),
+                                    shape: 'square',
+                                    value: labelOf(focus),
                                 },
                             ]}
                             footer={
@@ -385,18 +411,7 @@ export function WaterfallChart({
                         />
                     </ChartTooltip>
                 )}
-            </div>
-            {showLegend && !empty && !loading && (
-                <ChartLegend
-                    items={(['increase', 'decrease', 'total'] as const)
-                        .filter((kind) => layout?.steps.some((s) => s.kind === kind))
-                        .map((kind) => ({
-                            key: kind,
-                            label: kind === 'increase' ? 'Increase' : kind === 'decrease' ? 'Decrease' : 'Total',
-                            color: palette[kind],
-                        }))}
-                />
-            )}
+            </ChartRegion>
             {table}
         </div>
     );

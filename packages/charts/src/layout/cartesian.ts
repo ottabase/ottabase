@@ -8,19 +8,103 @@ import type { ChartRow, Curve, Formatter, ResolvedSeries, StackMode } from '../t
 /** Design System v1: square-ended bars with 2px gaps between neighbours and stacked segments. */
 export const BAR_GAP = 2;
 
-// ponytail: tick labels are measured by character count, not by the DOM. 10px mono ≈ 6.2px a glyph.
+// Without a `measure`, labels are sized by character count: 11px sans is about 6.2px a glyph.
 export const CHAR_W = 6.2;
+/** Width of a label, px. The React charts pass one that asks the browser; a Worker has nothing to ask. */
+export type Measure = (label: string) => number;
+const byCount: Measure = (label) => label.length * CHAR_W;
 /** Height reserved for an axis title. */
 export const AXIS_TITLE = 16;
 
 /** Width of a column of tick labels, with the 8px between them and the plot. */
-export function labelWidth(labels: string[]): number {
-    return Math.ceil(Math.max(0, ...labels.map((l) => l.length)) * CHAR_W + 8);
+export function labelWidth(labels: string[], measure: Measure = byCount): number {
+    return Math.ceil(Math.max(0, ...labels.map(measure)) + 10);
+}
+
+/** The label, cut with an ellipsis to fit `max` px. */
+export function cutLabel(label: string, max: number, measure: Measure = byCount): string {
+    if (measure(label) <= max) return label;
+    let n = label.length - 1;
+    while (n > 1 && measure(`${label.slice(0, n)}…`) > max) n--;
+    return `${label.slice(0, n).trimEnd()}…`;
 }
 
 /** Ticks positioned on a scale. */
 export function toTicks(ticks: number[], labels: string[], scale: LinearScale): Tick[] {
     return ticks.map((value, i) => ({ value, position: scale(value), label: labels[i] as string }));
+}
+
+/** A tick pushed inside when its centred label would leave [0, width]. */
+export function anchoredTick(tick: Tick, width: number, measure: Measure = byCount): Tick {
+    const half = measure(tick.label) / 2;
+    if (tick.position - half < 0) return { ...tick, anchor: 'start' };
+    return tick.position + half > width ? { ...tick, anchor: 'end' } : tick;
+}
+
+/**
+ * Where each label begins, when rows share them: days written as their month are twelve names, not 365. Null when next
+ * to no neighbours share one. Looks at a spread of the rows and then closes in on each change, so a long run of rows is
+ * not formatted one by one.
+ */
+function labelStarts(count: number, labelOf: (i: number) => string): number[] | null {
+    const spread = spreadIndices(count, 200);
+    const starts = [0];
+    for (let i = 1; i < spread.length; i++) {
+        let before = spread[i - 1] as number;
+        let after = spread[i] as number;
+        const label = labelOf(after);
+        if (labelOf(before) === label) continue;
+        while (after - before > 1) {
+            const middle = (before + after) >> 1;
+            if (labelOf(middle) === label) after = middle;
+            else before = middle;
+        }
+        starts.push(after);
+    }
+    return starts.length > 1 && starts.length <= spread.length / 2 ? starts : null;
+}
+
+/**
+ * The names under a run of rows, as many as fit. A band wide enough for a few letters keeps its name, cut if it must
+ * be: a bar without one says nothing. Anywhere else the labels are thinned evenly, a name that several rows share is
+ * written once, where it begins, and a long one is cut to a third of the plot.
+ */
+export function indexTicks(
+    count: number,
+    labelOf: (i: number) => string,
+    x: BandLayout,
+    {
+        bands,
+        plotWidth,
+        width,
+        measure = byCount,
+    }: { bands: boolean; plotWidth: number; width: number; measure?: Measure },
+): Tick[] {
+    // The widest label decides the spacing; a spread of 200 rows finds it without formatting 50,000.
+    // Among more than that, one may be a hair wider than any that was measured: leave it that hair.
+    const widest = Math.max(0, ...spreadIndices(count, 200).map((i) => measure(labelOf(i)))) * (count > 200 ? 1.12 : 1);
+    const every = bands && x.step >= 44;
+    const cap = Math.min(widest, every ? x.step - 10 : Math.max(40, plotWidth / 3));
+    const fit = Math.max(1, Math.floor((plotWidth + 20) / (cap + 20)));
+    const starts = every ? null : labelStarts(count, labelOf);
+    const places = starts?.length ?? count;
+    const stride = every ? 1 : Math.max(1, Math.ceil(places / fit));
+    const ticks: Tick[] = [];
+    let taken = -Infinity;
+    for (let at = 0; at < places; at += stride) {
+        const i = starts ? (starts[at] as number) : at;
+        const tick = anchoredTick(
+            { value: i, position: x.centers[i] as number, label: cutLabel(labelOf(i), cap, measure) },
+            width,
+            measure,
+        );
+        const w = measure(tick.label);
+        const start = tick.position - (tick.anchor === 'start' ? 0 : tick.anchor === 'end' ? w : w / 2);
+        if (start < taken) continue;
+        taken = start + w + 8;
+        ticks.push(tick);
+    }
+    return ticks;
 }
 
 export interface Insets {
@@ -61,6 +145,8 @@ export interface CartesianOptions {
     /** Start the y axis at the data instead of at zero (lines only; bars always start at zero). */
     autoMinValue?: boolean;
     yTickCount?: number;
+    /** The left y axis' ticks exactly, for a scale that is not counted in tens: `[0, 6, 12, 18, 24]`. */
+    yTicks?: number[];
     showXAxis?: boolean;
     showYAxis?: boolean;
     /** Formats left y ticks. Default: compact numbers, or percents for a percent stack. */
@@ -70,15 +156,17 @@ export interface CartesianOptions {
     include?: number[];
     /** The right y axis, used by series with `axis: 'right'`. */
     rightAxis?: AxisOptions;
-    /** Titles; space is reserved under the x axis and beside each y axis. */
+    /** Titles; space is reserved under the x axis and over the y axes. */
     xTitle?: string;
     yTitle?: string;
     /** Extra space around the plot, added to what the axes need. */
     inset?: Partial<Insets>;
     /** Share of each band left empty around its bars (0-1). */
     barPadding?: number;
-    /** Widest a single bar may grow, px. */
+    /** Widest a single bar may grow, px. Default 28. */
     maxBarWidth?: number;
+    /** Width of a label, px. Default: an estimate from its length. */
+    measure?: Measure;
 }
 
 export interface BarRect {
@@ -88,6 +176,8 @@ export interface BarRect {
     height: number;
     value: number;
     index: number;
+    /** The outermost bar of its row in its direction: the end that is rounded, and where a total goes. */
+    end: boolean;
 }
 
 export interface SeriesGeometry extends ResolvedSeries {
@@ -99,6 +189,10 @@ export interface SeriesGeometry extends ResolvedSeries {
     line: string;
     /** SVG `d` for the fill of area series. */
     area: string;
+    /** SVG `d` across the gaps inside the line, from the reading before to the reading after. Empty without gaps. */
+    bridge: string;
+    /** Rows with a value and none on either side: a line through them has no length, so draw a dot. */
+    lone: number[];
     bars: BarRect[];
     /** The y scale this series is drawn on. */
     scale: LinearScale;
@@ -109,6 +203,8 @@ export interface Tick {
     /** Pixel position along the axis. */
     position: number;
     label: string;
+    /** Set where a centred label would leave the chart: it is pushed inside instead. */
+    anchor?: 'start' | 'end';
 }
 
 export interface CartesianLayout {
@@ -154,12 +250,15 @@ export function axisTicks(
     min: number | undefined,
     max: number | undefined,
     count: number,
+    minStep = 0,
 ): AxisDomain {
     if (!Number.isFinite(lo)) {
         lo = 0;
         hi = 1;
     }
-    let ticks = niceTicks(min ?? lo, max ?? hi, count);
+    // Nothing but zeros: there is no scale to show, only the line it sits on.
+    if (lo === 0 && hi === 0 && min === undefined && max === undefined) return { ticks: [0], domain: [0, 1] };
+    let ticks = niceTicks(min ?? lo, max ?? hi, count, minStep);
     if (min !== undefined || max !== undefined) {
         // A pinned bound is the axis end exactly, not the round tick beyond it.
         const lower = min ?? (ticks[0] as number);
@@ -169,6 +268,13 @@ export function axisTicks(
         if (ticks[ticks.length - 1] !== upper) ticks.push(upper);
     }
     return { ticks, domain: [ticks[0] as number, ticks[ticks.length - 1] as number] };
+}
+
+/** Ticks the caller chose. The axis runs over all of them, and on to any value they do not cover. */
+function pinnedTicks(given: number[], lo: number, hi: number): AxisDomain {
+    const ticks = [...given].sort((a, b) => a - b);
+    const ends = [ticks[0] as number, ticks[ticks.length - 1] as number, lo, hi].filter(Number.isFinite);
+    return { ticks, domain: [Math.min(...ends), Math.max(...ends)] };
 }
 
 /**
@@ -186,6 +292,7 @@ export function computeCartesian(options: CartesianOptions): CartesianLayout {
     const right = options.rightAxis ?? {};
     const rightValueFormatter: Formatter = right.valueFormatter ?? ((v) => formatCompact(v));
     const indexFormatter = options.indexFormatter ?? ((v: string) => v);
+    const measure = options.measure ?? byCount;
     const hasRight = series.some((s) => s.axis === 'right');
 
     // 1. Raw values, then stacked [base, top] spans per series and row.
@@ -252,26 +359,36 @@ export function computeCartesian(options: CartesianOptions): CartesianLayout {
         return [lo, hi];
     };
     const tickCount = options.yTickCount ?? 4;
-    const leftAxis = axisTicks(...extent('left', options.include ?? []), options.minValue, options.maxValue, tickCount);
+    // Whole numbers are counts: no tick between them.
+    const stepOf = (axis: 'left' | 'right') =>
+        !(isPercent && axis === 'left') &&
+        series.every(
+            (s, si) => s.axis !== axis || (raw[si] as (number | null)[]).every((v) => v === null || v % 1 === 0),
+        )
+            ? 1
+            : 0;
+    const reach = extent('left', options.include ?? []);
+    const leftAxis = options.yTicks?.length
+        ? pinnedTicks(options.yTicks, options.minValue ?? reach[0], options.maxValue ?? reach[1])
+        : axisTicks(...reach, options.minValue, options.maxValue, tickCount, stepOf('left'));
     const rightAxisTicks = hasRight
-        ? axisTicks(...extent('right', right.include ?? []), right.minValue, right.maxValue, tickCount)
+        ? axisTicks(...extent('right', right.include ?? []), right.minValue, right.maxValue, tickCount, stepOf('right'))
         : null;
 
     // 3. The plot box: room for the tick labels and titles the axes need.
     const yLabels = leftAxis.ticks.map((t) => valueFormatter(t));
     const y2Labels = rightAxisTicks ? rightAxisTicks.ticks.map((t) => rightValueFormatter(t)) : [];
     const xLabelOf = (i: number) => indexFormatter(String(data[i]?.[index] ?? ''));
-    // The widest label decides the spacing; a spread of 200 rows finds it without formatting 50,000.
-    const xLabelW = Math.max(0, ...spreadIndices(data.length, 200).map((i) => xLabelOf(i).length)) * CHAR_W;
-    const yAxisW = showY ? labelWidth(yLabels) + (options.yTitle ? AXIS_TITLE : 0) : 0;
-    const y2AxisW = showY && rightAxisTicks ? labelWidth(y2Labels) + (right.title ? AXIS_TITLE : 0) : 0;
+    const yAxisW = showY ? labelWidth(yLabels, measure) : 0;
+    const y2AxisW = showY && rightAxisTicks ? labelWidth(y2Labels, measure) : 0;
     const hasBars = series.some((s) => s.type === 'bar');
-    // Edge-to-edge points put the first and last label on the plot edge; half of each overhangs.
-    const overhang = showX && !hasBars ? xLabelW / 2 : 0;
     const inset = options.inset ?? {};
-    const left = Math.max(yAxisW, overhang) + (inset.left ?? 0);
-    const rightW = Math.max(y2AxisW, overhang, showX ? 4 : 0) + (inset.right ?? 0);
-    const top = (showY ? 6 : 0) + (inset.top ?? 0);
+    // Room for half of the 2px stroke and the end dot; the labels under the plot stay inside it by themselves.
+    const left = Math.max(yAxisW, hasBars ? 0 : 4) + (inset.left ?? 0);
+    const rightW = Math.max(y2AxisW, hasBars ? 0 : 5) + (inset.right ?? 0);
+    // Axis titles are written across, over the axis they name.
+    const titled = showY && Boolean(options.yTitle || (rightAxisTicks && right.title));
+    const top = (showY ? 7 : 0) + (titled ? AXIS_TITLE : 0) + (inset.top ?? 0);
     const bottom = (showX ? 22 + (options.xTitle ? AXIS_TITLE : 0) : 0) + (inset.bottom ?? 0);
     const plot = {
         x: left,
@@ -289,14 +406,9 @@ export function computeCartesian(options: CartesianOptions): CartesianLayout {
 
     const yTicks = toTicks(leftAxis.ticks, yLabels, y);
     const y2Ticks = rightAxisTicks && y2 ? toTicks(rightAxisTicks.ticks, y2Labels, y2) : [];
-    const fit = Math.max(1, Math.floor(plot.width / (xLabelW + 16 || 1)));
-    const stride = Math.max(1, Math.ceil(data.length / fit));
-    const xTicks: Tick[] = [];
-    if (showX) {
-        for (let i = 0; i < data.length; i += stride) {
-            xTicks.push({ value: i, position: x.centers[i] as number, label: xLabelOf(i) });
-        }
-    }
+    const xTicks = showX
+        ? indexTicks(data.length, xLabelOf, x, { bands: hasBars, plotWidth: plot.width, width, measure })
+        : [];
 
     // Past four rows a pixel column, draw through the rows that keep each column's extremes.
     const drawn = sampleIndices(
@@ -311,7 +423,7 @@ export function computeCartesian(options: CartesianOptions): CartesianLayout {
     const baseline = zeroOf(y);
     const barSeries = series.map((s, si) => (s.type === 'bar' ? si : -1)).filter((si) => si >= 0);
     const grouped = stack === 'none' && barSeries.length > 1;
-    const maxBar = options.maxBarWidth ?? 48;
+    const maxBar = options.maxBarWidth ?? 28;
     const groupW = Math.min(x.bandwidth, maxBar * (grouped ? barSeries.length : 1));
     const barW = grouped ? Math.max(1, (groupW - BAR_GAP * (barSeries.length - 1)) / barSeries.length) : groupW;
     // Thinner than a pixel, bars become pixel columns: each covers its row's slot, groups overlap.
@@ -360,22 +472,51 @@ export function computeCartesian(options: CartesianOptions): CartesianLayout {
                     if (value > 0) top = p.y0 - 1;
                     h = 1;
                 }
-                bars.push({ x: left, y: top, width: dense ? denseW : barW, height: h, value, index: ri });
+                bars.push({ x: left, y: top, width: dense ? denseW : barW, height: h, value, index: ri, end: true });
             }
         }
 
         const kept = sampled ? drawn.map((ri) => points[ri] as AreaPoint | null) : points;
         const linePoints = options.connectNulls ? kept.filter((p) => p !== null) : kept;
+        const lone: number[] = [];
+        let bridge = '';
+        if (s.type !== 'bar' && !options.connectNulls && !sampled) {
+            let before = -1;
+            for (let ri = 0; ri < points.length; ri++) {
+                const p = points[ri];
+                if (!p) continue;
+                const from = points[before];
+                if (from && ri - before > 1) bridge += linePath([from, p]);
+                before = ri;
+                if (!points[ri - 1] && !points[ri + 1]) lone.push(ri);
+            }
+        }
         return {
             ...s,
             values,
             points,
             line: s.type === 'bar' ? '' : linePath(linePoints, curve),
             area: s.type === 'area' ? areaPath(linePoints, curve) : '',
+            bridge,
+            lone,
             bars,
             scale,
         };
     });
+
+    if (stack !== 'none') {
+        // The last segment placed in each direction is the outer one; the rest stay square.
+        const outer = new Map<string, BarRect>();
+        for (const s of geometry) {
+            for (const b of s.bars) {
+                if (b.value === 0) continue;
+                const id = `${s.axis}${b.index}${b.value > 0 ? '+' : '-'}`;
+                const under = outer.get(id);
+                if (under) under.end = false;
+                outer.set(id, b);
+            }
+        }
+    }
 
     return {
         plot,

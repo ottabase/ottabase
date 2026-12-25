@@ -25,8 +25,3 @@ export function pt(f: Frame<AxesLayout>, x: number, y: number): [number, number]
 export function markTransform(f: Frame): string | undefined {
     return f.transposed ? `translate(${f.width} 0) rotate(90)` : undefined;
 }
-
-/** Left edge of the category axis labels on a horizontal chart. */
-export function categoryAxisX(f: Frame<AxesLayout>): number {
-    return f.width - (f.layout.plot.y + f.layout.plot.height) - 8;
-}

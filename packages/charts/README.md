@@ -1,56 +1,26 @@
 # @ottabase/charts
 
-Charts for Ottabase apps, drawn to the Design System v1 chart spec: 2px lines, square-ended bars with 2px gaps, a
-recessive grid, one y-axis (two when a second unit earns it), series colours by role. No chart library: a small headless
-geometry engine computes every coordinate and path, and the `/react` entry draws it as SVG. Colours come from the brand
-engine's `--chart-1` … `--chart-8` tokens, so charts follow the active theme and dark mode with no props.
+Draws charts as SVG in the app's own colours: lines, bars, donuts, heatmaps, funnels, flows and more. Reach for it
+whenever a page shows numbers, from a small line in a tile to 50,000 rows.
 
-- **Headless root** (`@ottabase/charts`): scales, ticks, path generators, stacking, layouts, formatters, data shaping,
-  CSV. No DOM, no React. Safe in a Worker and in React Native.
-- **Rendered** (`@ottabase/charts/react`): nineteen components, one tooltip system, keyboard and touch support, reveal
-  transitions, loading and empty states, PNG/SVG export.
-- **Large data**: every chart draws 50,000 rows (and more) without slowing the page. See [Large data](#large-data).
-- Zero runtime dependencies. React is an optional peer, needed only for `/react`.
-
-Live demo with code for every example: `/demo/charts` in otta-web.
+In otta-web every chart is at `/demo/charts`, with its code.
 
 ## Install
 
-```json
-{ "dependencies": { "@ottabase/charts": "workspace:*" } }
+Every app made from the `web` template has it. For another app:
+
+```bash
+pnpm --filter ./apps/my-app add "@ottabase/charts@workspace:*"
 ```
 
-The rendered charts use Tailwind token classes. Add the package to the app's Tailwind sources (otta-web already does):
+There, let Tailwind read the package too:
 
 ```css
 /* src/styles/globals.css */
 @source '../../../../packages/charts/src';
 ```
 
-## Pick a chart
-
-| Question                          | Component                    | Note                                                       |
-| --------------------------------- | ---------------------------- | ---------------------------------------------------------- |
-| How is it trending?               | `LineChart`, `AreaChart`     | `Sparkline` inside a `Stat` tile when space is tight       |
-| How do categories compare?        | `BarChart`                   | `orientation="horizontal"` for long labels; `stack` to sum |
-| Two units on one timeline?        | `ComboChart`                 | `axis: 'right'` on the second unit                         |
-| Do two measures move together?    | `ScatterChart`               | `groupBy` for colour; `size` makes it a bubble chart       |
-| How do a few things score?        | `RadarChart`                 | 3-12 axes, one outline per thing                           |
-| What is the mix?                  | `DonutChart`, `CategoryBar`  | Tones for a status breakdown, slots for categories         |
-| What is the mix, many parts?      | `TreemapChart`               | `groupBy` for blocks; the tail folds into "Other"          |
-| How did we get from start to end? | `WaterfallChart`             | Changes float from the running total; `totalKey` subtotals |
-| Where do people drop off?         | `FunnelChart`                | Steps in order, largest first; `variant="flow"` by channel |
-| Where does it flow?               | `SankeyChart`                | Nodes and weighted links; sources left, sinks right        |
-| What ranks highest?               | `BarList`                    | Reads like a table, compares like a chart                  |
-| When is it busy?                  | `Heatmap`, `CalendarHeatmap` | Hour × weekday, or one cell a day                          |
-| Is it up?                         | `Tracker`                    | One bar per period, a tone per state                       |
-| How full is it?                   | `ProgressCircle`             | A quota, a goal, storage                                   |
-| Did it change?                    | `Delta`                      | In a `Stat` foot; `invert` when down is good               |
-
-## Cartesian charts
-
-`LineChart`, `AreaChart`, `BarChart` and `ComboChart` share one API: rows, an `index` column for the x axis, and the
-`series` to draw. A series is a key, or a config with a label, colour, (combo only) type and axis.
+## Quick example
 
 ```tsx
 import { dateFormatter } from '@ottabase/charts';
@@ -62,334 +32,287 @@ const data = [
     { day: '2026-10-25', requests: 171, jobs: 58 },
 ];
 
-export function Traffic() {
-    return (
-        <LineChart
-            data={data}
-            index="day"
-            series={[
-                { key: 'requests', label: 'Requests' },
-                { key: 'jobs', label: 'Queue jobs' },
+export const Traffic = () => (
+    <LineChart
+        data={data}
+        index="day"
+        series={[
+            { key: 'requests', label: 'Requests' },
+            { key: 'jobs', label: 'Queue jobs' },
+        ]}
+        indexFormatter={dateFormatter('day')}
+        title="Requests and queue jobs"
+    />
+);
+```
+
+`index` is the column along the bottom, and each of the `series` is a column to draw. The chart fills the width it is
+given. Always give a `title`: it is the chart's name for a screen reader.
+
+## Choose a chart
+
+| Question                          | Component                    | Good to know                              |
+| --------------------------------- | ---------------------------- | ----------------------------------------- |
+| How is it going over time?        | `LineChart`, `AreaChart`     | `Sparkline` when there is little room     |
+| How do things compare?            | `BarChart`                   | `orientation="horizontal"` for long names |
+| Two units over the same time?     | `ComboChart`                 | Put the second on `axis: 'right'`         |
+| Do two measures go together?      | `ScatterChart`               | `size` makes it a bubble chart            |
+| How do a few things score?        | `RadarChart`                 | Best with 3 to 12 axes                    |
+| What is it made of?               | `DonutChart`, `CategoryBar`  | Up to eight parts                         |
+| What is it made of, many parts?   | `TreemapChart`               | `groupBy` makes blocks                    |
+| How did we get from start to end? | `WaterfallChart`             | Each bar starts where the last one ended  |
+| Where do people drop off?         | `FunnelChart`                | `variant="flow"` splits it by channel     |
+| What goes where?                  | `SankeyChart`                | Nodes, and links with a value             |
+| What is at the top?               | `BarList`                    | A table you can compare at a glance       |
+| When is it busy?                  | `Heatmap`, `CalendarHeatmap` | Hours by weekday, or one cell a day       |
+| Was it up?                        | `Tracker`                    | One bar for each period                   |
+| How full is it?                   | `ProgressCircle`             | A quota or a goal                         |
+| Did it change?                    | `Delta`                      | An arrow and a percentage                 |
+
+## Draw lines, areas and bars
+
+`LineChart`, `AreaChart`, `BarChart` and `ComboChart` take the [same props](#props-of-line-area-bar-and-combo-charts).
+
+```tsx
+import { currencyFormatter } from '@ottabase/charts';
+import { BarChart, ComboChart } from '@ottabase/charts/react';
+
+export const Jobs = () => (
+    <BarChart
+        data={jobs}
+        index="day"
+        series={[
+            { key: 'succeeded', label: 'Succeeded', color: 'success' },
+            { key: 'failed', label: 'Failed', color: 'danger' },
+        ]}
+        stack="stacked"
+        referenceLines={[{ value: 200, label: 'Capacity' }]}
+        annotations={[{ index: '2026-10-24', label: 'v2.4', color: 'info' }]}
+    />
+);
+
+export const Revenue = () => (
+    <ComboChart
+        data={signups}
+        index="day"
+        series={['signups', { key: 'revenue', label: 'Revenue', type: 'line', axis: 'right' }]}
+        rightAxis={{ valueFormatter: currencyFormatter('USD', true), title: 'Revenue' }}
+    />
+);
+```
+
+With more than one series the chart names them itself: at the end of each line where there is room, or as keys over the
+plot. A click on a name hides that series.
+
+### Let people pick from it
+
+```tsx
+import { BarChart } from '@ottabase/charts/react';
+
+export const Pick = () => (
+    <BarChart
+        data={jobs}
+        index="day"
+        series={['succeeded']}
+        onValueClick={({ row }) => openDay(row.day)}
+        onRangeSelect={({ rows }) => setSelection(rows)}
+    />
+);
+```
+
+`onRangeSelect` is a drag across the chart, or Shift with the arrow keys and then Enter. `onActiveChange` tells you
+which row is being read, for a figure beside the chart that follows.
+
+## Choose the colours
+
+A `color` is one of these:
+
+- A number from 1 to 8, for one of the theme's eight chart colours. Without a `color`, a series takes the next free one.
+- A tone, when it has a meaning: `success`, `warning`, `danger`, `info` or `smoke`.
+- Any CSS colour.
+
+After eight, everything has colour 8, a grey. Put the small ones together with `groupOther` first. To change the eight,
+set `chart-1` to `chart-8` in the [brand](../brand-engine/README.md#write-a-theme).
+
+Marks are cut out of a card. On another background, say so on an element around the chart:
+`style={{ '--chart-surface': 'hsl(var(--muted))' }}`.
+
+## Show what something is made of
+
+```tsx
+import { CategoryBar, DonutChart, ProgressCircle, TreemapChart } from '@ottabase/charts/react';
+
+export const Storage = () => (
+    <>
+        <DonutChart
+            data={[
+                { name: 'Active', value: 9 },
+                { name: 'Expired', value: 1 },
             ]}
-            indexFormatter={dateFormatter('day')}
-            title="Requests and queue jobs"
+            colors={{ Active: 'success', Expired: 'danger' }}
+            label="licenses"
         />
-    );
-}
+        <CategoryBar
+            data={[
+                { name: 'Images', value: 18 },
+                { name: 'Video', value: 11 },
+            ]}
+            total={50}
+            marker={{ value: 45, label: 'Soft limit' }}
+        />
+        <TreemapChart data={buckets} index="bucket" category="gb" groupBy="team" />
+        <ProgressCircle value={38} max={50} title="Storage used" />
+    </>
+);
 ```
 
-### Data and axes
+- The middle of a donut shows the total, or the part under the pointer. A pie has no middle, so it has a tooltip.
+- In a `CategoryBar`, a `total` larger than the sum leaves the rest empty.
+- A `ProgressCircle` past its `max` stays full and goes on counting: 120%.
 
-| Prop                                     | Default      | Notes                                                                    |
-| ---------------------------------------- | ------------ | ------------------------------------------------------------------------ |
-| `height`                                 | `240`        | Width fills the container (ResizeObserver); pass `width` to fix it       |
-| `orientation`                            | `'vertical'` | `'horizontal'` runs categories down the left (bars)                      |
-| `stack`                                  | `'none'`     | `'stacked'` sums bars/areas, `'percent'` shows each row's mix (0-100%)   |
-| `curve`                                  | `'linear'`   | `'monotone'` (smooth, never overshoots) or `'step'`                      |
-| `connectNulls`                           | `false`      | Draw across missing values instead of leaving a gap                      |
-| `valueFormatter`                         | compact      | `12.4K`. Use `formatNumber`, `formatPercent`, `currencyFormatter('EUR')` |
-| `indexFormatter`                         | identity     | x labels and tooltip title; `dateFormatter('day' \| 'hour' \| 'month')`  |
-| `rightAxis`                              |              | `{ valueFormatter, title, minValue, maxValue }` for `axis: 'right'`      |
-| `xTitle` / `yTitle`                      |              | Axis titles                                                              |
-| `minValue` / `maxValue` / `autoMinValue` |              | Pin the y axis, or start lines at the data instead of zero               |
-| `yTickCount`                             | `4`          | A hint; ticks land on round numbers                                      |
-
-### Marks and annotations
-
-| Prop             | Default  | Notes                                                                             |
-| ---------------- | -------- | --------------------------------------------------------------------------------- |
-| `dots`           | `'last'` | Line markers: `'none'`, `'last'` (the latest reading), `'all'`                    |
-| `showValues`     | `false`  | `true` labels every bar and point, `'last'` the latest; stacks label their totals |
-| `referenceLines` | `[]`     | `[{ value: 200, label: 'Capacity', color: 'danger', axis: 'left' }]`, dashed      |
-| `referenceAreas` | `[]`     | `[{ from: '2026-10-24', to: '2026-10-25', label: 'Weekend' }]`, a shaded band     |
-| `annotations`    | `[]`     | `[{ index: '2026-10-20', label: 'v2.4 deploy', color: 'info' }]`, a marked row    |
-| `animate`        | `true`   | Reveal on mount; collapses to nothing under `prefers-reduced-motion`              |
-
-### Interaction and states
-
-| Prop                                   | Default     | Notes                                                                           |
-| -------------------------------------- | ----------- | ------------------------------------------------------------------------------- |
-| `showTooltip`                          | `true`      | Pointer, or focus the chart and use ← → Home End; Esc clears                    |
-| `renderTooltip`                        |             | `(ctx) => node`; `TooltipContent` keeps the house style                         |
-| `showLegend`                           | >1 series   | Keys toggle series, hovering a key emphasises it; the last one cannot be hidden |
-| `legendPosition`                       | `'bottom'`  | or `'top'`                                                                      |
-| `onValueClick`                         |             | `({ row, index }) => …`, by click or Enter                                      |
-| `onRangeSelect`                        |             | Drag across rows, or Shift+arrows then Enter: `({ start, end, rows }) => …`     |
-| `range`                                |             | Controlled selection `[start, end]`, `null` to clear                            |
-| `loading`                              | `false`     | A skeleton in place of the plot                                                 |
-| `radius`                               | `'sm'`      | Bar corners: `none` 0, `sm` 2px, `md` 4px, `lg` 8px                             |
-| `emptyText`                            | `'No data'` | Shown when `data` is empty                                                      |
-| `title`                                |             | Accessible name; also captions the screen-reader data table                     |
-| `showXAxis` / `showYAxis` / `showGrid` | `true`      |                                                                                 |
+## Show steps and flows
 
 ```tsx
-// Stacked by status: a status breakdown takes its tones, not categorical slots.
-<BarChart
-    data={jobs}
-    index="day"
-    series={[
-        { key: 'succeeded', label: 'Succeeded', color: 'success' },
-        { key: 'retried', label: 'Retried', color: 'warning' },
-        { key: 'failed', label: 'Failed', color: 'danger' },
-    ]}
-    stack="stacked"
-    referenceLines={[{ value: 200, label: 'Capacity' }]}
-    onRangeSelect={({ rows }) => setSelection(rows)}
-/>
+import { FunnelChart, SankeyChart, WaterfallChart } from '@ottabase/charts/react';
 
-// Long labels down the side, totals printed.
-<BarChart data={tickets} index="area" series={['open', 'closed']} orientation="horizontal" stack="stacked" showValues />
-
-// Two units: signups on the left axis, revenue on the right.
-<ComboChart
-    data={signups}
-    index="day"
-    series={['signups', { key: 'revenue', label: 'Revenue', type: 'line', axis: 'right' }]}
-    rightAxis={{ valueFormatter: currencyFormatter('USD', true), title: 'Revenue' }}
-/>
+export const Steps = () => (
+    <>
+        <FunnelChart
+            data={[
+                { name: 'Visited', value: 12400 },
+                { name: 'Signed up', value: 3100 },
+            ]}
+        />
+        <FunnelChart
+            variant="flow"
+            series={['direct', 'ads']}
+            data={[
+                { name: 'Seen', breakdown: { direct: 6000, ads: 4100 } },
+                { name: 'Bought', breakdown: { direct: 720, ads: 80 } },
+            ]}
+        />
+        <WaterfallChart
+            index="step"
+            totalKey="total"
+            totalLabel="1 November"
+            data={[
+                { step: '1 October', value: 48200, total: true },
+                { step: 'New', value: 6400 },
+                { step: 'Lost', value: -2640 },
+            ]}
+        />
+        <SankeyChart
+            data={{
+                nodes: [{ name: 'Search' }, { name: 'Pricing' }, { name: 'Signed up' }],
+                links: [
+                    { source: 'Search', target: 'Pricing', value: 3200 },
+                    { source: 'Pricing', target: 'Signed up', value: 1900 },
+                ],
+            }}
+        />
+    </>
+);
 ```
 
-### Colour
+- A funnel's steps go from the largest to the smallest. It prints each step's share of the one before; a flow prints the
+  share of the first step.
+- In a waterfall each value is a change. A row with `totalKey` set is a total that stands on zero, and the first one is
+  where you start. For costs, where up is bad, pass `colors={{ increase: 'danger', decrease: 'success' }}`.
+- A Sankey chart cannot show a circle. A link that closes one is left out.
 
-`color` is a slot number (`1`-`8`), a tone (`'success'`, `'warning'`, `'danger'`, `'info'`, `'smoke'`, or the
-`@ottabase/ui` `Tone` names `'green'`, `'amber'`, `'red'`, `'blue'`, `'neutral'`, `'brand'`) or any CSS colour. Omitted,
-a series takes the next slot no other series claimed. Slots are assigned in order and **never cycle**: past eight the
-colour stays on slot 8 (the neutral), so fold long tails with `groupOther()` first. Hiding a series in the legend never
-recolours the others.
-
-## Composition and progress
-
-```tsx
-import { CategoryBar, DonutChart, FunnelChart, ProgressCircle, SankeyChart } from '@ottabase/charts/react';
-
-<DonutChart
-    data={[
-        { name: 'Active', value: 9 },
-        { name: 'Expired', value: 1 },
-    ]}
-    colors={{ Active: 'success', Expired: 'danger' }}
-    label="packages"
-/>;
-<DonutChart data={plans} variant="half" sort />;
-
-<CategoryBar
-    data={[
-        { name: 'Images', value: 18 },
-        { name: 'Video', value: 11 },
-    ]}
-    total={50}
-    marker={{ value: 45, label: 'Soft limit' }}
-/>;
-
-<FunnelChart
-    data={[
-        { name: 'Visited', value: 12400 },
-        { name: 'Signed up', value: 3100 },
-        { name: 'Paid', value: 420 },
-    ]}
-/>;
-<FunnelChart
-    variant="flow"
-    series={[
-        { key: 'direct', label: 'Direct' },
-        { key: 'ads', label: 'Ads' },
-    ]}
-    data={[
-        { name: 'Impressions', breakdown: { direct: 6000, ads: 4100 } },
-        { name: 'Buy', breakdown: { direct: 720, ads: 80 } },
-    ]}
-/>;
-
-<SankeyChart
-    data={{
-        nodes: [{ name: 'Search' }, { name: 'Pricing' }, { name: 'Signed up' }],
-        links: [
-            { source: 'Search', target: 'Pricing', value: 3200 },
-            { source: 'Pricing', target: 'Signed up', value: 1900 },
-        ],
-    }}
-/>;
-
-<ProgressCircle value={38} max={50} title="Storage used" />;
-```
-
-- **DonutChart**: `index`/`category` default to `name`/`value`; `colors` by name or position; `variant` `donut` | `pie`
-  | `half`; `sort`; `maxSlices` (default 8) folds the smallest into "Other"; the centre shows the total, or the hovered
-  slice; `renderTooltip`, `onSliceClick`; hovering a legend key highlights its slice.
-- **CategoryBar**: one bar split by category; `total` larger than the sum leaves free space; `marker` draws a tick.
-- **FunnelChart**: steps largest first; prints each step's count and its conversion from the previous one;
-  `onStepClick`. `variant="flow"`: one column per step (count, share of the first step) with bands easing between steps,
-  split by `series` from each step's `breakdown`; `height` sets the band area.
-- **SankeyChart**: `nodes` and `links` (`source`/`target` by node name); columns by longest path, sinks on the right; a
-  link that closes a cycle is dropped. Hover a node to trace its bands, or a band for its value.
-- **ProgressCircle**: a `meter`; `variant="half"` for a gauge; children replace the percentage in the centre.
-- **TreemapChart**: area by value. `index`/`category` default to `name`/`value`; `groupBy` lays tiles out in blocks (a
-  tenant, a team) with a title strip and a slot per group, by first appearance (`colors` by name or position); flat,
-  every tile takes `color`. Squarified, 2px gaps; labels where a tile has room. `maxTiles` (150) keeps the largest items
-  and folds each group's rest into one lighter "Other" tile that keeps their sum; `maxGroups` (8) folds small groups.
-  `onTileClick`; hovering a legend key finds its group.
-- **WaterfallChart**: each row's `category` (default `value`) is a change, floating from the running total, with a
-  dashed connector to the next bar and a final total (`showTotal`, `totalLabel`). A row with `totalKey` set is a
-  subtotal standing on zero; a leading one with a value is the opening balance. `colors` sets `increase` (default
-  `success`), `decrease` (`danger`) and `total` (the neutral slot); swap the first two for costs. Signed labels where
-  bars are wide enough; `onStepClick(step, rows)`.
-
-```tsx
-import { TreemapChart, WaterfallChart } from '@ottabase/charts/react';
-
-<TreemapChart data={storage} index="bucket" category="gb" groupBy="tenant" valueFormatter={(v) => `${v} GB`} />;
-
-<WaterfallChart
-    data={[
-        { step: 'Oct 1 MRR', value: 48200, total: true },
-        { step: 'New', value: 6400 },
-        { step: 'Churn', value: -2640 },
-    ]}
-    index="step"
-    totalKey="total"
-    totalLabel="Nov 1 MRR"
-/>;
-```
-
-## Relationships and profiles
+## Compare points and profiles
 
 ```tsx
 import { RadarChart, ScatterChart } from '@ottabase/charts/react';
 
-<ScatterChart data={requests} x="kb" y="ms" groupBy="region" xTitle="Payload (KB)" yTitle="Latency (ms)" />;
-
-<ScatterChart data={accounts} x="seats" y="mrr" size="usage" groupBy="plan" label="name" />;
-
-<RadarChart data={plans} index="feature" series={['starter', 'pro', 'team']} maxValue={100} />;
+export const Compare = () => (
+    <>
+        <ScatterChart data={requests} x="kb" y="ms" groupBy="region" xTitle="Size (KB)" yTitle="Time (ms)" />
+        <ScatterChart data={accounts} x="seats" y="spend" size="usage" groupBy="plan" label="name" />
+        <RadarChart data={plans} index="feature" series={['starter', 'pro']} maxValue={100} />
+    </>
+);
 ```
 
-- **ScatterChart**: two linear axes that need not reach zero (pin them with `xMinValue`/`xMaxValue`/`minValue`/
-  `maxValue`). `groupBy` colours points by a column, groups in first-seen order; past eight the rarest fold into
-  "Other", or pass `groups` (`key`, `label`, `color`) to choose. `size` makes bubbles whose area follows the value
-  (`sizeRange`, default 4-22px), drawn largest first so small ones stay on top. `label` names a point in the tooltip.
-  Hover snaps to the nearest point with dashed guides to both axes; arrows walk the points left to right;
-  `onPointClick({ row, index })`; legend keys toggle and emphasise groups.
-- **RadarChart**: a spoke per row, an outline per series, values from the centre (`maxValue`, `levels`), `grid`
-  `polygon` or `circle`, `fill`. Hover or arrow round the spokes for every series' value on that axis; `onAxisClick`.
-  Past 36 axes it reads as a polar line: spokes and vertex dots drop out and labels thin to fit.
+The axes of a scatter chart need not begin at zero. Pin them with `xMinValue`, `xMaxValue`, `minValue` and `maxValue`.
+Each group has a colour and a shape. `label` names a point in the tooltip.
 
-## Rankings and density
+## Rank, and show when
 
 ```tsx
 import { BarList, CalendarHeatmap, Heatmap } from '@ottabase/charts/react';
 
-<BarList labels={['Page', 'Visits']} showPercent data={pages} renderName={(p) => <Link to={p.name}>{p.name}</Link>} />;
-
-<Heatmap data={hourly} x="hour" y="day" xDomain={hours} yDomain={weekdays} onCellClick={(c) => filter(c)} />;
-
-<CalendarHeatmap data={activity} unit="events" onCellClick={(c) => openDay(c.date)} />;
+export const Rank = () => (
+    <>
+        <BarList labels={['Page', 'Visits']} showPercent data={pages} onSelect={(page) => filterBy(page.name)} />
+        <Heatmap data={hourly} x="hour" y="day" xDomain={hours} yDomain={weekdays} />
+        <CalendarHeatmap data={activity} unit="events" />
+    </>
+);
 ```
 
-- **BarList**: sorted descending; `renderName`, `onSelect`, `limit`, `labels`, `icon` per row, `showPercent`, `maxValue`
-  to size bars against a grand total.
-- **Heatmap**: long rows (`{ x, y, value }`) to a matrix; `xDomain`/`yDomain` fix the order and fill gaps; `showValues`
-  prints the number when the cell is wide enough.
-- **CalendarHeatmap**: one cell per UTC day for `weeks` (default 53) ending `end` (default today).
+`Heatmap` takes one row for each cell. `xDomain` and `yDomain` set the order and fill in what is missing: a cell without
+a reading is an outline, and a zero has the palest colour. `valueLabel` names the value in the tooltip.
+`CalendarHeatmap` takes rows with `date` and `value`.
 
-## Status and small multiples
+## Put a small one in a tile
 
 ```tsx
 import { Delta, Sparkline, Tracker } from '@ottabase/charts/react';
 import { Stat } from '@ottabase/ui';
 
-<Tracker
-    data={[
-        { color: 'success', tooltip: 'Oct 24', detail: '100% up' },
-        { color: 'danger', tooltip: 'Oct 25', detail: 'Outage · 42 min' },
-    ]}
-/>;
-
-<Stat
-    label="Requests"
-    value="1.2K"
-    foot={
-        <>
-            <Delta current={1240} previous={1100} />
-            <Sparkline data={[3, 5, 4, 8, 7, 9]} className="flex-1" height={24} />
-        </>
-    }
-/>;
+export const Tiles = () => (
+    <>
+        <Stat label="Requests" value="1.2K" foot={<Delta current={1240} previous={1100} />} />
+        <Sparkline data={[3, 5, 4, 8, 7, 9]} title="Requests, last six days" />
+        <Tracker
+            data={[
+                { color: 'success', tooltip: '24 October', detail: 'Up all day' },
+                { color: 'danger', tooltip: '25 October', detail: 'Down for 42 minutes' },
+            ]}
+        />
+    </>
+);
 ```
 
-- **Tracker**: one bar per period, coloured by tone, with a two-line tooltip; `onItemClick`. More periods than fit share
-  a bar, which takes the worst status among them (an outage never hides behind a good minute).
-- **Sparkline**: `data` may be plain numbers; `type` line, area or bar; no axes. Give it a `title` or it is decorative.
-- **Delta**: `▲ 12.5%` in the tone of the change; `invert` when down is good (errors, latency).
+Use `invert` on `Delta` when down is good, such as errors. When there are more periods than fit, several share one bar
+of the `Tracker`, and it shows the worst of them. In a long list, turn the drawing off with `animate={false}`.
 
-## Large data
+## Prepare the data
 
-A chart is a few hundred pixels wide. At 50,000 rows a hundred rows share every pixel column, and drawing each one costs
-time and adds nothing you can see. Each chart reduces its rows to what the pixels can show, and none of them averages:
-what is drawn is real rows, or exact sums.
+A query gives you only the days on which something happened. Fill in the others, or they are missing from the chart:
 
-| Chart                               | At scale                                                                                                                              |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Line, area, bar, combo, `Sparkline` | Past 4 rows a pixel, drawn through the rows holding each pixel column's first, last, lowest and highest value (M4): every spike stays |
-| Bars thinner than a pixel           | Pixel columns, one `<path>` a series instead of a `<rect>` a bar                                                                      |
-| `ScatterChart`                      | One `<path>` a group; a point on a pixel its group already covers is skipped. Hover searches a grid index                             |
-| `TreemapChart`                      | The 150 largest items keep a tile; the rest fold into "Other" tiles that keep their sum                                               |
-| `WaterfallChart`                    | Past a bar per 4px, runs of changes sum into one bar (exact for a running total), with a whisker for the swing inside                 |
-| `RadarChart`                        | Outlines sampled like lines; labels, spokes and dots thin to what fits                                                                |
-| `Tracker`                           | Periods share bars; a bar takes the worst status                                                                                      |
-| `Heatmap`                           | Past 1,500 cells, one `<path>` a shade                                                                                                |
-| `SankeyChart`                       | Links between the same two nodes merge into one band                                                                                  |
-| `DonutChart`, `CategoryBar`         | Past eight slices, the smallest fold into "Other"                                                                                     |
-| `BarList`                           | Shows 100 rows and "N more not shown" unless `limit` says otherwise                                                                   |
+```typescript
+import { fillTimeSeries, groupOther, pivot } from '@ottabase/charts';
 
-Hover and the tooltip still read every row: the nearest row, not the nearest drawn one. On a sampled chart the arrow
-keys move a pixel column at a time. Screen-reader tables list at most 500 rows, spread evenly, and say so in the
-caption. `dots="all"` and `showValues="all"` fall back to the last point when the chart is sampled. The cartesian layout
-reports `sampled` and `drawn`; the samplers are exported as `sampleIndices` and `spreadIndices` for custom charts.
+const daily = fillTimeSeries(rows, { index: 'day', step: 'day', fill: { clicks: 0 } });
+const { data, keys } = pivot(rows, { index: 'day', column: 'country', value: 'clicks' });
+const top = groupOther(countries, 7);
+```
 
-In otta-web's demo (React development build), all six large-data charts render and lay out 50,000 rows in about 0.7 s
-together, 100,000 in about 1 s. Keep `series` arrays and formatter functions stable (module constants or `useMemo`): a
-new one each render makes the chart recompute its layout.
+`pivot` turns one row for each day and country into one row for each day, and gives you the `series` as `keys`.
+`groupOther` keeps the largest and adds up the rest. Times without a zone are read as UTC.
 
-## Export
+## Save a chart or its numbers
 
-```ts
+```typescript
 import { toCsv } from '@ottabase/charts';
 import { copyText, downloadText, exportChart } from '@ottabase/charts/react';
 
-await exportChart(chartRef.current, { format: 'png', filename: 'signups', scale: 2 }); // or 'svg'
+await exportChart(element, { format: 'png', filename: 'signups' });
 downloadText(toCsv(rows, [{ key: 'day', label: 'Day' }, { key: 'signups' }]), 'signups.csv');
 await copyText(toCsv(rows));
 ```
 
-`exportChart` inlines every computed fill, stroke and font onto a clone of the `<svg>` (the theme's CSS variables do not
-travel), adds the page background, and saves a PNG (rasterised at `scale`×) or the SVG itself.
+`element` is any element around the chart. The picture has the title and the names of the series on it, so it can stand
+alone.
 
-## Shaping data (headless)
+## Draw without React
 
-Analytics queries return only the buckets that had events. Chart them raw and the quiet days vanish.
+`@ottabase/charts` has no DOM and no React. It gives you positions and SVG paths, for a Worker, a native app or a chart
+of your own:
 
-```ts
-import { fillTimeSeries, groupOther, pivot } from '@ottabase/charts';
-
-// One row per day, zeros for the quiet ones. Zone-less SQL timestamps are read as UTC.
-const daily = fillTimeSeries(rows, { index: 'day', step: 'day', fill: { clicks: 0 } });
-
-// Long to wide: { day, country, clicks } → { day, US: 3, DE: 1 }, plus the series keys.
-const { data, keys } = pivot(rows, { index: 'day', column: 'country', value: 'clicks' });
-
-// Top 7 plus "Other".
-const slices = groupOther(countries, 7);
-```
-
-Also exported: `bucketKey`, `bucketStart`, `parseDate`, `toNumber`, `delta`, `formatDelta`, `formatCompact`,
-`formatNumber`, `formatPercent`, `formatCurrency`, `currencyFormatter`, `dateFormatter`, `toCsv`.
-
-## Geometry engine (headless)
-
-Everything the React components draw comes from pure functions. Use them for a custom chart, a native renderer
-(react-native-svg), or a server-rendered SVG in a Worker.
-
-```ts
+```typescript
 import { computeCartesian, resolveSeries } from '@ottabase/charts';
 
 const layout = computeCartesian({
@@ -402,40 +325,130 @@ const layout = computeCartesian({
     width: 320,
     height: 160,
 });
-// layout.plot, layout.yTicks, layout.y2Ticks, layout.xTicks (thinned to fit),
-// layout.series[0].line (SVG `d`), layout.series[n].bars, layout.x.centers (hit-test with nearestIndex)
+console.log(layout.series[0]?.line, layout.yTicks, layout.xTicks);
 ```
 
-`computeDonut` (with `startAngle`/`endAngle` for gauges), `computeFunnel`, `computeFlowFunnel`, `computeSankey`,
-`computeHeatmap`, `computeCalendar`, `computeTreemap` (and `squarify`), `computeRadar` (and `radarAxisAt`),
-`computeWaterfall` and `computeScatter` (and `scatterIndex` for nearest-point hover) return the same kind of plain
-geometry. Lower-level pieces: `niceTicks`, `linearScale`, `bandLayout`, `pointLayout`, `nearestIndex`, `linePath`,
-`areaPath`, `arcPath`, `sampleIndices`, `spreadIndices`, `chartColor`, `toneColor`, `CHART_CHROME`.
+The others are `computeDonut`, `computeFunnel`, `computeFlowFunnel`, `computeSankey`, `computeHeatmap`,
+`computeCalendar`, `computeTreemap`, `computeRadar`, `computeWaterfall` and `computeScatter`.
 
-## Building blocks (`/react`)
+## Reference
 
-`ChartTooltip` (a panel that stays inside its container), `TooltipContent` (title, swatched rows, footer), `ChartLegend`
-(toggles, hover emphasis, row or column), `ChartSkeleton` (the loading placeholder the cartesian charts draw for
-`loading`; use it in front of any other chart), `useElementWidth`, `useReveal`.
+### Entry points
 
-## Corners
+| Import                   | Holds                                              |
+| ------------------------ | -------------------------------------------------- |
+| `@ottabase/charts`       | Data, formats and geometry. Runs anywhere          |
+| `@ottabase/charts/react` | The charts, the parts they are made of, and saving |
 
-Every chart takes `radius`: `none` (0), `sm` (2px), `md` (4px) or `lg` (8px). It rounds the marks: bars, heatmap and
-calendar cells, funnel steps, Sankey nodes, donut slices, ProgressCircle ends, sparkline, tracker and CategoryBar bars.
-The default is `sm` everywhere except BarList and FunnelChart, which default to `md` (big bars read square at 2px). The
-flow funnel's bands have no corners. `MARK_RADII` holds the scale; use it on custom marks so they match. Legend and
-tooltip swatches stay at `sm`, and chrome that is UI rather than data (tooltip panel, focus ring, empty frame) keeps the
-app's own radius.
+### Props of line, area, bar and combo charts
 
-## Accessibility and motion
+`data`, `index` and `series` are required. A series is a column, or `{ key, label, color, type, axis }`.
 
-Each chart is a focusable group with an accessible name (`title`) and a visually hidden data table holding the same
-numbers; the SVG is `aria-hidden`. The keyboard drives the tooltip and the range selection. Legend keys are toggle
-buttons with `aria-pressed`; `ProgressCircle` is a `meter`. Colour never works alone: every series has a legend key or a
-label. All motion runs on the design-system duration tokens, which `prefers-reduced-motion` collapses to zero.
+| Prop                                 | Meaning                                                                        | Default            |
+| ------------------------------------ | ------------------------------------------------------------------------------ | ------------------ |
+| `height`, `width`                    | Pixels                                                                         | 240, full width    |
+| `orientation`                        | `vertical`, or `horizontal` for bars that go sideways                          | `vertical`         |
+| `stack`                              | `none`, `stacked`, or `percent` for shares                                     | `none`             |
+| `curve`                              | `linear`, `monotone` (smooth) or `step`                                        | `linear`           |
+| `connectNulls`                       | Draws through missing values instead of a faint dotted line                    | `false`            |
+| `valueFormatter`                     | How numbers look                                                               | Short: 12.4K       |
+| `indexFormatter`                     | How the names along the bottom look. A name several rows share is written once | As they are        |
+| `rightAxis`                          | `valueFormatter`, `title`, `minValue`, `maxValue` of the second axis           | None               |
+| `xTitle`, `yTitle`                   | Names of the axes                                                              | None               |
+| `minValue`, `maxValue`               | Where the axis ends                                                            | From the data      |
+| `autoMinValue`                       | Starts a line at its lowest value instead of zero                              | `false`            |
+| `indexTickFormatter`                 | Shorter names for the axis alone: months under a year of days                  | `indexFormatter`   |
+| `yTickCount`                         | About how many lines the grid has                                              | 4                  |
+| `yTicks`                             | The left axis' lines exactly, for a scale not counted in tens: `[0, 6, 12]`    | Round numbers      |
+| `showXAxis`, `showYAxis`, `showGrid` | Whether they are there                                                         | `true`             |
+| `dots`                               | Dots on a line: `none`, `last` or `all`                                        | `last`             |
+| `showValues`                         | Prints the values that have room, or only the `last`                           | `false`            |
+| `referenceLines`                     | `{ value, label, color, axis }`, a dashed line                                 | None               |
+| `referenceAreas`                     | `{ from, to, label }`, a shaded part                                           | None               |
+| `annotations`                        | `{ index, label, color }`, a mark at a row                                     | None               |
+| `showLegend`                         | Names the series                                                               | With more than one |
+| `legendPosition`                     | `auto`, `top` or `bottom`                                                      | `auto`             |
+| `showTooltip`, `renderTooltip`       | The box beside the pointer, and your own content for it (`null`: no box)       | `true`             |
+| `onValueClick`                       | A row was chosen: `{ row, index }`                                             | None               |
+| `onActiveChange`                     | A row is being read, or `null`                                                 | None               |
+| `onRangeSelect`                      | Rows were selected: `{ start, end, rows }`                                     | None               |
+| `range`                              | The selection, if you keep it yourself                                         | None               |
+| `radius`                             | Round corners of the bars: `none`, or 2, 4 or 8 pixels with `sm`, `md` or `lg` | `sm`               |
+| `barPadding`, `maxBarWidth`          | Room between bars from 0 to 1, and the widest bar in pixels                    | 0.35, 28           |
+| `animate`                            | Draws itself once. Never for people who ask for less motion                    | `true`             |
+| `loading`                            | Shows a moving line instead of the chart                                       | `false`            |
+| `title`, `emptyText`                 | The name, and what to say without data                                         | None, "No data"    |
 
-## Testing
+### Props of the other charts
 
-```bash
-pnpm test --filter @ottabase/charts
-```
+Most also take `title`, `height`, `width`, `valueFormatter`, `radius`, `animate` and `className`.
+
+| Chart             | Its own props                                                                                                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DonutChart`      | `index`, `category`, `colors`, `variant` (`donut`, `pie`, `half`), `size`, `thickness`, `label`, `centerValue`, `maxSlices`, `sort`, `showLegend`, `legendPosition`, `showTooltip`, `renderTooltip`, `onSliceClick` |
+| `CategoryBar`     | `total`, `marker`, `showLegend`, `showPercent`                                                                                                                                                                      |
+| `TreemapChart`    | `index`, `category`, `groupBy`, `colors`, `color`, `maxTiles`, `maxGroups`, `showLegend`, `valueLabel`, `onTileClick`, `loading`                                                                                    |
+| `ProgressCircle`  | `value`, `max`, `size`, `thickness`, `color`, `variant` (`full`, `half`), and children for the middle                                                                                                               |
+| `FunnelChart`     | `variant` (`bars`, `flow`), `series`, `stepHeight`, `color`, `showConversion`, `onStepClick`                                                                                                                        |
+| `WaterfallChart`  | `index`, `category`, `totalKey`, `showTotal`, `totalLabel`, `colors`, `showValues`, `showLegend`, the axis props, `onStepClick`, `loading`                                                                          |
+| `SankeyChart`     | `nodeWidth`, `nodePadding`, `showValues`                                                                                                                                                                            |
+| `ScatterChart`    | `x`, `y`, `size`, `groupBy`, `groups`, `label`, `xFormatter`, `sizeFormatter`, the axis props, `sizeTitle`, `pointRadius`, `sizeRange`, `showLegend`, `renderTooltip`, `onPointClick`, `loading`                    |
+| `RadarChart`      | `index`, `series`, `maxValue`, `levels`, `grid` (`polygon`, `circle`), `fill`, `showLegend`, `showTooltip`, `onAxisClick`, `loading`                                                                                |
+| `BarList`         | `sortOrder`, `color`, `renderName`, `onSelect`, `selected`, `labels`, `limit`, `maxValue`, `showPercent`                                                                                                            |
+| `Heatmap`         | `x`, `y`, `value`, `xDomain`, `yDomain`, `levels`, `color`, `cellHeight`, `xFormatter`, `yFormatter`, `showValues`, `valueLabel`, `onCellClick`                                                                     |
+| `CalendarHeatmap` | `index`, `value`, `end`, `weeks`, `levels`, `weekStart`, `color`, `cellSize`, `gap`, `unit`, `showLegend`, `onCellClick`                                                                                            |
+| `Tracker`         | `onItemClick`                                                                                                                                                                                                       |
+| `Sparkline`       | `category`, `type` (`line`, `area`, `bar`), `color`, `curve`, `autoMinValue`                                                                                                                                        |
+| `Delta`           | `current`, `previous`, `invert`, `digits`                                                                                                                                                                           |
+
+`index` and `category` are the columns with the name and the value. Where they have a default, it is `name` and `value`.
+A treemap shows 150 tiles (`maxTiles`) in 8 groups (`maxGroups`), a scatter chart 8 groups, and what is over goes into
+one called "Other". A bubble has a radius of 4 to 22 pixels (`sizeRange`). A `CalendarHeatmap` shows 53 weeks, and
+scrolls to the latest where they do not fit.
+
+`ScatterChart`, `RadarChart` and `Delta` have no `radius`. In `BarList` and `FunnelChart` it is `md`.
+
+### Parts for a chart of your own
+
+`ChartRegion` (the frame that takes the keyboard), `ChartTooltip`, `TooltipContent`, `ChartLegend`, `ChartEmpty`,
+`ChartSkeleton`, `useElementWidth` and `useReveal`, from `/react`. Use `MARK_RADII` for corners that match.
+
+### Functions
+
+| For     | Functions                                                                                                                          |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Data    | `fillTimeSeries`, `pivot`, `groupOther`, `toCsv`, `toNumber`, `parseDate`, `bucketKey`, `bucketStart`                              |
+| Formats | `formatCompact`, `formatNumber`, `formatPercent`, `formatCurrency`, `formatDelta`, `delta`, `currencyFormatter`, `dateFormatter`   |
+| Shapes  | `linePath`, `areaPath`, `arcPath`, `barPath`, `pointPath`, `linearScale`, `bandLayout`, `pointLayout`, `niceTicks`, `nearestIndex` |
+| Colours | `chartColor`, `toneColor`, `resolveColor`, `CHART_CHROME`                                                                          |
+| Samples | `sampleIndices`, `spreadIndices`                                                                                                   |
+
+`formatPercent` takes a share: `0.125` is 12.5%.
+
+### What happens to a lot of data
+
+A chart draws what its pixels can show. It never averages: you see real rows or exact sums, and every spike stays.
+
+| Chart                                             | With many rows                                                  |
+| ------------------------------------------------- | --------------------------------------------------------------- |
+| Line, area, bar, combo, `Sparkline`, `RadarChart` | Draws the first, last, lowest and highest value of each pixel   |
+| `ScatterChart`                                    | Leaves out a point on a spot that its group already covers      |
+| `TreemapChart`                                    | Keeps the 150 largest, and adds up the rest of each group       |
+| `WaterfallChart`                                  | Adds up runs of changes, with a thin line for how far they went |
+| `DonutChart`, `CategoryBar`                       | Adds up the smallest after eight                                |
+| `BarList`                                         | Shows 100 rows, and says how many are not shown                 |
+
+The tooltip still reads every row. Keep `series` arrays and formatters outside the component or in `useMemo`, or the
+chart works everything out again on each render.
+
+### Keyboard and screen readers
+
+Tab goes to the chart, the arrow keys, Home and End go through its values, and Escape leaves. Each value is read out.
+Names of series are buttons, and every series has a name or a shape beside its colour. Behind the drawing is a hidden
+table with the numbers, 500 rows at most.
+
+## Limits
+
+- More than eight colours cannot be told apart, so there are eight.
+- On a chart that draws only some rows, `dots="all"` and `showValues` show the last one only.
+- `CalendarHeatmap` counts days in UTC.

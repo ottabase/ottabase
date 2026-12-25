@@ -1,11 +1,13 @@
-import { useId, useMemo, useRef, useState } from 'react';
+import { useId, useMemo, useState, type KeyboardEvent } from 'react';
 import { resolveColor, resolveSeries } from '../color';
 import { formatCompact, formatPercent } from '../format';
 import { computeFlowFunnel, computeFunnel } from '../layout/funnel';
 import type { ChartColor, Formatter, MarkRadius, SeriesInput } from '../types';
+import { SrTable } from './SrTable';
 import { ChartLegend } from './ChartLegend';
+import { ChartRegion } from './ChartRegion';
 import { ChartTooltip, TooltipContent } from './ChartTooltip';
-import { cx, MARK_RADII, useElementWidth, useReveal } from './utils';
+import { cx, DRAW, DRAW_EASE, fitText, MARK_RADII, stepIndex, textWidth, useElementWidth, useReveal } from './utils';
 
 export interface FunnelStepInput {
     name: string;
@@ -67,11 +69,12 @@ function BarsFunnel({
 }: FunnelChartProps) {
     const [ref, measured] = useElementWidth<HTMLDivElement>(fixedWidth);
     const [active, setActive] = useState<number | null>(null);
-    const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
+    const [readout, setReadout] = useState('');
     const revealed = useReveal(animate);
-    // Labels sit beside the bars: the name on the left, the count on the right.
-    const labelW = Math.min(160, Math.max(72, measured * 0.22));
-    const figuresW = 64;
+    // Labels sit beside the bars: the name from the chart's left edge, the count against its right one. A name takes
+    // what it needs, up to a third of the width.
+    const labelW = Math.min(measured * 0.38, Math.max(48, ...data.map((d) => textWidth(d.name) * 1.12)) + 16);
+    const figuresW = Math.max(24, ...data.map((d) => textWidth(valueFormatter(stepValue(d))) * 1.2)) + 16;
     const barsW = Math.max(0, measured - labelW - figuresW);
     // Between steps, a tapered band shows the narrowing; with conversion on it is tall enough to carry the rate.
     const gap = showConversion ? 22 : 8;
@@ -93,134 +96,155 @@ function BarsFunnel({
     const height = layout.height;
     const shown = revealed || !animate;
 
-    return (
-        <div ref={ref} data-slot="funnel" className={cx('relative w-full min-w-0', className)} style={{ height }}>
-            {measured > 0 && (
-                <svg
-                    width={measured}
-                    height={height}
-                    aria-hidden="true"
-                    className="block overflow-visible"
-                    onPointerMove={(e) => {
-                        const box = e.currentTarget.getBoundingClientRect();
-                        setPointer({ x: e.clientX - box.left, y: e.clientY - box.top });
-                    }}
-                    onPointerLeave={() => {
-                        setActive(null);
-                        setPointer(null);
-                    }}
-                >
-                    {layout.steps.map((s) => {
-                        const prev = layout.steps[s.index - 1];
-                        const mid = s.y + s.height / 2;
-                        return (
-                            <g
-                                key={s.index}
-                                opacity={active !== null && active !== s.index ? 0.45 : 1}
-                                className={cx(
-                                    'transition-opacity duration-fast ease-theme',
-                                    onStepClick && 'cursor-pointer',
-                                )}
-                                onPointerEnter={() => setActive(s.index)}
-                                onClick={() => onStepClick?.({ name: s.name, value: s.value, index: s.index })}
-                            >
-                                {/* A full-width hit area, gaps included, keeps the hover stable across narrow steps. */}
-                                <rect
-                                    x={0}
-                                    y={s.y - (prev ? gap / 2 : 0)}
-                                    width={measured}
-                                    height={
-                                        s.height +
-                                        (prev ? gap / 2 : 0) +
-                                        (s.index < layout.steps.length - 1 ? gap / 2 : 0)
-                                    }
-                                    fill="transparent"
-                                />
-                                {prev && (
-                                    <path
-                                        d={`M${labelW + prev.x},${prev.y + prev.height}H${labelW + prev.x + prev.width}L${labelW + s.x + s.width},${s.y}H${labelW + s.x}Z`}
-                                        style={{ fill: s.color }}
-                                        fillOpacity={shown ? 0.14 : 0}
-                                        className="transition-[fill-opacity] duration-slow ease-theme"
-                                    />
-                                )}
-                                {prev && showConversion && (
-                                    <text
-                                        x={labelW + barsW / 2}
-                                        y={s.y - gap / 2}
-                                        textAnchor="middle"
-                                        dominantBaseline="central"
-                                        className="fill-muted-foreground text-[11px] font-medium tabular-nums"
-                                    >
-                                        {formatPercent(s.conversion, 0)}
-                                    </text>
-                                )}
-                                <text
-                                    x={labelW - 12}
-                                    y={mid}
-                                    textAnchor="end"
-                                    dominantBaseline="central"
-                                    className="fill-foreground text-xs font-medium"
-                                >
-                                    {s.name}
-                                </text>
-                                <rect
-                                    x={labelW + s.x}
-                                    y={s.y}
-                                    width={s.width}
-                                    height={s.height}
-                                    rx={MARK_RADII[radius]}
-                                    style={{
-                                        fill: s.color,
-                                        transformBox: 'fill-box',
-                                        transformOrigin: 'center',
-                                        transform: shown ? 'scaleX(1)' : 'scaleX(0)',
-                                        transition: 'transform var(--duration-slow, 360ms) var(--ease, ease-out)',
-                                    }}
-                                />
-                                <text
-                                    x={labelW + barsW + 12}
-                                    y={mid}
-                                    dominantBaseline="central"
-                                    className="fill-foreground text-xs font-semibold tabular-nums"
-                                >
-                                    {valueFormatter(s.value)}
-                                </text>
-                            </g>
-                        );
-                    })}
-                </svg>
-            )}
-            {focus && pointer && (
-                <ChartTooltip anchor={pointer} bounds={{ width: measured, height }}>
-                    <TooltipContent
-                        title={focus.name}
-                        items={[
-                            { key: 'value', label: 'Count', color: focus.color, value: valueFormatter(focus.value) },
-                            { key: 'share', label: 'Of first step', value: formatPercent(focus.share, 1) },
-                            ...(focus.index > 0
-                                ? [
-                                      {
-                                          key: 'conv',
-                                          label: 'From previous',
-                                          value: formatPercent(focus.conversion, 1),
-                                      },
-                                      {
-                                          key: 'drop',
-                                          label: 'Drop-off',
-                                          value: formatPercent(focus.dropOff, 1),
-                                          muted: true,
-                                      },
-                                  ]
-                                : []),
-                        ]}
-                    />
-                </ChartTooltip>
-            )}
+    const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+        const next = stepIndex(e, active, layout.steps.length, { wrap: false });
+        const s = next === null ? undefined : layout.steps[next];
+        if (s) {
+            setActive(next);
+            setReadout(
+                `${s.name}: ${valueFormatter(s.value)}${s.index > 0 ? `, ${formatPercent(s.conversion, 1)} of the step before` : ''}`,
+            );
+        } else if (e.key === 'Escape') setActive(null);
+        else if ((e.key === 'Enter' || e.key === ' ') && focus && onStepClick) {
+            e.preventDefault();
+            onStepClick({ name: focus.name, value: focus.value, index: focus.index });
+        }
+    };
 
-            <table className="sr-only">
-                {/* A caption renders outside the table box, so the table's sr-only clip misses it. */}
-                {title && <caption className="sr-only">{title}</caption>}
+    return (
+        <div data-slot="funnel" className={cx('w-full min-w-0', className)}>
+            <ChartRegion
+                ref={ref}
+                title={title}
+                inert={data.length === 0}
+                hint={`Use the arrow keys to read each step.${onStepClick ? ' Press Enter to open one.' : ''}`}
+                readout={readout}
+                className="w-full"
+                style={{ height }}
+                onKeyDown={onKeyDown}
+                onBlur={() => {
+                    setActive(null);
+                    setReadout('');
+                }}
+            >
+                {measured > 0 && (
+                    <svg
+                        width={measured}
+                        height={height}
+                        aria-hidden="true"
+                        className="block overflow-visible"
+                        onPointerLeave={(e) => {
+                            if (e.pointerType !== 'touch') setActive(null);
+                        }}
+                    >
+                        {layout.steps.map((s) => {
+                            const prev = layout.steps[s.index - 1];
+                            const mid = s.y + s.height / 2;
+                            return (
+                                <g
+                                    key={s.index}
+                                    className={cx(onStepClick && 'cursor-pointer')}
+                                    onPointerEnter={() => setActive(s.index)}
+                                    onClick={() => onStepClick?.({ name: s.name, value: s.value, index: s.index })}
+                                >
+                                    {/* A full-width hit area, gaps included, keeps the hover stable across narrow steps. */}
+                                    <rect
+                                        x={0}
+                                        y={s.y - (prev ? gap / 2 : 0)}
+                                        width={measured}
+                                        height={
+                                            s.height +
+                                            (prev ? gap / 2 : 0) +
+                                            (s.index < layout.steps.length - 1 ? gap / 2 : 0)
+                                        }
+                                        fill="transparent"
+                                    />
+                                    {prev && (
+                                        <path
+                                            d={`M${labelW + prev.x},${prev.y + prev.height}H${labelW + prev.x + prev.width}L${labelW + s.x + s.width},${s.y}H${labelW + s.x}Z`}
+                                            style={{ fill: s.color }}
+                                            fillOpacity={shown ? 0.1 : 0}
+                                            className="transition-[fill-opacity] duration-slow ease-theme"
+                                        />
+                                    )}
+                                    {prev && showConversion && (
+                                        <text
+                                            x={labelW + barsW / 2}
+                                            y={s.y - gap / 2}
+                                            textAnchor="middle"
+                                            dominantBaseline="central"
+                                            className="fill-muted-foreground text-[11px] tabular-nums"
+                                        >
+                                            {formatPercent(s.conversion, 0)}
+                                        </text>
+                                    )}
+                                    <text x={0} y={mid} dominantBaseline="central" className="fill-foreground text-xs">
+                                        {fitText(s.name, labelW - 16, (t) => textWidth(t) * 1.1)}
+                                    </text>
+                                    <rect
+                                        x={labelW + s.x}
+                                        y={s.y}
+                                        width={s.width}
+                                        height={s.height}
+                                        rx={MARK_RADII[radius]}
+                                        opacity={active !== null && active !== s.index ? 0.4 : 1}
+                                        style={{
+                                            fill: s.color,
+                                            transformBox: 'fill-box',
+                                            transformOrigin: 'center',
+                                            transform: shown ? 'scaleX(1)' : 'scaleX(0)',
+                                            // Each step opens after the one above it.
+                                            transition: animate
+                                                ? `transform var(--duration-slow, 360ms) ${DRAW_EASE} calc(var(--duration-slow, 360ms) * ${(s.index * 0.4).toFixed(2)})`
+                                                : undefined,
+                                        }}
+                                    />
+                                    <text
+                                        x={measured}
+                                        y={mid}
+                                        textAnchor="end"
+                                        dominantBaseline="central"
+                                        className="fill-foreground text-xs font-semibold tabular-nums"
+                                    >
+                                        {valueFormatter(s.value)}
+                                    </text>
+                                </g>
+                            );
+                        })}
+                    </svg>
+                )}
+                {focus && (
+                    <ChartTooltip
+                        anchor={{ x: labelW + focus.x + focus.width, y: focus.y + focus.height / 2 }}
+                        bounds={{ width: measured, height: Math.max(height, 110) }}
+                    >
+                        <TooltipContent
+                            title={focus.name}
+                            items={[
+                                { key: 'value', label: 'Count', value: valueFormatter(focus.value) },
+                                { key: 'share', label: 'Of first step', value: formatPercent(focus.share, 1) },
+                                ...(focus.index > 0
+                                    ? [
+                                          {
+                                              key: 'conv',
+                                              label: 'From previous',
+                                              value: formatPercent(focus.conversion, 1),
+                                          },
+                                          {
+                                              key: 'drop',
+                                              label: 'Drop-off',
+                                              value: formatPercent(focus.dropOff, 1),
+                                              muted: true,
+                                          },
+                                      ]
+                                    : []),
+                            ]}
+                        />
+                    </ChartTooltip>
+                )}
+            </ChartRegion>
+
+            <SrTable caption={title}>
                 <thead>
                     <tr>
                         <th scope="col">Step</th>
@@ -237,7 +261,7 @@ function BarsFunnel({
                         </tr>
                     ))}
                 </tbody>
-            </table>
+            </SrTable>
         </div>
     );
 }
@@ -256,7 +280,8 @@ function FlowFunnel({
     className,
 }: FunnelChartProps) {
     const [ref, measured] = useElementWidth<HTMLDivElement>(fixedWidth);
-    const boxRef = useRef<HTMLDivElement>(null);
+    const [boxHeight, setBoxHeight] = useState(height);
+    const [readout, setReadout] = useState('');
     const [activeSeries, setActiveSeries] = useState<string | null>(null);
     const [hover, setHover] = useState<{ column: number; x: number; y: number } | null>(null);
     const revealed = useReveal(animate);
@@ -282,20 +307,55 @@ function FlowFunnel({
     );
     const focus = hover ? layout.columns[hover.column] : undefined;
     const focusRow = focus ? data[focus.index] : undefined;
+    const columnW = measured / Math.max(1, data.length);
+
+    const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+        const next = stepIndex(e, hover?.column ?? null, layout.columns.length, { wrap: false });
+        const c = next === null ? undefined : layout.columns[next];
+        if (c) {
+            setBoxHeight(e.currentTarget.offsetHeight);
+            setHover({ column: c.index, x: c.x + 12, y: e.currentTarget.offsetHeight / 2 });
+            const parts = split
+                ? resolved.map((s) => `${s.label} ${valueFormatter(data[c.index]?.breakdown?.[s.key] ?? 0)}`)
+                : [];
+            setReadout([`${c.name}: ${valueFormatter(c.value)}`, ...parts].join(', '));
+        } else if (e.key === 'Escape') setHover(null);
+        else if ((e.key === 'Enter' || e.key === ' ') && focus && onStepClick) {
+            e.preventDefault();
+            onStepClick({ name: focus.name, value: focus.value, index: focus.index });
+        }
+    };
 
     return (
-        <div ref={ref} data-slot="funnel" data-variant="flow" className={cx('w-full min-w-0 space-y-3', className)}>
-            <div
-                ref={boxRef}
-                className={cx('relative', onStepClick && 'cursor-pointer')}
+        <div ref={ref} data-slot="funnel" data-variant="flow" className={cx('w-full min-w-0 space-y-2', className)}>
+            {split && (
+                <ChartLegend
+                    items={resolved.map((s) => ({ key: s.key, label: s.label, color: s.color }))}
+                    onHover={setActiveSeries}
+                />
+            )}
+            <ChartRegion
+                title={title}
+                inert={data.length === 0}
+                hint={`Use the arrow keys to read each step.${onStepClick ? ' Press Enter to open one.' : ''}`}
+                readout={readout}
+                onKeyDown={onKeyDown}
+                onBlur={() => {
+                    setHover(null);
+                    setReadout('');
+                }}
+                className={cx(onStepClick && 'cursor-pointer')}
                 onPointerMove={(e) => {
+                    setBoxHeight(e.currentTarget.offsetHeight);
                     const box = e.currentTarget.getBoundingClientRect();
                     const x = e.clientX - box.left;
                     const n = layout.columns.length;
                     const column = Math.min(n - 1, Math.max(0, Math.floor((x / box.width) * n)));
                     setHover({ column, x, y: e.clientY - box.top });
                 }}
-                onPointerLeave={() => setHover(null)}
+                onPointerLeave={(e) => {
+                    if (e.pointerType !== 'touch') setHover(null);
+                }}
                 onClick={() => focus && onStepClick?.({ name: focus.name, value: focus.value, index: focus.index })}
             >
                 <div
@@ -306,16 +366,23 @@ function FlowFunnel({
                         <div
                             key={c.index}
                             className={cx(
-                                'min-w-0 px-3 pb-4 transition-opacity duration-fast ease-theme',
-                                hover && hover.column !== c.index && 'opacity-60',
+                                'min-w-0 pb-4 pr-2 transition-opacity duration-fast ease-theme',
+                                c.index > 0 && 'pl-3',
+                                hover && hover.column !== c.index && 'opacity-50',
                             )}
                         >
-                            <div className="truncate text-xl font-semibold tabular-nums sm:text-2xl">
+                            <div
+                                className={cx(
+                                    'font-semibold tracking-[-0.02em]',
+                                    // The figure is the reading: it gets smaller before it gets cut.
+                                    columnW < 76 ? 'text-sm' : columnW < 120 ? 'text-lg' : 'text-2xl',
+                                )}
+                            >
                                 {valueFormatter(c.value)}
                             </div>
-                            <div className="truncate text-xs font-medium text-muted-foreground">{c.name}</div>
+                            <div className="text-pretty break-words text-xs text-subtle-foreground">{c.name}</div>
                             {showConversion && c.index > 0 && (
-                                <div className="mt-0.5 font-mono text-xs text-muted-foreground">
+                                <div className="mt-0.5 text-xs tabular-nums text-muted-foreground">
                                     {formatPercent(c.share, 1)}
                                 </div>
                             )}
@@ -327,16 +394,16 @@ function FlowFunnel({
                         <defs>
                             {layout.bands.map((b, i) => (
                                 <linearGradient key={b.key} id={`${id}-${i}`} x1="0" y1="0" x2="1" y2="0">
-                                    <stop offset="0%" style={{ stopColor: b.color, stopOpacity: 0.45 }} />
-                                    <stop offset="100%" style={{ stopColor: b.color }} />
+                                    {/* Fewer people, and surer ones: the band gathers colour as it narrows. */}
+                                    <stop offset="0%" style={{ stopColor: b.color, stopOpacity: 0.24 }} />
+                                    <stop offset="100%" style={{ stopColor: b.color, stopOpacity: 0.9 }} />
                                 </linearGradient>
                             ))}
                         </defs>
                         <g
                             style={{
-                                transformOrigin: 'left',
-                                transform: revealed || !animate ? 'scaleX(1)' : 'scaleX(0)',
-                                transition: 'transform var(--duration-slow, 360ms) var(--ease, ease-out)',
+                                clipPath: revealed || !animate ? 'inset(0 0 0 0)' : 'inset(0 100% 0 0)',
+                                transition: animate ? `clip-path ${DRAW} ${DRAW_EASE}` : undefined,
                             }}
                         >
                             {layout.bands.map((b, i) => (
@@ -361,10 +428,7 @@ function FlowFunnel({
                     />
                 ))}
                 {focus && focusRow && hover && (
-                    <ChartTooltip
-                        anchor={hover}
-                        bounds={{ width: measured, height: boxRef.current?.offsetHeight ?? height }}
-                    >
+                    <ChartTooltip anchor={hover} bounds={{ width: measured, height: boxHeight }}>
                         <TooltipContent
                             title={focus.name}
                             items={[
@@ -391,19 +455,9 @@ function FlowFunnel({
                         />
                     </ChartTooltip>
                 )}
-            </div>
+            </ChartRegion>
 
-            {split && (
-                <ChartLegend
-                    className="justify-center"
-                    items={resolved.map((s) => ({ key: s.key, label: s.label, color: s.color, shape: 'dot' as const }))}
-                    onHover={setActiveSeries}
-                />
-            )}
-
-            <table className="sr-only">
-                {/* A caption renders outside the table box, so the table's sr-only clip misses it. */}
-                {title && <caption className="sr-only">{title}</caption>}
+            <SrTable caption={title}>
                 <thead>
                     <tr>
                         <th scope="col">Step</th>
@@ -428,7 +482,7 @@ function FlowFunnel({
                         </tr>
                     ))}
                 </tbody>
-            </table>
+            </SrTable>
         </div>
     );
 }

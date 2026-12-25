@@ -36,6 +36,8 @@ export const CHART_CHROME = {
     grid: 'hsl(var(--chart-grid, var(--border)))',
     axis: 'hsl(var(--chart-axis, var(--input)))',
     label: 'hsl(var(--chart-label, var(--muted-foreground)))',
+    /** What the chart lies on: the ring round a dot and the halo of a label. Set `--chart-surface` where it is not a card. */
+    surface: 'var(--chart-surface, hsl(var(--card)))',
 } as const;
 
 function isTone(value: string): value is ChartTone {

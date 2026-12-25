@@ -1,13 +1,15 @@
-import { useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { CHART_SLOTS, resolveColor } from '../color';
 import { toNumber } from '../data';
 import { formatCompact, formatNumber, formatPercent } from '../format';
 import { computeTreemap, type TreemapTile } from '../layout/treemap';
 import type { ChartColor, ChartRow, Formatter, MarkRadius } from '../types';
+import { SrTable } from './SrTable';
 import { ChartLegend } from './ChartLegend';
+import { ChartEmpty, ChartRegion } from './ChartRegion';
 import { ChartSkeleton } from './ChartSkeleton';
 import { ChartTooltip, TooltipContent } from './ChartTooltip';
-import { cx, MARK_RADII, useElementWidth, useReveal } from './utils';
+import { cx, fitText, MARK_RADII, stepIndex, useElementWidth, useReveal } from './utils';
 
 export interface TreemapChartProps {
     data: ChartRow[];
@@ -30,7 +32,7 @@ export interface TreemapChartProps {
     maxTiles?: number;
     /** Groups drawn; the smallest fold into "Other". Default 8. */
     maxGroups?: number;
-    /** Default: on when grouped. */
+    /** Default: only when a group is too small to carry its own name. */
     showLegend?: boolean;
     onTileClick?: (tile: TreemapTile) => void;
     /** Corner radius of the tiles: `none` 0, `sm` 2px, `md` 4px, `lg` 8px. Default `sm`. */
@@ -38,16 +40,16 @@ export interface TreemapChartProps {
     animate?: boolean;
     loading?: boolean;
     title?: string;
+    /** What the value is, in the tooltip and the data table. Default: the value column's name. */
+    valueLabel?: string;
     emptyText?: ReactNode;
     className?: string;
 }
 
-// ponytail: label fit by character count. 11px sans ≈ 6.4px a glyph.
-const NAME_W = 6.4;
-const fit = (text: string, width: number) => {
-    const n = Math.floor((width - 12) / NAME_W);
-    return n <= 1 ? '' : text.length <= n ? text : `${text.slice(0, n - 1)}…`;
-};
+/** A tile is a wash of its colour, so the same ink reads on every one of them, in the light and in the dark. */
+const WASH = 0.17;
+const WASH_FOLDED = 0.08;
+const WASH_ON = 0.36;
 
 /** Part of a whole when the parts are many: storage by tenant and bucket, spend by team and service. */
 export function TreemapChart({
@@ -68,12 +70,14 @@ export function TreemapChart({
     animate = true,
     loading = false,
     title,
+    valueLabel,
     emptyText = 'No data',
     className,
 }: TreemapChartProps) {
     const [ref, measured] = useElementWidth<HTMLDivElement>(fixedWidth);
     const [active, setActive] = useState<number | null>(null);
     const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
+    const [readout, setReadout] = useState('');
     const revealed = useReveal(animate);
 
     const items = useMemo(
@@ -113,7 +117,7 @@ export function TreemapChart({
 
     const empty = !layout ? data.length === 0 : layout.total === 0;
     const focus = layout && active !== null ? layout.tiles[active] : undefined;
-    const legend = showLegend ?? Boolean(groupBy);
+    const legend = showLegend ?? layout?.groups.some((g) => !g.header) ?? false;
     const rx = MARK_RADII[radius];
 
     const body = useMemo(() => {
@@ -122,23 +126,16 @@ export function TreemapChart({
             <>
                 {layout.groups.map((g) => (
                     <g key={`g-${g.name}`} data-slot="treemap-group">
-                        <rect
-                            x={g.x}
-                            y={g.y}
-                            width={g.width}
-                            height={g.height}
-                            rx={rx}
-                            style={{ fill: g.color }}
-                            opacity={0.1}
-                        />
+                        {/* A group is the line over it, in its colour, and its name under the line. */}
+                        <rect x={g.x} y={g.y} width={g.width} height={2} rx={1} style={{ fill: g.color }} />
                         {g.header && (
                             <text
-                                x={g.x + 6}
-                                y={g.y + 13}
+                                x={g.x}
+                                y={g.y + 15}
                                 className="pointer-events-none fill-foreground text-[11px] font-medium"
                             >
-                                {fit(g.name, g.width - 56)}
-                                <tspan dx={6} className="fill-muted-foreground font-mono text-[10px] font-normal">
+                                {fitText(g.name, g.width - 44)}
+                                <tspan dx={6} className="fill-muted-foreground font-normal tabular-nums">
                                     {valueFormatter(g.value)}
                                 </tspan>
                             </text>
@@ -146,35 +143,40 @@ export function TreemapChart({
                     </g>
                 ))}
                 {layout.tiles.map((t) => {
-                    const name = t.width >= 40 && t.height >= 20 ? fit(t.name, t.width) : '';
+                    const name = t.width >= 36 && t.height >= 22 ? fitText(t.name, t.width - 14) : '';
                     // A folded tile is a sum of many: lighter, so it never reads as one big item.
-                    const ink = t.folded ? 'fill-foreground' : 'fill-background';
+                    const wash = t.folded ? WASH_FOLDED : WASH;
                     return (
-                        <g key={t.index} data-slot="treemap-tile" onPointerEnter={() => setActive(t.index)}>
+                        <g
+                            key={t.index}
+                            data-slot="treemap-tile"
+                            className="group/tile"
+                            onPointerEnter={() => setActive(t.index)}
+                        >
                             <rect
                                 x={t.x}
                                 y={t.y}
                                 width={t.width}
                                 height={t.height}
                                 rx={Math.min(rx, t.width / 2, t.height / 2)}
-                                style={{ fill: t.color }}
-                                opacity={t.folded ? 0.45 : 1}
+                                style={{ fill: t.color, '--on': WASH_ON } as CSSProperties}
+                                fillOpacity={wash}
+                                className="transition-[fill-opacity] duration-fast ease-theme group-hover/tile:[fill-opacity:var(--on)]"
                             />
                             {name && (
                                 <text
-                                    x={t.x + 6}
-                                    y={t.y + 14}
-                                    className={cx('pointer-events-none text-[11px] font-medium', ink)}
+                                    x={t.x + 7}
+                                    y={t.y + 16}
+                                    className="pointer-events-none fill-foreground text-[11px] font-medium"
                                 >
                                     {name}
                                 </text>
                             )}
-                            {name && t.height >= 36 && (
+                            {name && t.height >= 38 && (
                                 <text
-                                    x={t.x + 6}
-                                    y={t.y + 28}
-                                    className={cx('pointer-events-none font-mono text-[10px]', ink)}
-                                    opacity={0.8}
+                                    x={t.x + 7}
+                                    y={t.y + 31}
+                                    className="pointer-events-none fill-muted-foreground text-[11px] tabular-nums"
                                 >
                                     {valueFormatter(t.value)}
                                 </text>
@@ -187,16 +189,16 @@ export function TreemapChart({
     }, [layout, rx, valueFormatter]);
 
     const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-        const n = layout?.tiles.length ?? 0;
-        if (!n) return;
-        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-            e.preventDefault();
+        const next = stepIndex(e, active, layout?.tiles.length ?? 0);
+        if (next !== null) {
+            const t = layout?.tiles[next];
             setPointer(null);
-            setActive((a) => ((a ?? -1) + 1) % n);
-        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            setPointer(null);
-            setActive((a) => ((a ?? n) - 1 + n) % n);
+            setActive(next);
+            if (t) {
+                setReadout(
+                    `${t.name}${t.group ? `, ${t.group}` : ''}: ${valueFormatter(t.value)}, ${formatPercent(t.share)} of the total`,
+                );
+            }
         } else if (e.key === 'Escape') setActive(null);
         else if ((e.key === 'Enter' || e.key === ' ') && focus && onTileClick) {
             e.preventDefault();
@@ -206,28 +208,27 @@ export function TreemapChart({
 
     return (
         <div data-slot="chart" className={cx('flex w-full min-w-0 flex-col gap-3', className)}>
-            <div
+            <ChartRegion
                 ref={ref}
-                role="group"
-                aria-roledescription="chart"
-                aria-label={title}
-                aria-busy={loading || undefined}
-                tabIndex={empty || loading ? undefined : 0}
+                title={title}
+                loading={loading}
+                inert={empty || loading}
+                hint={`Use the arrow keys to go from tile to tile.${onTileClick ? ' Press Enter to open one.' : ''}`}
+                readout={readout}
                 onKeyDown={onKeyDown}
                 onFocus={() => setActive((a) => a ?? 0)}
                 onBlur={() => {
                     setActive(null);
                     setPointer(null);
+                    setReadout('');
                 }}
-                className="relative w-full rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full"
                 style={{ height }}
             >
                 {loading ? (
                     <ChartSkeleton />
                 ) : empty ? (
-                    <div className="flex h-full items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
-                        {emptyText}
-                    </div>
+                    <ChartEmpty>{emptyText}</ChartEmpty>
                 ) : layout ? (
                     <svg
                         width={measured}
@@ -236,7 +237,9 @@ export function TreemapChart({
                         className={cx('block select-none', onTileClick && 'cursor-pointer')}
                         style={{
                             opacity: revealed || !animate ? 1 : 0,
-                            transition: 'opacity var(--duration-slow, 360ms) var(--ease, ease-out)',
+                            transition: animate
+                                ? 'opacity calc(var(--duration-slow, 360ms) * 1.6) var(--ease, ease-out)'
+                                : undefined,
                         }}
                         onPointerMove={(e) => {
                             const box = e.currentTarget.getBoundingClientRect();
@@ -251,13 +254,13 @@ export function TreemapChart({
                         {body}
                         {focus && (
                             <rect
-                                x={focus.x - 1}
-                                y={focus.y - 1}
-                                width={focus.width + 2}
-                                height={focus.height + 2}
-                                rx={rx + 1}
+                                x={focus.x + 0.5}
+                                y={focus.y + 0.5}
+                                width={Math.max(0, focus.width - 1)}
+                                height={Math.max(0, focus.height - 1)}
+                                rx={rx}
                                 fill="none"
-                                strokeWidth={2}
+                                strokeWidth={1.5}
                                 className="pointer-events-none stroke-foreground"
                             />
                         )}
@@ -270,7 +273,7 @@ export function TreemapChart({
                         bounds={{ width: measured, height }}
                     >
                         <TooltipContent
-                            title={focus.folded ? `${focus.name} · ${formatNumber(focus.folded)} items` : focus.name}
+                            title={focus.folded ? `${focus.name}, ${formatNumber(focus.folded)} items` : focus.name}
                             items={[
                                 ...(focus.group !== null
                                     ? [
@@ -278,14 +281,14 @@ export function TreemapChart({
                                               key: 'group',
                                               label: focus.group,
                                               color: focus.color,
+                                              shape: 'square' as const,
                                               value: formatPercent(focus.groupShare),
                                           },
                                       ]
                                     : []),
                                 {
                                     key: 'value',
-                                    label: category,
-                                    color: focus.group === null ? focus.color : undefined,
+                                    label: valueLabel ?? category,
                                     value: valueFormatter(focus.value),
                                 },
                             ]}
@@ -293,7 +296,7 @@ export function TreemapChart({
                         />
                     </ChartTooltip>
                 )}
-            </div>
+            </ChartRegion>
             {legend && layout && layout.groups.length > 0 && !loading && (
                 <ChartLegend
                     items={layout.groups.map((g) => ({
@@ -310,13 +313,12 @@ export function TreemapChart({
                 />
             )}
 
-            <table className="sr-only">
-                {title && <caption className="sr-only">{title}</caption>}
+            <SrTable caption={title}>
                 <thead>
                     <tr>
                         {groupBy && <th scope="col">{groupBy}</th>}
                         <th scope="col">{index}</th>
-                        <th scope="col">{category}</th>
+                        <th scope="col">{valueLabel ?? category}</th>
                         <th scope="col">Share</th>
                     </tr>
                 </thead>
@@ -330,7 +332,7 @@ export function TreemapChart({
                         </tr>
                     ))}
                 </tbody>
-            </table>
+            </SrTable>
         </div>
     );
 }

@@ -1,32 +1,36 @@
-import { memo } from 'react';
+import { memo, type CSSProperties } from 'react';
+import { CHART_CHROME } from '../../color';
 import type { SeriesGeometry } from '../../layout/cartesian';
+import { barPath } from '../../shape';
 import type { Formatter } from '../../types';
-import { VALUE_LABEL_CLASS } from '../utils';
+import { AFTER_DRAW, DRAW, DRAW_EASE, textWidth, useResized, VALUE_LABEL_CLASS } from '../utils';
 import { markTransform, pt, type Frame } from './frame';
 
 export type ValueLabels = 'none' | 'all' | 'last';
 
 export interface MarksProps {
     frame: Frame;
-    clipId: string;
-    gradientPrefix: string;
+    /** Prefix for the clip and gradient ids. */
+    id: string;
     /** Hovered row, which dims the other bars. */
     active: number | null;
-    /** Series emphasised from the legend; the others fade. */
+    /** Series emphasised from its label or the legend; the others fade. */
     emphasis: string | null;
     stacked: boolean;
+    /** Shares of a whole: the totals are all 100% and are not printed. */
+    percent: boolean;
     dots: 'none' | 'last' | 'all';
     showValues: ValueLabels;
     formatOf: (s: SeriesGeometry) => Formatter;
     /** Whether the reveal transition has run; marks start collapsed. */
     revealed: boolean;
     animate: boolean;
-    /** Bar corner radius, px. */
+    /** Radius of a bar's outer end, px. */
     radius: number;
 }
 
-const DIM = 0.45;
-const FADE = 0.2;
+const DIM = 0.4;
+const FADE = 0.18;
 
 const r = (n: number) => Math.round(n * 100) / 100;
 
@@ -40,14 +44,16 @@ export function lastValueIndex(values: (number | null)[]): number {
     return -1;
 }
 
-/** Bars, area fills, lines and their dots, all in computed space. */
+const FAST = 'var(--duration-fast, 120ms) var(--ease, ease-out)';
+
+/** Bars, area washes, lines and their dots, all in computed space. */
 function MarksView({
     frame,
-    clipId,
-    gradientPrefix,
+    id,
     active,
     emphasis,
     stacked,
+    percent,
     formatOf,
     revealed,
     animate,
@@ -57,89 +63,157 @@ function MarksView({
 }: MarksProps) {
     const { layout, transposed } = frame;
     const { plot } = layout;
-    const hasBars = layout.series.some((s) => s.type === 'bar');
+    const resized = useResized(frame.width, frame.height);
+    const barSeries = layout.series.filter((s) => s.type === 'bar');
+    const drawn = revealed || !animate;
     // A sampled chart has a mark per pixel column: a dot or label on each would be a smear.
     const dots = layout.sampled && dotsProp === 'all' ? 'last' : dotsProp;
     const showValues = layout.sampled && valuesProp === 'all' ? 'last' : valuesProp;
-    // Past a few hundred bars, one path per series draws the same pixels as a rect each.
+    // Past a few hundred bars, one path per series draws the same pixels as one each.
     const batched = layout.sampled || layout.x.bandwidth < 2;
     const seriesOpacity = (key: string) => (emphasis !== null && emphasis !== key ? FADE : 1);
-    // Stack totals label the top of each stack once, not every segment, where a label fits.
-    const stackTotals: { x: number; y: number; total: number; format: Formatter }[] = [];
-    if (showValues !== 'none' && stacked && hasBars && layout.x.bandwidth >= 18) {
-        const bars = layout.series.filter((s) => s.type === 'bar');
-        const rows = layout.series[0]?.values.length ?? 0;
+    const rows = layout.series[0]?.values.length ?? 0;
+    /** What arrives with the line: end dots, washes, values. */
+    const after: CSSProperties | undefined = animate
+        ? {
+              opacity: drawn ? 1 : 0,
+              transition: `opacity var(--duration-slow, 360ms) var(--ease, ease-out) ${AFTER_DRAW}`,
+          }
+        : undefined;
+    /** Bars rise from their own zero, one after the other along the axis. */
+    const rise = (zero: number, i: number): CSSProperties => ({
+        transformOrigin: `0px ${r(zero)}px`,
+        transform: drawn ? 'scaleY(1)' : 'scaleY(0)',
+        transition: animate
+            ? `transform calc(var(--duration-slow, 360ms) * 1.2) var(--ease-enter, ${DRAW_EASE}) calc(var(--duration-slow, 360ms) * ${r((i / Math.max(1, rows)) * 0.9)}), ${resized ? '' : 'd var(--duration-normal, 200ms) var(--ease, ease-out), '}opacity ${FAST}`
+            : undefined,
+    });
+
+    // A stack prints one total at its outer end, not a number in every segment.
+    const totals: { x: number; y: number; total: number; format: Formatter }[] = [];
+    // A row of nothing but zeros is a reading too: a hair on the baseline, where a missing row is empty.
+    const zeros: { x: number; width: number; y: number; color: string }[] = [];
+    if (!batched && barSeries.length) {
         for (let ri = 0; ri < rows; ri++) {
-            const segs = bars.map((s) => s.bars.find((b) => b.index === ri)).filter((b) => b !== undefined);
-            if (!segs.length) continue;
-            const total = segs.reduce((sum, b) => sum + b.value, 0);
-            const top = Math.min(...segs.map((b) => b.y));
-            const first = segs[0];
-            if (first) stackTotals.push({ x: first.x + first.width / 2, y: top, total, format: formatOf(bars[0]!) });
+            const segments = barSeries.map((s) => s.bars.find((b) => b.index === ri)).filter((b) => b !== undefined);
+            const first = segments[0];
+            if (!first) continue;
+            if (!stacked) continue;
+            const total = segments.reduce((sum, b) => sum + b.value, 0);
+            if (segments.every((b) => b.value === 0)) {
+                zeros.push({ x: first.x, width: first.width, y: layout.baseline, color: CHART_CHROME.axis });
+            }
+            const top = Math.min(...segments.map((b) => b.y));
+            const format = formatOf(barSeries[0] as SeriesGeometry);
+            if (showValues !== 'none' && !percent && textWidth(format(total)) <= layout.x.step + 4) {
+                totals.push({ x: first.x + first.width / 2, y: top, total, format });
+            }
+        }
+        if (!stacked) {
+            for (const s of barSeries) {
+                for (const b of s.bars) {
+                    if (b.value === 0) zeros.push({ x: b.x, width: b.width, y: b.y, color: s.color });
+                }
+            }
         }
     }
 
     return (
         <g data-slot="chart-marks">
             <defs>
-                <clipPath id={clipId}>
-                    {/* 3px of slack keeps 2px strokes and end dots on the edge whole. The rect scales
-                        up from nothing on mount: bars grow from the baseline, lines sweep in. */}
+                <clipPath id={`${id}-clip`}>
+                    {/* The line draws itself: the window opens from the left at a pen's pace. The slack keeps strokes
+                        and end dots on the edge whole. */}
                     <rect
-                        x={plot.x - 3}
-                        y={plot.y - 3}
-                        width={plot.width + 6}
-                        height={plot.height + 6}
+                        x={plot.x - 7}
+                        y={plot.y - 7}
+                        width={plot.width + 14}
+                        height={plot.height + 14}
                         style={
                             animate
                                 ? {
                                       transformBox: 'fill-box',
-                                      transformOrigin: hasBars ? 'bottom' : 'left',
-                                      transform: revealed ? 'scale(1, 1)' : hasBars ? 'scale(1, 0)' : 'scale(0, 1)',
-                                      transition: 'transform var(--duration-slow, 360ms) var(--ease, ease-out)',
+                                      transformOrigin: 'left',
+                                      transform: drawn ? 'scaleX(1)' : 'scaleX(0)',
+                                      transition: `transform ${DRAW} ${DRAW_EASE}`,
                                   }
                                 : undefined
                         }
                     />
                 </clipPath>
-                {/* Ids by position: a series key ("social media") is not a safe url(#…) fragment. */}
-                {layout.series.map((s, i) =>
-                    s.type === 'area' && !stacked ? (
-                        <linearGradient key={s.key} id={`${gradientPrefix}-${i}`} x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="0%" stopColor={s.color} stopOpacity={0.32} />
-                            <stop offset="100%" stopColor={s.color} stopOpacity={0.02} />
+                {/* Ids by position: a series key ("social media") is not a safe url(#…) fragment. The wash is thickest
+                    at the far end of the scale and gone at zero, on either side of it. */}
+                {layout.series.map((s, i) => {
+                    if (s.type !== 'area' || stacked) return null;
+                    const zero = s.scale(Math.min(Math.max(0, s.scale.domain[0]), s.scale.domain[1]));
+                    const at = plot.height > 0 ? (zero - plot.y) / plot.height : 1;
+                    return (
+                        <linearGradient
+                            key={s.key}
+                            id={`${id}-g-${i}`}
+                            gradientUnits="userSpaceOnUse"
+                            x1={0}
+                            y1={plot.y}
+                            x2={0}
+                            y2={plot.y + plot.height}
+                        >
+                            <stop offset="0%" stopColor={s.color} stopOpacity={at > 0 ? 0.24 : 0} />
+                            <stop offset={`${r(at * 100)}%`} stopColor={s.color} stopOpacity={0.02} />
+                            <stop offset="100%" stopColor={s.color} stopOpacity={at < 1 ? 0.24 : 0.02} />
                         </linearGradient>
-                    ) : null,
-                )}
+                    );
+                })}
             </defs>
 
-            <g clipPath={`url(#${clipId})`} transform={markTransform(frame)}>
+            {/* Bars */}
+            {barSeries.length > 0 && (
+                <g transform={markTransform(frame)}>
+                    {barSeries.map((s) => {
+                        const zero = s.scale(Math.min(Math.max(0, s.scale.domain[0]), s.scale.domain[1]));
+                        return (
+                            <g
+                                key={s.key}
+                                style={{ fill: s.color }}
+                                opacity={seriesOpacity(s.key)}
+                                className="transition-opacity duration-fast ease-theme"
+                            >
+                                {batched ? (
+                                    <path data-slot="chart-bar" d={barsPath(s.bars)} style={rise(zero, 0)} />
+                                ) : (
+                                    s.bars.map((b) =>
+                                        b.value === 0 ? null : (
+                                            <path
+                                                key={b.index}
+                                                data-slot="chart-bar"
+                                                d={barPath(b, radius, b.value > 0, b.end)}
+                                                opacity={active !== null && active !== b.index ? DIM : 1}
+                                                style={rise(zero, b.index)}
+                                            />
+                                        ),
+                                    )
+                                )}
+                            </g>
+                        );
+                    })}
+                    {zeros.map((z, i) => (
+                        <line
+                            key={i}
+                            data-slot="chart-zero"
+                            x1={z.x}
+                            x2={z.x + z.width}
+                            y1={z.y}
+                            y2={z.y}
+                            strokeWidth={2}
+                            style={{ stroke: z.color, ...after }}
+                        />
+                    ))}
+                </g>
+            )}
+
+            {/* Lines and areas */}
+            <g clipPath={animate ? `url(#${id}-clip)` : undefined} transform={markTransform(frame)}>
                 {layout.series.map((s, i) =>
-                    s.type === 'bar' ? (
-                        <g
-                            key={s.key}
-                            style={{ fill: s.color }}
-                            opacity={seriesOpacity(s.key)}
-                            className="transition-opacity duration-fast ease-theme"
-                        >
-                            {batched ? (
-                                <path d={barsPath(s.bars)} />
-                            ) : (
-                                s.bars.map((b) => (
-                                    <rect
-                                        key={b.index}
-                                        x={b.x}
-                                        y={b.y}
-                                        width={b.width}
-                                        height={b.height}
-                                        rx={radius}
-                                        opacity={active !== null && active !== b.index ? DIM : 1}
-                                        className="transition-all duration-normal ease-theme"
-                                    />
-                                ))
-                            )}
-                        </g>
-                    ) : (
+                    s.type === 'bar' ? null : (
                         <g
                             key={s.key}
                             opacity={seriesOpacity(s.key)}
@@ -147,12 +221,27 @@ function MarksView({
                         >
                             {s.type === 'area' && (
                                 <path
+                                    data-slot="chart-wash"
                                     d={s.area}
-                                    fill={stacked ? s.color : `url(#${gradientPrefix}-${i})`}
-                                    opacity={stacked ? 0.28 : 1}
+                                    fill={stacked ? s.color : `url(#${id}-g-${i})`}
+                                    fillOpacity={stacked ? 0.18 : 1}
+                                    style={after}
+                                />
+                            )}
+                            {s.bridge && (
+                                <path
+                                    data-slot="chart-gap"
+                                    d={s.bridge}
+                                    fill="none"
+                                    style={{ stroke: s.color }}
+                                    strokeWidth={1.5}
+                                    strokeDasharray="1 5"
+                                    strokeLinecap="round"
+                                    opacity={0.7}
                                 />
                             )}
                             <path
+                                data-slot="chart-line"
                                 d={s.line}
                                 fill="none"
                                 style={{ stroke: s.color }}
@@ -160,14 +249,18 @@ function MarksView({
                                 strokeLinejoin="round"
                                 strokeLinecap="round"
                             />
-                            {dots === 'all' &&
-                                s.points.map((p, i) =>
-                                    p ? <circle key={i} cx={p.x} cy={p.y} r={3} style={{ fill: s.color }} /> : null,
-                                )}
+                            {dots === 'all'
+                                ? s.points.map((p, pi) =>
+                                      p ? <Dot key={pi} x={p.x} y={p.y} size={3} color={s.color} /> : null,
+                                  )
+                                : s.lone.map((pi) => {
+                                      const p = s.points[pi];
+                                      return p ? <Dot key={pi} x={p.x} y={p.y} size={3} color={s.color} /> : null;
+                                  })}
                             {dots === 'last' &&
                                 (() => {
                                     const p = s.points[lastValueIndex(s.values)];
-                                    return p ? <circle cx={p.x} cy={p.y} r={3} style={{ fill: s.color }} /> : null;
+                                    return p ? <Dot x={p.x} y={p.y} size={4} color={s.color} style={after} /> : null;
                                 })()}
                         </g>
                     ),
@@ -176,102 +269,110 @@ function MarksView({
 
             {/* Data labels live outside the rotated group so the text stays upright. */}
             {showValues !== 'none' && (
-                <g
-                    data-slot="chart-values"
-                    opacity={revealed || !animate ? 1 : 0}
-                    className="transition-opacity duration-slow ease-theme"
-                >
-                    {stackTotals.map((t, i) => {
+                <g data-slot="chart-values" style={after}>
+                    {totals.map((t, i) => {
                         const [x, y] = pt(frame, t.x, t.y);
-                        return transposed ? (
-                            <text key={i} x={x + 4} y={y} dominantBaseline="middle" className={VALUE_LABEL_CLASS}>
-                                {t.format(t.total)}
-                            </text>
-                        ) : (
-                            <text key={i} x={x} y={y - 4} textAnchor="middle" className={VALUE_LABEL_CLASS}>
+                        return (
+                            <text
+                                key={i}
+                                x={transposed ? x + 6 : x}
+                                y={transposed ? y : y - 6}
+                                textAnchor={transposed ? 'start' : 'middle'}
+                                dominantBaseline={transposed ? 'central' : undefined}
+                                className={VALUE_LABEL_CLASS}
+                            >
                                 {t.format(t.total)}
                             </text>
                         );
                     })}
                     {!stacked &&
+                        !batched &&
+                        barSeries.map((s) => {
+                            const lastIndex = lastValueIndex(s.values);
+                            return s.bars.map((b) => {
+                                if (showValues === 'last' && b.index !== lastIndex) return null;
+                                const label = formatOf(s)(b.value);
+                                // A label wider than its bar's share of the row would run into its neighbour.
+                                const room = transposed ? b.width + 6 : layout.x.step / barSeries.length;
+                                if ((transposed ? 12 : textWidth(label) + 2) > room) return null;
+                                const up = b.value >= 0;
+                                const [x, y] = pt(frame, b.x + b.width / 2, up ? b.y : b.y + b.height);
+                                return transposed ? (
+                                    <text
+                                        key={`${s.key}-${b.index}`}
+                                        x={up ? x + 6 : x - 6}
+                                        y={y}
+                                        textAnchor={up ? 'start' : 'end'}
+                                        dominantBaseline="central"
+                                        className={VALUE_LABEL_CLASS}
+                                    >
+                                        {label}
+                                    </text>
+                                ) : (
+                                    <text
+                                        key={`${s.key}-${b.index}`}
+                                        x={x}
+                                        y={up ? y - 6 : y + 14}
+                                        textAnchor="middle"
+                                        className={VALUE_LABEL_CLASS}
+                                    >
+                                        {label}
+                                    </text>
+                                );
+                            });
+                        })}
+                    {showValues === 'all' &&
                         layout.series
-                            .filter((s) => s.type === 'bar')
-                            .map((s) => {
-                                const lastIndex = lastValueIndex(s.values);
-                                return s.bars.map((b) => {
-                                    if (showValues === 'last' && b.index !== lastIndex) return null;
-                                    // Narrow grouped bars have no room for a label each.
-                                    if (b.width < 18) return null;
-                                    const end = b.value >= 0 ? b.y : b.y + b.height;
-                                    const [x, y] = pt(frame, b.x + b.width / 2, end);
-                                    const label = formatOf(s)(b.value);
-                                    return transposed ? (
-                                        <text
-                                            key={`${s.key}-${b.index}`}
-                                            x={b.value >= 0 ? x + 4 : x - 4}
-                                            y={y}
-                                            textAnchor={b.value >= 0 ? 'start' : 'end'}
-                                            dominantBaseline="middle"
-                                            className={VALUE_LABEL_CLASS}
-                                        >
-                                            {label}
-                                        </text>
-                                    ) : (
-                                        <text
-                                            key={`${s.key}-${b.index}`}
-                                            x={x}
-                                            y={b.value >= 0 ? y - 4 : y + 12}
-                                            textAnchor="middle"
-                                            className={VALUE_LABEL_CLASS}
-                                        >
-                                            {label}
-                                        </text>
-                                    );
-                                });
-                            })}
-                    {layout.series
-                        .filter((s) => s.type !== 'bar')
-                        .map((s) => {
-                            const i = lastValueIndex(s.values);
-                            const p = s.points[i];
-                            const v = s.values[i];
-                            if (!p || v === null || v === undefined) return null;
-                            if (showValues === 'all') {
-                                return s.points.map((q, qi) => {
-                                    const qv = s.values[qi];
-                                    if (!q || qv === null || qv === undefined) return null;
+                            .filter((s) => s.type !== 'bar')
+                            .map((s) =>
+                                s.points.map((q, qi) => {
+                                    const v = s.values[qi];
+                                    if (!q || v === null || v === undefined) return null;
+                                    const label = formatOf(s)(v);
+                                    if (textWidth(label) + 2 > layout.x.step) return null;
                                     const [x, y] = pt(frame, q.x, q.y);
                                     return (
                                         <text
                                             key={`${s.key}-${qi}`}
                                             x={x}
-                                            y={y - 7}
+                                            y={y - 10}
                                             textAnchor="middle"
                                             className={VALUE_LABEL_CLASS}
                                         >
-                                            {formatOf(s)(qv)}
+                                            {label}
                                         </text>
                                     );
-                                });
-                            }
-                            // Direct label at the line's end: the series name and its latest value.
-                            const [x, y] = pt(frame, p.x, p.y);
-                            return (
-                                <text
-                                    key={s.key}
-                                    x={x + 6}
-                                    y={y}
-                                    dominantBaseline="middle"
-                                    className={VALUE_LABEL_CLASS}
-                                    style={{ fill: s.color }}
-                                >
-                                    {formatOf(s)(v)}
-                                </text>
-                            );
-                        })}
+                                }),
+                            )}
                 </g>
             )}
         </g>
+    );
+}
+
+/** A point on a line, ringed in the surface colour so it stays whole where it crosses anything. */
+export function Dot({
+    x,
+    y,
+    size,
+    color,
+    style,
+}: {
+    x: number;
+    y: number;
+    size: number;
+    color: string;
+    style?: CSSProperties;
+}) {
+    return (
+        <circle
+            cx={x}
+            cy={y}
+            r={size}
+            strokeWidth={2}
+            stroke={CHART_CHROME.surface}
+            style={{ fill: color, paintOrder: 'stroke', ...style }}
+        />
     );
 }
 

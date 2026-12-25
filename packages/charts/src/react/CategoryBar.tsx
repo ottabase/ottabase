@@ -1,11 +1,13 @@
-import { useState, type ReactNode } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { CHART_SLOTS, resolveColor } from '../color';
 import { groupOther } from '../data';
 import { formatCompact, formatPercent } from '../format';
 import type { ChartColor, Formatter, MarkRadius } from '../types';
+import { SrTable } from './SrTable';
 import { ChartLegend } from './ChartLegend';
+import { ChartRegion } from './ChartRegion';
 import { ChartTooltip, TooltipContent } from './ChartTooltip';
-import { cx, MARK_RADII, useReveal } from './utils';
+import { cx, DRAW, DRAW_EASE, MARK_RADII, stepIndex, useReveal } from './utils';
 
 export interface CategoryBarItem {
     name: string;
@@ -20,10 +22,10 @@ export interface CategoryBarProps {
     valueFormatter?: Formatter;
     /** Bar height, px. Default 10. */
     height?: number;
-    /** A tick at this value, e.g. a quota. */
+    /** A tick at this value, e.g. a quota, with its label over the bar. */
     marker?: { value: number; label?: string };
     showLegend?: boolean;
-    /** Each segment's share printed under the legend entry. Default on. */
+    /** Each segment's share after its name in the legend, instead of its value. Default on. */
     showPercent?: boolean;
     animate?: boolean;
     /** Corner radius of the marks: `none` 0, `sm` 2px, `md` 4px, `lg` 8px. Default `sm`. */
@@ -49,7 +51,9 @@ export function CategoryBar({
     const [active, setActive] = useState<number | null>(null);
     const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
     const [bounds, setBounds] = useState({ width: 0, height: 0 });
+    const [readout, setReadout] = useState('');
     const revealed = useReveal(animate);
+    const drawn = revealed || !animate;
     const sum = data.reduce((s, d) => s + Math.max(0, d.value), 0);
     const full = total !== undefined && total > sum ? total : sum;
     // Slots never cycle: past eight segments the smallest fold into "Other", on the neutral slot.
@@ -65,13 +69,48 @@ export function CategoryBar({
         share: full > 0 ? Math.max(0, d.value) / full : 0,
     }));
     const focus = active !== null ? items[active] : undefined;
+    const markerAt = marker && full > 0 ? Math.min(100, Math.max(0, (marker.value / full) * 100)) : null;
+
+    const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+        const next = stepIndex(e, active, items.length);
+        if (next === null) {
+            if (e.key === 'Escape') setActive(null);
+            return;
+        }
+        const item = items[next];
+        const width = e.currentTarget.clientWidth;
+        const before = items.slice(0, next).reduce((s, i) => s + i.share, 0);
+        setBounds({ width, height });
+        setPointer({ x: (before + (item?.share ?? 0) / 2) * width, y: height / 2 });
+        setActive(next);
+        if (item) setReadout(`${item.name}: ${valueFormatter(item.value)}, ${formatPercent(item.share, 0)}`);
+    };
 
     return (
         <div data-slot="category-bar" className={cx('flex flex-col gap-2', className)}>
-            <div
-                role="img"
-                aria-label={title}
-                className="relative w-full"
+            {marker?.label && markerAt !== null && (
+                <div className="relative -mb-0.5 h-4 text-xs text-muted-foreground">
+                    <span
+                        className="absolute bottom-0 whitespace-nowrap"
+                        // Past the middle the label hangs to the left of its tick, so it never leaves the bar.
+                        style={markerAt > 50 ? { right: `${100 - markerAt}%` } : { left: `${markerAt}%` }}
+                    >
+                        {marker.label}
+                    </span>
+                </div>
+            )}
+            <ChartRegion
+                title={title}
+                inert={sum <= 0}
+                hint="Use the arrow keys to read each part."
+                readout={readout}
+                className="w-full"
+                onKeyDown={onKeyDown}
+                onBlur={() => {
+                    setActive(null);
+                    setPointer(null);
+                    setReadout('');
+                }}
                 onPointerMove={(e) => {
                     const box = e.currentTarget.getBoundingClientRect();
                     setBounds({ width: box.width, height: box.height });
@@ -85,45 +124,54 @@ export function CategoryBar({
                 <div
                     className="flex w-full gap-[2px] overflow-hidden bg-chart-grid"
                     style={{ height, borderRadius: MARK_RADII[radius] }}
+                    aria-hidden="true"
                 >
-                    {items.map((item, i) => (
-                        <div
-                            key={item.name}
-                            className={cx(
-                                'h-full shrink-0 transition-[width,opacity] duration-slow ease-theme',
-                                active !== null && active !== i && 'opacity-40',
-                            )}
-                            style={{
-                                width: `${(revealed || !animate ? item.share : 0) * 100}%`,
-                                backgroundColor: item.color,
-                            }}
-                            onPointerEnter={() => setActive(i)}
-                        />
-                    ))}
+                    <div
+                        className="flex h-full w-full gap-[2px]"
+                        style={{
+                            clipPath: drawn ? 'inset(0 0 0 0)' : 'inset(0 100% 0 0)',
+                            transition: animate ? `clip-path ${DRAW} ${DRAW_EASE}` : undefined,
+                        }}
+                    >
+                        {items.map((item, i) =>
+                            item.share > 0 ? (
+                                <div
+                                    key={item.name}
+                                    className={cx(
+                                        'h-full min-w-[2px] transition-[width,opacity] duration-slow ease-theme',
+                                        active !== null && active !== i && 'opacity-40',
+                                    )}
+                                    style={{ width: `${item.share * 100}%`, backgroundColor: item.color }}
+                                    onPointerEnter={() => setActive(i)}
+                                />
+                            ) : null,
+                        )}
+                    </div>
                 </div>
-                {marker && full > 0 && (
+                {markerAt !== null && (
                     <div
                         aria-hidden="true"
-                        className="absolute -top-1 -bottom-1 w-0.5 bg-foreground"
-                        style={{ left: `${Math.min(100, (marker.value / full) * 100)}%` }}
-                        title={marker.label}
+                        className="pointer-events-none absolute -bottom-1 -top-1 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
+                        style={{ left: `${markerAt}%` }}
                     />
                 )}
                 {focus && pointer && (
-                    <ChartTooltip anchor={pointer} bounds={bounds}>
+                    <ChartTooltip anchor={pointer} bounds={{ ...bounds, height: Math.max(bounds.height, 56) }}>
                         <TooltipContent
                             items={[
                                 {
                                     key: focus.name,
                                     label: focus.name,
                                     color: focus.color,
-                                    value: `${valueFormatter(focus.value)} · ${formatPercent(focus.share)}`,
+                                    shape: 'square',
+                                    value: valueFormatter(focus.value),
+                                    note: formatPercent(focus.share),
                                 },
                             ]}
                         />
                     </ChartTooltip>
                 )}
-            </div>
+            </ChartRegion>
             {showLegend && (
                 <ChartLegend
                     items={items.map((item): { key: string; label: ReactNode; color: string; value?: ReactNode } => ({
@@ -135,6 +183,17 @@ export function CategoryBar({
                     onHover={(key) => setActive(key === null ? null : items.findIndex((i) => i.name === key))}
                 />
             )}
+            <SrTable caption={title}>
+                <tbody>
+                    {items.map((item) => (
+                        <tr key={item.name}>
+                            <th scope="row">{item.name}</th>
+                            <td>{valueFormatter(item.value)}</td>
+                            <td>{formatPercent(item.share)}</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </SrTable>
         </div>
     );
 }

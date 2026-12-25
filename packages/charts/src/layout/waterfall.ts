@@ -1,9 +1,8 @@
 import { toNumber } from '../data';
 import { formatCompact } from '../format';
 import { bandLayout, linearScale, type BandLayout, type LinearScale } from '../scale';
-import { spreadIndices } from '../sample';
 import type { ChartRow, Formatter } from '../types';
-import { AXIS_TITLE, axisTicks, CHAR_W, labelWidth, toTicks, type Tick } from './cartesian';
+import { AXIS_TITLE, axisTicks, indexTicks, labelWidth, toTicks, type Measure, type Tick } from './cartesian';
 
 export interface WaterfallOptions {
     /** One row per step: a change, or (with `totalKey`) a running total. */
@@ -31,8 +30,10 @@ export interface WaterfallOptions {
     yTitle?: string;
     /** Share of each band left empty around its bar (0-1). Default 0.3. */
     barPadding?: number;
-    /** Widest a bar may grow, px. Default 64. */
+    /** Widest a bar may grow, px. Default 40. */
     maxBarWidth?: number;
+    /** Width of a label, px. Default: an estimate from its length. */
+    measure?: Measure;
 }
 
 export interface WaterfallStep {
@@ -161,13 +162,14 @@ export function computeWaterfall(options: WaterfallOptions): WaterfallLayout {
     }
     const axis = axisTicks(lo, hi, undefined, undefined, options.yTickCount ?? 4);
     const yLabels = axis.ticks.map((t) => valueFormatter(t));
-    const left = showY ? labelWidth(yLabels) + (options.yTitle ? AXIS_TITLE : 0) : 0;
-    const top = showY ? 6 : 0;
+    const left = showY ? labelWidth(yLabels, options.measure) : 0;
+    // Room above the tallest bar for its label.
+    const top = 18 + (options.yTitle ? AXIS_TITLE : 0);
     const bottom = showX ? 22 + (options.xTitle ? AXIS_TITLE : 0) : 0;
     const plot = {
         x: left,
         y: top,
-        width: Math.max(0, width - left - 4),
+        width: Math.max(0, width - left),
         height: Math.max(0, height - top - bottom),
     };
 
@@ -203,7 +205,7 @@ export function computeWaterfall(options: WaterfallOptions): WaterfallLayout {
                 r.lo = Math.min(r.lo, s.lo);
                 r.hi = Math.max(r.hi, s.hi);
                 r.kind = r.value < 0 ? 'decrease' : 'increase';
-                r.label = `${first} – ${s.label}`;
+                r.label = `${first} to ${s.label}`;
             }
             if (++count >= size) flush();
         }
@@ -212,7 +214,7 @@ export function computeWaterfall(options: WaterfallOptions): WaterfallLayout {
 
     const x = bandLayout(bars.length, plot.x, plot.x + plot.width, options.barPadding ?? 0.3);
     const y = linearScale(axis.domain, [plot.y + plot.height, plot.y]);
-    const barW = Math.max(1, Math.min(x.bandwidth, options.maxBarWidth ?? 64));
+    const barW = Math.max(1, Math.min(x.bandwidth, options.maxBarWidth ?? 40));
     const steps: WaterfallStep[] = bars.map((s, i) => {
         const y0 = y(s.start);
         const y1 = y(s.end);
@@ -246,14 +248,14 @@ export function computeWaterfall(options: WaterfallOptions): WaterfallLayout {
               return { x1: s.x + s.width, x2: next.x, y: y(s.end) };
           });
 
-    const labelW = Math.max(0, ...spreadIndices(steps.length, 200).map((i) => steps[i]?.label.length ?? 0)) * CHAR_W;
-    const stride = Math.max(1, Math.ceil(steps.length / Math.max(1, Math.floor(plot.width / (labelW + 16 || 1)))));
-    const xTicks: Tick[] = [];
-    if (showX) {
-        for (let i = 0; i < steps.length; i += stride) {
-            xTicks.push({ value: i, position: x.centers[i] as number, label: (steps[i] as WaterfallStep).label });
-        }
-    }
+    const xTicks = showX
+        ? indexTicks(steps.length, (i) => steps[i]?.label ?? '', x, {
+              bands: true,
+              plotWidth: plot.width,
+              width,
+              measure: options.measure,
+          })
+        : [];
 
     return {
         plot,

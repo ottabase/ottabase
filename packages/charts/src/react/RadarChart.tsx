@@ -5,10 +5,25 @@ import { formatCompact } from '../format';
 import { computeRadar, radarAxisAt } from '../layout/radar';
 import { spreadIndices } from '../sample';
 import type { ChartRow, Formatter, SeriesInput } from '../types';
+import { SrTable } from './SrTable';
+import { Dot } from './cartesian/Marks';
 import { ChartLegend } from './ChartLegend';
+import { ChartEmpty, ChartRegion } from './ChartRegion';
 import { ChartSkeleton } from './ChartSkeleton';
 import { ChartTooltip, TooltipContent } from './ChartTooltip';
-import { cx, SR_ROWS, srCaption, TICK_CLASS, useElementWidth, useReveal } from './utils';
+import {
+    cx,
+    DRAW,
+    DRAW_EASE,
+    NO_READING,
+    SR_ROWS,
+    srCaption,
+    stepIndex,
+    textWidth,
+    TICK_CLASS,
+    useElementWidth,
+    useReveal,
+} from './utils';
 
 export interface RadarChartProps {
     /** One row per axis (spoke). */
@@ -72,6 +87,7 @@ export function RadarChart({
     const [emphasis, setEmphasis] = useState<string | null>(null);
     const [active, setActive] = useState<number | null>(null);
     const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
+    const [readout, setReadout] = useState('');
     const revealed = useReveal(animate);
 
     const resolved = useMemo(() => resolveSeries(series, 'area'), [series]);
@@ -90,11 +106,12 @@ export function RadarChart({
                       grid,
                       valueFormatter,
                       indexFormatter,
+                      measure: textWidth,
                   })
                 : null,
         [data, index, visible, measured, height, maxValue, levels, grid, valueFormatter, indexFormatter],
     );
-    const empty = data.length === 0;
+    const empty = !data.some((row) => resolved.some((s) => toNumber(row[s.key]) !== null));
     const legend = showLegend ?? resolved.length > 1;
     const many = visible.length > 1;
 
@@ -120,27 +137,15 @@ export function RadarChart({
                                 strokeWidth={1}
                             />
                         ))}
-                    {layout.rings.map((ring) => (
-                        <text
-                            key={`l-${ring.value}`}
-                            x={ox + 4}
-                            y={oy - ring.radius + 7}
-                            dominantBaseline="middle"
-                            className={TICK_CLASS}
-                        >
-                            {ring.label}
-                        </text>
-                    ))}
                 </g>
                 <g
                     data-slot="chart-marks"
                     style={{
                         transformBox: 'view-box',
                         transformOrigin: `${ox}px ${oy}px`,
-                        transform: revealed || !animate ? 'scale(1)' : 'scale(0.4)',
-                        opacity: revealed || !animate ? 1 : 0,
-                        transition:
-                            'transform var(--duration-slow, 360ms) var(--ease-enter, ease-out), opacity var(--duration-slow, 360ms) ease',
+                        // It opens from the centre, the way its axes run.
+                        transform: revealed || !animate ? 'scale(1)' : 'scale(0)',
+                        transition: `transform ${DRAW} ${DRAW_EASE}`,
                     }}
                 >
                     {layout.series.map((s) => (
@@ -152,17 +157,36 @@ export function RadarChart({
                             <path
                                 d={s.path}
                                 style={{ fill: fill ? s.color : 'none', stroke: s.color }}
-                                fillOpacity={many ? 0.12 : 0.2}
+                                fillOpacity={many ? 0.08 : 0.14}
                                 strokeWidth={2}
                                 strokeLinejoin="round"
                             />
                             {layout.sparse &&
                                 s.points.map((p, i) =>
                                     s.values[i] === null ? null : (
-                                        <circle key={i} cx={p.x} cy={p.y} r={2.5} style={{ fill: s.color }} />
+                                        <circle key={i} cx={p.x} cy={p.y} r={2.25} style={{ fill: s.color }} />
                                     ),
                                 )}
                         </g>
+                    ))}
+                </g>
+                {/* The scale is written on its rings, over the shapes, each figure in a small clearing. */}
+                <g data-slot="chart-scale">
+                    {layout.rings.map((ring) => (
+                        <text
+                            key={ring.value}
+                            x={ox}
+                            y={oy - ring.radius}
+                            textAnchor="middle"
+                            dominantBaseline="central"
+                            strokeWidth={5}
+                            strokeLinejoin="round"
+                            stroke={CHART_CHROME.surface}
+                            style={{ paintOrder: 'stroke' }}
+                            className={cx('pointer-events-none', TICK_CLASS)}
+                        >
+                            {ring.value === layout.max ? '' : ring.label}
+                        </text>
                     ))}
                 </g>
             </>
@@ -178,16 +202,19 @@ export function RadarChart({
         });
 
     const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-        const n = data.length;
-        if (!n) return;
-        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-            e.preventDefault();
+        const next = stepIndex(e, active, data.length);
+        if (next !== null) {
+            const row = data[next] as ChartRow;
             setPointer(null);
-            setActive((a) => ((a ?? -1) + 1) % n);
-        } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-            e.preventDefault();
-            setPointer(null);
-            setActive((a) => ((a ?? n) - 1 + n) % n);
+            setActive(next);
+            setReadout(
+                `${indexFormatter(String(row[index] ?? ''))}: ${visible
+                    .map((s) => {
+                        const v = toNumber(row[s.key]);
+                        return `${s.label} ${v === null ? NO_READING : valueFormatter(v)}`;
+                    })
+                    .join(', ')}`,
+            );
         } else if (e.key === 'Escape') setActive(null);
         else if ((e.key === 'Enter' || e.key === ' ') && active !== null && onAxisClick) {
             e.preventDefault();
@@ -199,8 +226,7 @@ export function RadarChart({
         const rows = spreadIndices(data.length, SR_ROWS);
         const caption = srCaption(title, rows.length, data.length);
         return (
-            <table className="sr-only">
-                {caption && <caption className="sr-only">{caption}</caption>}
+            <SrTable caption={caption}>
                 <thead>
                     <tr>
                         <th scope="col">{index}</th>
@@ -219,13 +245,13 @@ export function RadarChart({
                                 <th scope="row">{indexFormatter(String(row[index] ?? ''))}</th>
                                 {resolved.map((s) => {
                                     const v = toNumber(row[s.key]);
-                                    return <td key={s.key}>{v === null ? '' : valueFormatter(v)}</td>;
+                                    return <td key={s.key}>{v === null ? NO_READING : valueFormatter(v)}</td>;
                                 })}
                             </tr>
                         );
                     })}
                 </tbody>
-            </table>
+            </SrTable>
         );
     }, [data, index, resolved, indexFormatter, valueFormatter, title]);
 
@@ -233,29 +259,28 @@ export function RadarChart({
     const activeRow = active !== null ? data[active] : undefined;
 
     return (
-        <div data-slot="chart" className={cx('flex w-full min-w-0 flex-col gap-3', className)}>
-            <div
+        <div data-slot="chart" className={cx('flex w-full min-w-0 flex-col gap-2', className)}>
+            <ChartRegion
                 ref={ref}
-                role="group"
-                aria-roledescription="chart"
-                aria-label={title}
-                aria-busy={loading || undefined}
-                tabIndex={empty || loading ? undefined : 0}
+                title={title}
+                loading={loading}
+                inert={empty || loading}
+                hint={`Use the arrow keys to go round the axes.${onAxisClick ? ' Press Enter to open one.' : ''}`}
+                readout={readout}
                 onKeyDown={onKeyDown}
                 onFocus={() => setActive((a) => a ?? 0)}
                 onBlur={() => {
                     setActive(null);
                     setPointer(null);
+                    setReadout('');
                 }}
-                className="relative w-full rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full"
                 style={{ height }}
             >
                 {loading ? (
                     <ChartSkeleton />
                 ) : empty ? (
-                    <div className="flex h-full items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
-                        {emptyText}
-                    </div>
+                    <ChartEmpty>{emptyText}</ChartEmpty>
                 ) : layout ? (
                     <svg
                         width={measured}
@@ -285,7 +310,7 @@ export function RadarChart({
                                 y1={layout.cy}
                                 x2={axis.x}
                                 y2={axis.y}
-                                stroke={CHART_CHROME.axis}
+                                stroke={CHART_CHROME.label}
                                 strokeWidth={1}
                             />
                         )}
@@ -299,8 +324,8 @@ export function RadarChart({
                                     textAnchor={a.anchor}
                                     dominantBaseline="middle"
                                     className={cx(
-                                        'font-mono text-[10px]',
-                                        a.index === active ? 'fill-foreground' : 'fill-chart-label',
+                                        'text-[11px] transition-[fill] duration-fast ease-theme',
+                                        a.index === active ? 'fill-foreground font-medium' : 'fill-chart-label',
                                     )}
                                 >
                                     {a.label || indexFormatter(String(data[a.index]?.[index] ?? ''))}
@@ -311,22 +336,26 @@ export function RadarChart({
                             layout.series.map((s) => {
                                 const p = s.points[axis.index];
                                 return p && s.values[axis.index] !== null ? (
-                                    <circle
+                                    <g
                                         key={s.key}
-                                        cx={p.x}
-                                        cy={p.y}
-                                        r={4}
-                                        strokeWidth={2}
-                                        className="pointer-events-none stroke-background"
-                                        style={{ fill: s.color }}
-                                    />
+                                        className="pointer-events-none transition-transform duration-fast ease-theme"
+                                        style={{ transform: `translate(${p.x}px, ${p.y}px)` }}
+                                    >
+                                        <Dot x={0} y={0} size={4.5} color={s.color} />
+                                    </g>
                                 ) : null;
                             })}
                     </svg>
                 ) : null}
 
                 {showTooltip && axis && activeRow && layout && (
-                    <ChartTooltip anchor={pointer ?? { x: axis.x, y: axis.y }} bounds={{ width: measured, height }}>
+                    <ChartTooltip
+                        // At the end of the spoke being read, on its outer side.
+                        anchor={
+                            axis.x >= layout.cx - 1 ? { x: axis.x, y: axis.y } : { x: pointer?.x ?? axis.x, y: axis.y }
+                        }
+                        bounds={{ width: measured, height }}
+                    >
                         <TooltipContent
                             title={indexFormatter(String(activeRow[index] ?? ''))}
                             items={layout.series.map((s) => {
@@ -335,17 +364,23 @@ export function RadarChart({
                                     key: s.key,
                                     label: s.label,
                                     color: s.color,
-                                    value: v === null ? '—' : valueFormatter(v),
+                                    muted: v === null,
+                                    value: v === null ? NO_READING : valueFormatter(v),
                                 };
                             })}
                         />
                     </ChartTooltip>
                 )}
-            </div>
+            </ChartRegion>
             {legend && !empty && !loading && (
                 <ChartLegend
                     className="justify-center"
-                    items={resolved.map((s) => ({ key: s.key, label: s.label, color: s.color }))}
+                    items={resolved.map((s) => ({
+                        key: s.key,
+                        label: s.label,
+                        color: s.color,
+                        shape: 'line' as const,
+                    }))}
                     hidden={hidden}
                     onToggle={toggle}
                     onHover={setEmphasis}

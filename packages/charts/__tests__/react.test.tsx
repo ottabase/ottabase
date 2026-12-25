@@ -36,6 +36,8 @@ describe('cartesian charts', () => {
         expect(container.querySelectorAll('path[fill="none"]')).toHaveLength(2);
         expect(screen.getByRole('button', { name: 'requests' })).toHaveAttribute('aria-pressed', 'true');
         expect(screen.getByRole('table')).toHaveTextContent('Traffic');
+        // Hidden by its box: a table that is `sr-only` itself keeps the width of its columns and widens the page
+        expect(screen.getByRole('table').parentElement).toHaveClass('sr-only');
         expect(screen.getByRole('group', { name: 'Traffic' })).toBeInTheDocument();
     });
 
@@ -87,7 +89,7 @@ describe('cartesian charts', () => {
                 width={W}
             />,
         );
-        expect(container.querySelectorAll('rect').length).toBeGreaterThanOrEqual(3);
+        expect(container.querySelectorAll('[data-slot="chart-bar"]')).toHaveLength(3);
         expect(container.querySelectorAll('path[fill="none"]')).toHaveLength(1);
         expect(screen.getByText('Target')).toBeInTheDocument();
     });
@@ -109,11 +111,13 @@ describe('DonutChart', () => {
             <DonutChart data={slices} label="packages" colors={{ Expired: 'danger' }} title="Licenses" />,
         );
         expect(screen.getByText('10')).toBeInTheDocument();
-        const paths = container.querySelectorAll('svg path');
+        const paths = container.querySelectorAll('[aria-roledescription="chart"] svg > g path');
         expect(paths).toHaveLength(2);
         expect((paths[1] as SVGPathElement).style.fill).toBe('hsl(var(--destructive))');
         fireEvent.pointerEnter(paths[1] as Element);
-        expect(screen.getByText('Expired · 10%')).toBeInTheDocument();
+        expect(screen.getByText('Expired, 10%')).toBeInTheDocument();
+        // The centre is the readout: a tooltip on top of it would say the same thing twice.
+        expect(screen.queryByRole('tooltip')).toBeNull();
     });
 
     it('folds slices past maxSlices into Other', () => {
@@ -149,10 +153,17 @@ describe('small multiples', () => {
 
     it('CalendarHeatmap draws one cell per day', () => {
         const { container } = render(
-            <CalendarHeatmap data={[{ date: '2026-10-25', value: 3 }]} end="2026-10-25" weeks={2} />,
+            <CalendarHeatmap data={[{ date: '2026-10-25', value: 3 }]} end="2026-10-25" weeks={2} title="Commits" />,
         );
         expect(container.querySelectorAll('rect')).toHaveLength(14);
-        expect(screen.getByText('3 on 2026-10-25')).toBeInTheDocument();
+        // The table lists the days that have something to say.
+        expect(screen.getByRole('row', { name: '2026-10-25 3' })).toBeInTheDocument();
+        // Up a day and across a week, from the latest day.
+        const chart = screen.getByRole('group', { name: 'Commits' });
+        fireEvent.keyDown(chart, { key: 'ArrowUp' });
+        expect(chart).toHaveTextContent('Oct 25: 3');
+        fireEvent.keyDown(chart, { key: 'ArrowLeft' });
+        expect(chart).toHaveTextContent('Oct 18: 0');
     });
 
     it('Tracker labels every bar', () => {
@@ -187,10 +198,10 @@ describe('cartesian upgrades', () => {
         const labels = [...container.querySelectorAll('text')].map((t) => t.textContent);
         expect(labels).toContain('/docs/quickstart');
         // The marks group is rotated into place.
-        expect(container.querySelector('[data-slot="chart-marks"] g[clip-path]')?.getAttribute('transform')).toMatch(
+        expect(container.querySelector('[data-slot="chart-marks"] > g')?.getAttribute('transform')).toMatch(
             /rotate\(90\)/,
         );
-        expect(container.querySelectorAll('[data-slot="chart-marks"] rect').length).toBeGreaterThanOrEqual(3);
+        expect(container.querySelectorAll('[data-slot="chart-bar"]')).toHaveLength(2);
     });
 
     it('selects a range from the keyboard', () => {
@@ -244,6 +255,25 @@ describe('cartesian upgrades', () => {
         expect(screen.getByRole('tooltip')).toHaveTextContent('Mon:120');
     });
 
+    it('draws no box for a tooltip with nothing in it, and still says which row is read', () => {
+        const onActiveChange = vi.fn();
+        render(
+            <LineChart
+                data={data}
+                index="day"
+                series={['requests']}
+                width={W}
+                renderTooltip={() => null}
+                onActiveChange={onActiveChange}
+            />,
+        );
+        const chart = screen.getByRole('group');
+        fireEvent.focus(chart);
+        fireEvent.keyDown(chart, { key: 'Home' });
+        expect(screen.queryByRole('tooltip')).toBeNull();
+        expect(onActiveChange).toHaveBeenLastCalledWith(expect.objectContaining({ index: 0 }));
+    });
+
     it('shows a skeleton while loading', () => {
         render(<LineChart data={[]} index="day" series={['requests']} width={W} loading title="Traffic" />);
         expect(screen.getByRole('group', { name: 'Traffic' })).toHaveAttribute('aria-busy', 'true');
@@ -253,15 +283,16 @@ describe('cartesian upgrades', () => {
 
 describe('radius', () => {
     it('steps none/sm/md/lg map to 0/2/4/8px; charts default to sm, BarList to md', () => {
-        const bars = (radius?: 'none' | 'lg') =>
-            render(
-                <BarChart data={data} index="day" series={['requests']} width={W} animate={false} radius={radius} />,
-            ).container.querySelector('svg rect[rx]');
-        expect(bars()?.getAttribute('rx')).toBe('2');
-        expect(bars('none')?.getAttribute('rx')).toBe('0');
-        expect(bars('lg')?.getAttribute('rx')).toBe('8');
+        const bar = (radius?: 'none' | 'lg') =>
+            render(<BarChart data={data} index="day" series={['requests']} width={W} animate={false} radius={radius} />)
+                .container.querySelector('[data-slot="chart-bar"]')
+                ?.getAttribute('d');
+        // Two rounded corners at the value, none at the baseline.
+        expect(bar()?.match(/A2 2 /g)).toHaveLength(2);
+        expect(bar('none')).not.toContain('A');
+        expect(bar('lg')?.match(/A8 8 /g)).toHaveLength(2);
         const { container } = render(<BarList data={[{ name: 'a', value: 1 }]} animate={false} />);
-        expect(container.querySelector<HTMLElement>('[aria-hidden="true"]')?.style.borderRadius).toBe('4px');
+        expect(container.querySelector<HTMLElement>('[data-slot="bar-list-line"]')?.style.borderRadius).toBe('4px');
     });
 });
 
@@ -281,7 +312,7 @@ describe('new components', () => {
             />,
         );
         expect(container.querySelectorAll('svg path')).toHaveLength(2);
-        expect(container.querySelectorAll('svg rect')).toHaveLength(3);
+        expect(container.querySelectorAll('[data-slot="sankey-node"]')).toHaveLength(3);
         expect(container.querySelector('svg')?.textContent).toContain('Buy');
     });
 
@@ -314,7 +345,7 @@ describe('new components', () => {
                 animate={false}
             />,
         );
-        expect(container.querySelectorAll('path')).toHaveLength(2);
+        expect(container.querySelectorAll('[aria-roledescription="chart"] svg path')).toHaveLength(2);
         expect(getByText('7.5%')).toBeTruthy();
         expect(container.querySelector('[data-slot="chart-legend"]')).toBeTruthy();
     });
@@ -333,7 +364,10 @@ describe('new components', () => {
             />,
         );
         expect(container.querySelectorAll('rect')).toHaveLength(4);
-        expect(screen.getByText('5')).toBeInTheDocument();
+        // The two hours nobody reported are outlines, not a low value.
+        expect(container.querySelectorAll('[data-slot="heatmap-empty"]')).toHaveLength(2);
+        expect(container.querySelector('svg')).toHaveTextContent('5');
+        expect(screen.getByRole('table')).toHaveTextContent('No reading');
     });
 
     it('ProgressCircle is a meter', () => {
@@ -354,8 +388,9 @@ describe('new components', () => {
                 animate={false}
             />,
         );
-        expect(screen.getByText('30%')).toBeInTheDocument();
-        expect(screen.getByText('20%')).toBeInTheDocument();
+        const legend = document.querySelector('[data-slot="chart-legend"]');
+        expect(legend).toHaveTextContent('Images30%');
+        expect(legend).toHaveTextContent('Video20%');
     });
 
     it('DonutChart half variant draws a track', () => {
@@ -363,6 +398,159 @@ describe('new components', () => {
             <DonutChart data={[{ name: 'a', value: 1 }]} variant="half" showLegend={false} animate={false} />,
         );
         expect(container.querySelectorAll('svg path').length).toBe(2);
+    });
+});
+
+describe('honest marks', () => {
+    const WIDE = 800;
+
+    it('names lines at their ends when there is room, and the names still put a line away', () => {
+        const { container } = render(
+            <LineChart data={data} index="day" series={['requests', 'jobs']} width={WIDE} animate={false} title="T" />,
+        );
+        expect(container.querySelector('[data-slot="chart-legend"]')).toBeNull();
+        expect(container.querySelector('[data-slot="chart-ends"]')).toHaveTextContent('requests');
+        fireEvent.click(screen.getByRole('button', { name: 'jobs' }));
+        expect(container.querySelectorAll('[data-slot="chart-line"]')).toHaveLength(1);
+        // Put away, not lost: its name is still there to bring it back.
+        expect(screen.getByRole('button', { name: 'jobs' })).toHaveAttribute('aria-pressed', 'false');
+        fireEvent.click(screen.getByRole('button', { name: 'jobs' }));
+        expect(container.querySelectorAll('[data-slot="chart-line"]')).toHaveLength(2);
+    });
+
+    it('goes back to a row of keys when the names would leave their lines, or when it is asked to', () => {
+        const same = [
+            { day: 'Mon', a: 5, b: 5, c: 5, d: 5, e: 5 },
+            { day: 'Tue', a: 9, b: 9, c: 9, d: 9, e: 9 },
+        ];
+        const close = render(
+            <LineChart data={same} index="day" series={['a', 'b', 'c', 'd', 'e']} width={WIDE} height={160} />,
+        );
+        expect(close.container.querySelector('[data-slot="chart-legend"]')).toBeTruthy();
+        close.unmount();
+        const asked = render(
+            <LineChart data={data} index="day" series={['requests', 'jobs']} width={WIDE} legendPosition="bottom" />,
+        );
+        expect(asked.container.querySelector('[data-slot="chart-legend"]')).toBeTruthy();
+    });
+
+    it('bridges a gap with a dotted line and gives a lone reading its dot', () => {
+        const { container } = render(
+            <LineChart
+                data={[
+                    { d: '1', v: 4 },
+                    { d: '2', v: null },
+                    { d: '3', v: 6 },
+                    { d: '4', v: null },
+                    { d: '5', v: 5 },
+                    { d: '6', v: 7 },
+                ]}
+                index="d"
+                series={['v']}
+                width={W}
+                animate={false}
+                dots="none"
+            />,
+        );
+        expect(container.querySelectorAll('[data-slot="chart-gap"]')).toHaveLength(1);
+        expect(container.querySelectorAll('[data-slot="chart-marks"] circle')).toHaveLength(2);
+        expect(screen.getByRole('table')).toHaveTextContent('No reading');
+    });
+
+    it('marks a zero bar and leaves a missing one empty', () => {
+        const { container } = render(
+            <BarChart
+                data={[
+                    { d: '1', v: 0 },
+                    { d: '2', v: null },
+                    { d: '3', v: 6 },
+                ]}
+                index="d"
+                series={['v']}
+                width={W}
+                animate={false}
+            />,
+        );
+        expect(container.querySelectorAll('[data-slot="chart-zero"]')).toHaveLength(1);
+        expect(container.querySelectorAll('[data-slot="chart-bar"]')).toHaveLength(1);
+    });
+
+    it('says so when every row is empty', () => {
+        render(<LineChart data={[{ d: '1', v: null }]} index="d" series={['v']} width={W} emptyText="Nothing yet" />);
+        expect(screen.getByText('Nothing yet')).toBeInTheDocument();
+    });
+
+    it('reports the row being read, and reads it aloud from the keyboard', () => {
+        const onActiveChange = vi.fn();
+        render(
+            <LineChart
+                data={data}
+                index="day"
+                series={['requests', 'jobs']}
+                width={W}
+                title="Traffic"
+                onActiveChange={onActiveChange}
+            />,
+        );
+        const chart = screen.getByRole('group', { name: 'Traffic' });
+        fireEvent.focus(chart);
+        fireEvent.keyDown(chart, { key: 'Home' });
+        expect(onActiveChange).toHaveBeenLastCalledWith({ row: data[0], index: 0 });
+        expect(chart.querySelector('[aria-live]')).toHaveTextContent('Mon: requests 120, jobs 30');
+        fireEvent.blur(chart);
+        expect(onActiveChange).toHaveBeenLastCalledWith(null);
+    });
+
+    it('a BarList marks the row in force', () => {
+        render(
+            <BarList
+                data={[
+                    { name: 'a', value: 2 },
+                    { name: 'b', value: 1 },
+                ]}
+                onSelect={() => {}}
+                selected="b"
+            />,
+        );
+        expect(screen.getByRole('button', { name: 'b1' })).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByRole('button', { name: 'a2' })).toHaveAttribute('aria-pressed', 'false');
+    });
+});
+
+describe('every chart answers the arrow keys', () => {
+    it.each([
+        ['Funnel', <FunnelChart key="f" data={[{ name: 'Visit', value: 10 }]} width={W} title="C" />, 'Visit: 10'],
+        ['CategoryBar', <CategoryBar key="c" data={[{ name: 'Images', value: 30 }]} title="C" />, 'Images: 30, 100%'],
+        [
+            'Tracker',
+            <Tracker key="t" data={[{ color: 'danger', tooltip: 'Mon', detail: 'Down' }]} width={W} title="C" />,
+            'Mon, Down',
+        ],
+        [
+            'Heatmap',
+            <Heatmap key="h" data={[{ h: '9', d: 'Mon', value: 2 }]} x="h" y="d" width={W} title="C" />,
+            'Mon, 9: 2',
+        ],
+        [
+            'Sankey',
+            <SankeyChart
+                key="s"
+                data={{
+                    nodes: [{ name: 'Ads' }, { name: 'Buy' }],
+                    links: [{ source: 'Ads', target: 'Buy', value: 3 }],
+                }}
+                width={W}
+                title="C"
+            />,
+            'Ads, out 3',
+        ],
+        ['Donut', <DonutChart key="d" data={[{ name: 'a', value: 1 }]} title="C" />, 'a: 1, 100%'],
+    ])('%s', (_name, chart, spoken) => {
+        render(chart);
+        const region = screen.getByRole('group', { name: 'C' });
+        expect(region).toHaveAttribute('tabindex', '0');
+        fireEvent.keyDown(region, { key: 'ArrowRight' });
+        expect(region.querySelector('[aria-live]')).toHaveTextContent(spoken);
     });
 });
 
@@ -378,5 +566,23 @@ describe('export', () => {
         expect(out).toContain(`width="${W}"`);
         expect(out).toContain('fill="#ffffff"');
         expect(out).not.toContain('class=');
+    });
+});
+
+describe('a bar chart that changes', () => {
+    const glides = (container: HTMLElement) =>
+        /\bd var\(/.test(container.querySelector('[data-slot="chart-bar"]')?.getAttribute('style') ?? '');
+
+    it('glides to new numbers, and jumps to a new size', () => {
+        const chart = (rows: typeof data, width: number) => (
+            <BarChart data={rows} index="day" series={['requests']} width={width} orientation="horizontal" />
+        );
+        const { container, rerender } = render(chart(data, 600));
+        expect(glides(container)).toBe(true);
+        // The axis is at the new size at once: a bar still on its way there would stand off its zero.
+        rerender(chart(data, 400));
+        expect(glides(container)).toBe(false);
+        rerender(chart([...data].reverse(), 400));
+        expect(glides(container)).toBe(true);
     });
 });

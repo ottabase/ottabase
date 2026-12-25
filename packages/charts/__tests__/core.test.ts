@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as root from '../src';
 import {
     arcPath,
+    barPath,
     bucketKey,
     chartColor,
     computeCalendar,
@@ -286,6 +287,52 @@ describe('computeCartesian', () => {
         expect(l.xTicks.length).toBeGreaterThan(1);
         expect(l.y.domain[1]).toBe(75);
     });
+
+    it('writes a name that several rows share once, where it begins', () => {
+        const year = Array.from({ length: 365 }, (_, i) => ({
+            day: new Date(Date.UTC(2026, 0, i + 1)).toISOString().slice(0, 10),
+            v: i,
+        }));
+        const month = (day: string) => day.slice(5, 7);
+        const at = (width: number) =>
+            computeCartesian({
+                data: year,
+                index: 'day',
+                series: resolveSeries(['v'], 'line'),
+                width,
+                height: 200,
+                indexFormatter: month,
+            }).xTicks;
+        const wide = at(800);
+        expect(wide.map((tick) => tick.label)).toEqual([...Array(12)].map((_, i) => String(i + 1).padStart(2, '0')));
+        expect(wide.map((tick) => year[tick.value]?.day.slice(8))).toEqual(Array(12).fill('01'));
+        // With less room some months go, evenly, and none is written twice
+        const narrow = at(160).map((tick) => tick.label);
+        expect(narrow.length).toBeLessThan(12);
+        expect(new Set(narrow).size).toBe(narrow.length);
+    });
+
+    it('takes the ticks it is given and still reaches the data', () => {
+        const ticksOf = (max: number) => {
+            const layout = computeCartesian({
+                data: [
+                    { x: 'a', v: 1 },
+                    { x: 'b', v: max },
+                ],
+                index: 'x',
+                series: resolveSeries(['v'], 'line'),
+                width: 400,
+                height: 200,
+                yTicks: [0, 6, 12, 18, 24],
+            });
+            return {
+                labels: layout.yTicks.map((tick) => tick.label),
+                top: layout.yTicks[layout.yTicks.length - 1]!.position,
+            };
+        };
+        expect(ticksOf(21).labels).toEqual(['0', '6', '12', '18', '24']);
+        expect(ticksOf(48).top).toBeGreaterThan(ticksOf(21).top);
+    });
 });
 
 describe('computeDonut', () => {
@@ -538,5 +585,67 @@ describe('bad values', () => {
             height: 50,
         });
         expect(s.links).toHaveLength(0);
+    });
+});
+
+describe('axes that tell the truth', () => {
+    const series = resolveSeries(['v'], 'line');
+    const base = { index: 'd', series, width: 400, height: 200 };
+
+    it('counts never get a tick between two whole numbers', () => {
+        const layout = computeCartesian({
+            ...base,
+            data: [
+                { d: 'a', v: 1 },
+                { d: 'b', v: 0 },
+            ],
+        });
+        expect(layout.yTicks.map((t) => t.value)).toEqual([0, 1]);
+        const shares = computeCartesian({
+            ...base,
+            data: [
+                { d: 'a', v: 0.4 },
+                { d: 'b', v: 0.9 },
+            ],
+        });
+        expect(shares.yTicks.some((t) => t.value % 1 !== 0)).toBe(true);
+    });
+
+    it('all zeros label zero and invent no scale above it', () => {
+        const layout = computeCartesian({
+            ...base,
+            data: [
+                { d: 'a', v: 0 },
+                { d: 'b', v: 0 },
+            ],
+        });
+        expect(layout.yTicks.map((t) => t.value)).toEqual([0]);
+        expect(layout.series[0]?.points[0]?.y).toBeCloseTo(layout.plot.y + layout.plot.height);
+    });
+
+    it('one very long name does not take the plot, and labels stay inside the chart', () => {
+        const long = 'A name that goes on for a good deal longer than any axis has room for';
+        const layout = computeCartesian({
+            ...base,
+            data: [
+                { d: long, v: 1 },
+                { d: 'b', v: 2 },
+                { d: long, v: 3 },
+            ],
+        });
+        expect(layout.plot.width).toBeGreaterThan(340);
+        expect(layout.xTicks[0]?.label.endsWith('…')).toBe(true);
+        expect(layout.xTicks[0]?.anchor).toBe('start');
+    });
+
+    it('rounds only the outer end of a stack', () => {
+        const layout = computeCartesian({
+            ...base,
+            series: resolveSeries(['a', 'b'], 'bar'),
+            stack: 'stacked',
+            data: [{ d: 'x', a: 3, b: 2 }],
+        });
+        expect(layout.series.map((s) => s.bars[0]?.end)).toEqual([false, true]);
+        expect(barPath({ x: 0, y: 0, width: 10, height: 10 }, 2, true, false)).not.toContain('A');
     });
 });

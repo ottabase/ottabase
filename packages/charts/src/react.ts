@@ -50,6 +50,7 @@ export { Delta, type DeltaProps } from './react/Delta';
 // Building blocks
 export { ChartLegend, type ChartLegendProps, type LegendItem } from './react/ChartLegend';
 export { ChartSkeleton, type ChartSkeletonProps } from './react/ChartSkeleton';
+export { ChartEmpty, ChartRegion, type ChartRegionProps } from './react/ChartRegion';
 export {
     ChartTooltip,
     TooltipContent,

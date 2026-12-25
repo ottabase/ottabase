@@ -2,16 +2,16 @@ import { useId, type ReactNode } from 'react';
 import { resolveColor } from '../color';
 import { arcPath, MARK_RADII } from '../shape';
 import type { ChartColor, MarkRadius } from '../types';
-import { cx, useReveal } from './utils';
+import { cx, DRAW, DRAW_EASE, useReveal } from './utils';
 
 export interface ProgressCircleProps {
-    /** The reading; clamped to [0, max]. */
+    /** The reading. Past `max` the ring is full and the figure keeps counting. */
     value: number;
     /** Default 100. */
     max?: number;
     /** Outer diameter, px. Default 96. */
     size?: number;
-    /** Ring width, px. Default 10% of `size`. */
+    /** Ring width, px. Default 8% of `size`. */
     thickness?: number;
     /** Default slot 1. A quota near its limit usually takes `warning`/`danger`. */
     color?: ChartColor;
@@ -21,9 +21,9 @@ export interface ProgressCircleProps {
     children?: ReactNode;
     /** Reveal transition on mount. */
     animate?: boolean;
-    /** Accessible name ("Storage used"). */
     /** Corner radius of the marks: `none` 0, `sm` 2px, `md` 4px, `lg` 8px. Default `sm`. */
     radius?: MarkRadius;
+    /** Accessible name ("Storage used"). */
     title?: string;
     className?: string;
 }
@@ -42,11 +42,12 @@ export function ProgressCircle({
     title,
     className,
 }: ProgressCircleProps) {
-    const ratio = max > 0 ? Math.min(Math.max(value / max, 0), 1) : 0;
+    const reading = max > 0 && Number.isFinite(value) ? Math.max(value / max, 0) : 0;
+    const ratio = Math.min(reading, 1);
     const revealed = useReveal(animate);
     const id = useId();
     const shown = revealed || !animate ? ratio : 0;
-    const width = thickness ?? Math.max(6, size * 0.1);
+    const width = thickness ?? Math.max(5, size * 0.08);
     const outer = size / 2 - 1;
     const inner = outer - width;
     const c = size / 2;
@@ -54,7 +55,7 @@ export function ProgressCircle({
     const a1 = variant === 'half' ? Math.PI / 2 : Math.PI * 2;
     const height = variant === 'half' ? c + 1 : size;
     const fill = resolveColor(color, 1);
-    const centerline = ringCenterline(c, outer, inner, a0, a1);
+    const centerline = ringCenterline(c, c, outer, inner, a0, a1);
 
     return (
         <div
@@ -64,6 +65,7 @@ export function ProgressCircle({
             aria-valuemin={0}
             aria-valuemax={max}
             aria-valuenow={Math.min(Math.max(value, 0), max)}
+            aria-valuetext={`${Math.round(reading * 100)}%`}
             className={cx('relative inline-flex shrink-0', className)}
             style={{ width: size, height }}
         >
@@ -80,7 +82,7 @@ export function ProgressCircle({
                             pathLength={1}
                             strokeDasharray={1}
                             strokeDashoffset={shown > 0 ? 1 - Math.min(1, shown + 0.02) : 1}
-                            className="transition-[stroke-dashoffset] duration-slow ease-theme"
+                            style={{ transition: animate ? `stroke-dashoffset ${DRAW} ${DRAW_EASE}` : undefined }}
                         />
                     </mask>
                 </defs>
@@ -100,10 +102,10 @@ export function ProgressCircle({
             >
                 {children ?? (
                     <span
-                        className="font-semibold leading-none tracking-[-0.02em] tabular-nums"
-                        style={{ fontSize: Math.max(12, size / 4.5) }}
+                        className="font-semibold leading-none tracking-[-0.03em]"
+                        style={{ fontSize: Math.max(12, size / 4.2) }}
                     >
-                        {Math.round(ratio * 100)}
+                        {Math.round(reading * 100)}
                         <span className="ml-px text-[0.55em] font-medium text-muted-foreground">%</span>
                     </span>
                 )}
@@ -112,10 +114,10 @@ export function ProgressCircle({
     );
 }
 
-/** The arc through the middle of the ring, as a stroke path. */
-function ringCenterline(c: number, outer: number, inner: number, a0: number, a1: number): string {
+/** The arc through the middle of a ring, as a stroke path. */
+export function ringCenterline(cx: number, cy: number, outer: number, inner: number, a0: number, a1: number): string {
     const r = (outer + inner) / 2;
-    const p = (a: number) => `${(c + r * Math.sin(a)).toFixed(2)} ${(c - r * Math.cos(a)).toFixed(2)}`;
+    const p = (a: number) => `${(cx + r * Math.sin(a)).toFixed(2)} ${(cy - r * Math.cos(a)).toFixed(2)}`;
     const span = a1 - a0;
     if (span >= Math.PI * 2 - 1e-6) {
         const mid = a0 + Math.PI;

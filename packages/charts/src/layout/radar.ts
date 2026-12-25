@@ -3,7 +3,7 @@ import { formatCompact } from '../format';
 import { sampleIndices, spreadIndices } from '../sample';
 import { niceTicks } from '../scale';
 import type { ChartRow, Formatter, ResolvedSeries } from '../types';
-import { CHAR_W } from './cartesian';
+import { cutLabel, type Measure } from './cartesian';
 
 export interface RadarOptions {
     /** One row per axis (spoke). */
@@ -21,6 +21,8 @@ export interface RadarOptions {
     grid?: 'polygon' | 'circle';
     valueFormatter?: Formatter;
     indexFormatter?: (value: string) => string;
+    /** Width of a label, px. Default: an estimate from its length. */
+    measure?: Measure;
 }
 
 export interface RadarAxis {
@@ -88,6 +90,7 @@ export function computeRadar({
     grid = 'polygon',
     valueFormatter = (v) => formatCompact(v),
     indexFormatter = (v) => v,
+    measure = (label) => label.length * 6.2,
 }: RadarOptions): RadarLayout {
     const n = data.length;
     const values = series.map((s) => data.map((row) => toNumber(row[s.key])));
@@ -98,11 +101,18 @@ export function computeRadar({
 
     const labelOf = (i: number) => indexFormatter(String(data[i]?.[index] ?? ''));
     // Labels sit outside the outline; leave room for the widest, capped so a long one cannot shrink the chart away.
-    const labelW = Math.min(96, Math.max(0, ...spreadIndices(n, 200).map((i) => labelOf(i).length)) * CHAR_W);
+    const cap = Math.min(120, width * 0.28);
+    const labelW = Math.min(cap, Math.max(0, ...spreadIndices(n, 200).map((i) => measure(labelOf(i)))));
     const cx = width / 2;
     const cy = height / 2;
-    const radius = Math.max(0, Math.min(width / 2 - labelW - 12, height / 2 - 20));
     const step = n > 0 ? (Math.PI * 2) / n : 0;
+    // A label takes width only as far out as its own spoke reaches, so the outline is as big as the tightest one allows.
+    const reach = spreadIndices(n, 200).map((i) => {
+        const s = Math.abs(Math.sin(i * step));
+        const w = Math.min(measure(labelOf(i)), cap);
+        return s < 0.2 ? Infinity : (width / 2 - w - 12) / s;
+    });
+    const radius = Math.max(0, Math.min(width / 2 - 12, height / 2 - 20, ...reach));
     const at = (i: number, r: number) => {
         const a = i * step;
         return { x: cx + r * Math.sin(a), y: cy - r * Math.cos(a) };
@@ -119,7 +129,7 @@ export function computeRadar({
         const s = Math.sin(i * step);
         return {
             index: i,
-            label: i % labelEvery === 0 ? labelOf(i) : '',
+            label: i % labelEvery === 0 ? cutLabel(labelOf(i), Math.max(24, labelW), measure) : '',
             angle: i * step,
             x: end.x,
             y: end.y,

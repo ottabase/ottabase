@@ -1,5 +1,6 @@
 import {
     useCallback,
+    useEffect,
     useId,
     useMemo,
     useRef,
@@ -14,15 +15,30 @@ import { formatCompact, formatPercent } from '../format';
 import { computeCartesian, type AxisOptions, type SeriesGeometry, type Tick } from '../layout/cartesian';
 import { nearestIndex } from '../scale';
 import type { ChartRow, Curve, Formatter, MarkRadius, SeriesInput, SeriesType, StackMode } from '../types';
+import { SrTable } from './SrTable';
 import { ChartLegend } from './ChartLegend';
+import { ChartEmpty, ChartRegion } from './ChartRegion';
 import { ChartSkeleton } from './ChartSkeleton';
 import { ChartTooltip, TooltipContent, type TooltipItem } from './ChartTooltip';
 import { Axes } from './cartesian/Axes';
+import { END_GAP, placeEnds, type EndLabel } from './cartesian/ends';
 import { pt, type Frame } from './cartesian/frame';
-import { Marks, type ValueLabels } from './cartesian/Marks';
+import { Dot, Marks, type ValueLabels } from './cartesian/Marks';
 import { Bands, OverlayLines, type Annotation, type ReferenceArea, type ReferenceLine } from './cartesian/Overlays';
 import { spreadIndices } from '../sample';
-import { cx, MARK_RADII, rowIndexOf, SR_ROWS, srCaption, useElementWidth, useReveal } from './utils';
+import {
+    AFTER_DRAW,
+    cx,
+    fitText,
+    MARK_RADII,
+    NO_READING,
+    rowIndexOf,
+    SR_ROWS,
+    srCaption,
+    textWidth,
+    useElementWidth,
+    useReveal,
+} from './utils';
 
 export type { Annotation, ReferenceArea, ReferenceLine } from './cartesian/Overlays';
 
@@ -78,6 +94,8 @@ export interface CartesianChartProps {
     valueFormatter?: Formatter;
     /** Formats x labels and the tooltip title. See `dateFormatter()`. */
     indexFormatter?: (value: string) => string;
+    /** Shorter names for the axis alone: months under a year of days. Default: `indexFormatter`. */
+    indexTickFormatter?: (value: string) => string;
     /** The right y axis, for series with `axis: 'right'`. */
     rightAxis?: AxisOptions;
     /** Axis titles. */
@@ -88,12 +106,18 @@ export interface CartesianChartProps {
     /** Start the y axis at the data instead of zero. Ignored when bars or areas are present. */
     autoMinValue?: boolean;
     yTickCount?: number;
+    /** The left y axis' ticks exactly, for a scale that is not counted in tens: `[0, 6, 12, 18, 24]`. Keep the array stable. */
+    yTicks?: number[];
     showXAxis?: boolean;
     showYAxis?: boolean;
     showGrid?: boolean;
-    /** Default: on when there is more than one series. */
+    /** Name the series. Default: on when there is more than one. */
     showLegend?: boolean;
-    legendPosition?: 'top' | 'bottom';
+    /**
+     * Where the names go. Default `auto`: at the end of each line or area where there is room to tell them apart, else
+     * as keys over the plot (always for bars). Either way a name turns its series off and on.
+     */
+    legendPosition?: 'auto' | 'top' | 'bottom';
     showTooltip?: boolean;
     /** Point markers on lines. Default `last`: the latest reading, as in the spec. */
     dots?: 'none' | 'last' | 'all';
@@ -105,11 +129,16 @@ export interface CartesianChartProps {
     /** Labelled markers at a row: a deploy, a price change. */
     annotations?: Annotation[];
     onValueClick?: (payload: ValueClickPayload) => void;
+    /** The row being read, by pointer, touch or keyboard; null when the reader leaves. Drives a figure beside the chart. */
+    onActiveChange?: (payload: ValueClickPayload | null) => void;
     /** Drag (or Shift+arrows) to select a run of rows. Enables the selection UI. */
     onRangeSelect?: (payload: RangeSelectPayload) => void;
     /** Controlled selection, as row indexes. `null` clears it. */
     range?: [number, number] | null;
-    /** Replace the tooltip body. `TooltipContent` renders the standard rows. */
+    /**
+     * Replace the tooltip body. `TooltipContent` renders the standard rows. Return null for no box at all, when a figure
+     * beside the chart reads the row (`onActiveChange`); the cursor stays.
+     */
     renderTooltip?: (ctx: TooltipContext) => ReactNode;
     /** Reveal transition on mount. Default on; collapses under `prefers-reduced-motion`. */
     animate?: boolean;
@@ -123,7 +152,7 @@ export interface CartesianChartProps {
     className?: string;
     /** Share of each band left empty around its bars (0-1). */
     barPadding?: number;
-    /** Widest a single bar may grow, px. */
+    /** Widest a single bar may grow, px. Default 28. */
     maxBarWidth?: number;
 }
 
@@ -133,8 +162,10 @@ interface InternalProps extends CartesianChartProps {
 
 const identity = (v: string) => v;
 const NONE: never[] = [];
-// ponytail: the same character-width estimate the engine uses for its own labels.
-const CHAR_W = 6.2;
+/** Names go to the line ends from this width up; narrower, the plot needs the room more. */
+const ENDS_FROM = 420;
+/** From a line's last point to its label. */
+const END_OFFSET = 12;
 
 function CartesianChart({
     data,
@@ -149,6 +180,7 @@ function CartesianChart({
     connectNulls = false,
     valueFormatter = formatCompact,
     indexFormatter = identity,
+    indexTickFormatter = indexFormatter,
     rightAxis,
     xTitle,
     yTitle,
@@ -156,11 +188,12 @@ function CartesianChart({
     maxValue,
     autoMinValue,
     yTickCount,
+    yTicks,
     showXAxis = true,
     showYAxis = true,
     showGrid = true,
     showLegend,
-    legendPosition = 'bottom',
+    legendPosition = 'auto',
     showTooltip = true,
     dots = 'last',
     showValues = false,
@@ -168,6 +201,7 @@ function CartesianChart({
     referenceAreas = NONE,
     annotations = NONE,
     onValueClick,
+    onActiveChange,
     onRangeSelect,
     range,
     renderTooltip,
@@ -184,11 +218,18 @@ function CartesianChart({
     const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
     const [emphasis, setEmphasis] = useState<string | null>(null);
     const [active, setActive] = useState<number | null>(null);
-    const [pointer, setPointer] = useState<{ x: number; y: number } | null>(null);
     const [innerRange, setInnerRange] = useState<[number, number] | null>(null);
+    const [readout, setReadout] = useState('');
     const drag = useRef<{ start: number; moved: boolean } | null>(null);
+    const dragged = useRef(false);
     const id = useId();
     const revealed = useReveal(animate);
+    const report = useRef(onActiveChange);
+    report.current = onActiveChange;
+    useEffect(() => {
+        const row = active === null ? undefined : data[active];
+        report.current?.(row && active !== null ? { row, index: active } : null);
+    }, [active, data]);
     const transposed = orientation === 'horizontal';
     const isPercent = stack === 'percent';
     const selection = range !== undefined ? range : innerRange;
@@ -199,14 +240,22 @@ function CartesianChart({
     const visible = useMemo(() => resolved.filter((s) => !hidden.has(s.key)), [resolved, hidden]);
     const hasBars = visible.some((s) => s.type === 'bar');
 
-    const layout = useMemo(() => {
-        if (measured <= 0) return null;
-        const categoryW = transposed
+    const legend = showLegend ?? resolved.length > 1;
+    // Once a series is hidden the names stay where they are, whatever the lines that are left do.
+    const atEnds = useRef(false);
+    const pinned = hidden.size > 0 && atEnds.current;
+    const { layout, ends, categoryW } = useMemo(() => {
+        if (measured <= 0) return { layout: null, ends: NONE as EndLabel[], categoryW: 0 };
+        // Names down the left of a horizontal chart: whole when they fit in two fifths of it, cut when they do not.
+        const widest = transposed
             ? Math.max(
                   0,
-                  ...spreadIndices(data.length, 200).map((i) => indexFormatter(String(data[i]?.[index] ?? '')).length),
-              ) * CHAR_W
+                  ...spreadIndices(data.length, 200).map((i) =>
+                      textWidth(indexTickFormatter(String(data[i]?.[index] ?? ''))),
+                  ),
+              ) * 1.1
             : 0;
+        const categoryW = Math.min(widest, measured * 0.4);
         const shared = {
             data,
             index,
@@ -216,33 +265,81 @@ function CartesianChart({
             connectNulls,
             // A percent stack's axis shows shares; the caller's formatter is for raw values.
             valueFormatter: isPercent ? (v: number) => formatPercent(v, 0) : valueFormatter,
-            indexFormatter,
+            indexFormatter: indexTickFormatter,
             rightAxis,
             minValue,
             maxValue,
             autoMinValue,
             yTickCount,
+            yTicks,
             include: referenceLines.filter((r) => r.axis !== 'right').map((r) => r.value),
             barPadding,
             maxBarWidth,
+            measure: textWidth,
         };
-        return transposed
-            ? computeCartesian({
-                  ...shared,
-                  width: height,
-                  height: measured,
-                  showXAxis: false,
-                  showYAxis: false,
-                  // Computed insets map onto the rotated chart: bottom → left (category labels),
-                  // right → bottom (value ticks), top → right, left → top.
-                  inset: {
-                      left: 4,
-                      top: 8,
-                      bottom: showXAxis ? categoryW + 12 : 4,
-                      right: showYAxis ? 20 + (yTitle ? 16 : 0) : 4,
-                  },
-              })
-            : computeCartesian({ ...shared, width: measured, height, showXAxis, showYAxis, xTitle, yTitle });
+        if (transposed) {
+            const valueRoom =
+                values === 'none' || isPercent
+                    ? 0
+                    : 8 +
+                      Math.max(
+                          0,
+                          ...barTotals(data, visible, stack !== 'none').map((v) => textWidth(valueFormatter(v))),
+                      );
+            const layout = computeCartesian({
+                ...shared,
+                // The values run along the bottom here, where their figures need the room their count takes.
+                yTickCount: yTickCount ?? (measured < 440 ? 2 : undefined),
+                width: height,
+                height: measured,
+                showXAxis: false,
+                showYAxis: false,
+                // Computed insets map onto the rotated chart: bottom → left (category labels),
+                // right → bottom (value ticks), top → right, left → top.
+                inset: {
+                    left: 4,
+                    top: valueRoom,
+                    bottom: showXAxis ? categoryW + 14 : 4,
+                    right: showYAxis ? 20 + (yTitle ? 16 : 0) : 4,
+                },
+            });
+            return { layout, ends: NONE as EndLabel[], categoryW };
+        }
+        const upright = { ...shared, width: measured, height, showXAxis, showYAxis, xTitle, yTitle };
+        const stacked = stack !== 'none';
+        const lines = visible.length > 0 && visible.every((s) => s.type !== 'bar' && s.axis === 'left');
+        // The latest value beside the end of its line, with its name when the names are there too.
+        const latest = (key: string): string => {
+            if (values !== 'last') return '';
+            for (let i = data.length - 1; i >= 0; i--) {
+                const v = toNumber(data[i]?.[key]);
+                if (v !== null) return valueFormatter(v);
+            }
+            return '';
+        };
+        const nameOf = (key: string) => resolved.find((s) => s.key === key)?.label ?? key;
+        const tryEnds = (named: boolean, strict: boolean) => {
+            const textOf = (key: string) => [named ? nameOf(key) : '', latest(key)].filter(Boolean).join(' ');
+            const all = named ? resolved : visible;
+            // Written at 12px, measured at 11.
+            const room = Math.max(0, ...all.map((s) => textWidth(textOf(s.key)))) * 1.1 + END_OFFSET + 2;
+            if (strict && room > measured * 0.3) return null;
+            const layout = computeCartesian({ ...upright, inset: { right: room } });
+            const ends = placeEnds(layout, all, { textOf, stacked, strict });
+            return ends && { layout, ends, categoryW: 0 };
+        };
+        const named =
+            legend && legendPosition === 'auto' && lines && resolved.length > 1 && resolved.length <= 6
+                ? measured >= ENDS_FROM
+                    ? tryEnds(true, !pinned)
+                    : null
+                : null;
+        if (named) return named;
+        if (values === 'last' && lines) {
+            const plain = tryEnds(false, false);
+            if (plain) return plain;
+        }
+        return { layout: computeCartesian(upright), ends: NONE as EndLabel[], categoryW: 0 };
     }, [
         measured,
         data,
@@ -255,12 +352,13 @@ function CartesianChart({
         connectNulls,
         isPercent,
         valueFormatter,
-        indexFormatter,
+        indexTickFormatter,
         rightAxis,
         minValue,
         maxValue,
         autoMinValue,
         yTickCount,
+        yTicks,
         showXAxis,
         showYAxis,
         xTitle,
@@ -268,15 +366,27 @@ function CartesianChart({
         referenceLines,
         barPadding,
         maxBarWidth,
+        values,
+        legend,
+        legendPosition,
+        resolved,
+        pinned,
     ]);
+    const namedAtEnds = legend && ends.length === resolved.length && resolved.length > 1 && legendPosition === 'auto';
+    useEffect(() => {
+        atEnds.current = namedAtEnds;
+    }, [namedAtEnds]);
 
     // Stable across pointer moves, so the memoised axes and marks skip those renders.
     const frame: Frame | null = useMemo(
         () => (layout ? { layout, width: measured, height, transposed } : null),
         [layout, measured, height, transposed],
     );
-    const legend = showLegend ?? resolved.length > 1;
-    const empty = data.length === 0;
+    // Rows without a single value have nothing to plot either.
+    const empty = useMemo(
+        () => !data.some((row) => resolved.some((s) => toNumber(row[s.key]) !== null)),
+        [data, resolved],
+    );
     const formatOf = useCallback(
         (s: SeriesGeometry): Formatter =>
             s.axis === 'right' ? (rightAxis?.valueFormatter ?? formatCompact) : valueFormatter,
@@ -288,11 +398,15 @@ function CartesianChart({
         const stride = Math.max(1, Math.ceil(12 / (layout.x.step || 12)));
         const ticks: Tick[] = [];
         for (let i = 0; i < layout.x.centers.length; i += stride) {
-            const label = indexFormatter(String(data[i]?.[index] ?? ''));
+            const label = fitText(
+                indexTickFormatter(String(data[i]?.[index] ?? '')),
+                categoryW,
+                (t) => textWidth(t) * 1.1,
+            );
             ticks.push({ value: i, position: layout.x.centers[i] as number, label });
         }
         return ticks;
-    }, [layout, transposed, data, index, indexFormatter]);
+    }, [layout, transposed, data, index, indexTickFormatter, categoryW]);
 
     const resolvedAreas = useMemo(
         () =>
@@ -340,16 +454,18 @@ function CartesianChart({
         const hit = indexAt(e);
         if (!hit) return;
         setActive(hit.i);
-        setPointer({ x: hit.x, y: hit.y });
         if (drag.current) {
             if (hit.i !== drag.current.start) drag.current.moved = true;
             setInnerRange([drag.current.start, hit.i]);
         }
     };
     const onPointerDown = (e: PointerEvent<SVGSVGElement>) => {
-        if (!onRangeSelect || e.button !== 0) return;
+        dragged.current = false;
         const hit = indexAt(e);
         if (!hit) return;
+        // A tap has no move before it: read where the finger is before the focus it brings picks the last row.
+        setActive(hit.i);
+        if (!onRangeSelect || e.button !== 0) return;
         drag.current = { start: hit.i, moved: false };
         e.currentTarget.setPointerCapture(e.pointerId);
         if (range === undefined) setInnerRange(null);
@@ -359,11 +475,13 @@ function CartesianChart({
         drag.current = null;
         if (!d) return;
         const hit = indexAt(e);
+        dragged.current = d.moved;
         if (d.moved && hit) commitRange(d.start, hit.i);
         else if (range === undefined) setInnerRange(null);
     };
     const onClick = () => {
-        if (active === null || drag.current?.moved) return;
+        // The click that ends a drag has already said what it wants.
+        if (active === null || dragged.current) return;
         onValueClick?.({ row: data[active] as ChartRow, index: active });
     };
 
@@ -383,8 +501,8 @@ function CartesianChart({
         if (e.key in moves) {
             e.preventDefault();
             const next = moves[e.key] as number;
-            setPointer(null);
             setActive(next);
+            setReadout(speak(next));
             if (e.shiftKey && onRangeSelect) {
                 const anchor = selection ? selection[0] : (active ?? next);
                 if (range === undefined) setInnerRange([anchor, next]);
@@ -401,12 +519,12 @@ function CartesianChart({
     };
 
     // Tooltip content for the active row.
-    const activeRow = active !== null ? data[active] : undefined;
-    const tooltipCtx: TooltipContext | null =
-        layout && activeRow && active !== null
+    const contextAt = (at: number): TooltipContext | null => {
+        const activeRow = data[at];
+        return layout && activeRow
             ? {
                   row: activeRow,
-                  index: active,
+                  index: at,
                   label: indexFormatter(String(activeRow[index] ?? '')),
                   series: layout.series.map((s) => {
                       const value = toNumber(activeRow[s.key]);
@@ -416,7 +534,7 @@ function CartesianChart({
                           color: s.color,
                           axis: s.axis,
                           value,
-                          formatted: value === null ? '—' : formatOf(s)(value),
+                          formatted: value === null ? NO_READING : formatOf(s)(value),
                       };
                   }),
                   total:
@@ -428,11 +546,24 @@ function CartesianChart({
                           : null,
               }
             : null;
+    };
+    const tooltipCtx = active === null ? null : contextAt(active);
+    const ownTooltip = tooltipCtx && renderTooltip ? renderTooltip(tooltipCtx) : undefined;
+    const speak = (at: number): string => {
+        const ctx = contextAt(at);
+        return ctx ? `${ctx.label}: ${ctx.series.map((s) => `${s.label} ${s.formatted}`).join(', ')}` : '';
+    };
+    // The tooltip rides on the highest mark of the row it reads, so it moves with the reading and not with the hand.
     const anchor = (() => {
         if (!layout || !frame || active === null) return { x: 0, y: 0 };
-        if (pointer) return pointer;
-        const [x, y] = pt(frame, layout.x.centers[active] ?? 0, layout.plot.y + layout.plot.height / 2);
-        return { x, y };
+        const tops = layout.series.map((s) => s.points[active]?.y).filter((y) => y !== undefined);
+        const [x, y] = pt(
+            frame,
+            layout.x.centers[active] ?? 0,
+            tops.length ? Math.min(...tops) : layout.plot.y + layout.plot.height / 2,
+        );
+        // Beside a printed value, not on it.
+        return { x: transposed && values !== 'none' ? x + 32 : x, y };
     })();
     // In a percent stack the tooltip shows the raw value and its share of the row.
     const shareOf = (key: string, ri: number): string | null => {
@@ -448,9 +579,7 @@ function CartesianChart({
         const rows = spreadIndices(data.length, SR_ROWS);
         const caption = srCaption(title, rows.length, data.length);
         return (
-            <table className="sr-only">
-                {/* A caption renders outside the table box, so the table's sr-only clip misses it. */}
-                {caption && <caption className="sr-only">{caption}</caption>}
+            <SrTable caption={caption}>
                 <thead>
                     <tr>
                         <th scope="col">{index}</th>
@@ -469,55 +598,71 @@ function CartesianChart({
                                 <th scope="row">{indexFormatter(String(row[index] ?? ''))}</th>
                                 {resolved.map((s) => {
                                     const v = toNumber(row[s.key]);
-                                    return <td key={s.key}>{v === null ? '' : valueFormatter(v)}</td>;
+                                    const format =
+                                        s.axis === 'right'
+                                            ? (rightAxis?.valueFormatter ?? formatCompact)
+                                            : valueFormatter;
+                                    return <td key={s.key}>{v === null ? NO_READING : format(v)}</td>;
                                 })}
                             </tr>
                         );
                     })}
                 </tbody>
-            </table>
+            </SrTable>
         );
-    }, [data, index, resolved, indexFormatter, valueFormatter, title]);
+    }, [data, index, resolved, indexFormatter, valueFormatter, rightAxis, title]);
 
-    const legendNode = legend ? (
-        <ChartLegend
-            items={resolved.map((s) => ({
-                key: s.key,
-                label: s.label,
-                color: s.color,
-                shape: s.type === 'line' ? 'line' : 'square',
-            }))}
-            hidden={hidden}
-            onToggle={toggle}
-            onHover={setEmphasis}
-        />
-    ) : null;
+    const drawn = revealed || !animate;
+    const reading = showTooltip && active !== null;
+    // What the line did after the row you are reading steps back. Bars dim on their own; a sampled chart is left alone.
+    const trace = !hasBars && !!layout && !layout.sampled;
+    // One reading is one point in the middle: its name goes beside it, not across the plot from it.
+    const endsFrom = layout ? (data.length === 1 ? (layout.x.centers[0] ?? 0) : layout.plot.x + layout.plot.width) : 0;
+    const cursorAt = active !== null ? (layout?.x.centers[active] ?? 0) : 0;
+    const legendNode =
+        legend && !namedAtEnds && !empty && !loading ? (
+            <ChartLegend
+                items={resolved.map((s) => ({
+                    key: s.key,
+                    label: s.label,
+                    color: s.color,
+                    shape: s.type === 'line' ? 'line' : 'square',
+                }))}
+                hidden={hidden}
+                onToggle={toggle}
+                onHover={setEmphasis}
+            />
+        ) : null;
 
     return (
-        <div data-slot="chart" className={cx('flex w-full min-w-0 flex-col gap-3', className)}>
-            {legendPosition === 'top' && legendNode}
-            <div
+        <div data-slot="chart" className={cx('flex w-full min-w-0 flex-col gap-2', className)}>
+            {legendPosition !== 'bottom' && legendNode}
+            <ChartRegion
                 ref={ref}
-                role="group"
-                aria-roledescription="chart"
-                aria-label={title}
-                aria-busy={loading || undefined}
-                tabIndex={empty || loading ? undefined : 0}
+                title={title}
+                loading={loading}
+                inert={empty || loading}
+                hint={[
+                    `Use the ${transposed ? 'up and down' : 'left and right'} arrow keys to read each ${hasBars ? 'bar' : 'point'}.`,
+                    onRangeSelect ? 'Hold Shift to select a range, then press Enter.' : '',
+                    onValueClick ? 'Press Enter to open it.' : '',
+                ]
+                    .filter(Boolean)
+                    .join(' ')}
+                readout={readout}
                 onKeyDown={onKeyDown}
                 onFocus={() => setActive((a) => a ?? data.length - 1)}
                 onBlur={() => {
                     setActive(null);
-                    setPointer(null);
+                    setReadout('');
                 }}
-                className="relative w-full rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full"
                 style={{ height }}
             >
                 {loading ? (
                     <ChartSkeleton />
                 ) : empty ? (
-                    <div className="flex h-full items-center justify-center rounded-md border border-dashed text-sm text-muted-foreground">
-                        {emptyText}
-                    </div>
+                    <ChartEmpty>{emptyText}</ChartEmpty>
                 ) : frame && layout ? (
                     <svg
                         width={measured}
@@ -532,10 +677,10 @@ function CartesianChart({
                         onPointerMove={onPointerMove}
                         onPointerDown={onPointerDown}
                         onPointerUp={onPointerUp}
-                        onPointerLeave={() => {
-                            if (!drag.current) {
+                        onPointerLeave={(e) => {
+                            // Lifting a finger leaves too, but the reading is what it came for: it stays until the next tap.
+                            if (!drag.current && e.pointerType !== 'touch') {
                                 setActive(null);
-                                setPointer(null);
                             }
                         }}
                         onClick={onClick}
@@ -558,20 +703,90 @@ function CartesianChart({
                             y2Title={rightAxis?.title}
                             categoryTicks={categoryTicks}
                         />
-                        <Marks
-                            frame={frame}
-                            clipId={`${id}-clip`}
-                            gradientPrefix={`${id}-g`}
-                            active={active}
-                            emphasis={emphasis}
-                            stacked={stack !== 'none'}
-                            dots={dots}
-                            showValues={values}
-                            formatOf={formatOf}
-                            revealed={revealed}
-                            animate={animate}
-                            radius={MARK_RADII[radius]}
-                        />
+                        {trace && (
+                            <mask
+                                id={`${id}-trace`}
+                                maskUnits="userSpaceOnUse"
+                                x={0}
+                                y={0}
+                                width={measured}
+                                height={height}
+                            >
+                                <rect width={measured} height={height} fill="#fff" />
+                                <rect
+                                    width={transposed ? measured : measured * 2}
+                                    height={transposed ? height * 2 : height}
+                                    fill="#000"
+                                    fillOpacity={reading ? 0.62 : 0}
+                                    className="transition-[transform,fill-opacity] duration-fast ease-theme"
+                                    style={{
+                                        transform: transposed
+                                            ? `translateY(${cursorAt}px)`
+                                            : `translateX(${reading ? cursorAt : measured}px)`,
+                                    }}
+                                />
+                            </mask>
+                        )}
+                        <g mask={trace ? `url(#${id}-trace)` : undefined}>
+                            <Marks
+                                frame={frame}
+                                id={id}
+                                // Only bars change with the row being read; without them, hover skips this render.
+                                active={hasBars && showTooltip ? active : null}
+                                emphasis={emphasis}
+                                stacked={stack !== 'none'}
+                                percent={isPercent}
+                                dots={dots}
+                                showValues={ends.length && values === 'last' ? 'none' : values}
+                                formatOf={formatOf}
+                                revealed={revealed}
+                                animate={animate}
+                                radius={MARK_RADII[radius]}
+                            />
+                        </g>
+                        {ends.length > 0 && (
+                            <g
+                                data-slot="chart-ends"
+                                style={
+                                    animate
+                                        ? {
+                                              opacity: drawn ? 1 : 0,
+                                              transition: `opacity var(--duration-slow, 360ms) ease ${AFTER_DRAW}`,
+                                          }
+                                        : undefined
+                                }
+                            >
+                                {ends.map((end) => {
+                                    const from = endsFrom;
+                                    const quiet = end.y === null || (emphasis !== null && emphasis !== end.key);
+                                    return (
+                                        <g key={end.key} className="transition-opacity duration-fast ease-theme">
+                                            {end.y !== null && Math.abs(end.labelY - end.y) > 3 && (
+                                                <path
+                                                    data-slot="chart-leader"
+                                                    d={`M${from + 5} ${end.y}L${from + END_OFFSET - 3} ${end.labelY}`}
+                                                    fill="none"
+                                                    style={{ stroke: end.color }}
+                                                    strokeWidth={1}
+                                                />
+                                            )}
+                                            <text
+                                                x={from + END_OFFSET}
+                                                y={end.labelY}
+                                                dominantBaseline="central"
+                                                textDecoration={end.y === null ? 'line-through' : undefined}
+                                                className={cx(
+                                                    'text-xs font-medium tabular-nums transition-[fill] duration-fast ease-theme',
+                                                    quiet ? 'fill-faint-foreground' : 'fill-foreground',
+                                                )}
+                                            >
+                                                {end.text}
+                                            </text>
+                                        </g>
+                                    );
+                                })}
+                            </g>
+                        )}
                         <OverlayLines
                             frame={frame}
                             referenceLines={referenceLines}
@@ -581,7 +796,7 @@ function CartesianChart({
                             hasBars={hasBars}
                             showCursor={showTooltip}
                         />
-                        {/* The hovered points on lines and areas, ringed in the background colour. */}
+                        {/* A bead on each line, sliding along it to the row being read. */}
                         {showTooltip &&
                             active !== null &&
                             layout.series
@@ -589,26 +804,60 @@ function CartesianChart({
                                 .map((s) => {
                                     const p = s.points[active];
                                     if (!p) return null;
-                                    const [cxp, cyp] = pt(frame, p.x, p.y);
+                                    const [x, y] = pt(frame, p.x, p.y);
                                     return (
-                                        <circle
+                                        <g
                                             key={`active-${s.key}`}
-                                            cx={cxp}
-                                            cy={cyp}
-                                            r={4}
-                                            strokeWidth={2}
-                                            className="stroke-background"
-                                            style={{ fill: s.color }}
-                                        />
+                                            className="transition-transform duration-fast ease-theme"
+                                            style={{ transform: `translate(${x}px, ${y}px)` }}
+                                        >
+                                            <Dot x={0} y={0} size={4.5} color={s.color} />
+                                        </g>
                                     );
                                 })}
                     </svg>
                 ) : null}
 
-                {showTooltip && tooltipCtx && (
+                {/* The names at the line ends are drawn in the SVG, so an exported file has them; these are their buttons. */}
+                {namedAtEnds && layout && !empty && !loading && (
+                    <ul data-slot="chart-end-keys" onPointerLeave={() => setEmphasis(null)}>
+                        {ends.map((end) => (
+                            <li
+                                key={end.key}
+                                className={cx('absolute', data.length === 1 ? 'w-28' : 'right-0')}
+                                style={{
+                                    left: endsFrom + END_OFFSET - 4,
+                                    top: end.labelY - END_GAP / 2,
+                                    height: END_GAP,
+                                }}
+                                onPointerEnter={() => setEmphasis(end.y === null ? null : end.key)}
+                            >
+                                <button
+                                    type="button"
+                                    aria-pressed={end.y !== null}
+                                    aria-label={resolved.find((s) => s.key === end.key)?.label}
+                                    onClick={() => {
+                                        setEmphasis(null);
+                                        toggle(end.key);
+                                    }}
+                                    // The chart's own keys and focus are for its rows, not for these.
+                                    onKeyDown={(e) => e.stopPropagation()}
+                                    onFocus={(e) => {
+                                        e.stopPropagation();
+                                        setEmphasis(end.y === null ? null : end.key);
+                                    }}
+                                    onBlur={() => setEmphasis(null)}
+                                    className="block h-full w-full rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+                                />
+                            </li>
+                        ))}
+                    </ul>
+                )}
+
+                {showTooltip && tooltipCtx && ownTooltip !== null && (
                     <ChartTooltip anchor={anchor} bounds={{ width: measured, height }}>
                         {renderTooltip ? (
-                            renderTooltip(tooltipCtx)
+                            ownTooltip
                         ) : (
                             <TooltipContent
                                 title={tooltipCtx.label}
@@ -618,7 +867,13 @@ function CartesianChart({
                                         key: s.key,
                                         label: s.label,
                                         color: s.color,
-                                        value: share ? `${s.formatted} · ${share}` : s.formatted,
+                                        shape:
+                                            layout?.series.find((g) => g.key === s.key)?.type === 'bar'
+                                                ? 'square'
+                                                : 'line',
+                                        muted: s.value === null,
+                                        value: s.formatted,
+                                        note: share,
                                     };
                                 })}
                                 footer={
@@ -630,7 +885,7 @@ function CartesianChart({
                         )}
                     </ChartTooltip>
                 )}
-            </div>
+            </ChartRegion>
             {legendPosition === 'bottom' && legendNode}
 
             {table}
@@ -638,17 +893,27 @@ function CartesianChart({
     );
 }
 
-/** Trends over time. 2px lines; the latest reading gets a dot. */
+/** What the value labels of a horizontal chart say, to leave room for the widest: each bar, or each stack's total. */
+function barTotals(data: ChartRow[], series: { key: string }[], stacked: boolean): number[] {
+    return spreadIndices(data.length, 200).flatMap((i) => {
+        const values = series.map((s) => toNumber(data[i]?.[s.key]) ?? 0);
+        return stacked ? [values.reduce((sum, v) => sum + v, 0)] : values;
+    });
+}
+
+/** Trends over time. A 2px line that draws itself once; the latest reading gets a dot. */
 export function LineChart(props: CartesianChartProps) {
     return <CartesianChart {...props} defaultType="line" />;
 }
 
-/** Trends with volume: a line over a gradient fill. `stack` sums series; `percent` shows shares. */
+/** Trends with volume: a line over a wash that thins towards zero. `stack` sums series; `percent` shows shares. */
 export function AreaChart(props: CartesianChartProps) {
-    return <CartesianChart dots="none" {...props} defaultType="area" />;
+    return (
+        <CartesianChart dots={props.stack && props.stack !== 'none' ? 'none' : 'last'} {...props} defaultType="area" />
+    );
 }
 
-/** Compare categories or periods. Square-ended bars; grouped by default, `stack` to sum, `orientation="horizontal"` for long labels. */
+/** Compare categories or periods. Bars stand square on zero; grouped by default, `stack` to sum, `orientation="horizontal"` for long labels. */
 export function BarChart(props: CartesianChartProps) {
     return <CartesianChart {...props} defaultType="bar" />;
 }
