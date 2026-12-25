@@ -30,6 +30,8 @@ import { buildCorsHeaders, ctxOf, h, makeApiRouteContext, type ApiRouteContext }
 import { auditTrail } from '../lib/audit-trail';
 import { getAuthOptions } from '../lib/auth-utils';
 import { premium } from '../lib/premium';
+import { limitEvents } from '../lib/rate-limiting';
+import { requireSignedIn } from '../lib/utils';
 import { handleUnhandledRequestError } from '../lib/http-error-boundary';
 import { meSessionRename, meSessionRevoke, meSessionsList, meSessionsRevokeOthers } from './me-sessions';
 import { listSessions, renameSession, revokeOtherSessions, revokeSession } from '../../ottabase/endpoints/sessions';
@@ -215,12 +217,15 @@ apiRouter.post('/api/email/test', h(handleEmailTest));
 // Analytics & audit
 // -------------------------------------------------------
 apiRouter.get('/api/analytics/core', h(handleCoreAnalytics));
-apiRouter.post('/api/analytics/track', (c) =>
-    handleAnalyticsTrack({
-        request: c.req,
-        dataset: c.env.OBCF_ANALYTICS_CORE,
-        defaultAppId: getOttabaseConfig(c.env).appId,
-    }),
+apiRouter.post(
+    '/api/analytics/track',
+    async (c) =>
+        (await limitEvents(c.req, c.env)) ??
+        handleAnalyticsTrack({
+            request: c.req,
+            dataset: c.env.OBCF_ANALYTICS_CORE,
+            appId: getOttabaseConfig(c.env).appId,
+        }),
 );
 apiRouter.get('/api/audit/logs', h(handleAuditLogs));
 

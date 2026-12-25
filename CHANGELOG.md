@@ -59,6 +59,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Analytics numbers are right.** Averages and sums count what Cloudflare's sampling left out, percentiles use the
   function its SQL has (`quantileExactWeighted`), and demo, staging and preview read their own events instead of
   production's. Event names may hold a dot.
+- **`POST /api/analytics/track` is limited** to 120 events a minute for one address, and says itself which app an event
+  belongs to (`handleAnalyticsTrack({ appId })`, was `defaultAppId`).
 - **`PremiumGate` opens for members.** Only administrators could read `/api/premium`, so a paid feature stayed closed
   for everybody else. Who holds a license and until when is for platform administrators only.
 - **A PDF is printed on the paper its page names**: `pageSize: 'a4'` was laid out for A4 and printed on Letter.

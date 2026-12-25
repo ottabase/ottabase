@@ -2,6 +2,7 @@ import { createKVClient } from '@ottabase/cf/kv';
 import { userKey, globalKey } from '@ottabase/cf/cache-keys';
 import { createRateLimitingClient } from '@ottabase/cf/rate-limiting';
 import { errorResponse } from '@ottabase/utils/http-errors';
+import { getClientIpAddress } from './utils';
 
 /**
  * Build scoped rate limit key
@@ -161,6 +162,21 @@ export const API_KEY_RATE_LIMIT_PER_MINUTE = 120;
  */
 export async function enforceApiKeyRateLimit(env: CloudflareEnv, keyId: string): Promise<Response | null> {
     return enforceOwnRateLimit(env, 'OBCF_RATE_LIMITER_API_KEYS', `apikey:${keyId}`, API_KEY_RATE_LIMIT_PER_MINUTE);
+}
+
+/** Events one address may send per minute: a page view for every page, and room for an office behind one address. */
+export const EVENT_RATE_LIMIT_PER_MINUTE = 120;
+
+/**
+ * The limiter for `POST /api/analytics/track`, which anyone may call. It counts with OBCF_RATE_LIMITER_API_KEYS (the
+ * same rate, under keys of its own) and lets events through without it: a KV write for each page view would cost more
+ * than the event it guards.
+ */
+export async function limitEvents(request: Request, env: CloudflareEnv): Promise<Response | null> {
+    if (!env.OBCF_RATE_LIMITER_API_KEYS) return null;
+    const key = `events:${getClientIpAddress(request)}`;
+    const verdict = await getRateLimitData(env, key, env.OBCF_RATE_LIMITER_API_KEYS, EVENT_RATE_LIMIT_PER_MINUTE);
+    return verdict && buildRateLimitResponse(verdict);
 }
 
 /** Questions per user per minute on the assistant, matching OBCF_RATE_LIMITER_ASSISTANT in wrangler.jsonc. */

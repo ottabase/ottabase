@@ -1,8 +1,9 @@
-import { AnalyticsQueryError, queryEvents, validateAnalyticsConfig } from '@ottabase/analytics/query';
+import { queryEvents, validateAnalyticsConfig } from '@ottabase/analytics/query';
 import { errorResponse } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { parseBoundedInteger } from '@ottabase/utils/pagination';
 import type { ApiRouteContext } from './router';
+import { analyticsDataset, analyticsErrorResponse, analyticsRowLimit } from '../lib/analytics-query';
 import { requireAdminAccess } from '../lib/admin-guard';
 
 /**
@@ -45,11 +46,11 @@ export async function handleCoreAnalytics(context: ApiRouteContext): Promise<Res
         const result = await queryEvents(
             { accountId: env.CLOUDFLARE_ACCOUNT_ID!, apiToken: env.CLOUDFLARE_ANALYTICS_API_TOKEN! },
             {
-                dataset: 'core_events',
+                dataset: analyticsDataset(env, 'core_events'),
                 indexFilter: eventFilter || undefined,
                 days,
                 groupBy: resolvedGroupBy,
-                limit: groupBy === 'day' ? 90 : 100,
+                limit: analyticsRowLimit(groupBy),
             },
         );
 
@@ -57,10 +58,7 @@ export async function handleCoreAnalytics(context: ApiRouteContext): Promise<Res
             data: result.data,
             meta: { groupBy, days, event: eventFilter || null },
         });
-    } catch (e) {
-        if (e instanceof AnalyticsQueryError) {
-            return errorResponse('Analytics query failed', 502, { code: 'ANALYTICS_ERROR', details: e.detail });
-        }
-        throw e;
+    } catch (error) {
+        return analyticsErrorResponse(error);
     }
 }
