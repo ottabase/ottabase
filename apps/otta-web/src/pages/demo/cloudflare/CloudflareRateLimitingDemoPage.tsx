@@ -1,172 +1,211 @@
 import { api, isApiError } from '@/lib/api';
-import { Button, Card, CardContent, CardHeader, CardTitle, Input, Progress } from '@ottabase/ui';
-import { useState } from 'react';
+import { Button, cn, Field, FieldDescription, FieldLabel, Input, Stat, StatGroup } from '@ottabase/ui';
+import { Gauge } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage } from '../Stage';
+import { CallLog, literal, ModeTag, useCalls, useOwnerMode, Wire } from './service';
 
-interface RateLimitResult {
-    success: boolean;
-    message?: string;
-    error?: string;
-    limit: number;
-    remaining: number;
-    resetAfter: number;
+/** What `wrangler.jsonc` gives OBCF_RATE_LIMITER: this many calls for each key, in this many seconds. */
+const LIMIT = 10;
+const PERIOD = 60;
+const BURST = 12;
+const SHOWN = 36;
+
+interface Verdict {
+    id: number;
+    key: string;
+    ok: boolean;
+    at: number;
 }
 
 export function CloudflareRateLimitingDemoPage() {
-    const [key, setKey] = useState('demo-user-1');
-    const [result, setResult] = useState<RateLimitResult | null>(null);
-    const [requestCount, setRequestCount] = useState(0);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const mode = useOwnerMode();
+    const { calls, busy, call } = useCalls(mode);
+    const [key, setKey] = useState('demo:front-door');
+    const [verdicts, setVerdicts] = useState<Verdict[]>([]);
+    const [running, setRunning] = useState(false);
+    const [now, setNow] = useState(Date.now());
+    const next = useRef(1);
+    const stopped = useRef(false);
+    const sample = useRef(new Map<string, number[]>());
 
-    const handleTestLimit = async () => {
-        try {
-            setLoading(true);
-            setError(null);
+    const name = key.trim();
+    const mine = verdicts.filter((verdict) => verdict.key === name).slice(-SHOWN);
+    const inWindow = mine.filter((verdict) => now - verdict.at < PERIOD * 1000);
 
-            const data = await api<{
-                message?: string;
-                error?: string;
-                limit: number;
-                remaining: number;
-                resetAfter: number;
-            }>('/api/cloudflare/rate-limiting', {
-                method: 'POST',
-                body: { key },
-            });
+    // Marks fade as they fall out of the last minute
+    useEffect(() => {
+        if (verdicts.length === 0) return;
+        const timer = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, [verdicts.length]);
+    useEffect(() => {
+        stopped.current = false;
+        return () => {
+            stopped.current = true;
+        };
+    }, []);
 
-            setResult({
-                success: true,
-                message: data.message,
-                limit: data.limit,
-                remaining: data.remaining,
-                resetAfter: data.resetAfter,
-            });
-            setRequestCount((prev) => prev + 1);
-        } catch (err) {
-            if (isApiError(err) && err.status === 429) {
-                // Rate limit exceeded - still show the result
-                const errorData = err.toJSON();
-                setResult({
-                    success: false,
-                    error: err.message,
-                    limit: (errorData as unknown as RateLimitResult).limit || 10,
-                    remaining: (errorData as unknown as RateLimitResult).remaining || 0,
-                    resetAfter: (errorData as unknown as RateLimitResult).resetAfter || 60,
-                });
-                setRequestCount((prev) => prev + 1);
-            } else {
-                setError(isApiError(err) ? err.message : 'Unknown error');
-                setResult(null);
-            }
-        } finally {
-            setLoading(false);
-        }
+    const knock = async () => {
+        const answer = await call<{ ok: boolean }>(
+            { verb: 'Knock', on: name, note: (said) => (said.ok ? 'let in' : 'refused, 429') },
+            async () => {
+                try {
+                    await api('/api/cloudflare/rate-limiting', { method: 'POST', body: { key: name } });
+                    return { ok: true };
+                } catch (error) {
+                    // Being refused is an answer here, not a fault
+                    if (isApiError(error) && error.status === 429) return { ok: false };
+                    throw error;
+                }
+            },
+            () => {
+                const recent = (sample.current.get(name) ?? []).filter((at) => Date.now() - at < PERIOD * 1000);
+                const ok = recent.length < LIMIT;
+                sample.current.set(name, ok ? [...recent, Date.now()] : recent);
+                return { ok };
+            },
+        );
+        if (!answer) return false;
+        setNow(Date.now());
+        setVerdicts((all) => [...all, { id: next.current++, key: name, ok: answer.ok, at: Date.now() }]);
+        return true;
     };
 
-    const handleRapidTest = async () => {
-        setRequestCount(0);
-        for (let i = 0; i < 15; i++) {
-            // eslint-disable-next-line no-await-in-loop
-            await handleTestLimit();
-            // eslint-disable-next-line no-await-in-loop
-            await new Promise((resolve) => setTimeout(resolve, 200));
+    const burst = async () => {
+        setRunning(true);
+        for (let count = 0; count < BURST && !stopped.current; count++) {
+            if (!(await knock())) break;
         }
+        if (!stopped.current) setRunning(false);
     };
 
-    const progressValue = result ? Math.max(0, Math.min(100, (result.remaining / result.limit) * 100)) : 0;
+    const ready = mode !== 'checking' && busy === null && !running && name !== '';
+    const letIn = mine.filter((verdict) => verdict.ok).length;
+    const code = [
+        "import { createRateLimitingClient } from '@ottabase/cf/rate-limiting';",
+        '',
+        'const limiter = createRateLimitingClient({ rateLimiter: env.OBCF_RATE_LIMITER });',
+        `const answer = await limiter.limit({ key: ${literal(name)} });`,
+        '',
+        'if (answer.success && !answer.data.success) {',
+        "    return errorResponse('Too many requests', 429);",
+        '}',
+    ].join('\n');
 
     return (
-        <div className="space-y-8">
+        <div className="flex flex-col gap-12">
             <DemoPageHeader
-                title="Rate Limiting"
-                description="Request throttling and protection"
-                backTo="/demo/cloudflare"
-                backLabel="Back to Cloudflare Features"
+                description="A doorkeeper for anything that can be asked too often: a sign-in, a form, a costly call."
+                actions={<ModeTag mode={mode} />}
             />
 
-            <div className="rounded-xl bg-muted/40 p-4">
-                <p className="text-sm text-muted-foreground">
-                    Local dev typically uses a KV-based simulation fallback.
-                </p>
-            </div>
+            <Stage
+                title="Knock until it says no"
+                description={
+                    mode === 'sample'
+                        ? `This one counts in the page, by the same rule: ${LIMIT} in ${PERIOD} seconds for each key. The live one is for the app’s owner.`
+                        : `${LIMIT} knocks in ${PERIOD} seconds for each key, then the door stays shut for a while.`
+                }
+                code={code}
+                language="ts"
+                bleed
+            >
+                <Wire icon={Gauge} name="Limiter" busy={busy !== null} className="px-4 pb-6 pt-10" />
 
-            {error ? (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                    {error}
-                </div>
-            ) : null}
+                <div className="flex flex-col gap-8 px-4 pb-10 sm:px-10">
+                    <Marks verdicts={mine} now={now} />
 
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Test a Key</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Rate Limit Key (user ID, IP, etc.)</label>
-                        <Input
-                            value={key}
-                            onChange={(e) => setKey(e.target.value)}
-                            placeholder="user-123"
-                            disabled={loading}
-                        />
-                        <p className="text-xs text-muted-foreground">Different keys have separate rate limits</p>
-                    </div>
-
-                    <div className="flex gap-2">
-                        <Button onClick={handleTestLimit} disabled={loading || !key} className="flex-1">
-                            {loading ? 'Testing...' : 'Test Rate Limit'}
-                        </Button>
-                        <Button
-                            onClick={handleRapidTest}
-                            disabled={loading || !key}
-                            variant="outline"
-                            className="flex-1"
+                    <div className="grid items-end gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+                        <form
+                            className="flex flex-col gap-4"
+                            onSubmit={(event) => {
+                                event.preventDefault();
+                                if (ready) void knock();
+                            }}
                         >
-                            Rapid Test (15)
-                        </Button>
+                            <Field>
+                                <FieldLabel htmlFor="rate-key">Who is knocking</FieldLabel>
+                                <Input
+                                    id="rate-key"
+                                    value={key}
+                                    onChange={(event) => setKey(event.target.value)}
+                                    disabled={running}
+                                    className="font-mono text-[0.8125rem]"
+                                    spellCheck={false}
+                                    autoComplete="off"
+                                />
+                                <FieldDescription>
+                                    A user, an address, a form. Change it and the count starts again.
+                                </FieldDescription>
+                            </Field>
+                            <div className="flex flex-wrap gap-2">
+                                <Button type="submit" disabled={!ready}>
+                                    Knock
+                                </Button>
+                                <Button
+                                    variant="outline"
+                                    disabled={!ready}
+                                    loading={running}
+                                    onClick={() => void burst()}
+                                >
+                                    Knock {BURST} times
+                                </Button>
+                            </div>
+                        </form>
+                        <StatGroup className="grid-cols-3">
+                            <Stat label="Counted" value={inWindow.length} />
+                            <Stat label="Let in" value={letIn} />
+                            <Stat label="Refused" value={mine.length - letIn} />
+                        </StatGroup>
                     </div>
+                </div>
+                <CallLog calls={calls} mode={mode} />
+            </Stage>
 
-                    {result ? (
-                        <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                            <div className="mb-3 flex items-center justify-between">
-                                <span className="text-sm font-medium">
-                                    {result.success ? '✓ Request Allowed' : '✗ Rate Limit Exceeded'}
-                                </span>
-                                <span className="text-xs text-muted-foreground">Request #{requestCount}</span>
-                            </div>
+            <Facts
+                items={[
+                    {
+                        title: 'The key is yours to choose',
+                        text: 'Limit by person, by address or by the thing they ask for. Each key has a count of its own.',
+                    },
+                    {
+                        title: 'Fast, not exact',
+                        text: 'Each Cloudflare location keeps its own count, so a crowd spread over the world gets through a little more.',
+                    },
+                    {
+                        title: 'Not every door is the same',
+                        text: 'Uploads, API keys and the assistant have limiters of their own, so a busy one cannot shut the others.',
+                    },
+                ]}
+            />
+        </div>
+    );
+}
 
-                            <div className="space-y-2 text-sm">
-                                <div className="flex justify-between">
-                                    <span className="text-muted-foreground">Limit:</span>
-                                    <span className="font-medium">{result.limit} requests</span>
-                                </div>
-                                <div className="flex justify-between">
-                                    <span className="text-muted-foreground">Remaining:</span>
-                                    <span className="font-medium">{result.remaining} requests</span>
-                                </div>
-                                <div className="flex justify-between">
-                                    <span className="text-muted-foreground">Reset after:</span>
-                                    <span className="font-medium">{result.resetAfter} seconds</span>
-                                </div>
-                            </div>
-
-                            <div className="mt-3 space-y-1">
-                                <Progress value={progressValue} />
-                                <p className="text-xs text-muted-foreground">
-                                    {result.remaining} of {result.limit} requests remaining
-                                </p>
-                            </div>
-
-                            {!result.success ? (
-                                <p className="mt-3 text-sm text-destructive">
-                                    {result.error || 'Too many requests. Please try again later.'}
-                                </p>
-                            ) : null}
-                        </div>
-                    ) : null}
-                </CardContent>
-            </Card>
+/** Every knock as a bar: tall when the door opened, short when it did not. What is older than the window is faint. */
+function Marks({ verdicts, now }: { verdicts: Verdict[]; now: number }) {
+    const empty = Math.max(0, SHOWN - verdicts.length);
+    return (
+        <div
+            role="img"
+            aria-label={`${verdicts.filter((one) => one.ok).length} let in, ${verdicts.filter((one) => !one.ok).length} refused`}
+            className="flex h-24 items-end gap-1 border-b border-input pb-px sm:gap-1.5"
+        >
+            {verdicts.map((one) => (
+                <span
+                    key={one.id}
+                    className={cn(
+                        'min-w-0 flex-1 origin-bottom animate-in rounded-t-sm transition-opacity duration-slow ease-theme slide-in-from-bottom-6',
+                        one.ok ? 'h-full bg-primary' : 'h-1/3 bg-destructive',
+                        now - one.at >= PERIOD * 1000 && 'opacity-25',
+                    )}
+                />
+            ))}
+            {Array.from({ length: empty }, (_, index) => (
+                <span key={`empty-${index}`} className="h-1 min-w-0 flex-1 rounded-t-sm bg-border" />
+            ))}
         </div>
     );
 }

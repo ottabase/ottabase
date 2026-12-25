@@ -1,227 +1,161 @@
 import { FileUploader } from '@ottabase/ottaupload/client';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
+import { formatFileSize, Switch, ToggleGroup, ToggleGroupItem } from '@ottabase/ui';
 import { useState } from 'react';
-import { toast } from 'sonner';
+import { DemoAccountButton, DemoAccountNote, useDemoGate } from '../DemoAccountGate';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
+
+const KINDS = {
+    any: { label: 'Anything', types: undefined },
+    image: { label: 'Images', types: ['image/*'] },
+    pdf: { label: 'PDF', types: ['application/pdf'] },
+} as const;
+
+const LIMIT = 10 * 1024 * 1024;
 
 export function CloudflareFileUploadDemoPage() {
-    const [uploadMode, setUploadMode] = useState<'dropzone' | 'button'>('dropzone');
+    const [variant, setVariant] = useState<'dropzone' | 'button'>('dropzone');
+    const [kind, setKind] = useState<keyof typeof KINDS>('any');
+    const [many, setMany] = useState(true);
+    const [auto, setAuto] = useState(false);
+    const [kept, setKept] = useState<string[]>([]);
+    // Without an account the files stay in the browser: chosen, listed, and not sent
+    const locked = useDemoGate() !== null;
+    const [chosen, setChosen] = useState<File[]>([]);
 
-    const handleUpload = async (files: File[]) => {
-        console.log('Files to upload:', files);
-    };
-
-    // FileUploader uses XHR (not the global api client), so errors don't go through
-    // the global onError/onUnauthorized handlers. Wire onUploadError to toast here.
-    const handleUploadError = (error: Error) => {
-        const message = error.message || 'Upload failed';
-        const is401 = message.includes('401');
-        toast.error(is401 ? 'Unauthorized' : 'Upload failed', {
-            description: is401 ? 'You must be signed in to upload files.' : message,
-        });
-    };
+    const types = KINDS[kind].types;
+    const code = [
+        '<FileUploader',
+        ...(variant === 'button' ? ['    variant="button"'] : []),
+        `    maxFiles={${many ? 5 : 1}}`,
+        '    maxFileSize={10 * 1024 * 1024}',
+        ...(types ? [`    acceptedFileTypes={['${types[0]}']}`] : []),
+        ...(auto ? ['    autoUpload'] : []),
+        '    onUploadComplete={(files) => save(files)}',
+        '/>',
+    ].join('\n');
 
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="File Upload Package"
-                description="Demonstration of the @ottabase/ottaupload package: drag-and-drop and progress in the browser, the files service on the server."
-                backTo="/demo/cloudflare"
-                backLabel="Back to Cloudflare Demos"
-            />
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="A place to drop files, honest progress for each one, and a service behind it that checks and stores them in R2." />
 
-            {/* Features */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Features</CardTitle>
-                    <CardDescription>Key capabilities of the upload package</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <ul className="list-disc list-inside space-y-2 text-sm">
-                        <li>Drag-and-drop file upload with visual feedback</li>
-                        <li>Multiple file upload support (configurable)</li>
-                        <li>File type and size validation using Zod</li>
-                        <li>Upload progress tracking with real-time updates</li>
-                        <li>Clean, minimal shadcn/Notion-like design</li>
-                        <li>Sniffed types, stripped metadata and public/private buckets on the server</li>
-                        <li>TypeScript support with full type safety</li>
-                        <li>Configurable UI variants (dropzone or button)</li>
-                    </ul>
-                </CardContent>
-            </Card>
+            <DemoAccountNote />
 
-            {/* Mode Selector */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Upload Mode</CardTitle>
-                    <CardDescription>Choose between dropzone or button upload variant</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="inline-flex rounded-lg bg-muted/40 p-0.5">
-                        <button
-                            type="button"
-                            onClick={() => setUploadMode('dropzone')}
-                            className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors duration-normal ${
-                                uploadMode === 'dropzone'
-                                    ? 'bg-background text-foreground ring-1 ring-border'
-                                    : 'text-muted-foreground hover:text-foreground'
-                            }`}
-                        >
-                            Dropzone
-                        </button>
-                        <button
-                            type="button"
-                            onClick={() => setUploadMode('button')}
-                            className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors duration-normal ${
-                                uploadMode === 'button'
-                                    ? 'bg-background text-foreground ring-1 ring-border'
-                                    : 'text-muted-foreground hover:text-foreground'
-                            }`}
-                        >
-                            Button
-                        </button>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Single File Upload */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Single File Upload</CardTitle>
-                    <CardDescription>Upload a single file with automatic upload</CardDescription>
-                </CardHeader>
-                <CardContent>
+            <Stage
+                title="Drop a few files"
+                description={
+                    locked
+                        ? 'Choose some and see what happens to them. Nothing leaves your browser until you have an account.'
+                        : 'These uploads are real. They go to your files, where you can look at them or delete them.'
+                }
+                code={code}
+                controls={
+                    <>
+                        <StageControl label="Looks like">
+                            <ToggleGroup
+                                type="single"
+                                value={variant}
+                                onValueChange={(value) => value && setVariant(value as typeof variant)}
+                                aria-label="Looks like"
+                            >
+                                <ToggleGroupItem value="dropzone">Drop zone</ToggleGroupItem>
+                                <ToggleGroupItem value="button">Button</ToggleGroupItem>
+                            </ToggleGroup>
+                        </StageControl>
+                        <StageControl label="Takes">
+                            <ToggleGroup
+                                type="single"
+                                value={kind}
+                                onValueChange={(value) => value && setKind(value as typeof kind)}
+                                aria-label="Takes"
+                            >
+                                {Object.entries(KINDS).map(([value, { label }]) => (
+                                    <ToggleGroupItem key={value} value={value}>
+                                        {label}
+                                    </ToggleGroupItem>
+                                ))}
+                            </ToggleGroup>
+                        </StageControl>
+                        <StageControl label="Several at once" htmlFor="upload-many">
+                            <Switch id="upload-many" checked={many} onCheckedChange={setMany} />
+                        </StageControl>
+                        <StageControl label="Upload right away" htmlFor="upload-auto">
+                            <Switch id="upload-auto" checked={auto} onCheckedChange={setAuto} />
+                        </StageControl>
+                    </>
+                }
+            >
+                <div className="flex w-full max-w-xl flex-col gap-4">
                     <FileUploader
-                        variant={uploadMode}
-                        maxFiles={1}
-                        maxFileSize={10 * 1024 * 1024} // 10MB
-                        autoUpload={true}
-                        uploadEndpoint="/api/files"
-                        onUploadError={handleUploadError}
+                        key={`${many}-${kind}`}
+                        variant={variant}
+                        maxFiles={many ? 5 : 1}
+                        maxFileSize={LIMIT}
+                        acceptedFileTypes={types ? [...types] : undefined}
+                        autoUpload={auto}
+                        onUpload={locked ? (files) => setChosen(files.slice(0, many ? 5 : 1)) : undefined}
                     />
-                </CardContent>
-            </Card>
+                    {locked && (
+                        <div aria-live="polite" className="flex flex-col items-start gap-4">
+                            {chosen.length > 0 && (
+                                <ul className="w-full divide-y border-y text-sm">
+                                    {chosen.map((file) => (
+                                        <li key={file.name} className="flex justify-between gap-4 py-2.5">
+                                            <span className="min-w-0 truncate">{file.name}</span>
+                                            <span className="shrink-0 tabular-nums text-muted-foreground">
+                                                {formatFileSize(file.size)}
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                            <DemoAccountButton>
+                                {chosen.length > 1
+                                    ? `Create an account to upload ${chosen.length} files`
+                                    : 'Create an account to upload'}
+                            </DemoAccountButton>
+                        </div>
+                    )}
+                </div>
+            </Stage>
 
-            {/* Multiple File Upload */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Multiple File Upload</CardTitle>
-                    <CardDescription>Upload up to 5 files with manual upload trigger</CardDescription>
-                </CardHeader>
-                <CardContent>
+            <Stage
+                title="Or keep the files yourself"
+                description="Give it onUpload and nothing is sent: your code gets the files."
+                code={'<FileUploader variant="button" maxFiles={5} onUpload={(files) => read(files)} />'}
+            >
+                <div className="flex w-full max-w-xl flex-col items-start gap-4">
                     <FileUploader
-                        variant={uploadMode}
+                        variant="button"
                         maxFiles={5}
-                        maxFileSize={10 * 1024 * 1024} // 10MB
-                        autoUpload={false}
-                        uploadEndpoint="/api/files"
-                        onUploadError={handleUploadError}
+                        onUpload={(files) => setKept(files.map((file) => file.name))}
                     />
-                </CardContent>
-            </Card>
-
-            {/* Image-Only Upload */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Image-Only Upload</CardTitle>
-                    <CardDescription>Upload images only with file type validation</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <FileUploader
-                        variant={uploadMode}
-                        maxFiles={3}
-                        maxFileSize={5 * 1024 * 1024} // 5MB
-                        acceptedFileTypes={['image/*']}
-                        autoUpload={true}
-                        uploadEndpoint="/api/files"
-                        onUploadError={handleUploadError}
-                    />
-                </CardContent>
-            </Card>
-
-            {/* Custom Handler */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Custom Upload Handler</CardTitle>
-                    <CardDescription>Use a custom upload handler instead of automatic upload</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <FileUploader variant={uploadMode} maxFiles={3} onUpload={handleUpload} />
-                    <p className="text-xs text-muted-foreground mt-2">
-                        Check the browser console to see the uploaded files
+                    <p role="status" className="break-words text-sm">
+                        {kept.length > 0 && (
+                            <>
+                                <span className="text-muted-foreground">Your code got</span> {kept.join(', ')}
+                            </>
+                        )}
                     </p>
-                </CardContent>
-            </Card>
+                </div>
+            </Stage>
 
-            {/* Usage Example */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Usage Example</CardTitle>
-                    <CardDescription>How to use the FileUploader component in your code</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <pre className="overflow-x-auto rounded-lg bg-background p-4 text-xs ring-1 ring-border">
-                        <code>{`import { FileUploader } from '@ottabase/ottaupload/client';
-
-function MyComponent() {
-  return (
-    <FileUploader
-      variant="dropzone"
-      maxFiles={5}
-      maxFileSize={10 * 1024 * 1024}
-      acceptedFileTypes={['image/*', 'application/pdf']}
-      autoUpload={true}
-      uploadEndpoint="/api/files"
-    />
-  );
-}`}</code>
-                    </pre>
-                </CardContent>
-            </Card>
-
-            {/* Package Information */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Package Details</CardTitle>
-                    <CardDescription>Information about the @ottabase/ottaupload package</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="space-y-4 text-sm">
-                        <div>
-                            <h4 className="font-semibold mb-1">Package Name</h4>
-                            <code className="rounded bg-background px-2 py-1 ring-1 ring-border">
-                                @ottabase/ottaupload
-                            </code>
-                        </div>
-                        <div>
-                            <h4 className="font-semibold mb-1">Key Dependencies</h4>
-                            <ul className="list-disc list-inside text-muted-foreground">
-                                <li>@ottabase/cf - Cloudflare R2 integration</li>
-                                <li>@ottabase/db - Database integration</li>
-                                <li>zod - Schema validation</li>
-                                <li>React - UI components</li>
-                            </ul>
-                        </div>
-                        <div>
-                            <h4 className="font-semibold mb-1">Exports</h4>
-                            <ul className="list-disc list-inside text-muted-foreground">
-                                <li>
-                                    <code>@ottabase/ottaupload/client</code> - React components
-                                </li>
-                                <li>
-                                    <code>@ottabase/ottaupload/server</code> - Server utilities
-                                </li>
-                                <li>
-                                    <code>@ottabase/ottaupload/validation</code> - Zod schemas
-                                </li>
-                                <li>
-                                    <code>@ottabase/ottaupload/types</code> - TypeScript types
-                                </li>
-                            </ul>
-                        </div>
-                    </div>
-                </CardContent>
-            </Card>
+            <Facts
+                items={[
+                    {
+                        title: 'The server decides',
+                        text: 'It reads the first bytes to learn what a file really is, takes the location out of photos, and keeps to your quota.',
+                    },
+                    {
+                        title: 'Public or private',
+                        text: 'Every upload has a purpose. The purpose picks the bucket, the size limit and who may open the file.',
+                    },
+                    {
+                        title: 'Smaller sizes',
+                        text: 'With Cloudflare Images bound, a picture gets its small versions as it arrives, so a thumbnail never loads the original.',
+                    },
+                ]}
+            />
         </div>
     );
 }

@@ -1,0 +1,135 @@
+/* The way a call travels in the Cloudflare demos: out over two lines and back. One trip is one turn of these keyframes. */
+.wire-dot {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin: -0.25rem 0 0 -0.25rem;
+    border-radius: 999px;
+    background: hsl(var(--primary));
+    opacity: 0;
+}
+[data-trip='on'] .wire-dot {
+    animation: wire-near 900ms linear infinite;
+}
+[data-trip='on'] .wire-dot[data-leg='far'] {
+    animation-name: wire-far;
+}
+/* The far end answers: its box lifts at the moment the dot is there */
+[data-trip='on'] [data-end='far'] {
+    animation: wire-answer 900ms var(--ease) infinite;
+}
+
+@keyframes wire-near {
+    0% {
+        left: 0;
+        opacity: 1;
+    }
+    25% {
+        left: 100%;
+        opacity: 1;
+    }
+    26%,
+    74% {
+        left: 100%;
+        opacity: 0;
+    }
+    75% {
+        left: 100%;
+        opacity: 1;
+    }
+    100% {
+        left: 0;
+        opacity: 1;
+    }
+}
+@keyframes wire-far {
+    0%,
+    25% {
+        left: 0;
+        opacity: 0;
+    }
+    26% {
+        left: 0;
+        opacity: 1;
+    }
+    50% {
+        left: 100%;
+        opacity: 1;
+    }
+    75% {
+        left: 0;
+        opacity: 1;
+    }
+    76%,
+    100% {
+        left: 0;
+        opacity: 0;
+    }
+}
+@keyframes wire-answer {
+    0%,
+    46%,
+    72%,
+    100% {
+        transform: none;
+        border-color: hsl(var(--border));
+    }
+    52% {
+        transform: translateY(-2px);
+        border-color: hsl(var(--primary));
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    [data-trip='on'] .wire-dot,
+    [data-trip='on'] [data-end='far'] {
+        animation: none;
+    }
+    [data-trip='on'] .wire-line {
+        background: hsl(var(--primary));
+    }
+}
+
+/* One trip to a far database, filling as it goes */
+.wire-fill {
+    animation: wire-fill linear both;
+}
+@keyframes wire-fill {
+    from {
+        transform: scaleX(0);
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .wire-fill {
+        animation: none;
+    }
+}
+
+/* Paper is white in the dark too, and in print */
+.demo-paper {
+    --card: 0 0% 100%;
+    --foreground: 160 25% 8%;
+    --muted-foreground: 154 8% 36%;
+    --border: 150 10% 87%;
+    --input: 150 8% 72%;
+    --primary: 158 80% 27%;
+    color: hsl(var(--foreground));
+    color-scheme: light;
+}
+/* A light that passes over the page as it is read */
+.demo-scan {
+    background: linear-gradient(to bottom, transparent, hsl(var(--primary) / 0.16));
+    border-bottom: 1.5px solid hsl(var(--primary));
+    animation: demo-scan 700ms var(--ease) both;
+}
+@keyframes demo-scan {
+    from {
+        transform: translateY(-100%);
+    }
+    to {
+        transform: translateY(0);
+        opacity: 0;
+    }
+}
