@@ -259,6 +259,30 @@ async function loadTwoFactorState(
     };
 }
 
+/**
+ * The organization a person works in. The org switcher persists their choice via PATCH /api/users/me. Honor it here, but
+ * only if they are still an active member of it -- a stale pointer (e.g. to an org they were removed from) must never
+ * grant access. Otherwise fall back to the earliest-joined org.
+ */
+async function activeOrganizationOf(
+    userId: string,
+    user: { get(key: string): unknown } | null | undefined,
+): Promise<string | null> {
+    const preferredOrgId = user ? String(user.get('activeOrganizationId') || '') || null : null;
+    const memberships = await OrganizationMember.where(
+        { userId, status: 'active' },
+        { orderBy: 'joinedAt', orderDirection: 'asc' },
+    );
+    const activeOrgIds = memberships.map((m) => String(m.get('organizationId') || '')).filter(Boolean);
+    return preferredOrgId && activeOrgIds.includes(preferredOrgId) ? preferredOrgId : (activeOrgIds[0] ?? null);
+}
+
+/** The organization a session issued now would be for: what an `onSignIn` hook needs to say whose sign-in it is. */
+export async function sessionOrganizationOf(userId: string, env: AuthEnv): Promise<string | null> {
+    ensureOrmConnection(env);
+    return activeOrganizationOf(userId, await User.find(userId));
+}
+
 async function loadUserContext(
     userId: string,
     auth: SessionAuth,
@@ -274,24 +298,7 @@ async function loadUserContext(
     // Load the user once up front; reused below for roles/createdAt and for the persisted
     // active organization.
     const user = await User.find(userId);
-
-    // The org switcher persists the user's choice via PATCH /api/users/me. Honor it here, but
-    // only if they are still an active member of it -- a stale pointer (e.g. to an org they were
-    // removed from) must never grant access. Otherwise fall back to the earliest-joined org.
-    const preferredOrgId = user ? String(user.get('activeOrganizationId') || '') || null : null;
-
-    let organizationId: string | null = null;
-    const memberships = await OrganizationMember.where(
-        { userId, status: 'active' },
-        { orderBy: 'joinedAt', orderDirection: 'asc' },
-    );
-    const activeOrgIds = memberships.map((m) => String(m.get('organizationId') || '')).filter(Boolean);
-    if (preferredOrgId && activeOrgIds.includes(preferredOrgId)) {
-        organizationId = preferredOrgId;
-    } else if (activeOrgIds[0]) {
-        organizationId = activeOrgIds[0];
-    }
-
+    let organizationId = await activeOrganizationOf(userId, user);
     const allowNullTenant = parseBooleanFlag(env.ALLOW_NULL_TENANT);
     if (!organizationId && allowNullTenant && env.OBCF_D1) {
         const systemRole = await env.OBCF_D1.prepare(
@@ -825,6 +832,11 @@ async function resolveSession(
     const iatMs = (Number(payload.iat) || 0) * 1000;
     const createdMsClaim = Number(payload.cms) || 0;
 
+    // A cookie issued for longer than sessions may last now is over. Without this, shortening the session length would
+    // leave old cookies outliving the revocation markers and version counters that guard them, which are kept for as
+    // long as a session may last.
+    const createdClaim = createdMsClaim || iatMs;
+    if (createdClaim > 0 && Date.now() - createdClaim > resolveSessionMaxAge(env, options) * 1000) return none;
     const auth: SessionAuth = {
         signInMethod: typeof payload.signInMethod === 'string' ? payload.signInMethod : null,
     };

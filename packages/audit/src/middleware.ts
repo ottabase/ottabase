@@ -2,6 +2,7 @@
 // @ottabase/audit - Middleware
 // ============================================================
 
+import logger from '@ottabase/logger';
 import type { AuditActor, AuditMiddlewareOptions, AuditRequestContext } from './types';
 import { extractRequestContext, logAudit, logFailure } from './utils';
 
@@ -50,6 +51,7 @@ export function withAudit<T extends (...args: any[]) => Promise<Response>>(
         let actor: AuditActor | null = null;
         let resourceId: string | undefined;
         let requestBody: any;
+        let response: Response;
 
         try {
             // Identity comes from the caller's verified-session resolver, never from request headers.
@@ -72,10 +74,21 @@ export function withAudit<T extends (...args: any[]) => Promise<Response>>(
                 }
             }
 
-            // Call the handler
-            const response = await handler(...args);
+            response = await handler(...args);
+        } catch (error) {
+            await attempt(() =>
+                logFailure(
+                    actionOf(request, options),
+                    options.resourceType,
+                    error as Error,
+                    actorContext(request, actor),
+                    resourceId,
+                ),
+            );
+            throw error;
+        }
 
-            // Log successful action
+        await attempt(async () => {
             const context = actorContext(request, actor);
 
             let changes: Record<string, any> | undefined;
@@ -85,24 +98,12 @@ export function withAudit<T extends (...args: any[]) => Promise<Response>>(
                 changes = { request: requestBody };
             }
 
-            // Determine action from method if not specified
-            const action =
-                options.action ||
-                {
-                    POST: 'create',
-                    GET: 'read',
-                    PUT: 'update',
-                    PATCH: 'update',
-                    DELETE: 'delete',
-                }[request.method] ||
-                'custom';
-
             await logAudit({
                 userId: context.userId,
                 userEmail: context.userEmail,
                 organizationId: context.organizationId,
                 appId: context.appId,
-                action,
+                action: actionOf(request, options),
                 resourceType: options.resourceType,
                 resourceId,
                 changes,
@@ -115,29 +116,34 @@ export function withAudit<T extends (...args: any[]) => Promise<Response>>(
                 userAgent: context.userAgent,
                 status: response.ok ? 'success' : 'failure',
             });
+        });
 
-            return response;
-        } catch (error) {
-            // Log failed action
-            const context = actorContext(request, actor);
-
-            const action =
-                options.action ||
-                {
-                    POST: 'create',
-                    GET: 'read',
-                    PUT: 'update',
-                    PATCH: 'update',
-                    DELETE: 'delete',
-                }[request.method] ||
-                'custom';
-
-            await logFailure(action, options.resourceType, error as Error, context, resourceId);
-
-            // Re-throw the error
-            throw error;
-        }
+        return response;
     }) as T;
+}
+
+/**
+ * Write the audit row of work that is already done, or has already failed. When that does not work the log says so;
+ * the caller still gets the outcome of the work itself, or it would do the work again.
+ */
+async function attempt(write: () => Promise<void>): Promise<void> {
+    try {
+        await write();
+    } catch (error) {
+        logger.error('An audited action has no audit row', error instanceof Error ? error : new Error(String(error)));
+    }
+}
+
+/** The action named in the options, else the one the method stands for. */
+function actionOf(request: Request, options: AuditMiddlewareOptions): string {
+    const byMethod: Record<string, string> = {
+        POST: 'create',
+        GET: 'read',
+        PUT: 'update',
+        PATCH: 'update',
+        DELETE: 'delete',
+    };
+    return options.action || byMethod[request.method] || 'custom';
 }
 
 /** Request context with the resolved actor's identity and tenancy. */
@@ -172,42 +178,37 @@ export function Audit(options: AuditMiddlewareOptions) {
             // Assuming first arg contains context with user and request info
             const context = args[0];
 
-            try {
-                const result = await originalMethod.apply(this, args);
+            const actor = {
+                userId: context.user?.id,
+                userEmail: context.user?.email,
+                organizationId: context.organizationId,
+                appId: context.appId,
+            };
+            const action = options.action || 'custom';
 
-                // Log successful action
-                await logAudit({
-                    userId: context.user?.id,
-                    userEmail: context.user?.email,
-                    organizationId: context.organizationId,
-                    appId: context.appId,
-                    action: options.action || 'custom',
+            let result: unknown;
+            try {
+                result = await originalMethod.apply(this, args);
+            } catch (error) {
+                await attempt(() =>
+                    logFailure(action, options.resourceType, error as Error, actor, context.resourceId),
+                );
+                throw error;
+            }
+
+            await attempt(() =>
+                logAudit({
+                    ...actor,
+                    action,
                     resourceType: options.resourceType,
                     resourceId: context.resourceId,
                     metadata: {
                         method: propertyKey,
                     },
                     status: 'success',
-                });
-
-                return result;
-            } catch (error) {
-                // Log failed action
-                await logFailure(
-                    options.action || 'custom',
-                    options.resourceType,
-                    error as Error,
-                    {
-                        userId: context.user?.id,
-                        userEmail: context.user?.email,
-                        organizationId: context.organizationId,
-                        appId: context.appId,
-                    },
-                    context.resourceId,
-                );
-
-                throw error;
-            }
+                }),
+            );
+            return result;
         };
 
         return descriptor;

@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/rbac",
     "version": "1.0.0",
-    "description": "Role-Based Access Control (RBAC) package for Ottabase with middleware and utilities",
+    "description": "Roles, permissions and the request's verified context.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

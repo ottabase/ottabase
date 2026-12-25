@@ -150,6 +150,26 @@ describe('resolveSessionMaxAge', () => {
     });
 });
 
+describe('shortening how long a session may last', () => {
+    const DAY = 24 * 60 * 60;
+
+    it('ends the sessions that are older, so none outlives the markers that revoke it', async () => {
+        const env = createEnv();
+        const month = { sessionMaxAge: 30 * DAY };
+        const { token } = await createSessionForUser({ id: 'user-1', email: 'a@example.com' }, env, month);
+        const request = () => cookieHeaderRequest(`${resolveSessionCookieName(env)}=${token}`);
+        expect(await getSession(request(), env, month)).not.toBeNull();
+
+        vi.useFakeTimers({ now: Date.now() + 2 * DAY * 1000, toFake: ['Date'] });
+        try {
+            expect(await getSession(request(), env, month)).not.toBeNull();
+            expect(await getSession(request(), env, { sessionMaxAge: DAY })).toBeNull();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
 describe('cookie name hardening', () => {
     it('uses no prefix in a dev/test environment', () => {
         expect(resolveSessionCookieName(createEnv({ ENVIRONMENT: 'test' }))).toBe(SESSION_COOKIE_BASE);

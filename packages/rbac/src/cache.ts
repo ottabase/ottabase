@@ -434,34 +434,9 @@ export class RBACCache {
     }
 
     /**
-     * Invalidate all cache for a specific user in an organization
-     * @param userId User ID
-     * @param organizationId Organization ID (REQUIRED)
-     * @param appId Optional app ID (if specified, only invalidate for that app)
-     */
-    async invalidateUser(userId: string, organizationId: string, appId?: string | null): Promise<void> {
-        if (!organizationId) {
-            throw new Error('organizationId is required for tenant-scoped cache invalidation');
-        }
-
-        // Clear request cache for this user
-        const pattern = appId
-            ? new RegExp(
-                  `${escapeRegex(this.prefix)}org:${escapeRegex(organizationId)}:.*:app:${escapeRegex(appId)}:usr:${escapeRegex(userId)}:`,
-              )
-            : new RegExp(
-                  `${escapeRegex(this.prefix)}org:${escapeRegex(organizationId)}:.*:usr:${escapeRegex(userId)}:`,
-              );
-
-        this.requestCache.deletePattern(pattern);
-
-        // Note: We don't delete from KV - entries expire naturally
-        // This avoids costly KV.delete() operations
-    }
-
-    /**
      * Invalidate role cache for an entire organization (O(1) operation!)
-     * Increments the organization's cache version, instantly invalidating all cached data
+     * Increments the organization's cache version, instantly invalidating all cached data, in KV too. Also the way to
+     * drop what is stored for one person: their entries exist per app, under keys nobody can list cheaply.
      *
      * @param organizationId Organization ID (REQUIRED)
      * @param roleName Optional role name for logging

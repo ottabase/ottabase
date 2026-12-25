@@ -52,7 +52,15 @@ export type SessionFetchResult =
     | { state: 'anonymous' }
     | SessionUnavailable;
 
-export interface AuthResponse {
+/** What the server said when it refused: `error` for people, `code` for code. */
+export interface AuthRefusal {
+    /** The server's machine-readable reason, such as `EMAIL_UNVERIFIED`, `TOO_MANY_ATTEMPTS` or `EMAIL_EXISTS`. */
+    code?: string;
+    /** Messages about single fields, by field name. */
+    fieldErrors?: Record<string, string[]>;
+}
+
+export interface AuthResponse extends AuthRefusal {
     success: boolean;
     error?: string;
     session?: AuthSession;
@@ -64,7 +72,7 @@ export interface AuthResponse {
     twoFactorRequired?: boolean;
 }
 
-export interface RegisterResponse {
+export interface RegisterResponse extends AuthRefusal {
     success: boolean;
     error?: string;
     /** The new account's session, already set as a cookie. Absent when email verification is required. */
@@ -140,6 +148,14 @@ async function readJsonSafe(response: Response): Promise<any | null> {
     }
 }
 
+/** The parts of an error body a page can act on, left out when the server did not send them. */
+function refusal(body: any): AuthRefusal {
+    return {
+        ...(typeof body?.code === 'string' && { code: body.code }),
+        ...(body?.fieldErrors && typeof body.fieldErrors === 'object' && { fieldErrors: body.fieldErrors }),
+    };
+}
+
 /** Fetch a fresh CSRF token; also sets the paired HttpOnly cookie the server checks it against. */
 export async function getCsrfToken(options?: AuthClientOptions): Promise<string | null> {
     const baseUrl = options?.baseUrl ?? defaultOptions.baseUrl;
@@ -184,7 +200,7 @@ export async function signInWithCredentials(
         }
 
         if (!response.ok || !data?.success) {
-            return { success: false, error: data?.error || 'Invalid credentials' };
+            return { success: false, error: data?.error || 'Invalid credentials', ...refusal(data) };
         }
 
         if (options?.redirect && typeof window !== 'undefined') {
@@ -238,7 +254,7 @@ export async function sendMagicLink(
         const data = await readJsonSafe(response);
 
         if (!response.ok || !data?.success) {
-            return { success: false, error: data?.error || 'Failed to send magic link' };
+            return { success: false, error: data?.error || 'Failed to send magic link', ...refusal(data) };
         }
 
         return { success: true };
@@ -270,7 +286,7 @@ export async function registerWithCredentials(
 
         if (!response.ok) {
             const error = await readJsonSafe(response);
-            return { success: false, error: error?.error || 'Registration failed' };
+            return { success: false, error: error?.error || 'Registration failed', ...refusal(error) };
         }
 
         const payload = (await readJsonSafe(response)) ?? {};

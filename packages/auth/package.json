@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/auth",
     "version": "2.0.0",
-    "description": "Lightweight, dependency-free authentication for Ottabase (signed sessions, PBKDF2, OAuth2/OIDC, magic links)",
+    "description": "Sign-in and sessions, on Web Crypto with no auth service.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

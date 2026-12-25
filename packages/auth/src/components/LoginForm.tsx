@@ -1,17 +1,6 @@
+import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
+import { KeyRound, LockKeyhole, Mail } from 'lucide-react';
 import React, { useState } from 'react';
-import { KeyRound } from 'lucide-react';
-import {
-    Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-    Tabs,
-    TabsContent,
-    TabsList,
-    TabsTrigger,
-} from '@ottabase/ui';
 import type { SocialProvider } from './helpers';
 import { SocialLoginButtons, SocialLoginDivider } from './SocialLoginButtons';
 import { CredentialsForm } from './CredentialsForm';
@@ -32,23 +21,30 @@ export interface LoginFormProps {
      */
     showPasskey?: boolean;
 
-    // Default tab
+    /** Which of the two forms shows first when both are on; the other is one press away under it. */
     defaultTab?: 'credentials' | 'magic-link';
 
     // Callbacks
     onSocialLogin?: (providerId: string) => void;
     onCredentialsLogin?: (credentials: { email: string; password: string; rememberMe: boolean }) => Promise<void>;
     onMagicLinkSend?: (email: string) => Promise<void>;
-    onForgotPassword?: () => void;
+    /** The person went back from "link sent" to type another address: clear `magicLinkSuccess`. */
+    onMagicLinkReset?: () => void;
+    /** Gets the address typed so far, so nobody types it twice. */
+    onForgotPassword?: (email: string) => void;
     /** The passkey button; gets the same "Remember me" choice as the password form. */
     onPasskeyLogin?: (options: { rememberMe: boolean }) => void;
 
     // State
     isLoading?: boolean;
+    /** Signed in: the button says so while the next page loads. */
+    isSuccess?: boolean;
     error?: string;
     magicLinkSuccess?: boolean;
 
     // Customization
+    /** No card and no title: the form alone, for a page that brings its own frame. */
+    plain?: boolean;
     className?: string;
     showSignUp?: boolean;
     onSignUpClick?: () => void;
@@ -74,11 +70,14 @@ export function LoginForm({
     onSocialLogin,
     onCredentialsLogin,
     onMagicLinkSend,
+    onMagicLinkReset,
     onForgotPassword,
     onPasskeyLogin,
     isLoading = false,
+    isSuccess = false,
     error,
     magicLinkSuccess = false,
+    plain = false,
     className = '',
     showSignUp = false,
     onSignUpClick,
@@ -88,104 +87,126 @@ export function LoginForm({
     passkeyLabel = 'Sign in with a passkey',
     botCheck,
 }: LoginFormProps) {
-    const [activeTab, setActiveTab] = useState(defaultTab);
-    // Held here, not in the password form, so the passkey button honours it too.
+    const [method, setMethod] = useState(defaultTab);
+    // Held here, not in the forms: the passkey button honours "Remember me" too, and changing the method keeps the address.
     const [rememberMe, setRememberMe] = useState(defaultRememberMe);
+    const [email, setEmail] = useState('');
+    // A refused password says nothing about the other form: an error stays with the method it answered.
+    const [tried, setTried] = useState<typeof method | null>(null);
 
     const hasSocial = socialProviders.length > 0 && !!onSocialLogin;
     const hasPasskey = showPasskey && !!onPasskeyLogin;
-    const hasForms = showCredentials || showMagicLink;
-    const hasMultipleMethods = [showCredentials, showMagicLink].filter(Boolean).length > 1;
-    const credentialsForm = showCredentials && onCredentialsLogin && (
-        <CredentialsForm
-            onSubmit={onCredentialsLogin}
-            isLoading={isLoading}
-            error={error}
-            showForgotPassword={!!onForgotPassword}
-            onForgotPassword={onForgotPassword}
-            showRememberMe={showRememberMe}
-            rememberMeLabel={rememberMeLabel}
-            rememberMe={rememberMe}
-            onRememberMeChange={setRememberMe}
-            botCheck={botCheck}
-        />
-    );
-    const magicLinkForm = showMagicLink && onMagicLinkSend && (
-        <MagicLinkForm
-            onSubmit={onMagicLinkSend}
-            isLoading={isLoading}
-            error={error}
-            success={magicLinkSuccess}
-            botCheck={botCheck}
-        />
+    const hasPassword = showCredentials && !!onCredentialsLogin;
+    const hasLink = showMagicLink && !!onMagicLinkSend;
+    const hasForms = hasPassword || hasLink;
+    const byLink = hasLink && (method === 'magic-link' || !hasPassword);
+    const linkSent = byLink && magicLinkSuccess;
+    const current = byLink ? 'magic-link' : 'credentials';
+    const formError = tried === null || tried === current ? error : undefined;
+
+    const body = (
+        <>
+            {/* One press each, the passkey first: the quickest way in when the device has one. Gone once a link is on its way. */}
+            {(hasPasskey || hasSocial) && !linkSent && (
+                <div className="flex flex-col gap-2.5">
+                    {hasPasskey && (
+                        <Button
+                            type="button"
+                            variant="outline"
+                            size="lg"
+                            className="w-full gap-2.5 text-[0.9375rem]"
+                            disabled={isLoading || isSuccess}
+                            onClick={() => onPasskeyLogin?.({ rememberMe })}
+                        >
+                            <KeyRound className="draw-line size-[1.125rem]" />
+                            {passkeyLabel}
+                        </Button>
+                    )}
+                    {hasSocial && onSocialLogin && (
+                        <SocialLoginButtons
+                            providers={socialProviders}
+                            onProviderClick={onSocialLogin}
+                            isLoading={isLoading}
+                            disabled={isSuccess}
+                        />
+                    )}
+                </div>
+            )}
+            {(hasPasskey || hasSocial) && hasForms && !linkSent && <SocialLoginDivider text="or" />}
+
+            {/* One form at a time, with the other way as a quiet line under it: nobody has to choose before they start */}
+            {hasPassword && !byLink && (
+                <CredentialsForm
+                    onSubmit={(credentials) => {
+                        setTried('credentials');
+                        return onCredentialsLogin(credentials);
+                    }}
+                    isLoading={isLoading}
+                    isSuccess={isSuccess}
+                    error={formError}
+                    showForgotPassword={!!onForgotPassword}
+                    onForgotPassword={onForgotPassword}
+                    showRememberMe={showRememberMe}
+                    rememberMeLabel={rememberMeLabel}
+                    rememberMe={rememberMe}
+                    onRememberMeChange={setRememberMe}
+                    email={email}
+                    onEmailChange={setEmail}
+                    botCheck={botCheck}
+                />
+            )}
+            {byLink && (
+                <MagicLinkForm
+                    onSubmit={(address) => {
+                        setTried('magic-link');
+                        return onMagicLinkSend(address);
+                    }}
+                    isLoading={isLoading}
+                    error={formError}
+                    success={magicLinkSuccess}
+                    onReset={onMagicLinkReset}
+                    email={email}
+                    onEmailChange={setEmail}
+                    botCheck={botCheck}
+                />
+            )}
+            {hasPassword && hasLink && !linkSent && (
+                <Button
+                    type="button"
+                    variant="ghost"
+                    className="-mt-3 w-full text-muted-foreground"
+                    disabled={isLoading || isSuccess}
+                    onClick={() => setMethod(byLink ? 'credentials' : 'magic-link')}
+                >
+                    {byLink ? <LockKeyhole className="draw-line" /> : <Mail className="draw-line" />}
+                    {byLink ? 'Use my password instead' : 'Email me a sign-in link instead'}
+                </Button>
+            )}
+
+            {/* Sign up link */}
+            {showSignUp && onSignUpClick && (
+                <p className="text-center text-sm text-muted-foreground">
+                    New here?{' '}
+                    <button
+                        type="button"
+                        onClick={onSignUpClick}
+                        className="rounded-sm font-medium text-foreground underline decoration-input underline-offset-4 transition duration-fast ease-theme hover:decoration-current"
+                    >
+                        Create an account
+                    </button>
+                </p>
+            )}
+        </>
     );
 
+    if (plain) return <div className={`flex w-full flex-col gap-6 ${className}`}>{body}</div>;
     return (
         <Card className={`w-full max-w-md ${className}`}>
             <CardHeader>
                 <CardTitle>{title}</CardTitle>
                 {description && <CardDescription>{description}</CardDescription>}
             </CardHeader>
-            <CardContent className="space-y-6">
-                {/* Passkey first: the quickest way in when the device has one */}
-                {hasPasskey && (
-                    <Button
-                        type="button"
-                        variant="outline"
-                        className="w-full"
-                        disabled={isLoading}
-                        onClick={() => onPasskeyLogin?.({ rememberMe })}
-                    >
-                        <KeyRound className="h-4 w-4" />
-                        {passkeyLabel}
-                    </Button>
-                )}
-
-                {/* Social providers */}
-                {hasSocial && onSocialLogin && (
-                    <SocialLoginButtons
-                        providers={socialProviders}
-                        onProviderClick={onSocialLogin}
-                        isLoading={isLoading}
-                    />
-                )}
-                {(hasPasskey || hasSocial) && hasForms && <SocialLoginDivider text="or" />}
-
-                {/* Credentials and Magic Link */}
-                {hasForms &&
-                    (hasMultipleMethods ? (
-                        <Tabs
-                            value={activeTab}
-                            onValueChange={(v: string) => setActiveTab(v as 'credentials' | 'magic-link')}
-                        >
-                            <TabsList className="grid w-full grid-cols-2">
-                                {showCredentials && <TabsTrigger value="credentials">Email & Password</TabsTrigger>}
-                                {showMagicLink && <TabsTrigger value="magic-link">Magic Link</TabsTrigger>}
-                            </TabsList>
-                            {credentialsForm && <TabsContent value="credentials">{credentialsForm}</TabsContent>}
-                            {magicLinkForm && <TabsContent value="magic-link">{magicLinkForm}</TabsContent>}
-                        </Tabs>
-                    ) : (
-                        <>
-                            {credentialsForm}
-                            {magicLinkForm}
-                        </>
-                    ))}
-
-                {/* Sign up link */}
-                {showSignUp && onSignUpClick && (
-                    <div className="text-center text-sm">
-                        Don't have an account?{' '}
-                        <button
-                            type="button"
-                            onClick={onSignUpClick}
-                            className="font-medium text-primary hover:underline"
-                        >
-                            Sign up
-                        </button>
-                    </div>
-                )}
-            </CardContent>
+            <CardContent className="flex flex-col gap-6">{body}</CardContent>
         </Card>
     );
 }

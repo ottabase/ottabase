@@ -112,6 +112,30 @@ describe('resolveMagicLinkSender', () => {
         );
     });
 
+    it('names the app as its mailer brands it, not the framework', async () => {
+        const { setEmailBrand } = await import('@ottabase/email/render');
+        const sent: { subject: string; html?: string }[] = [];
+        const sender = resolveMagicLinkSender(
+            { EMAIL_RESEND_API_KEY: 're_123' },
+            {
+                mailer: async () => {
+                    setEmailBrand({ brandName: 'Fernhill Print' });
+                    return {
+                        from: 'app@example.com',
+                        mailer: {
+                            provider: 'held',
+                            send: async (input) => (sent.push(input as never), { provider: 'held', success: true }),
+                        },
+                    };
+                },
+            },
+        );
+        await sender!.send({ identifier: 'ada@example.com', url: 'https://x.example/y' });
+        setEmailBrand({});
+        expect(sent[0]!.subject).toBe('Sign in to Fernhill Print');
+        expect(sent[0]!.html).not.toContain('Ottabase');
+    });
+
     it("sends through the app's mailer when it passes one, so the app's mail policy applies", async () => {
         const sent: string[] = [];
         const sender = resolveMagicLinkSender(

@@ -8,6 +8,7 @@
 // ============================================================
 
 import { sendTemplatedEmail } from '@ottabase/email/mailer';
+import { getEmailBrand } from '@ottabase/email/render';
 import { resolveMailer, type ResolvedMailer } from '@ottabase/email/resolve';
 import { pickEmailProvider } from '@ottabase/email/streams';
 import type { ProviderEnv } from './types';
@@ -44,8 +45,8 @@ export interface MagicLinkTemplateOptions {
 // The link is the server's own, percent-encoded URL, so it goes in raw.
 const MAGIC_LINK_EMAIL = {
     header: 'Sign in to {{appName}}',
-    body: '<p>Hello,</p><p>Click the link below to sign in:</p><p><a href="{{{url}}}">Sign in</a></p>',
-    footer: '{{#if expiresAt}}<p>This link expires at {{expiresAt}}.</p>{{/if}}',
+    body: '<p>Use this link to sign in. If you did not ask for it, ignore this email.</p><p><a href="{{{url}}}">Sign in</a></p>',
+    footer: '{{#if minutes}}<p>The link works once, for the next {{minutes}} minutes.</p>{{/if}}',
 };
 
 /**
@@ -58,19 +59,21 @@ export function resolveMagicLinkSender(
     options: MagicLinkTemplateOptions = {},
 ): MagicLinkSender | null {
     if (!pickEmailProvider(env).provider) return null;
-    const appName = options.appName || 'Ottabase';
-
     return {
         id: 'email',
         async send({ identifier, url, expires }) {
             const resolved = await (options.mailer ? options.mailer() : resolveMailer(env));
             if (!resolved.mailer) throw new Error(resolved.error || 'No mail provider is configured');
+            // Read now: the app's mailer is what puts its brand on the mails
+            const appName = options.appName || getEmailBrand().brandName || 'Ottabase';
+            // Said as time left: a clock time would be in nobody's zone
+            const minutes = expires && Math.max(1, Math.round((expires.getTime() - Date.now()) / 60_000));
             const result = await sendTemplatedEmail(resolved.mailer, {
                 from: options.from || resolved.from,
                 to: identifier,
                 template: 'default',
                 subject: options.subject || 'Sign in to {{appName}}',
-                variables: { url, email: identifier, appName, expiresAt: expires?.toISOString() },
+                variables: { url, email: identifier, appName, minutes },
                 content: MAGIC_LINK_EMAIL,
             });
             if (!result.success) {

@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/audit",
     "version": "1.0.0",
-    "description": "Audit logging utilities and middleware for Ottabase",
+    "description": "Who did what, and what changed.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

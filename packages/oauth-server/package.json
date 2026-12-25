@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/oauth-server",
     "version": "0.1.0",
-    "description": "An OAuth 2.1 authorization server for an Ottabase app's own API: lets MCP clients connect as a signed-in person, with consent, PKCE, rotating refresh tokens and revocation",
+    "description": "Lets an agent connect without a pasted key.",
     "ottabase": {
         "key": "oauth-server",
         "factory": "createOAuthServerPackage",

@@ -83,6 +83,7 @@ export {
     bumpOrganizationVersion,
     bumpProfileVersion,
     isTwoFactorSetupPending,
+    sessionOrganizationOf,
     sessionRefusal,
     type SessionIdentity,
     type SessionRefusal,
@@ -691,7 +692,7 @@ async function handleSignOut(request: Request, env: AuthEnv, options: CreateAuth
     const payload = token ? await verifyJwt<SessionTokenPayload>(token, resolveAuthSecret(env)) : null;
 
     if (payload?.sub && payload.jti) {
-        await revokeSession(payload.sub, payload.jti, env);
+        await revokeSession(payload.sub, payload.jti, env, options);
         try {
             await options.onSignOut?.(payload.sub);
         } catch (error) {

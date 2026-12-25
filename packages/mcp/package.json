@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/mcp",
     "version": "0.1.0",
-    "description": "Agent access for an Ottabase app: a remote MCP server and the same tools for the app's own assistant, through the app's own permissions, tenant scoping and audit",
+    "description": "The app's records as tools for an agent.",
     "ottabase": {
         "key": "mcp",
         "factory": "createMcpPackage",

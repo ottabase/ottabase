@@ -1,415 +1,160 @@
 # @ottabase/rbac
 
-Production-ready Role-Based Access Control with multi-tenant support and optimized caching.
+Answers "may this person do this, in this organization?" on the server. Use it in any route of your own that not every
+signed-in person may call.
 
-## Features
+[Roles and tenants](../../docs/RBAC_MULTI_TENANT_GUIDE.md) explains the model behind it: roles, grants, permissions and
+row-level security.
 
-- **Multi-tenant isolation** - Per-organization role scoping
-- **Wildcard permissions** - `users:*`, `*:read`, `*:*`
-- **Two-level caching** - Request + Cloudflare KV
-- **Per-org cache versioning** - O(1) cache invalidation
-- **App context support** - Tenant > App > User hierarchy
-- **Type-safe** - Full TypeScript support
-- **Zero DB queries on cache hits**
+## Install
 
-## Installation
+Every app made from the `web` template has it. To use it in a package of your own, add `"@ottabase/rbac": "workspace:*"`
+to its dependencies.
 
-```bash
-pnpm add @ottabase/rbac @ottabase/cf @ottabase/logger
-```
+The tables and the built-in roles belong to [`@ottabase/ottaorm`](../ottaorm/README.md) and are made when the app is set
+up.
 
-## Quick Start
-
-### 1. Database Setup
-
-```bash
-# Run migration (auto-applied or manual)
-curl -X POST http://localhost:3004/api/ottaorm/init
-```
-
-Default roles are seeded automatically during bootstrap (when the platform owner is created, via
-`Role.ensureDefaultRoles()`); to reconcile them later, run the secret-gated seed step: `POST /__bootstrap__/api/seed`.
-
-Creates tables: `roles`, `permissions`, `user_roles`. Default roles: `platform_owner`, `owner`, `admin`, `editor`,
-`viewer`, `member`
-
-### 2. Initialize Cache
+## Quick example
 
 ```typescript
-import { initRBACCache } from '@ottabase/rbac';
-import { createKVClient } from '@ottabase/cf';
+import { hasPermission } from '@ottabase/rbac/admin-guard';
+import { getRequestContext } from '@ottabase/rbac/request-context';
+import { errorResponse } from '@ottabase/utils/http-errors';
+import { getAuthOptions } from '../lib/auth-utils';
 
-// In your worker
-const cache = initRBACCache({
-    kv: createKVClient({ namespace: env.RBAC_KV }),
-    ttl: 300, // 5 minutes
-    prefix: 'rbac:', // Cache key prefix
-});
-
-// Cache keys are automatically tenant-scoped:
-// rbac:org:org-123:v1:user:user-456
+export async function handleReports(request: Request, env: CloudflareEnv) {
+    const caller = await getRequestContext(request, env, { getAuthOptions, appId: 'my-app' });
+    if (!caller.isAuthenticated) return errorResponse('Unauthorized', 401);
+    if (!hasPermission(caller, 'reports:read')) return errorResponse('Forbidden', 403);
+    return Response.json({ for: caller.organizationId });
+}
 ```
 
-### 3. Assign Roles
+`getRequestContext` verifies the session, finds the organization, checks that the person is an active member of it, and
+reads what they hold there and in `system`. An organization they do not belong to becomes `null`, with no permissions
+from it.
+
+## Guard an admin route
+
+In otta-web, `requireAdminAccess` from `worker/lib/admin-guard.ts` does this in one call. It is made of `assertAdmin`,
+which you can use yourself:
 
 ```typescript
-import { User, Role } from '@ottabase/ottaorm/models';
+import { assertAdmin } from '@ottabase/rbac/admin-guard';
 
-const user = await User.find('user-id');
-const adminRole = await Role.findByName('admin');
-
-// Assign role (org-scoped)
-await user.assignRole(
-    adminRole.id,
-    currentUserId,
-    organizationId, // Required for multi-tenant
-);
-
-// Verify
-const isAdmin = await user.hasRole('admin', organizationId);
+const allowed = assertAdmin(caller, { scope: 'organization', requiredPermissions: ['members:update'] });
+if (allowed instanceof Response) return allowed;
 ```
 
-### 4. Check Permissions
+| `scope`        | Lets in                                                         |
+| -------------- | --------------------------------------------------------------- |
+| `system`       | People with `platform:admin` from a grant in `system`           |
+| `organization` | People with `org:admin` in the organization they are working in |
+| `either`       | Both                                                            |
+
+Always name the scope. Without one, `assertAdmin` takes `organization` when the request has an organization and `system`
+when it has none.
+
+A role's name decides nothing. Somebody may name a role `admin`, or own an organization of their own, so ask for a
+permission.
+
+## Ask about a person you already have
+
+Every method needs an organization, or `'system'` for the app itself, and throws without one:
 
 ```typescript
-// Check permission (with cache)
-const canEdit = await user.hasPermission('posts:edit', {
-    cache,
-    organizationId: 'org-123', // Tenant context
-});
+import { Role, User } from '@ottabase/ottaorm/models';
 
-// Get all permissions
-const permissions = await user.getPermissions({
-    cache,
-    organizationId: 'org-123',
-});
+const user = await User.find(userId);
+const editor = await Role.findByName('editor');
+if (!user || !editor) throw new Error('Not found');
 
-// Get user roles
-const roles = await user.roles({
-    cache,
-    organizationId: 'org-123',
-});
+const canPublish = await user.hasPermission('posts:publish', { organizationId });
+const permissions = await user.getPermissions({ organizationId });
+
+await user.assignRole(String(editor.get('id')), adminId, organizationId);
+await user.removeRole(String(editor.get('id')), organizationId);
 ```
 
-## Multi-Tenant Architecture
+`hasAnyPermission`, `hasAllPermissions`, `roles`, `hasRole`, `hasAnyRole`, `hasAllRoles` and `isAdmin` work the same
+way. After you change someone's roles, call `bumpProfileVersion(env, userId)` from `worker/lib/auth-utils.ts`, or their
+open session still shows the old ones.
 
-### Hierarchy
+Roles are shared by the whole app. Only the grant belongs to an organization.
 
-```
-System (Global)
-├─ Roles: platform_owner, owner, admin, member
-└─ Organization (Tenant)
-   ├─ Custom Roles (org-scoped)
-   ├─ Members with Roles
-   └─ Apps (Optional)
-      └─ Users + Permissions
-```
+## Pass the caller around
 
-### Organization-Scoped Roles
+`buildAppContext` puts the caller, the organization and the request in one object, for code that needs all of it:
 
 ```typescript
-// Create org-scoped role
-const editorRole = await Role.create({
-    name: 'editor',
-    displayName: 'Content Editor',
-    description: 'Can create and edit content',
-    organizationId: 'org-123', // Scoped to org (null = system)
-    permissions: ['posts:*', 'tags:read'],
-});
+import { buildAppContext, isOwnerOrAdmin } from '@ottabase/rbac';
 
-// Assign to user in this org
-await user.assignRole(editorRole.id, adminId, 'org-123');
-
-// Check permission in org context
-const canEditInOrgA = await user.hasPermission('posts:edit', {
-    organizationId: 'org-123',
-}); // true
-
-// Same user, different org
-const canEditInOrgB = await user.hasPermission('posts:edit', {
-    organizationId: 'org-456',
-}); // false (different permissions per org)
-```
-
-### App Context Integration
-
-```typescript
-import { buildAppContext, hasPermission } from '@ottabase/rbac';
-
-// Build complete context
 const context = await buildAppContext({
-    organizationId: 'org-123',
-    appId: 'web',
-    user,
-    cache,
+    organizationId: caller.organizationId,
+    appId: caller.appId,
+    user: caller.user,
+    ipAddress: request.headers.get('cf-connecting-ip') ?? undefined,
 });
-
-// Context includes:
-// {
-//   organizationId: 'org-123',
-//   appId: 'web',
-//   user: User,
-//   roles: ['editor'],
-//   permissions: ['posts:*', 'tags:read'],
-//   isAuthenticated: true
-// }
-
-// Check permission from context
-if (hasPermission(context, 'posts:edit')) {
-    // User can edit posts
-}
+if (!isOwnerOrAdmin(context)) return new Response('Forbidden', { status: 403 });
 ```
 
-## Performance & Caching
+`createAuditData(context, action, resourceType, resourceId)` turns it into an entry for
+[`@ottabase/audit`](../audit/README.md).
 
-### Two-Level Cache
+`buildAppContext` believes the `organizationId` you give it. Take it from `getRequestContext`, not from the request.
 
-1. **Request-level cache** - In-memory, 60s TTL
-    - Zero latency on cache hits
-    - Prevents duplicate queries in same request
+## Keep the answers in a cache
 
-2. **KV cache** - Cloudflare KV, 5min TTL
-    - Shared across requests/workers
-    - Per-organization versioning
-
-**Performance:**
-
-- First request: 2-3 DB queries
-- Cached requests: **0 DB queries**
-
-### Per-Org Cache Versioning
+Reading roles takes a few queries for each request. A cache in KV avoids them. It is off until you start it, and no app
+in this repository does:
 
 ```typescript
-// Cache keys include org ID and version:
-// rbac:org:org-123:v1:user:user-456
-// rbac:org:org-456:v1:user:user-456
+import { createKVClient } from '@ottabase/cf/kv';
+import { getRBACCache, initRBACCache } from '@ottabase/rbac';
 
-// Invalidate ONE org's cache (O(1))
-await cache.invalidateOrganization('org-123');
-// Only increments version for org-123, not org-456
-// New cache keys: rbac:org:org-123:v2:user:user-456
+initRBACCache({ kv: createKVClient({ namespace: env.OBCF_KV }), ttl: 300 });
+const cache = getRBACCache();
+const caller = await getRequestContext(request, env, { getAuthOptions, appId: 'my-app', cache });
 ```
 
-### Manual Cache Control
+- Pass the same `cache` to `assignRole` and `removeRole`. They call `cache.invalidateOrganization(organizationId)`,
+  which makes every stored answer for that organization old at once.
+- Call it yourself after you change what a role may do, for each organization that uses the role.
 
-```typescript
-// Invalidate specific user
-await cache.invalidateUser('user-id');
+## Reference
 
-// Invalidate all users with role (after permission changes)
-await cache.invalidateRole('admin');
+### Entry points
 
-// Clear entire cache
-await cache.clear();
-```
+| Import                           | Holds                                                                                    |
+| -------------------------------- | ---------------------------------------------------------------------------------------- |
+| `@ottabase/rbac/request-context` | `getRequestContext`, `SYSTEM_ORGANIZATION_ID`                                            |
+| `@ottabase/rbac/admin-guard`     | `assertAdmin`, `hasPermission`, `isPlatformAdmin`, `isOrgAdmin`, `assertBrandEditAccess` |
+| `@ottabase/rbac/middleware`      | `withRBAC`, `checkPermission`, `checkRole`, and two decorators                           |
+| `@ottabase/rbac/utils`           | `createRBACContext`, `evaluatePermission`, `evaluateRole`, `getAllowedActions`           |
+| `@ottabase/rbac`                 | All of these, `buildAppContext` and the cache                                            |
 
-## Permission Format
+### The caller
 
-```typescript
-// Format: resource:action
-'users:read'; // Read users
-'users:create'; // Create users
-'users:update'; // Update users
-'users:delete'; // Delete users
-'users:*'; // All user operations
+| Field                              | Meaning                                                    |
+| ---------------------------------- | ---------------------------------------------------------- |
+| `isAuthenticated`, `user`          | Whether someone is signed in, and their `User` model       |
+| `organizationId`                   | The verified organization, or `null`                       |
+| `permissions`, `roles`             | What they hold there and in `system`, together             |
+| `systemPermissions`, `systemRoles` | What they hold in `system` only                            |
+| `isSystemScope`                    | They are working on the app itself, not in an organization |
 
-// Wildcards
-'*:read'; // Read all resources
-'*:*'; // Full access (superadmin)
-```
+### Choose a check
 
-Wildcard matching is centralized in `@ottabase/utils/permissions` and shared by RBAC, auth session derivation, OttaORM
-models/RLS, and the app's route guards. Only exact `resource:action` pairs receive wildcard expansion; malformed or
-multi-segment values can match only the same exact string. `*:*`, `brand:*`, and `*:edit` therefore behave identically
-at every enforcement layer.
+| Function                                                                    | Gives                                                                       |
+| --------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `hasPermission(caller, 'posts:update')`                                     | True or false                                                               |
+| `evaluatePermission(caller, [...], { requireAll })`                         | `{ allowed, reason, missingPermissions }`. Never use it in an `if` as it is |
+| `checkPermission(user, 'posts:update', { organizationId })`                 | Throws an `RBACError` when the answer is no                                 |
+| `withRBAC(handler, { permissions, getUserFromRequest, getOrganizationId })` | A handler that answers 401 or 403 by itself                                 |
 
-## User Model Extensions
+## Limits
 
-```typescript
-const user = await User.find('user-id');
-
-// Every method below takes a REQUIRED organizationId ('system' for platform grants) and throws
-// without one — an org-less call used to merge the user's grants from every tenant.
-
-// Role management (org-scoped; idempotent on userId + roleId + organizationId)
-await user.assignRole(roleId, assignedBy, organizationId, { cache }); // bumps the org's cache version
-await user.removeRole(roleId, organizationId, { cache });
-
-// Role checks
-await user.hasRole('admin', organizationId);
-await user.hasAnyRole(['admin', 'editor'], organizationId);
-await user.hasAllRoles(['editor', 'viewer'], organizationId);
-await user.isAdmin(organizationId);
-
-// Permission checks
-await user.hasPermission('users:read', { organizationId, cache });
-await user.hasAnyPermission(['users:read', 'posts:read'], { organizationId });
-await user.hasAllPermissions(['users:read', 'users:create'], { organizationId });
-
-// Get data
-const permissions = await user.getPermissions({ organizationId, cache });
-const roles = await user.roles({ organizationId, cache });
-```
-
-## Context Utilities
-
-There is deliberately no "read the org from the request" helper: `X-Org-Id`, `?organizationId=` and subdomains are
-client-controlled. Resolve the org with `getRequestContext` (session org, or a request hint verified against active
-membership) and the app id from server config.
-
-```typescript
-import { buildAppContext, getRequestContext, hasPermission, hasAnyRole, isOwnerOrAdmin } from '@ottabase/rbac';
-
-const reqCtx = await getRequestContext(request, env, { getAuthOptions });
-
-// Build context (no organizationId → no roles/permissions are loaded)
-const context = await buildAppContext({
-    organizationId: reqCtx.organizationId,
-    appId: reqCtx.appId,
-    user: reqCtx.user,
-    cache,
-    ipAddress: request.headers.get('cf-connecting-ip'),
-    userAgent: request.headers.get('user-agent'),
-});
-
-// Use context helpers
-if (hasPermission(context, 'posts:edit')) {
-}
-if (hasAnyRole(context, ['admin', 'editor'])) {
-}
-if (isOwnerOrAdmin(context)) {
-}
-```
-
-`hasPermission` / `hasRole` return booleans, so `if (!hasPermission(...))` denies as expected. When you need the reason
-or the missing list, use `evaluatePermission` / `evaluateRole`, which return
-`{ allowed, reason, missingPermissions | missingRoles }` (always truthy, so never put that object in an `if`).
-
-## Default Roles
-
-| Role             | Permissions                             | Description                                             |
-| ---------------- | --------------------------------------- | ------------------------------------------------------- |
-| `platform_owner` | `*:*`                                   | Bootstrapped app owner (system-scoped → platform:admin) |
-| `owner`          | org bundle incl. `org:admin` (no `*:*`) | Full org control (own tenant)                           |
-| `admin`          | org bundle incl. `org:admin` (no `*:*`) | Organization administrator (own tenant)                 |
-| `member`         | `*:read`                                | Basic read access                                       |
-
-> **Authorization is permission + scope, never role NAME.** Platform authority requires a **system-scoped** grant
-> carrying `platform:admin` (or `*:*`) — only `platform_owner` has it. Org admins hold `org:admin` **org-scoped**.
-> `assertAdmin(ctx, { scope: 'system' | 'organization' | 'either' })` reads `ctx.systemPermissions` for platform scope
-> and `ctx.permissions` for org scope; there is no role-name check. RLS `AdminOnly()` sets `requirePlatformAdmin`
-> (checked against the scope-aware `platformAdmin` flag). `Role.ensureDefaultRoles()` is create-if-missing by default;
-> `ensureDefaultRoles({ heal: true })` (run from `/__bootstrap__/seed`) additionally reconciles existing system-role
-> permission sets to the canonical values and refreshes affected sessions.
-
-Create custom roles:
-
-```typescript
-const role = await Role.create({
-    name: 'content-manager',
-    displayName: 'Content Manager',
-    description: 'Manage all content',
-    organizationId: 'org-123', // null = system role
-    permissions: ['posts:*', 'tags:*', 'media:*'],
-});
-```
-
-## Two Modes
-
-### Multi-Tenant SaaS
-
-```typescript
-// Each org is isolated
-await user.hasPermission('posts:edit', {
-    organizationId: 'org-acme', // Required
-});
-```
-
-### Single Founder
-
-Grants still live in an org — the founder's personal org, or `'system'` for platform-level grants. There is no org-less
-"global" check; omitting `organizationId` throws.
-
-```typescript
-await user.hasPermission('posts:edit', { organizationId: 'system' });
-```
-
-## Integration Examples
-
-### Worker Route
-
-```typescript
-// Cloudflare Worker
-export default {
-    async fetch(request: Request, env: Env): Promise<Response> {
-        // Membership-verified org + server-configured app id
-        const reqCtx = await getRequestContext(request, env, { getAuthOptions });
-
-        const context = await buildAppContext({
-            organizationId: reqCtx.organizationId,
-            appId: reqCtx.appId,
-            user: reqCtx.user,
-            cache: initRBACCache({ kv: createKVClient({ namespace: env.RBAC_KV }) }),
-        });
-
-        // Check permission
-        if (!hasPermission(context, 'posts:create')) {
-            return new Response('Forbidden', { status: 403 });
-        }
-
-        // ... handle request
-    },
-};
-```
-
-### `withRBAC` / `checkPermission`
-
-`withRBAC` has no default user resolver (it never reads an `x-user-id` header): `getUserFromRequest` and
-`getOrganizationId` are both required, and grants are evaluated only in that organization. A missing resolver is a 401;
-an unresolved organization grants nothing (403). `checkPermission` / `checkRole` / the decorators evaluate in
-`options.organizationId` (decorators fall back to the first argument's `organizationId`).
-
-```typescript
-import { withRBAC, checkPermission } from '@ottabase/rbac';
-
-export const handler = withRBAC(handle, {
-    permissions: 'posts:create',
-    getUserFromRequest: async (request) => (await getRequestContext(request, env, { getAuthOptions })).user,
-    getOrganizationId: async (request) => (await getRequestContext(request, env, { getAuthOptions })).organizationId,
-});
-
-await checkPermission(user, 'posts:edit', { organizationId });
-```
-
-### Audit Integration
-
-```typescript
-import { logCreate } from '@ottabase/audit';
-import { createAuditData } from '@ottabase/rbac';
-
-// Create audit log from context
-const auditData = createAuditData(context, 'create', 'post', postId, { title: 'New Post' });
-
-await logCreate('post', postId, postData, {
-    ...auditData,
-    ipAddress: context.ipAddress,
-    userAgent: context.userAgent,
-});
-```
-
-## Related Packages
-
-- **@ottabase/audit** - Audit logging with RBAC context
-- **@ottabase/ottaorm** - Models (User, Role, Permission, Organization)
-- **@ottabase/cf** - KVClient for caching
-- **@ottabase/logger** - Structured logging
-
-## Documentation
-
-- **RBAC_MULTI_TENANT_GUIDE.md** - Complete guide with UI examples
-- **TENANT_ISOLATION.md** - Security and isolation details
-- **packages/ottaorm/README.md** - Model usage and patterns
-
-## License
-
-MIT
+- It checks what a person may do, not which rows they may see. In a route of your own, put `organizationId` in the
+  query. The generic CRUD route does it with a [policy](../../docs/RBAC_MULTI_TENANT_GUIDE.md#row-level-security).
+- A permission has two parts, `resource:action`. Either may be `*`. Anything else matches only itself.
+- A person can be a member of an organization without a role in it, and then holds no permission there.

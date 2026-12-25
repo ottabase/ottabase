@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const { auditLog } = vi.hoisted(() => ({ auditLog: vi.fn() }));
 vi.mock('@ottabase/ottaorm/models', () => ({ AuditLog: { log: auditLog } }));
 
-import { withAudit } from '../middleware';
+import { Audit, withAudit } from '../middleware';
 import { logAuth, logCreate, logDelete, logFailure, logRead, logRoleAssign, logRoleRemove, logUpdate } from '../utils';
 
 const context = { userId: 'u1', organizationId: 'org-1', appId: 'web' };
@@ -46,5 +46,48 @@ describe('withAudit actor', () => {
         expect(auditLog).toHaveBeenCalledWith(
             expect.objectContaining({ userId: 'u1', userEmail: 'u@x.io', organizationId: 'org-1', appId: 'web' }),
         );
+    });
+});
+
+describe('an audit row that cannot be written', () => {
+    beforeEach(() => {
+        auditLog.mockReset().mockRejectedValue(new Error('D1 is down'));
+    });
+    const post = () => new Request('https://x.io/api', { method: 'POST' });
+
+    it('does not fail a request that is done, nor call it an error', async () => {
+        const handler = withAudit(async (_request: Request) => new Response('saved', { status: 201 }), {
+            resourceType: 'post',
+        });
+        const response = await handler(post());
+        expect(response.status).toBe(201);
+        expect(await response.text()).toBe('saved');
+        expect(auditLog).toHaveBeenCalledTimes(1);
+    });
+
+    it('nor does a getChanges that throws', async () => {
+        const handler = withAudit(async (_request: Request) => new Response('saved'), {
+            resourceType: 'post',
+            getChanges: () => Promise.reject(new Error('Body already read')),
+        });
+        expect((await handler(post())).status).toBe(200);
+    });
+
+    it("leaves a failed request with the handler's own error", async () => {
+        const handler = withAudit((_request: Request): Promise<Response> => Promise.reject(new Error('No stock')), {
+            resourceType: 'post',
+        });
+        await expect(handler(post())).rejects.toThrow('No stock');
+        expect(auditLog).toHaveBeenCalledWith(expect.objectContaining({ status: 'failure', errorMessage: 'No stock' }));
+    });
+
+    it('is the same for a method with @Audit', async () => {
+        const run = (method: () => Promise<string>) => {
+            const descriptor: PropertyDescriptor = { value: method };
+            Audit({ resourceType: 'post' })({}, 'save', descriptor);
+            return descriptor.value({}) as Promise<string>;
+        };
+        await expect(run(async () => 'saved')).resolves.toBe('saved');
+        await expect(run(() => Promise.reject(new Error('No stock')))).rejects.toThrow('No stock');
     });
 });

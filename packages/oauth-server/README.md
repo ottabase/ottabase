@@ -1,145 +1,148 @@
 # @ottabase/oauth-server
 
-An OAuth 2.1 authorization server for an Ottabase app's own MCP endpoint, so Claude, ChatGPT and Cursor can connect as a
-signed-in person after that person says yes on the app's consent page.
+Lets people connect Claude, ChatGPT or Cursor to your app by saying yes on a page, without copying a key. It is the
+OAuth 2.1 server behind the app's own [MCP endpoint](../mcp/README.md).
 
-A token resolves exactly like a personal API key: one user, one organization, one app, scopes (`read`, `write`). The MCP
-route checks it the same way and builds the same security context, so an agent connected over OAuth can do no more than
-that person could with a key.
-
-## What it does
-
-- Discovery: RFC 8414 authorization server metadata and RFC 9728 protected resource metadata. Neither touches the
-  database.
-- Clients: Client ID Metadata Documents (the `client_id` is an https URL serving the client's metadata; Claude, ChatGPT
-  and Claude Code use them) and RFC 7591 registration (Cursor, and MCP SDK clients without a metadata URL). Both give
-  public clients: no client secret ever, PKCE instead.
-- Consent: the app owns the page. It asks this package what to show, then posts the person's decision.
-- Tokens: opaque, stored only as SHA-256 hashes, bound to one app and one resource, always expiring. A refresh rotates
-  the pair; a refresh token used twice revokes everything issued from the same consent. A code used twice does the same,
-  but only after the caller proves the code verifier: client id, redirect URI and PKCE are checked first, so a stranger
-  replaying a stolen code cannot revoke the rightful holder's grant.
-
-## Endpoints
-
-| Method   | Path                                              | Who               | Does                                                         |
-| -------- | ------------------------------------------------- | ----------------- | ------------------------------------------------------------ |
-| `GET`    | `/.well-known/oauth-authorization-server`         | anyone, CORS open | RFC 8414 metadata                                            |
-| `GET`    | `/.well-known/oauth-protected-resource`           | anyone, CORS open | RFC 9728 metadata                                            |
-| `GET`    | `/.well-known/oauth-protected-resource/api/mcp`   | anyone, CORS open | The same, at the path-suffixed URL clients try first         |
-| `POST`   | `/api/oauth/register`                             | anyone, CORS open | RFC 7591 registration (JSON), rate limited                   |
-| `GET`    | `/api/oauth/authorize/request?<authorize params>` | session           | Validates the request; returns what the consent page shows   |
-| `POST`   | `/api/oauth/authorize`                            | session + CSRF    | The decision; returns where to send the browser              |
-| `POST`   | `/api/oauth/token`                                | client, CORS open | `authorization_code` (PKCE S256) and `refresh_token` (form)  |
-| `POST`   | `/api/oauth/revoke`                               | client, CORS open | RFC 7009; revokes the whole grant the token belongs to       |
-| `GET`    | `/api/oauth/connections`                          | session           | The person's connected apps                                  |
-| `DELETE` | `/api/oauth/connections/:clientId`                | session           | Disconnects one app (revokes all its tokens for this person) |
-
-The session endpoints refuse any request that carries an `Authorization` header, so no API key or access token ever acts
-on them, and they are never CORS open. The wire endpoints never read a cookie.
-
-Wire errors follow RFC 6749 5.2 (`{ error, error_description }`, `Cache-Control: no-store`). Session endpoint errors use
-the app's usual `errorResponse` body (`{ error, code }`), and successes are wrapped in `{ data }`.
+What a connected agent can do is the same as with a personal key: one person, in one organization, reading or also
+writing. [Agent access](../../docs/AGENT_ACCESS.md) explains it for the maker of an app.
 
 ## Install
 
-```typescript
-// apps/otta-web/ottabase/packages/oauth-server.ts
-import { createOAuthServer, createOAuthServerPackage } from '@ottabase/oauth-server';
-
-export const oauthServer = createOAuthServer<CloudflareEnv>({
-    appId: (env) => getAppId(env),
-    // The app's session: the user and their ACTIVE organization memberships. `system` is dropped here anyway.
-    resolveSession: async (request, env) => sessionWithOrganizations(request, env),
-    // The app's CSRF and Origin check for the decision post. Return a Response to refuse.
-    verifyConsent: (request, env, body) => verifyCsrf(request, env, body.csrf),
-    rateLimit: (env, key, request) => enforceRateLimit(request, env, `oauth:${key}`),
-    resourceName: 'Acme',
-});
-
-export const oauthServerPackage = createOAuthServerPackage<CloudflareEnv>({ server: oauthServer });
+```bash
+pnpm otta add oauth-server my-app
 ```
 
-List `oauthServerPackage` in `ottabase/packages.ts` and re-export `@ottabase/oauth-server/schema` where the app gathers
-its schema. That installs the `oauth_clients`, `oauth_codes` and `oauth_tokens` tables, their models (no policies: they
-are not reachable through generic CRUD or the admin hub), both mounts, and the `oauth-server:prune` cron handler.
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/oauth-server.ts` and
+the line in the package list. Then [run the migrations](../kernel/README.md#install-packages-in-an-app) to create its
+tables. otta-web and the `saas` preset already have it, with the consent page at `/oauth/authorize` and the **Connected
+apps** card on the profile page.
 
-### Options
+It only works where the app and the Worker have one address. In development they are on two ports, so use a key there.
 
-| Option                                         | Default                | Notes                                                                                                           |
-| ---------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `appId(env)`                                   | required               | Every row is stamped with it; tokens from another app fail                                                      |
-| `resolveSession(request, env)`                 | required               | `{ userId, organizations: [{ id, name }] }` or null                                                             |
-| `verifyConsent(request, env, body)`            | required               | CSRF and Origin check on the decision                                                                           |
-| `rateLimit?(env, key, request)`                | none                   | `key` is `register`, `authorize`, `token` or `revoke`                                                           |
-| `scopes`                                       | `read`, `write`        | Name to the sentence the consent page shows                                                                     |
-| `defaultScopes`                                | `['read']`             | Granted when a client asks for no scope                                                                         |
-| `requiredScopes`                               | `defaultScopes`        | In every grant whatever the client asked; consent shows them locked. Must be a subset of `scopes`               |
-| `resourcePath`                                 | `/api/mcp`             | The protected resource every token is bound to                                                                  |
-| `resourceName`                                 | none                   | `resource_name` in the protected resource metadata                                                              |
-| `consentPath`                                  | `/oauth/authorize`     | The app's consent page: the metadata's `authorization_endpoint`                                                 |
-| `basePath`                                     | `/api/oauth`           | Keep it under `/api/`                                                                                           |
-| `accessTokenTtl`, `refreshTokenTtl`, `codeTtl` | 1 hour, 30 days, 60 s  | Seconds. Each refresh starts a new refresh period                                                               |
-| `accessTokenPrefix`, `refreshTokenPrefix`      | `oat_`, `ort_`         | A route tells an access token from an API key by the prefix                                                     |
-| `clientMetadataDocuments`                      | `true`                 | Accept https URL client ids                                                                                     |
-| `dynamicRegistration`                          | `true`                 | Accept RFC 7591 registration                                                                                    |
-| `fetch`                                        | global `fetch`         | For metadata documents                                                                                          |
-| `now`, `random`                                | `Date.now`, Web Crypto | For tests                                                                                                       |
-| `onEvent?(env, event)`                         | none                   | `token.issued`, `token.refreshed`, `token.refresh_reuse`, `code.reuse`, `token.revoked`. Never carries a secret |
+## Quick example
 
-## The consent page
+Give the address of the MCP server to Claude, ChatGPT or Cursor: `https://app.example.com/api/mcp`. The rest follows:
 
-`/oauth/authorize` in the app's SPA. The client sends the browser there with the authorization request in the query.
+1. The client asks without a key. The 401 it gets says where to sign in.
+2. It registers itself, and sends the person to the consent page.
+3. The person signs in, picks an organization and agrees.
+4. The client gets an access token for an hour, and a refresh token.
 
-1. `GET /api/oauth/authorize/request?<the same query>`.
-    - `200 { data }`: show it. `data.client.name` is what the client calls itself; for a metadata document client also
-      show `data.client.host`, the domain that vouches for it. Show `data.redirectHost`, and warn when
-      `data.loopbackRedirect` is true (any program on the person's machine can receive that redirect). List
-      `data.scopes` (each `{ name, description, required }`; show a required scope locked on, it is in every grant) and
-      let the person pick one of `data.organizations`.
-    - `200 { data: { refused: { message, returnTo, returnHost } } }`: the request is bad but the client is real. Show
-      `message` and a button back to `returnHost`; follow `returnTo` only when the person clicks it. Anyone can register
-      a client, so leaving on load would make your app a redirector to any address.
-    - `400`, `403` (`NO_ORGANIZATION`) or `401`: show the error, redirect nowhere. Send a `401` to sign in and back.
-2. `POST /api/oauth/authorize` with JSON
-   `{ ...the query params, organizationId, approve: true | false, grantedScopes?, csrf }`. `grantedScopes` narrows what
-   was asked; it can never add to it, and the required scopes ride along whatever it says. Everything is validated
-   again; nothing the page sends is trusted.
-3. `200 { data: { redirectTo } }`: `window.location.assign(data.redirectTo)`. It carries `code`, `state` and `iss`, or
-   `error`, `state` and `iss`.
+## Protect a route with a token
 
-## Protecting the MCP route
+`mcp.ts` in otta-web does this for you. For a route of your own:
 
 ```typescript
-const token = bearerOf(request);
-if (oauthServer.isToken(token)) {
-    const verified = await oauthServer.verify(env, token, url.origin);
-    if (!verified) return unauthorized(oauthServer.challenge(url.origin, 'invalid_token'));
-    // verified: { userId, organizationId, appId, scopes, clientId, tokenId, resource, expiresAt }
-    // Build the security context from userId + organizationId exactly as for an API key; that re-checks membership.
+import { apiKeys } from '../../ottabase/packages/apikeys';
+import { oauthServer } from '../../ottabase/packages/oauth-server';
+import { errorResponse } from '@ottabase/utils/http-errors';
+
+const { origin } = new URL(request.url);
+const verified = await oauthServer.verify(env, apiKeys.readToken(request) ?? '', origin);
+if (!verified) {
+    const refused = errorResponse('Connect again', 401);
+    refused.headers.set('WWW-Authenticate', oauthServer.challenge(origin, 'invalid_token'));
+    return refused;
 }
-// No credential at all: 401 with WWW-Authenticate: oauthServer.challenge(url.origin). That starts the client's sign-in.
+console.log(verified.userId, verified.organizationId, verified.scopes);
 ```
 
-## Read-only mode
+A token says who it was given to, not that they are still a member. Check that before you act on it.
+`oauthServer.isToken(token)` tells an access token from an API key.
 
-The app's read-only killswitch refuses every `POST`, `PUT`, `PATCH` and `DELETE` except `/api/mcp`, so while it is on no
-client can register, no one can consent, and no token is issued or refreshed. Access tokens already issued keep working
-until they expire (an hour at most), then clients have to reconnect once the switch is off. Revocation (`POST /revoke`)
-and disconnecting (`DELETE /connections/:clientId`) wait as well.
+## Build your own consent page
 
-`DELETE /connections/:clientId` has no consent hook of its own. What keeps another site from calling it is the browser:
-a cross-origin `DELETE` needs a CORS preflight, which the app answers for its own origins only, and the session cookie
-is `SameSite=Lax`. Keep both if you change the app's CORS or cookie settings.
+otta-web has one in `src/pages/oauth/OAuthConsentPage.tsx`. A page of your own does three things, in this order.
 
-## Out of scope
+### Ask what to show
 
-- Confidential clients, client secrets, `private_key_jwt`. Every client is public and proves itself with PKCE. ChatGPT's
-  metadata document declares `private_key_jwt`; it is accepted and treated as public, since this server advertises only
-  `none`.
-- OpenID Connect (ID tokens, userinfo, `jwks_uri`), JWT access tokens, token introspection.
-- Step-up authorization (`insufficient_scope` and a second consent). The 401 challenge asks for every scope and the
-  person narrows on the consent page.
-- Device flow, client credentials, token exchange.
-- Pushing a revoked membership into existing tokens: the security context built from a token re-checks membership on
-  every request instead.
+Call `GET /api/oauth/authorize/request` with the query string that the page was opened with.
+
+| Answer                                       | What to do                                                                             |
+| -------------------------------------------- | -------------------------------------------------------------------------------------- |
+| 200 with `client`, `scopes`, `organizations` | Show them, and let the person choose                                                   |
+| 200 with `refused`                           | Show `refused.message`, and a button to `refused.returnTo`. Never go there by yourself |
+| 401                                          | Send them to sign in, and back                                                         |
+| 400 or 403                                   | Show the error                                                                         |
+
+Always show `redirectHost`, the place they will be sent to. When `client.host` is there, that domain vouches for the
+name; without it, anybody can have typed the name. Warn when `loopbackRedirect` is true, because any program on their
+computer could be the one listening. A scope with `required` cannot be unticked.
+
+### Send the decision
+
+Send `POST /api/oauth/authorize` with the same values as JSON, and `organizationId`, `approve`, `csrf`, and
+`grantedScopes` if they chose fewer. Everything is checked again.
+
+### Go where the answer says
+
+Follow `data.redirectTo`.
+
+## Reference
+
+### Entry points
+
+| Import                          | Holds                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------- |
+| `@ottabase/oauth-server`        | `createOAuthServer`, `createOAuthServerPackage`, the models and the types |
+| `@ottabase/oauth-server/schema` | The tables                                                                |
+
+### Options of `createOAuthServer`
+
+`appId`, `resolveSession` and `verifyConsent` are required. The composition has all three. The rest:
+
+| Option                                         | Meaning                                                              | Default                    |
+| ---------------------------------------------- | -------------------------------------------------------------------- | -------------------------- |
+| `scopes`                                       | Each scope, with the sentence people read                            | `read` and `write`         |
+| `defaultScopes`                                | Given when the client asks for none                                  | `['read']`                 |
+| `requiredScopes`                               | In every grant                                                       | The default scopes         |
+| `resourceName`                                 | The name of your app, for clients                                    | None                       |
+| `resourcePath`                                 | What the tokens are for                                              | `/api/mcp`                 |
+| `consentPath`                                  | Where the consent page is                                            | `/oauth/authorize`         |
+| `basePath`                                     | Where the routes are. Keep it under `/api/`                          | `/api/oauth`               |
+| `accessTokenTtl`, `refreshTokenTtl`, `codeTtl` | How long each lasts, in seconds                                      | An hour, 30 days, a minute |
+| `accessTokenPrefix`, `refreshTokenPrefix`      | How each starts                                                      | `oat_`, `ort_`             |
+| `clientMetadataDocuments`                      | Allow clients that are known by a web address, as Claude and ChatGPT | `true`                     |
+| `dynamicRegistration`                          | Allow clients that register themselves, as Cursor                    | `true`                     |
+| `rateLimit(env, key, request)`                 | A limit on `register`, `authorize`, `token` and `revoke`             | None                       |
+| `onEvent(env, event)`                          | Told of every token given, refreshed, revoked or used twice          | None                       |
+
+### Tables
+
+`oauth_clients`, `oauth_codes` and `oauth_tokens`. Codes and tokens are kept as SHA-256 hashes. The generic API and the
+CrudHub do not serve them.
+
+### Routes
+
+For clients. Open to every origin, and they never read a cookie:
+
+| Route                                                         | Does                                                  |
+| ------------------------------------------------------------- | ----------------------------------------------------- |
+| `GET /.well-known/oauth-authorization-server`                 | Describes the server (RFC 8414)                       |
+| `GET /.well-known/oauth-protected-resource`, also `…/api/mcp` | Says which server guards the endpoint (RFC 9728)      |
+| `POST /api/oauth/register`                                    | Registers a client (RFC 7591)                         |
+| `POST /api/oauth/token`                                       | Gives or refreshes tokens. PKCE with S256 is required |
+| `POST /api/oauth/revoke`                                      | Ends a connection (RFC 7009)                          |
+
+For the signed-in person. A request with an `Authorization` header is refused, so an agent cannot act here:
+
+| Route                                     | Does                        |
+| ----------------------------------------- | --------------------------- |
+| `GET /api/oauth/authorize/request`        | What the consent page shows |
+| `POST /api/oauth/authorize`               | The decision                |
+| `GET /api/oauth/connections`              | Their connected apps        |
+| `DELETE /api/oauth/connections/:clientId` | Disconnects one             |
+
+### Scheduled tasks
+
+`oauth-server:prune`, daily at 03:23, deletes codes and tokens that ended more than a day ago.
+
+## Limits
+
+- Using a refresh token or a code twice ends the whole connection. Somebody may have a copy.
+- While the app is in read-only mode, nobody can connect, refresh, revoke or disconnect. Tokens that exist work until
+  they end.
+- Every client is public. There are no client secrets, no OpenID Connect, no JWT access tokens, no device flow and no
+  second request for more scopes.
+- What protects `DELETE /connections/:clientId` from other sites is the app's CORS rules and its `SameSite=Lax` cookie.
+  Keep both.

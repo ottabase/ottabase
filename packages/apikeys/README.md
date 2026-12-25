@@ -1,70 +1,101 @@
 # @ottabase/apikeys
 
-API keys for the end users of an Ottabase app: hashed at rest, scoped, expiring, revocable, shown once, verified in one
-lookup.
+Gives your customers keys to call your API from their own programs. A key has scopes and an end date, can be revoked,
+and is shown once.
 
-Not the operator's provider keys (that is `@ottabase/ottaai`). These are the keys a customer creates to call YOUR API
-from their own code, their widget embed, their CI, their metrics exporter. Every product that exposes an API, an ingest
-endpoint or an embeddable widget needs them.
+These are keys you hand out. Keys that you use yourself, such as OpenAI's, belong to
+[`@ottabase/ottaai`](../ottaai/README.md).
 
 ## Install
 
 ```bash
-pnpm add @ottabase/apikeys
+pnpm otta add apikeys my-app
 ```
 
-```typescript
-// apps/otta-web/ottabase/packages/apikeys.ts
-import { createApiKeys, createApiKeysPackage } from '@ottabase/apikeys';
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/apikeys.ts` and the
+line in the package list. Then [run the migrations](../kernel/README.md#install-packages-in-an-app) to create its table.
+otta-web and the `saas` preset already have it.
 
-export const apiKeys = createApiKeys<CloudflareEnv>({
-    prefix: 'ok_live_',
-    // A rate limit per key, with the app's limiter. Return a Response to refuse.
-    afterVerify: (env, key, request) => enforceRateLimit(request, env, `apikey:${key.id}`),
-});
+## Quick example
+
+Protect a route:
+
+```typescript
+import { apiKeys } from '../../ottabase/packages/apikeys';
+
+const auth = await apiKeys.authenticate(request, env, { scopes: ['events:ingest'] });
+if (auth instanceof Response) return auth;
+
+const { organizationId, userId, appId } = auth.subject;
+```
+
+`authenticate` answers 401 when there is no good key, and 403 when the key lacks a scope. The subject says whose key it
+is. Store it with what you save, and do not believe an organization in the body.
+
+The customer sends the key in either header:
+
+```bash
+curl https://app.example.com/api/ingest -H "Authorization: Bearer ok_live_…"
+curl https://app.example.com/api/ingest -H "X-Api-Key: ok_live_…"
+```
+
+## Choose the scopes
+
+Scopes are words you make up. List them in the composition, and nobody can ask for another:
+
+```typescript
+import { createApiKeys, createApiKeysPackage } from '@ottabase/apikeys';
+import { resolvePackageCaller } from './caller';
+
+export const apiKeys = createApiKeys<CloudflareEnv>({ prefix: 'ok_live_' });
 
 export const apiKeysPackage = createApiKeysPackage<CloudflareEnv>({
     keys: apiKeys,
-    resolveCaller,
+    resolveCaller: resolvePackageCaller,
     allowedScopes: ['read', 'write', 'events:ingest'],
 });
 ```
 
-List `apiKeysPackage` in `ottabase/packages.ts`: the `api_keys` table, its model and RLS policy, and the self-service
-routes under `/api/keys` are installed.
+The scope `*` allows everything. `agent:read` and `agent:write` belong to [agent access](../mcp/README.md).
 
-## Protect a route
+## Let people make their own
 
-```typescript
-router.post('/api/ingest', async (c) => {
-    const auth = await apiKeys.authenticate(c.req, c.env, { scopes: ['events:ingest'] });
-    if (auth instanceof Response) return auth; // 401 (missing, malformed, unknown, revoked, expired) or 403 (scope)
-    // auth.subject is { appId, organizationId, userId }: who this key belongs to. Stamp tenancy from it, never from the body.
-    return ingest(auth.subject, await c.req.json());
-});
-```
+The page is yours to build. The routes are there, under `/api/keys`:
 
-Keys are read from `Authorization: Bearer <key>` or `X-Api-Key`. A verified key's `lastUsedAt` is written back at most
-once a minute.
+| Route         | Does                                                                                              |
+| ------------- | ------------------------------------------------------------------------------------------------- |
+| `GET /`       | The caller's keys. With `?scope=organization`, the organization's                                 |
+| `POST /`      | Makes one from `name`, `scopes` and `expiresAt` (milliseconds). The answer has the key, this once |
+| `DELETE /:id` | Revokes one                                                                                       |
 
-## Self-service routes
+Send `scope: 'organization'` with `POST` to make a key for the whole organization. That takes somebody who manages it,
+and such a key has no `userId`.
 
-| Method   | Path   | Who       | Does                                                              |
-| -------- | ------ | --------- | ----------------------------------------------------------------- |
-| `GET`    | `/`    | signed in | Lists the caller's personal keys; `?scope=organization` the org's |
-| `POST`   | `/`    | signed in | Issues one; the response carries the plaintext **once**           |
-| `DELETE` | `/:id` | signed in | Revokes a personal key, or an organization key for a manager      |
+From code, `apiKeys` has `issue`, `list`, `revoke` and `verify` as well.
 
-`POST` with `scope: 'organization'` issues an organization-wide key (managers only), whose requests resolve to the
-organization with no user.
+## Reference
 
-## Design notes
+### Entry points
 
-- **Only the SHA-256 is stored.** The visible head (`ok_live_ab12cd34`) is kept for display; the plaintext exists in the
-  response that created it and nowhere else.
-- **A recognisable prefix** so a leaked key is caught by secret scanners and obvious in a log.
-- **Scopes are the host's vocabulary.** `*` grants everything; pass `allowedScopes` to the router to stop customers
-  inventing them.
-- **Rate limiting is a hook, not a feature.** `afterVerify` runs after a key verifies, so the app's own limiter (the
-  Cloudflare Rate Limiting binding behind `enforceRateLimit`) applies per key.
-- At most 25 active keys per subject by default (`maxKeysPerSubject`).
+| Import                     | Holds                                              |
+| -------------------------- | -------------------------------------------------- |
+| `@ottabase/apikeys`        | `createApiKeys`, `createApiKeysPackage`, the types |
+| `@ottabase/apikeys/schema` | The table                                          |
+
+### Options of `createApiKeys`
+
+| Option              | Meaning                                                                           | Default    |
+| ------------------- | --------------------------------------------------------------------------------- | ---------- |
+| `prefix`            | How a key starts, so that people and scanners recognize it                        | `ok_live_` |
+| `maxKeysPerSubject` | Keys one person or organization may have at a time                                | 25         |
+| `touchIntervalMs`   | How often the time of last use is saved                                           | One minute |
+| `afterVerify`       | Runs after a good key. Return a response to refuse. otta-web limits the rate here | None       |
+
+### Tables
+
+`api_keys`. It holds a SHA-256 of the key and its first characters, never the key.
+
+## Limits
+
+- A lost key cannot be shown again. Revoke it and make a new one.
+- Without `afterVerify`, a key has no rate limit.

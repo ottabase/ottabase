@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/apikeys",
     "version": "0.1.0",
-    "description": "API keys for the end users of an Ottabase app: hashed at rest, scoped, expiring, revocable, shown once, verified in one lookup",
+    "description": "API keys for your customers.",
     "ottabase": {
         "key": "apikeys",
         "factory": "createApiKeysPackage",

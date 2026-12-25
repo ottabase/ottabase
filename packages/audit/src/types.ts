@@ -85,5 +85,4 @@ export interface AuditMiddlewareOptions {
     getResourceId?: (request: Request, params?: any) => string | Promise<string | undefined>;
     getChanges?: (request: Request, params?: any) => Record<string, any> | Promise<Record<string, any> | undefined>;
     includeRequestBody?: boolean;
-    includeResponseBody?: boolean;
 }

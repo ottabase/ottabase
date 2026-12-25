@@ -85,6 +85,7 @@ export {
     signOut,
     verifyEmail,
     type AuthClientOptions,
+    type AuthRefusal,
     type AuthResponse,
     type AuthSession,
     type SessionFetchResult,

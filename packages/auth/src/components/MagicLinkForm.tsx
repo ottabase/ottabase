@@ -1,15 +1,24 @@
-import React, { useState } from 'react';
-import { Button, Input, Label, Alert, AlertDescription, Spinner } from '@ottabase/ui';
-import { Mail, CheckCircle2 } from 'lucide-react';
+import { Field, FieldDescription, FieldError, FieldLabel, Input, cn } from '@ottabase/ui';
+import React, { useRef, useState } from 'react';
+import { emailProblem } from './email-rule';
+import { EmailSent } from './EmailSent';
+import { SubmitButton } from './SubmitButton';
 
 export interface MagicLinkFormProps {
     onSubmit: (email: string) => Promise<void>;
     isLoading?: boolean;
     error?: string;
+    /** The link was sent: the form gives way to where it went, with "send again" and a way back. */
     success?: boolean;
+    /** Called when the person goes back to type another address, so a parent holding `success` can clear it. */
+    onReset?: () => void;
     emailLabel?: string;
     submitButtonText?: string;
-    successMessage?: string;
+    /** Said once the link is sent. Default: where it went, and that it works once for 15 minutes. */
+    successMessage?: React.ReactNode;
+    /** Controlled address, when the parent needs it too (LoginForm keeps it when the method changes). */
+    email?: string;
+    onEmailChange?: (email: string) => void;
     /** A bot check (the `useTurnstile` widget) rendered above the submit button. */
     botCheck?: React.ReactNode;
     className?: string;
@@ -20,75 +29,95 @@ export function MagicLinkForm({
     isLoading = false,
     error,
     success = false,
+    onReset,
     emailLabel = 'Email',
-    submitButtonText = 'Send magic link',
-    successMessage = 'Check your email for a login link!',
+    submitButtonText = 'Email me a sign-in link',
+    successMessage,
+    email: controlledEmail,
+    onEmailChange,
     botCheck,
     className = '',
 }: MagicLinkFormProps) {
-    const [email, setEmail] = useState('');
+    const [ownEmail, setOwnEmail] = useState('');
+    const [problem, setProblem] = useState<string>();
+    // `success` belongs to the parent and may stay true while another address is typed
+    const [changing, setChanging] = useState(false);
+    const field = useRef<HTMLInputElement>(null);
+    const email = controlledEmail ?? ownEmail;
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        await onSubmit(email);
+    const setEmail = (value: string) => {
+        setOwnEmail(value);
+        onEmailChange?.(value);
+        setProblem(undefined);
     };
 
-    if (success) {
+    const handleSubmit = async (event: React.FormEvent) => {
+        event.preventDefault();
+        const next = emailProblem(email);
+        setProblem(next);
+        if (next) return field.current?.focus();
+        await onSubmit(email.trim());
+        setChanging(false);
+    };
+
+    if (success && !changing) {
         return (
-            <div className={`space-y-4 ${className}`}>
-                <Alert className="border-green-500">
-                    <CheckCircle2 className="h-4 w-4 text-green-500" />
-                    <AlertDescription className="text-green-700">{successMessage}</AlertDescription>
-                </Alert>
-                <p className="text-sm text-muted-foreground text-center">
-                    Didn't receive it?{' '}
-                    <Button
-                        type="button"
-                        variant="link"
-                        size="sm"
-                        onClick={() => window.location.reload()}
-                        className="px-0"
-                    >
-                        Try again
-                    </Button>
-                </p>
-            </div>
+            <EmailSent
+                email={email}
+                onResend={() => onSubmit(email.trim())}
+                onChangeEmail={() => {
+                    setChanging(true);
+                    onReset?.();
+                }}
+                isLoading={isLoading}
+                error={error}
+                botCheck={botCheck}
+                className={className}
+            >
+                {successMessage ?? (
+                    <>
+                        We sent a sign-in link to{' '}
+                        <strong className="break-words font-medium text-foreground">{email.trim()}</strong>. It works
+                        once, for 15 minutes.
+                    </>
+                )}
+            </EmailSent>
         );
     }
 
+    const said = problem ?? error;
     return (
-        <form onSubmit={handleSubmit} className={`space-y-4 ${className}`}>
-            {error && (
-                <Alert variant="destructive">
-                    <AlertDescription>{error}</AlertDescription>
-                </Alert>
-            )}
-
-            <div className="space-y-2">
-                <Label htmlFor="email">{emailLabel}</Label>
-                <div className="relative">
-                    <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
-                    <Input
-                        id="email"
-                        type="email"
-                        placeholder="name@example.com"
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        disabled={isLoading}
-                        required
-                        autoComplete="email"
-                        className="pl-10"
-                    />
-                </div>
-                <p className="text-xs text-muted-foreground">We'll send you a login link</p>
-            </div>
+        <form noValidate onSubmit={handleSubmit} className={cn('flex flex-col gap-5', className)}>
+            <Field className="gap-1.5">
+                <FieldLabel htmlFor="email">{emailLabel}</FieldLabel>
+                <Input
+                    ref={field}
+                    id="email"
+                    name="email"
+                    type="email"
+                    value={email}
+                    onChange={(event) => setEmail(event.target.value)}
+                    disabled={isLoading}
+                    required
+                    autoComplete="email"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    aria-invalid={said ? true : undefined}
+                    aria-describedby={said ? 'email-error' : 'email-hint'}
+                    className="h-11 text-base sm:text-sm"
+                />
+                {said ? (
+                    <FieldError id="email-error">{said}</FieldError>
+                ) : (
+                    <FieldDescription id="email-hint">No password needed. The link signs you in.</FieldDescription>
+                )}
+            </Field>
 
             {botCheck}
 
-            <Button type="submit" className="w-full" disabled={isLoading}>
-                {isLoading && <Spinner className="mr-2 h-4 w-4" />}
+            <SubmitButton state={isLoading ? 'busy' : 'idle'} busyLabel="Sending the link">
                 {submitButtonText}
-            </Button>
+            </SubmitButton>
         </form>
     );
 }

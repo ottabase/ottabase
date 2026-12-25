@@ -1,6 +1,10 @@
-import React, { useState } from 'react';
-import { Button, Input, Label, Alert, AlertDescription, Spinner, PasswordInput } from '@ottabase/ui';
-import { CheckCircle2 } from 'lucide-react';
+import { Checkbox, Field, FieldError, FieldLabel, Input, Label, cn } from '@ottabase/ui';
+import { Check } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { emailProblem } from './email-rule';
+import { PasswordField } from './PasswordField';
+import { checkPassword, inWords } from './password-rule';
+import { SubmitButton } from './SubmitButton';
 
 export interface RegisterFormData {
     name: string;
@@ -9,10 +13,16 @@ export interface RegisterFormData {
     confirmPassword: string;
 }
 
+type Problems = Partial<Record<keyof RegisterFormData | 'terms', React.ReactNode>>;
+
 export interface RegisterFormProps {
     onSubmit: (data: RegisterFormData) => Promise<void>;
     isLoading?: boolean;
+    /** Why the account was not made, when it is about no one field. Said above the button. */
     error?: string;
+    /** What the server refused, by field: said beside it ("This address already has an account"). */
+    fieldErrors?: Partial<Record<keyof RegisterFormData, React.ReactNode>>;
+    /** The account is made: the button says so and the form rests. */
     success?: boolean;
     nameLabel?: string;
     emailLabel?: string;
@@ -30,17 +40,21 @@ export interface RegisterFormProps {
     className?: string;
 }
 
+/** Field order, for sending the person to the first thing to fix. */
+const ORDER = ['name', 'email', 'password', 'confirmPassword', 'terms'] as const;
+
 export function RegisterForm({
     onSubmit,
     isLoading = false,
     error,
+    fieldErrors,
     success = false,
-    nameLabel = 'Full Name',
+    nameLabel = 'Name',
     emailLabel = 'Email',
     passwordLabel = 'Password',
-    confirmPasswordLabel = 'Confirm Password',
-    submitButtonText = 'Create Account',
-    successMessage = 'Account created successfully!',
+    confirmPasswordLabel = 'Password again',
+    submitButtonText = 'Create account',
+    successMessage = 'Account created',
     showTermsCheckbox = false,
     termsText = 'I agree to the Terms of Service and Privacy Policy',
     onTermsClick,
@@ -55,191 +69,163 @@ export function RegisterForm({
         confirmPassword: '',
     });
     const [acceptedTerms, setAcceptedTerms] = useState(false);
-    const [validationErrors, setValidationErrors] = useState<Record<string, string>>({});
+    const [problems, setProblems] = useState<Problems>({});
+    const form = useRef<HTMLFormElement>(null);
+    const busy = isLoading || success;
 
-    const validateForm = (): boolean => {
-        const errors: Record<string, string> = {};
-
-        // Name validation
-        if (!formData.name.trim()) {
-            errors.name = 'Name is required';
-        } else if (formData.name.trim().length < 2) {
-            errors.name = 'Name must be at least 2 characters';
-        }
-
-        // Email validation
-        if (!formData.email) {
-            errors.email = 'Email is required';
-        } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
-            errors.email = 'Invalid email address';
-        }
-
-        // Password validation
-        if (!formData.password) {
-            errors.password = 'Password is required';
-        } else if (formData.password.length < 8) {
-            errors.password = 'Password must be at least 8 characters';
-        } else if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9])/.test(formData.password)) {
-            errors.password = 'Password must contain uppercase, lowercase, number, and special character';
-        }
-
-        // Confirm password validation
-        if (!formData.confirmPassword) {
-            errors.confirmPassword = 'Please confirm your password';
-        } else if (formData.password !== formData.confirmPassword) {
-            errors.confirmPassword = 'Passwords do not match';
-        }
-
-        // Terms acceptance
-        if (showTermsCheckbox && !acceptedTerms) {
-            errors.terms = 'You must accept the terms and conditions';
-        }
-
-        setValidationErrors(errors);
-        return Object.keys(errors).length === 0;
+    const goToFirst = (found: Problems) => {
+        const first = ORDER.find((field) => found[field]);
+        if (first) form.current?.querySelector<HTMLElement>(`#${first}`)?.focus();
     };
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
+    // What the server refused lands on its field, and clears as soon as that field changes
+    useEffect(() => {
+        if (!fieldErrors || !Object.values(fieldErrors).some(Boolean)) return;
+        setProblems((prev) => ({ ...prev, ...fieldErrors }));
+        goToFirst(fieldErrors);
+    }, [fieldErrors]);
 
-        if (!validateForm()) {
-            return;
-        }
+    const findProblems = (): Problems => {
+        const { name, email, password, confirmPassword } = formData;
+        const { accepted, missing } = checkPassword(password);
+        return {
+            name: !name.trim() ? 'Enter your name.' : name.trim().length < 2 ? 'Use at least 2 characters.' : undefined,
+            email: emailProblem(email),
+            password: !password ? 'Choose a password.' : accepted ? undefined : `Add ${inWords(missing)}.`,
+            confirmPassword: !confirmPassword
+                ? 'Type the password once more.'
+                : confirmPassword !== password
+                  ? 'The two passwords are different.'
+                  : undefined,
+            terms: showTermsCheckbox && !acceptedTerms ? 'Agree to the terms to create an account.' : undefined,
+        };
+    };
 
+    const handleSubmit = async (event: React.FormEvent) => {
+        event.preventDefault();
+        const found = findProblems();
+        setProblems(found);
+        if (Object.values(found).some(Boolean)) return goToFirst(found);
         await onSubmit(formData);
     };
 
-    const handleChange = (field: keyof RegisterFormData, value: string) => {
+    const change = (field: keyof RegisterFormData) => (event: React.ChangeEvent<HTMLInputElement>) => {
+        const { value } = event.target;
         setFormData((prev) => ({ ...prev, [field]: value }));
-        // Clear validation error for this field
-        if (validationErrors[field]) {
-            setValidationErrors((prev) => {
-                const newErrors = { ...prev };
-                delete newErrors[field];
-                return newErrors;
-            });
-        }
+        setProblems((prev) => ({ ...prev, [field]: undefined }));
     };
 
-    if (success) {
-        return (
-            <div className={`space-y-4 ${className}`}>
-                <Alert className="border-green-500">
-                    <CheckCircle2 className="h-4 w-4 text-green-500" />
-                    <AlertDescription className="text-green-700">{successMessage}</AlertDescription>
-                </Alert>
-            </div>
-        );
-    }
+    const text = (field: 'name' | 'email', label: string, props: React.ComponentProps<typeof Input>) => (
+        <Field className="gap-1.5">
+            <FieldLabel htmlFor={field}>{label}</FieldLabel>
+            <Input
+                id={field}
+                name={field}
+                value={formData[field]}
+                onChange={change(field)}
+                disabled={busy}
+                required
+                aria-invalid={problems[field] ? true : undefined}
+                aria-describedby={problems[field] ? `${field}-error` : undefined}
+                className="h-11 text-base sm:text-sm"
+                {...props}
+            />
+            {problems[field] && <FieldError id={`${field}-error`}>{problems[field]}</FieldError>}
+        </Field>
+    );
 
+    const matches = formData.confirmPassword.length > 0 && formData.confirmPassword === formData.password;
     return (
-        <form onSubmit={handleSubmit} className={`space-y-4 ${className}`}>
-            {error && (
-                <Alert variant="destructive">
-                    <AlertDescription>{error}</AlertDescription>
-                </Alert>
-            )}
+        <form ref={form} noValidate onSubmit={handleSubmit} className={cn('flex flex-col gap-5', className)}>
+            {text('name', nameLabel, { type: 'text', autoComplete: 'name' })}
+            {text('email', emailLabel, {
+                type: 'email',
+                autoComplete: 'email',
+                autoCapitalize: 'none',
+                spellCheck: false,
+            })}
 
-            <div className="space-y-2">
-                <Label htmlFor="name">{nameLabel}</Label>
-                <Input
-                    id="name"
-                    type="text"
-                    placeholder="John Doe"
-                    value={formData.name}
-                    onChange={(e) => handleChange('name', e.target.value)}
-                    disabled={isLoading}
-                    required
-                    autoComplete="name"
-                />
-                {validationErrors.name && <p className="text-xs text-destructive">{validationErrors.name}</p>}
-            </div>
-
-            <div className="space-y-2">
-                <Label htmlFor="email">{emailLabel}</Label>
-                <Input
-                    id="email"
-                    type="email"
-                    placeholder="name@example.com"
-                    value={formData.email}
-                    onChange={(e) => handleChange('email', e.target.value)}
-                    disabled={isLoading}
-                    required
-                    autoComplete="email"
-                />
-                {validationErrors.email && <p className="text-xs text-destructive">{validationErrors.email}</p>}
-            </div>
-
-            <div className="space-y-2">
-                <Label htmlFor="password">{passwordLabel}</Label>
-                <PasswordInput
-                    id="password"
-                    value={formData.password}
-                    onChange={(e) => handleChange('password', e.target.value)}
-                    disabled={isLoading}
-                    required
-                    autoComplete="new-password"
-                />
-                {validationErrors.password && <p className="text-xs text-destructive">{validationErrors.password}</p>}
-                <p className="text-xs text-muted-foreground">
-                    At least 8 characters with uppercase, lowercase, number, and symbol
-                </p>
-            </div>
-
-            <div className="space-y-2">
-                <Label htmlFor="confirmPassword">{confirmPasswordLabel}</Label>
-                <PasswordInput
-                    id="confirmPassword"
-                    value={formData.confirmPassword}
-                    onChange={(e) => handleChange('confirmPassword', e.target.value)}
-                    disabled={isLoading}
-                    required
-                    autoComplete="new-password"
-                />
-                {validationErrors.confirmPassword && (
-                    <p className="text-xs text-destructive">{validationErrors.confirmPassword}</p>
-                )}
-            </div>
+            <PasswordField
+                id="password"
+                name="password"
+                label={passwordLabel}
+                value={formData.password}
+                onChange={change('password')}
+                disabled={busy}
+                required
+                autoComplete="new-password"
+                error={problems.password}
+                showStrength
+            />
+            <PasswordField
+                id="confirmPassword"
+                name="confirmPassword"
+                label={confirmPasswordLabel}
+                value={formData.confirmPassword}
+                onChange={change('confirmPassword')}
+                disabled={busy}
+                required
+                autoComplete="new-password"
+                error={problems.confirmPassword}
+                action={
+                    matches && (
+                        <span className="flex items-center gap-1 text-xs font-medium text-success-text">
+                            <Check className="draw-in size-3.5" aria-hidden="true" />
+                            The same
+                        </span>
+                    )
+                }
+            />
 
             {showTermsCheckbox && (
-                <div className="flex items-center gap-2">
-                    <input
-                        type="checkbox"
-                        id="terms"
-                        checked={acceptedTerms}
-                        onChange={(e) => {
-                            setAcceptedTerms(e.target.checked);
-                            if (validationErrors.terms && e.target.checked) {
-                                setValidationErrors((prev) => {
-                                    const newErrors = { ...prev };
-                                    delete newErrors.terms;
-                                    return newErrors;
-                                });
-                            }
-                        }}
-                        disabled={isLoading}
-                        className="h-4 w-4 shrink-0 accent-primary"
-                    />
-                    <Label htmlFor="terms" className="text-sm font-normal cursor-pointer leading-snug">
-                        {termsContent ??
-                            (onTermsClick ? (
-                                <button type="button" onClick={onTermsClick} className="text-primary hover:underline">
-                                    {termsText}
-                                </button>
-                            ) : (
-                                termsText
-                            ))}
-                    </Label>
+                <div className="flex flex-col gap-1.5">
+                    <div className="flex items-start gap-2.5">
+                        <Checkbox
+                            id="terms"
+                            checked={acceptedTerms}
+                            onCheckedChange={(value) => {
+                                setAcceptedTerms(value === true);
+                                setProblems((prev) => ({ ...prev, terms: undefined }));
+                            }}
+                            disabled={busy}
+                            aria-invalid={problems.terms ? true : undefined}
+                            aria-describedby={problems.terms ? 'terms-error' : undefined}
+                            className="mt-0.5"
+                        />
+                        <Label htmlFor="terms" className="text-sm font-normal leading-snug text-subtle-foreground">
+                            {termsContent ??
+                                (onTermsClick ? (
+                                    <button
+                                        type="button"
+                                        onClick={onTermsClick}
+                                        className="font-medium text-foreground underline decoration-input underline-offset-4"
+                                    >
+                                        {termsText}
+                                    </button>
+                                ) : (
+                                    termsText
+                                ))}
+                        </Label>
+                    </div>
+                    {problems.terms && <FieldError id="terms-error">{problems.terms}</FieldError>}
                 </div>
             )}
-            {validationErrors.terms && <p className="text-xs text-destructive">{validationErrors.terms}</p>}
+
+            {error && (
+                <p role="alert" className="text-sm text-destructive-text">
+                    {error}
+                </p>
+            )}
 
             {botCheck}
 
-            <Button type="submit" className="w-full" disabled={isLoading}>
-                {isLoading && <Spinner className="mr-2 h-4 w-4" />}
+            <SubmitButton
+                state={success ? 'done' : isLoading ? 'busy' : 'idle'}
+                busyLabel="Creating your account"
+                doneLabel={successMessage}
+            >
                 {submitButtonText}
-            </Button>
+            </SubmitButton>
         </form>
     );
 }

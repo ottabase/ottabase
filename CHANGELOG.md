@@ -35,6 +35,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ui`**: menus of every kind look and behave the same and stay on a phone's screen, tooltips and hover
   cards are no longer cut off by the box they are in, `CommandDialog` has a `title`, and only a `destructive` `Alert`
   interrupts a screen reader (`role="status"` otherwise).
+- **Shortening the session length ends older sessions.** They would otherwise outlive the record that they were signed
+  out, and work again.
 - **`@ottabase/ottaorm`**: `collectTableSchemas` finds real tables, relations leave out soft-deleted rows.
 - **`@ottabase/utils`**: time zones under today's names (`Asia/Kolkata`), old ones still understood; `generateUUID()`
   gives a UUID; currencies use their own decimals.
@@ -45,6 +47,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   that failed. Mails no longer print raw metadata.
 - **`@ottabase/cf-realtime`**: a message sent with `persistForOffline` arrives once. It has an id now, so the page
   confirms it and the room drops its copy, and whoever sent a message is not sent it back.
+- **`@ottabase/audit`**: a failed audit row is logged and no longer fails the request. `includeResponseBody` is gone.
 - **`@ottabase/i18n`**: `interface AppWords` types an app's own words.
 - **Removed, because nothing could call them**: `RBACCache.invalidateUser`, `LifecycleHooks.onUninstall` for free
   packages.
@@ -55,6 +58,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`toUTC` leaves text that names its own zone alone** (`2026-01-15T14:30:00Z`).
 - **`RealtimeClient.disconnect()` stays disconnected.** The closing socket's own event used to start a reconnect, and
   two calls to `connect()` opened two sockets.
+- **The auth client passes on the server's reason**: `code` and `fieldErrors` on refused sign-in, sign-up and magic
+  link. `LoginForm` shows one method with the other a press away instead of tabs, and `@ottabase/auth` gains
+  `PasswordField`, `PasswordLine`, `checkPassword`, `EmailSent`, `SubmitButton` and `AuthLine`.
 - **`errorPresentation: 'inline'`** reports a query's error without a second notice, for components that show it
   themselves.
 - **`relativeTime(date)`** in `@ottabase/utils/timezone`: "3 hours ago" in the person's locale. It replaces four private

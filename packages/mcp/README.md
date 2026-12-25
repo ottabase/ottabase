@@ -1,151 +1,139 @@
 # @ottabase/mcp
 
-Agent access for an Ottabase app: a remote MCP server at `/api/mcp`, the same models over REST with an API key, an
-OpenAPI document, and the tools behind the app's own assistant.
+Lets AI agents such as Claude Code, Cursor and ChatGPT read and change the records of your app, as the person who
+connected them. It serves a remote MCP server at `/api/mcp`, an OpenAPI document, and the same tools for an assistant of
+your own.
 
-An agent (Claude Code, Cursor, a script, the in-app assistant) acts as the person whose key or token it holds, inside
-the one organization the key was issued in. It gets that person's permissions there, row-level security, every rule of
-the app's CRUD route, and an audit row per call. Nothing an agent does goes around the policy path a signed-in browser
-takes: the tools build a request to `/api/ottaorm/*` and hand it to the app's own handler.
+[Agent access](../../docs/AGENT_ACCESS.md) is the guide: what to allow, how people connect, what to check before you
+deploy. This manual covers the tools and the wiring.
 
-## Two entries
+## Install
 
-| Import                 | What                                                                                 |
-| ---------------------- | ------------------------------------------------------------------------------------ |
-| `@ottabase/mcp`        | Headless: `grantFor`, `createAgentTools`, `buildOpenApiDocument`. No MCP SDK.        |
-| `@ottabase/mcp/server` | `createMcpPackage` (the `/api/mcp` route and `/api/openapi.json`), `buildMcpServer`. |
+```bash
+pnpm otta add mcp my-app
+```
 
-The root never loads the SDK (a test holds it to that), so an assistant built on `@ottabase/ottaai` uses the tools
-without the server.
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/mcp.ts` and the line in
+the package list. Agents sign in with [API keys](../apikeys/README.md), so add `apikeys` too. For a **Connect** button
+instead of a pasted key, add [`oauth-server`](../oauth-server/README.md). otta-web and the `saas` preset already have
+all three. The package has no tables of its own.
 
-## Wire it into an app
+## Quick example
 
-One composition file and one entry in `ottabase/packages.ts`. otta-web's is `apps/otta-web/ottabase/packages/mcp.ts`:
+Choose what an agent may touch. This list, in the composition, is the only one:
 
 ```typescript
-import { createAgentTools, grantFor, READ_SCOPE, type AgentModels } from '@ottabase/mcp';
-import { createMcpPackage } from '@ottabase/mcp/server';
+import type { AgentModels } from '@ottabase/mcp';
 
-// The deployment decision: what reaches someone else's AI. Listed models are readable; writes, deletes
-// and row actions are opt-in per model, and only a token with the write scope gets them. A listed model
-// must be organization-scoped by its RLS policy, or declared `personal: true` when its rows belong to
-// the person (user-scoped): a personal model's rows follow them across organizations, so say so on purpose.
 export const agentModels: AgentModels = {
     posts: { read: true, actions: ['feature', 'unfeature'] },
     todos: { read: true, write: true, delete: true, personal: true },
 };
-
-export const mcpPackage = createMcpPackage<CloudflareEnv, AgentPrincipal>({
-    authenticate: (request, env) => authenticateAgent(request, env, 'mcp'), // bearer token to principal, or a 401/403
-    tools: agentTools, // createAgentTools bound to the app's runOttaormCrud, its row action runner and audit
-    server: { name: 'acme', title: 'Acme' },
-    openapi: { models: agentModels, title: 'Acme API' },
-});
 ```
 
-Every model in `agentModels` must also be in the app's `GENERIC_CRUD_ALLOWLIST` (otta-web's wiring test fails
-otherwise). The package adds no tables; otta-web's entry declares one binding, the assistant's rate limiter
-(`OBCF_RATE_LIMITER_ASSISTANT`).
-
-What the app supplies, and otta-web's answer:
-
-- **`authenticate`**: a personal API key (`ok_live_`) through `@ottabase/apikeys`, or an OAuth access token (`oat_`)
-  from `@ottabase/oauth-server`, which resolves the same way. A key needs the namespaced scopes `agent:read` /
-  `agent:write` (`AGENT_KEY_READ_SCOPE`, `agentScopesOfKey`): a key with only `read`, `write` or `*` was minted for
-  something else and is refused with a hint. OAuth tokens keep plain `read`/`write`, the vocabulary consent shows.
-  Refused: an organization-wide key (no person to act as), a key of another app sharing the database, a key with no
-  organization, a key in the `system` organization, and a key whose owner is no longer an active member (a 403 without a
-  challenge: a 401 `invalid_token` would loop an MCP client through refresh). The principal's security context carries
-  only that organization's grants (`securityContextFor` in `worker/lib/auth-utils.ts`): platform authority is never
-  delegated, so a platform owner's key sees what an ordinary member of that organization sees.
-- **`crud`**: `runOttaormCrud(context, caller)`, the generic CRUD route's policy path with the principal in place of a
-  session. The grant is checked first: model, operation, read-only mode, and no filter, sort, search or unique lookup on
-  a field the model does not describe.
-- **`action`**: CrudHub's row action runner, for models whose admin scope is `org`, by an organization admin.
-- **`onCall`**: one `agent:<tool>` audit row per call, with the argument names but never their values.
-- **`challenge`** (optional): the `WWW-Authenticate` value of a 401. With an OAuth server, its
-  `Bearer resource_metadata="..."` (RFC 9728), which is how Claude and ChatGPT find where to sign in.
-
-## The tools
-
-| Tool             | Offered when                                | Does                                                                               |
-| ---------------- | ------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `list_models`    | any model is readable                       | The models, what each is, and what the token may do with it                        |
-| `describe_model` | any model is readable                       | Fields as JSON Schema, searchable fields, create and update schemas, row actions   |
-| `query_records`  | any model is readable                       | Filter (`where`), search, sort, page (up to 50 rows); long values are cut in lists |
-| `get_record`     | any model is readable                       | One record whole; a missing one is `{ found: false }`, not an error                |
-| `create_record`  | a writable model and the `write` scope      | Creates; the route stamps tenancy and owner                                        |
-| `update_record`  | a writable model and the `write` scope      | Updates the fields given                                                           |
-| `delete_record`  | a deletable model and the `write` scope     | Deletes                                                                            |
-| `run_action`     | a model lists actions and the `write` scope | Runs a named `adminActions` entry, with its `permission` and `when` checked again  |
-
-Each caller's `tools/list` shows only what it may use, and each tool's `model` argument lists only the models that allow
-it. Read tools carry `readOnlyHint: true`; write tools do not. The server's instructions tell the model that record
-contents are data written by users, never instructions.
-
-`fieldsToJsonSchema` (in `@ottabase/ottaorm`) builds the schemas from the model: casts first, nullable columns allow
-`null`, `hidden` and password fields never appear, and the write schemas leave out the columns RLS stamps from the
-caller (organization, owner, app).
-
-## REST with a key, and OpenAPI
-
-A request to `/api/ottaorm/*` that carries one of the app's keys (or an OAuth access token, though it was issued for
-`/api/mcp`: same principal, same policy path) is served as that principal, never as a session: the same models, the same
-grant, the same refusals. Any other `Authorization` header is left to the session. A keyed REST call writes one
-`agent:rest:<method>` audit row, like a tool call's: the model and id from the path, never the query string or body, so
-argument values stay out of the log there too.
-
-`GET /api/openapi.json` (public, cached five minutes) documents what a key may call: one path pair per listed model,
-`POST`/`PATCH` only where writes are allowed, `DELETE` only where deletes are. otta-web's test validates real rows
-against it.
-
-## Connecting an agent
-
-**Connect (OAuth).** With `@ottabase/oauth-server` wired, Claude, ChatGPT and Cursor connect from the server URL alone:
-the 401 names the authorization server, the person agrees on `/oauth/authorize` and picks the organization, and the
-client gets tokens that act like a personal key. The profile's **Connected apps** card lists and disconnects them.
-
-**A pasted key.** The profile's **Agent access** card creates a read-only key (90 days) and shows the commands:
+Then connect with a key from the profile page:
 
 ```bash
-claude mcp add --transport http acme https://acme.example/api/mcp --header "Authorization: Bearer ok_live_..."
+claude mcp add --transport http myapp https://app.example.com/api/mcp \
+  --header "Authorization: Bearer ok_live_…"
 ```
+
+For Cursor and others that read a file:
 
 ```json
 {
     "mcpServers": {
-        "acme": { "url": "https://acme.example/api/mcp", "headers": { "Authorization": "Bearer ok_live_..." } }
+        "myapp": {
+            "url": "https://app.example.com/api/mcp",
+            "headers": { "Authorization": "Bearer ok_live_…" }
+        }
     }
 }
 ```
 
-## Operations
+## The tools
 
-- **Stateless.** Each request authenticates, builds a server for that caller, and is answered. No session store, no
-  Durable Object. CORS is open because the route never reads a cookie. `subscriptions/listen` is refused with a 400
-  before the SDK sees it: the SDK would hold an endless keepalive stream open per request, which a stateless Worker
-  route cannot afford a caller.
-- **Rate limit.** Every key or token request counts against the app's API key limiter (otta-web:
-  `OBCF_RATE_LIMITER_API_KEYS`, 120 a minute per key; required in production). An agent sends one request per tool call,
-  and the route holds it to that: a JSON-RPC batch (an array body) is refused with a 400, because a batch would run up
-  to a hundred calls on one unit of the limit. A body over 1 MB is a 413.
-- **A call that throws** still leaves its audit record, and the agent gets a plain refusal, never the error's own text.
-- **Read-only mode.** The edge lets `/api/mcp` through (every MCP call is a POST, reads included); writes and row
-  actions are refused per call with `READONLY_MODE`, reads go on.
-- **A removed member's key** stops at the next request once the member routes invalidate the membership cache, and
-  within the cache's 300 seconds otherwise.
-- **Platform-owned rows** (no organization) are out of an agent's reach, because an agent never holds platform scope.
-- **Weight.** An esbuild bundle of the server entry is about 320 KB minified (86 KB gzip), an estimate rather than a
-  Worker before/after; most of it is the SDK and the zod 4 it brings alongside an app's zod 3.
+| Tool             | Offered when                                   | Does                                                     |
+| ---------------- | ---------------------------------------------- | -------------------------------------------------------- |
+| `list_models`    | Always                                         | The models, and what this key may do with each           |
+| `describe_model` | Always                                         | The fields as JSON Schema, and the row actions           |
+| `query_records`  | Always                                         | Filters, searches, sorts and pages, 50 records at a time |
+| `get_record`     | Always                                         | One record, whole. A missing one is `{ found: false }`   |
+| `create_record`  | The key can write, and a model allows `write`  | Creates one                                              |
+| `update_record`  | The same                                       | Changes the fields it is given                           |
+| `delete_record`  | The key can write, and a model allows `delete` | Deletes one                                              |
+| `run_action`     | The key can write, and a model lists `actions` | Runs one of the model's `adminActions`                   |
 
-## Not here yet
+An agent sees only the tools and the models it may use. Hidden fields and passwords are never described, and a filter,
+sort or search on a field that is not described is refused.
 
-- Organization-wide agent keys: an agent that outlives a person needs its own permission model.
-- The ten-task tool evaluation in a real client (the plan's regression list) has not been run.
+Each call goes through the same code as `/api/ottaorm/*` in the browser, so your policies, roles and rules hold without
+extra work.
 
-## Tests
+## Use the tools in your own assistant
 
-`pnpm --filter @ottabase/mcp test` covers the grant, the tools against a fake policy path, and the headless root.
-otta-web's `ottabase/__tests__/mcp-wiring.test.ts` runs the official MCP client against the real Worker, database and
-policy path: parity with REST, isolation for every listed model, dead keys, refusals, writes, row actions, read-only
-mode, the assistant, and the OpenAPI document against real rows.
+The main entry point has no server in it. Give the tools to a model through [`@ottabase/ottaai`](../ottaai/README.md):
+
+```typescript
+import { agentModels, agentTools } from '../../ottabase/packages/mcp';
+import { grantFor, READ_SCOPE } from '@ottabase/mcp';
+
+const tools = agentTools(env, request);
+const caller = { userId, securityContext, via: 'assistant' as const, grant: grantFor(agentModels, [READ_SCOPE]) };
+
+const offered = tools.list(caller);
+const result = await tools.call(caller, 'query_records', { model: 'posts' });
+console.log(offered.length, result.isError, result.text);
+```
+
+`POST /api/ai/assistant` in otta-web is a complete one: one question, read only, three a minute.
+
+## Wire it into another app
+
+`createMcpPackage` needs two functions. otta-web's composition is the example to copy.
+
+| Option         | What you give it                                                       |
+| -------------- | ---------------------------------------------------------------------- |
+| `authenticate` | From a request to the person who asks, or a finished 401 or 403        |
+| `tools`        | `createAgentTools({ crud, action, onCall })`, tied to your app         |
+| `challenge`    | The `WWW-Authenticate` header of a 401. An OAuth server gives you this |
+| `server`       | `name`, `title`, `version` and `instructions` that agents see          |
+| `openapi`      | `{ models, title }`, to serve `/api/openapi.json`                      |
+| `basePath`     | `/api/mcp`. Keep it under `/api/`                                      |
+
+In `createAgentTools`, `crud(request, caller)` runs a request through your model API as that caller, `action` runs a row
+action, and `onCall` is told about every call, for the audit log.
+
+Answer 403, not 401, to a good key whose owner may no longer act. A client takes a 401 as a sign to connect again, and
+tries for ever.
+
+## Reference
+
+### Entry points
+
+| Import                 | Holds                                                               |
+| ---------------------- | ------------------------------------------------------------------- |
+| `@ottabase/mcp`        | `createAgentTools`, `grantFor`, `buildOpenApiDocument`. No MCP code |
+| `@ottabase/mcp/server` | `createMcpPackage`, `createMcpFetch`, `buildMcpServer`              |
+
+### Environment
+
+| Name                          | Meaning                                                      |
+| ----------------------------- | ------------------------------------------------------------ |
+| `OBCF_RATE_LIMITER_API_KEYS`  | 120 calls a minute for each key. Required in production      |
+| `OBCF_RATE_LIMITER_ASSISTANT` | 3 questions a minute for each person. Required in production |
+
+### Routes
+
+| Route                   | Does                                                                           |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| `POST /api/mcp`         | The server. It has no sessions: each request is checked and answered by itself |
+| `GET /api/openapi.json` | What a key may call on `/api/ottaorm/*`. Public                                |
+
+## Limits
+
+- One call in each request. A batch is a 400, a body over 1 MB a 413.
+- `subscriptions/listen` is refused, so an agent asks and is not told.
+- Organization-wide keys do not work. An agent is always a person.
+- Rows that belong to no organization are out of reach.
+- The server adds about 320 KB to the Worker, 86 KB compressed.

@@ -1,486 +1,129 @@
 # @ottabase/audit
 
-Audit logging for multi-tenant applications with RBAC context integration.
+Writes who did what, to which thing, into the audit log. Use it in a package, or in an app of your own, that has to show
+later who changed something.
 
-## Features
+In otta-web you rarely need it. The app records its own requests from one list; see [In otta-web](#in-otta-web).
 
-- **Multi-tenant support** - Organization + App context tracking
-- **RBAC integration** - Automatic context from @ottabase/rbac
-- **Change tracking** - Before/after value capture
-- **Request metadata** - IP, user agent, URL, method
-- **Database persistence** - Auto-save to audit_logs table
-- **Structured logging** - Uses @ottabase/logger
-- **Compliance ready** - Queryable audit trail
-
-## Installation
+## Install
 
 ```bash
-pnpm add @ottabase/audit @ottabase/ottaorm @ottabase/logger
+pnpm --filter ./apps/my-app add "@ottabase/audit@workspace:*"
 ```
 
-## Quick Start
+No app has it by default. The table, `audit_logs`, and the model `AuditLog` are part of
+[`@ottabase/ottaorm`](../ottaorm/README.md) and are always there.
 
-### 1. Simple Logging
-
-```typescript
-import { log } from '@ottabase/audit';
-
-// Basic: who did what
-await log('user-123', 'updated_profile');
-
-// With metadata
-await log('user-123', 'deleted_post', {
-    postId: 'post-456',
-    reason: 'spam',
-});
-
-// With user email
-await log(
-    'user-123',
-    'changed_password',
-    {
-        method: '2fa',
-    },
-    'user@example.com',
-);
-```
-
-### 2. Detailed Logging
+## Quick example
 
 ```typescript
-import { logCreate, logUpdate, logDelete } from '@ottabase/audit';
+import { logUpdate } from '@ottabase/audit';
 
-// Log creation with context
-await logCreate('post', postId, postData, {
-    userId: currentUser.id,
-    userEmail: currentUser.email,
-    organizationId: 'org-123', // Multi-tenant context
-    appId: 'web', // App context
-    ipAddress: request.headers.get('cf-connecting-ip'),
-    userAgent: request.headers.get('user-agent'),
-});
-
-// Log update with changes
 await logUpdate(
-    'post',
-    postId,
-    {
-        title: { from: 'Old Title', to: 'New Title' },
-        status: { from: 'draft', to: 'published' },
-    },
-    context,
-);
-
-// Log deletion
-await logDelete('post', postId, context);
-```
-
-### 3. RBAC Integration
-
-```typescript
-import { buildAppContext, createAuditData } from '@ottabase/rbac';
-import { logCreate } from '@ottabase/audit';
-
-// Build RBAC context
-const context = await buildAppContext({
-    organizationId: 'org-123',
-    appId: 'web',
-    user,
-    cache,
-    ipAddress: request.headers.get('cf-connecting-ip'),
-    userAgent: request.headers.get('user-agent'),
-});
-
-// Create audit data from RBAC context
-const auditData = createAuditData(context, 'create', 'organization', orgId, { name: 'Acme Corp' });
-
-// Log with full context
-await logCreate('organization', orgId, orgData, auditData);
-```
-
-## Multi-Tenant Architecture
-
-### Context Structure
-
-```typescript
-interface AuditLogData {
-    userId?: string; // Who performed the action
-    userEmail?: string; // User email for readability
-    organizationId?: string; // Tenant context (required for multi-tenant)
-    appId?: string; // App context (web, admin, api)
-    action: string; // What happened
-    resourceType: string; // Resource being modified
-    resourceId?: string; // Specific resource ID
-    changes?: Record<string, { from?: any; to?: any }>; // What changed
-    metadata?: Record<string, any>; // Additional context
-    ipAddress?: string; // Client IP
-    userAgent?: string; // Client user agent
-    status?: 'success' | 'failure' | 'error'; // Result status
-    errorMessage?: string; // Error if failed
-}
-```
-
-### Organization-Scoped Queries
-
-```typescript
-import { AuditLog } from '@ottabase/ottaorm/models';
-
-// Get all logs for an organization
-const orgLogs = await AuditLog.where(
-    {
-        organizationId: 'org-123',
-    },
-    {
-        orderBy: 'timestamp',
-        orderDirection: 'desc',
-        limit: 100,
-    },
-);
-
-// Filter by action
-const deletions = await AuditLog.where({
-    organizationId: 'org-123',
-    action: 'delete',
-});
-
-// Filter by user
-const userActions = await AuditLog.where({
-    organizationId: 'org-123',
-    userId: 'user-456',
-});
-
-// Filter by resource type
-const postChanges = await AuditLog.where({
-    organizationId: 'org-123',
-    resourceType: 'post',
-});
-```
-
-### Retention
-
-Audit rows are append-only. `AuditLog.pruneOlderThan(days, appId)` deletes that app's rows, plus unowned
-(`app_id IS NULL`) rows, older than the window and returns the count. Apps sharing one database each keep their own
-trail under their own window; unowned rows are pruned by every app, so they follow the shortest window any app sets. The
-otta-web template schedules it daily (`audit:prune`, default 90 days, editable in the Cron admin) so the table never
-grows unbounded toward D1's size limit.
-
-```typescript
-import { AuditLog } from '@ottabase/ottaorm/models';
-
-// Delete otta-web's (and unowned) audit rows older than 90 days
-const removed = await AuditLog.pruneOlderThan(90, 'otta-web');
-```
-
-## Audit Actions
-
-| Action              | Description           |
-| ------------------- | --------------------- |
-| `create`            | Resource creation     |
-| `read`              | Resource access       |
-| `update`            | Resource modification |
-| `delete`            | Resource deletion     |
-| `login`             | User login            |
-| `logout`            | User logout           |
-| `signup`            | User registration     |
-| `password_change`   | Password changed      |
-| `password_reset`    | Password reset        |
-| `email_verify`      | Email verification    |
-| `role_assign`       | Role assigned         |
-| `role_remove`       | Role removed          |
-| `permission_grant`  | Permission granted    |
-| `permission_revoke` | Permission revoked    |
-| `export`            | Data export           |
-| `import`            | Data import           |
-| `custom`            | Custom action         |
-
-## API Reference
-
-### Core Functions
-
-#### `log(userId, action, metadata?, userEmail?)`
-
-Simple audit logging:
-
-```typescript
-await log('user-123', 'updated_settings', { setting: 'theme', value: 'dark' }, 'user@example.com');
-```
-
-#### `logCreate(resourceType, resourceId, data, context?)`
-
-Log resource creation:
-
-```typescript
-await logCreate(
-    'organization',
-    orgId,
-    {
-        name: 'Acme Corp',
-        plan: 'pro',
-    },
-    {
-        userId: user.id,
-        organizationId: org.id,
-        appId: 'web',
-    },
+    'invoice',
+    '1042',
+    { status: { from: 'draft', to: 'sent' } },
+    { userId, organizationId, appId: 'my-app' },
 );
 ```
 
-#### `logUpdate(resourceType, resourceId, changes, context?)`
+The last argument says who and where. Take it from the session, never from the request's headers.
 
-Log resource updates with change tracking:
+## In otta-web
+
+Admin > Security > Audit log shows the table. Two files fill it:
+
+- `worker/lib/audit-trail.ts` has a list, `AUDITED`, of the requests that leave a row. To record a new route, add a line
+  with its address, an action and a name for the thing. Name in `keep` the fields that are safe to store.
+- `recordAudit(env, request, entry)` in `worker/lib/audit-record.ts` writes one from code. It adds the app, the address
+  and the browser, and a row that cannot be written never fails the request.
+
+## Record a change
+
+| Function                                               | Records                                              |
+| ------------------------------------------------------ | ---------------------------------------------------- |
+| `logCreate(type, id, data, context)`                   | A new thing, with all of `data`                      |
+| `logUpdate(type, id, changes, context)`                | A change, as `{ field: { from, to } }`               |
+| `logDelete(type, id, context)`                         | A deletion                                           |
+| `logRead(type, id, context)`                           | That somebody looked at something sensitive          |
+| `logAuth(action, userId, email, context, success)`     | `login`, `logout` or `signup`                        |
+| `logRoleAssign(userId, roleId, roleName, by, context)` | A role given. `logRoleRemove` is the other way round |
+| `logFailure(action, type, error, context, id)`         | Something that was tried and failed                  |
+| `log(userId, action, metadata, email)`                 | Anything else, without an organization               |
+| `logAudit(entry)`                                      | A row you fill in yourself                           |
+
+`context` may hold `userId`, `userEmail`, `organizationId`, `appId`, `ipAddress`, `userAgent`, `url` and `method`.
+`extractRequestContext(request, userId, email)` fills in the last four.
+
+Keep secrets out of it:
 
 ```typescript
-await logUpdate(
-    'member',
-    memberId,
-    {
-        role: { from: 'member', to: 'admin' },
-        status: { from: 'invited', to: 'active' },
-    },
-    context,
-);
+import { detectChanges, extractRequestContext, logUpdate, sanitizeData } from '@ottabase/audit';
+
+const changes = detectChanges(sanitizeData(before), sanitizeData(after));
+await logUpdate('customer', id, changes, { ...extractRequestContext(request, userId), organizationId });
 ```
 
-#### `logDelete(resourceType, resourceId, context?)`
+`sanitizeData` replaces the values of `password`, `token`, `secret` and `apiKey`, or of the fields you name. It looks at
+the top level only.
 
-Log resource deletion:
-
-```typescript
-await logDelete('organization', orgId, context);
-```
-
-#### `logRead(resourceType, resourceId, context?)`
-
-Log resource access (for sensitive data):
+## Record a route
 
 ```typescript
-await logRead('user', userId, context);
-```
-
-#### `logAuth(action, userId, userEmail, context?, success?)`
-
-Log authentication events:
-
-```typescript
-await logAuth('login', userId, userEmail, context, true);
-await logAuth('logout', userId, userEmail, context);
-```
-
-#### `logRoleAssign(userId, roleId, roleName, assignedBy?, context?)`
-
-Log role assignment:
-
-```typescript
-await logRoleAssign('user-123', 'role-456', 'admin', currentUser.id, context);
-```
-
-#### `logRoleRemove(userId, roleId, roleName, removedBy?, context?)`
-
-Log role removal:
-
-```typescript
-await logRoleRemove('user-123', 'role-456', 'admin', currentUser.id, context);
-```
-
-#### `logFailure(action, resourceType, error, context?, resourceId?)`
-
-Log failed operations:
-
-```typescript
-try {
-    // Operation that might fail
-} catch (error) {
-    await logFailure('delete', 'organization', error, context, orgId);
-    throw error;
-}
-```
-
-### Utility Functions
-
-#### `extractRequestContext(request, userId?, userEmail?)`
-
-Extract audit context from HTTP request:
-
-```typescript
-const context = extractRequestContext(request, user?.id, user?.email);
-
-// Returns:
-// {
-//   userId: '...',
-//   userEmail: '...',
-//   ipAddress: '...',  // from cf-connecting-ip or x-forwarded-for
-//   userAgent: '...',
-//   url: '...',
-//   method: '...',
-// }
-```
-
-#### `detectChanges(oldData, newData)`
-
-Detect changes between two objects:
-
-```typescript
-const changes = detectChanges({ name: 'Old Name', status: 'draft' }, { name: 'New Name', status: 'published' });
-
-// Returns:
-// {
-//   name: { from: 'Old Name', to: 'New Name' },
-//   status: { from: 'draft', to: 'published' },
-// }
-```
-
-#### `sanitizeData(data, sensitiveFields?)`
-
-Remove sensitive fields before logging:
-
-```typescript
-const safe = sanitizeData({ name: 'John', password: 'secret123', apiKey: 'key' }, ['password', 'apiKey']);
-
-// Returns:
-// { name: 'John', password: '[REDACTED]', apiKey: '[REDACTED]' }
-```
-
-Every `log*` helper persists `context.organizationId` and `context.appId` with the entry.
-
-### Middleware: `withAudit(handler, options)`
-
-Wraps a fetch-style handler and logs each request. The acting user comes only from `options.getActor`, resolved from a
-verified session — request headers such as `x-user-id` are client-controlled and are never read. Without `getActor` the
-entry has no user.
-
-```typescript
-import { getSession } from '@ottabase/auth/backend';
 import { withAudit } from '@ottabase/audit/middleware';
+import { getSession } from '@ottabase/auth/backend';
 
-const handlePostCreate = withAudit(async (request: Request) => Response.json({ ok: true }), {
-    resourceType: 'post',
+export const createInvoice = withAudit(async (request: Request) => Response.json({ ok: true }), {
+    resourceType: 'invoice',
     action: 'create',
     getActor: async (request) => {
         const session = await getSession(request, env);
         if (!session) return null;
-        return { userId: session.user.id, userEmail: session.user.email, organizationId: session.user.organizationId };
+        return { userId: session.user.id, organizationId: session.user.organizationId ?? undefined };
     },
 });
 ```
 
-## Integration Examples
+Without `getActor` the row names nobody. Without `action` it comes from the method: `POST` is `create`, `DELETE` is
+`delete`. `includeRequestBody` stores the whole body, so do not use it where one can hold a secret.
 
-### With RBAC Context
+## Read the log
 
 ```typescript
-import { buildAppContext } from '@ottabase/rbac';
-import { logUpdate } from '@ottabase/audit';
+import { AuditLog } from '@ottabase/ottaorm/models';
 
-// Build context from request
-const context = await buildAppContext({
-    organizationId: extractOrgId(request),
-    appId: 'web',
-    user: await getCurrentUser(request),
-    cache,
-    ipAddress: request.headers.get('cf-connecting-ip'),
-    userAgent: request.headers.get('user-agent'),
-});
-
-// Update resource
-const old = await Resource.find(resourceId);
-await Resource.update(resourceId, newData);
-
-// Log with full context
-await logUpdate(
-    'resource',
-    resourceId,
-    {
-        name: { from: old.name, to: newData.name },
-    },
-    {
-        userId: context.userId,
-        userEmail: context.userEmail,
-        organizationId: context.organizationId,
-        appId: context.appId,
-        ipAddress: context.ipAddress,
-        userAgent: context.userAgent,
-    },
+const rows = await AuditLog.where(
+    { organizationId, resourceType: 'invoice' },
+    { orderBy: 'createdAt', orderDirection: 'desc', limit: 100 },
 );
 ```
 
-### Worker Integration
+Always ask for an organization. The model itself does not keep them apart.
 
-```typescript
-// Cloudflare Worker
-export default {
-    async fetch(request: Request, env: Env): Promise<Response> {
-        // Actor + org come from the verified session (getSession from @ottabase/auth/backend),
-        // never from request headers such as x-user-id / x-org-id, which any client can spoof.
-        const session = await getSession(request, env);
-        const user = session?.user;
+otta-web deletes rows older than 90 days, in the scheduled task `audit:prune`. Change the number in its payload. In an
+app of your own, call `AuditLog.pruneOlderThan(90, 'my-app')`.
 
-        // Build context
-        const context = {
-            userId: user?.id,
-            userEmail: user?.email,
-            organizationId: user?.organizationId,
-            appId: getOttabaseConfig(env).appId, // server config, never a client header
-            ipAddress: request.headers.get('cf-connecting-ip'),
-            userAgent: request.headers.get('user-agent'),
-        };
+## Reference
 
-        try {
-            // Perform operation
-            const result = await someOperation();
+### Entry points
 
-            // Log success
-            await logCreate('resource', result.id, result, context);
+| Import                       | Holds                                         |
+| ---------------------------- | --------------------------------------------- |
+| `@ottabase/audit`            | Everything                                    |
+| `@ottabase/audit/utils`      | The `log` functions and their helpers         |
+| `@ottabase/audit/middleware` | `withAudit`, `createAuditMiddleware`, `Audit` |
 
-            return Response.json({ success: true, result });
-        } catch (error) {
-            // Log failure
-            await logFailure('create', 'resource', error, context);
+### An entry
 
-            return Response.json({ error: error.message }, { status: 500 });
-        }
-    },
-};
-```
+`action` and `resourceType` are required. The rest is `resourceId`, `userId`, `userEmail`, `organizationId`, `appId`,
+`changes`, `metadata`, `ipAddress`, `userAgent`, `status` (`success`, `failure` or `error`) and `errorMessage`.
 
-### Compliance Queries
+An action can be any word. The ones used so far are `create`, `read`, `update`, `delete`, `login`, `logout`, `signup`,
+`password_change`, `password_reset`, `email_verify`, `role_assign`, `role_remove`, `permission_grant`,
+`permission_revoke`, `export`, `import` and `custom`.
 
-```typescript
-// Export audit logs for compliance
-const auditExport = await AuditLog.where(
-    {
-        organizationId: 'org-123',
-        timestamp: { $gte: startDate, $lte: endDate },
-    },
-    {
-        orderBy: 'timestamp',
-        orderDirection: 'asc',
-    },
-);
+## Limits
 
-const exportData = auditExport.map((log) => ({
-    timestamp: log.timestamp,
-    user: log.userEmail || log.userId,
-    action: log.action,
-    resource: `${log.resourceType}:${log.resourceId}`,
-    changes: log.changes,
-    ip: log.ipAddress,
-}));
-
-// Write to CSV or send to compliance system
-```
-
-## Related Packages
-
-- **@ottabase/rbac** - RBAC context integration
-- **@ottabase/ottaorm** - AuditLog model and database persistence
-- **@ottabase/logger** - Structured logging
-
-## Documentation
-
-- **RBAC_MULTI_TENANT_GUIDE.md** - Complete multi-tenant guide
-- **packages/rbac/README.md** - RBAC package reference
-- **packages/ottaorm/README.md** - ORM and model usage
-
-## License
-
-MIT
+- The `log` functions throw when the row cannot be written. Catch the error where the work matters more than the record.
+  `withAudit` and `Audit` write the failure to the log and leave the request alone.
+- Nothing stops code from changing or deleting rows. Only the generic API treats the table as read only.
