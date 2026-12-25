@@ -23,8 +23,8 @@ describe('MediaPreview immersive mode', () => {
             />,
         );
 
-        // Immersive mode uses a subtle muted background, not the opaque lightbox style
-        expect(markup).toContain('bg-muted/5');
+        // The picture stands in the viewer's own dark, with no surface of its own behind it
+        expect(markup).not.toContain('bg-muted');
         expect(markup).not.toContain('rounded-2xl bg-black/20');
         expect(markup).toContain('object-contain');
         expect(markup.match(/border-radius:var\(--radius, 0\.75rem\)/g)?.length).toBe(2);

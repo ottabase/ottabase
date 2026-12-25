@@ -138,6 +138,60 @@ describe('Cropper', () => {
         c.destroy();
     });
 
+    const press = (target: Element, type: string, x: number, y = 100) => {
+        const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: y });
+        Object.assign(event, { pointerId: 1, pointerType: 'mouse' });
+        target.dispatchEvent(event);
+    };
+
+    it('turns the dial by hand, one tick a degree, and catches at level', async () => {
+        stubImage(1200, 800);
+        const c = new Cropper(el, { straighten: true, transitions: false });
+        c.loadFromUrl('https://example.com/photo.jpg');
+        await tick();
+        const scale = el.querySelector('.ottacropper-dial-window')!;
+        press(scale, 'pointerdown', 200);
+        press(scale, 'pointermove', 160);
+        expect(c.getState().straighten).toBe(5);
+        expect(el.querySelector('.ottacropper-degrees')?.textContent).toBe('5°');
+        press(scale, 'pointermove', 204);
+        expect(c.getState().straighten).toBe(0);
+        press(scale, 'pointerup', 204);
+        press(scale, 'pointermove', 0);
+        expect(c.getState().straighten).toBe(0);
+        c.destroy();
+    });
+
+    it('gives a little past the edge of the photo and springs back on release', async () => {
+        stubImage(1200, 800);
+        const c = new Cropper(el, { transitions: false });
+        c.loadFromUrl('https://example.com/photo.jpg');
+        await tick();
+        const photo = el.querySelector<HTMLImageElement>('.ottacropper-image')!;
+        const stage = el.querySelector('[data-slot="cropper-stage"]')!;
+        const rest = photo.style.transform;
+        // Square frame over a wide photo: there is nowhere to go vertically
+        press(stage, 'pointerdown', 100, 100);
+        press(stage, 'pointermove', 100, 200);
+        expect(photo.style.transform).not.toBe(rest);
+        press(stage, 'pointerup', 100, 200);
+        expect(photo.style.transform).toBe(rest);
+        c.destroy();
+    });
+
+    it('chooses an aspect with the arrow keys, one stop for Tab', async () => {
+        stubImage(1200, 800);
+        const c = new Cropper(el, { transitions: false });
+        c.loadFromUrl('https://example.com/photo.jpg');
+        await tick();
+        const radios = [...el.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
+        expect(radios.filter((b) => b.tabIndex === 0).map((b) => b.textContent)).toEqual(['1:1']);
+        radios[1]!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+        expect(c.getState().aspectRatio).toBeCloseTo(4 / 3);
+        expect(radios[2]!.tabIndex).toBe(0);
+        c.destroy();
+    });
+
     it('rejects a non-image file with a hint and onError', () => {
         const onError = vi.fn();
         const c = new Cropper(el, { onError });

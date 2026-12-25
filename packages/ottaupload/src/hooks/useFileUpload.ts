@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { UploadFile, UploadConfig, UploadResponse } from '../types';
 import { validateFiles } from '../validation';
 
@@ -9,8 +9,20 @@ export interface UseFileUploadOptions extends UploadConfig {
 }
 
 export function useFileUpload(options: UseFileUploadOptions = {}) {
-    const [files, setFiles] = useState<UploadFile[]>([]);
+    const [files, setState] = useState<UploadFile[]>([]);
+    // The list as it is now, not as it was at the last render: a caller may clear it and add to it in one go
+    const latest = useRef(files);
+    const setFiles = useCallback((change: (files: UploadFile[]) => UploadFile[]) => {
+        latest.current = change(latest.current);
+        setState(latest.current);
+    }, []);
     const [isUploading, setIsUploading] = useState(false);
+    /** The requests under way, by file: removing a file, or leaving the page, stops its upload. */
+    const requests = useRef(new Map<string, XMLHttpRequest>());
+    useEffect(() => {
+        const running = requests.current;
+        return () => running.forEach((request) => request.abort());
+    }, []);
 
     const {
         maxFiles = 1,
@@ -31,7 +43,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
         (newFiles: File[]) => {
             // Validate files
             const validation = validateFiles(newFiles, {
-                maxFiles: maxFiles - files.length,
+                maxFiles: Math.max(0, maxFiles - latest.current.length),
                 maxFileSize,
                 acceptedFileTypes,
             });
@@ -57,7 +69,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
                 void uploadBatch(uploadFiles);
             }
         },
-        [files.length, maxFiles, maxFileSize, acceptedFileTypes, autoUpload, onUploadError, onUploadComplete],
+        [maxFiles, maxFileSize, acceptedFileTypes, autoUpload, onUploadError, onUploadComplete],
     );
 
     /**
@@ -77,6 +89,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
 
             // Upload with progress tracking
             const xhr = new XMLHttpRequest();
+            requests.current.set(uploadFile.id, xhr);
 
             // Progress handler
             xhr.upload.addEventListener('progress', (e) => {
@@ -143,6 +156,10 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
                     reject(error);
                 });
 
+                // Stopped on purpose: no longer in the list, and nothing to report
+                xhr.addEventListener('abort', () => reject(new DOMException('Upload stopped', 'AbortError')));
+                xhr.addEventListener('loadend', () => requests.current.delete(uploadFile.id));
+
                 xhr.open('POST', uploadEndpoint);
                 xhr.send(formData);
             });
@@ -187,6 +204,7 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
      * Remove a file from the upload queue
      */
     const removeFile = useCallback((fileId: string) => {
+        requests.current.get(fileId)?.abort();
         setFiles((prev) => prev.filter((f) => f.id !== fileId));
     }, []);
 
@@ -194,7 +212,8 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
      * Clear all files
      */
     const clearFiles = useCallback(() => {
-        setFiles([]);
+        requests.current.forEach((request) => request.abort());
+        setFiles(() => []);
     }, []);
 
     /**
@@ -203,11 +222,10 @@ export function useFileUpload(options: UseFileUploadOptions = {}) {
     const retryUpload = useCallback(
         async (fileId: string) => {
             const file = files.find((f) => f.id === fileId);
-            if (file && file.status === 'error') {
-                await uploadSingleFile(file);
-            }
+            // Through the batch, so a file that arrives the second time is reported like any other
+            if (file && file.status === 'error') await uploadBatch([file]);
         },
-        [files],
+        [files, onUploadComplete, onUploadError],
     );
 
     return {

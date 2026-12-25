@@ -24,7 +24,12 @@ import { DEFAULT_ASPECT_PRESETS } from './types';
 
 const PADDING = 20;
 const MIN_FRAME = 48;
-const GRID_LINGER_MS = 450;
+const GRID_LINGER_MS = 700;
+/** How much of a drag past the photo's edge is still followed, before it springs back. */
+const EDGE_GIVE = 0.28;
+/** Degrees either side of level that count as level while the dial is turned by hand. */
+const LEVEL_DETENT = 0.7;
+const DIAL_FALLBACK_TICK = 8;
 
 const svg = (body: string) =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -83,6 +88,11 @@ export class Cropper {
     private zoomRange!: HTMLInputElement;
     private straightenRange: HTMLInputElement | null = null;
     private straightenLabel: HTMLSpanElement | null = null;
+    private dialEl: HTMLDivElement | null = null;
+    private dialStrip: HTMLDivElement | null = null;
+    private sizeEl!: HTMLSpanElement;
+    private presetMarker: HTMLSpanElement | null = null;
+    private markedPreset: HTMLButtonElement | null = null;
     private flipHBtn!: HTMLButtonElement;
     private flipVBtn!: HTMLButtonElement;
     private resetBtn!: HTMLButtonElement;
@@ -113,6 +123,7 @@ export class Cropper {
     private dragDepth = 0;
     private gridTimer: ReturnType<typeof setTimeout> | null = null;
     private animTimer: ReturnType<typeof setTimeout> | null = null;
+    private dialDrag: { id: number; x: number; from: number; tick: number } | null = null;
     private resizeObserver: ResizeObserver | null = null;
     private destroyed = false;
 
@@ -171,6 +182,9 @@ export class Cropper {
         this.frameEl.dataset.slot = 'cropper-frame';
         this.frameEl.hidden = true;
         this.frameEl.appendChild(el('div', 'ottacropper-grid'));
+        this.sizeEl = el('span', 'ottacropper-size');
+        this.sizeEl.setAttribute('aria-hidden', 'true');
+        this.frameEl.appendChild(this.sizeEl);
         for (const h of HANDLES) {
             const handle = el('div', 'ottacropper-handle');
             handle.dataset.handle = h;
@@ -201,10 +215,15 @@ export class Cropper {
             const presets = el('div', 'ottacropper-presets');
             presets.setAttribute('role', 'radiogroup');
             presets.setAttribute('aria-label', 'Aspect ratio');
+            presets.addEventListener('keydown', this.onPresetKey);
+            this.presetMarker = el('span', 'ottacropper-marker');
+            this.presetMarker.setAttribute('aria-hidden', 'true');
+            presets.appendChild(this.presetMarker);
             for (const { label, value } of this.options.aspectPresets) {
                 const b = el('button', 'ottacropper-preset');
                 b.type = 'button';
-                b.textContent = label;
+                b.appendChild(aspectGlyph(value));
+                b.appendChild(document.createTextNode(label));
                 b.setAttribute('role', 'radio');
                 b.setAttribute('aria-checked', 'false');
                 b.onclick = () => this.animate(() => this.applyAspect(value));
@@ -235,29 +254,6 @@ export class Cropper {
         this.iconBtn(zoom, ICON.zoomIn, 'Zoom in', () => this.zoomIn());
         toolbar.appendChild(zoom);
 
-        if (this.options.straighten) {
-            const wrap = el('div', 'ottacropper-straighten');
-            wrap.setAttribute('role', 'group');
-            wrap.setAttribute('aria-label', 'Straighten');
-            this.straightenRange = el('input', 'ottacropper-range');
-            this.straightenRange.type = 'range';
-            this.straightenRange.min = '-45';
-            this.straightenRange.max = '45';
-            this.straightenRange.step = '0.5';
-            this.straightenRange.value = '0';
-            this.straightenRange.setAttribute('aria-label', 'Straighten');
-            this.straightenRange.oninput = () => {
-                this.touchGrid();
-                this.setStraighten(Number(this.straightenRange!.value), false);
-            };
-            this.straightenRange.ondblclick = () => this.setStraighten(0);
-            this.straightenLabel = el('span', 'ottacropper-degrees');
-            this.straightenLabel.textContent = '0°';
-            for (const node of [this.straightenRange, this.straightenLabel]) wrap.appendChild(node);
-            this.needsImage.push(this.straightenRange);
-            toolbar.appendChild(wrap);
-        }
-
         const transforms = el('div', 'ottacropper-group');
         transforms.setAttribute('role', 'group');
         transforms.setAttribute('aria-label', 'Rotate and flip');
@@ -280,7 +276,8 @@ export class Cropper {
         actions.appendChild(this.replaceBtn);
         toolbar.appendChild(actions);
 
-        for (const node of [this.fileInput, this.stage, toolbar]) root.appendChild(node);
+        const dial = this.options.straighten ? this.mountDial() : null;
+        for (const node of [this.fileInput, this.stage, dial, toolbar]) if (node) root.appendChild(node);
         for (const c of this.needsImage) c.disabled = true;
 
         this.stage.addEventListener('pointerdown', this.onPointerDown);
@@ -301,6 +298,104 @@ export class Cropper {
         this.applyShape();
         this.syncToolbar();
     }
+
+    /**
+     * The straightening dial: a scale that slides under a fixed needle, so a degree is always the same distance of
+     * travel. A native range inside it holds the value, takes the arrow keys and is what a screen reader meets.
+     */
+    private mountDial(): HTMLDivElement {
+        const dial = el('div', 'ottacropper-dial');
+        dial.dataset.slot = 'cropper-dial';
+        dial.setAttribute('role', 'group');
+        dial.setAttribute('aria-label', 'Straighten');
+
+        const range = el('input', 'ottacropper-dial-input');
+        range.type = 'range';
+        range.min = '-45';
+        range.max = '45';
+        range.step = '0.5';
+        range.value = '0';
+        range.setAttribute('aria-label', 'Straighten');
+        range.oninput = () => {
+            this.touchGrid(true);
+            this.setStraighten(Number(range.value), false);
+        };
+
+        const scale = el('div', 'ottacropper-dial-window');
+        const strip = el('div', 'ottacropper-dial-strip');
+        for (let deg = -45; deg <= 45; deg += 15) {
+            const mark = el('span', 'ottacropper-dial-mark');
+            mark.style.left = `${((deg + 45) / 90) * 100}%`;
+            mark.textContent = String(Math.abs(deg));
+            strip.appendChild(mark);
+        }
+        scale.appendChild(strip);
+        scale.appendChild(el('span', 'ottacropper-dial-run'));
+        scale.setAttribute('aria-hidden', 'true');
+
+        const label = el('span', 'ottacropper-degrees');
+        label.textContent = '0°';
+        label.setAttribute('aria-hidden', 'true');
+
+        for (const node of [range, label, scale]) dial.appendChild(node);
+        scale.addEventListener('pointerdown', this.onDialDown);
+        scale.addEventListener('pointermove', this.onDialMove);
+        scale.addEventListener('pointerup', this.onDialUp);
+        scale.addEventListener('pointercancel', this.onDialUp);
+        scale.addEventListener('dblclick', () => this.setStraighten(0));
+
+        this.dialEl = dial;
+        this.dialStrip = strip;
+        this.straightenRange = range;
+        this.straightenLabel = label;
+        this.needsImage.push(range);
+        return dial;
+    }
+
+    private onDialDown = (e: PointerEvent) => {
+        if (!this.img || (e.pointerType === 'mouse' && e.button !== 0)) return;
+        e.preventDefault();
+        (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+        // Focused so the arrow keys carry on from here, without the ring a hand on the dial has no use for
+        this.straightenRange?.focus({ preventScroll: true, focusVisible: false } as FocusOptions);
+        this.dialDrag = {
+            id: e.pointerId,
+            x: e.clientX,
+            from: this.fine,
+            tick: (this.dialStrip?.offsetWidth ?? 0) / 90 || DIAL_FALLBACK_TICK,
+        };
+        this.dialEl?.classList.add('ottacropper-dial--turning');
+        this.touchGrid(true);
+    };
+
+    private onDialMove = (e: PointerEvent) => {
+        const drag = this.dialDrag;
+        if (!drag || e.pointerId !== drag.id) return;
+        // The scale follows the hand, so pulling it left brings the higher degrees under the needle
+        const raw = drag.from - (e.clientX - drag.x) / drag.tick;
+        this.touchGrid(true);
+        this.setStraighten(Math.abs(raw) < LEVEL_DETENT ? 0 : Math.round(raw * 10) / 10, false);
+    };
+
+    private onDialUp = (e: PointerEvent) => {
+        if (e.pointerId !== this.dialDrag?.id) return;
+        this.dialDrag = null;
+        this.dialEl?.classList.remove('ottacropper-dial--turning');
+    };
+
+    /** The arrow keys choose among the aspects, as in any group of radios, instead of nudging the photo. */
+    private onPresetKey = (e: KeyboardEvent) => {
+        const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key];
+        if (!step) return;
+        const buttons = [...this.presetBtns.values()];
+        const at = buttons.indexOf(e.target as HTMLButtonElement);
+        if (at < 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const next = buttons[(at + step + buttons.length) % buttons.length]!;
+        next.focus();
+        next.click();
+    };
 
     private iconBtn(parent: HTMLElement, icon: string, label: string, fn: () => void, toggle = false) {
         const b = el('button', 'ottacropper-btn');
@@ -471,6 +566,25 @@ export class Cropper {
         );
     }
 
+    /** Where a hand has pulled the photo: past its edge it follows with resistance, so the edge is felt. */
+    private give(view: View): View {
+        const held = this.clamp(view);
+        return {
+            ...held,
+            cx: held.cx + (view.cx - held.cx) * EDGE_GIVE,
+            cy: held.cy + (view.cy - held.cy) * EDGE_GIVE,
+        };
+    }
+
+    /** Let go past the edge: the photo springs back over the frame. */
+    private settle() {
+        const held = this.clamp(this.view);
+        if (Math.abs(held.cx - this.view.cx) < 0.01 && Math.abs(held.cy - this.view.cy) < 0.01) return;
+        this.animate(() => {
+            this.view = held;
+        });
+    }
+
     /** Sign relating local rotation to what the viewer sees: a single flip mirrors the direction. */
     private sign(): number {
         return this.view.flipX !== this.view.flipY ? -1 : 1;
@@ -511,19 +625,52 @@ export class Cropper {
     private syncToolbar() {
         const state = this.getState();
         this.zoomRange.value = String(state.zoom);
-        if (this.straightenRange) this.straightenRange.value = String(this.fine);
-        if (this.straightenLabel) this.straightenLabel.textContent = `${this.fine}°`;
+        this.zoomRange.style.setProperty(
+            '--cr-fill',
+            `${((state.zoom - 1) / Math.max(0.001, this.options.maxZoom - 1)) * 100}%`,
+        );
+        this.zoomRange.setAttribute('aria-valuetext', `${Math.round(state.zoom * 100)}%`);
+        this.sizeEl.textContent = `${state.output.width} by ${state.output.height}`;
+        if (this.straightenRange) {
+            this.straightenRange.value = String(this.fine);
+            this.straightenRange.setAttribute('aria-valuetext', `${this.fine} degrees`);
+        }
+        // A true minus sign: it is as wide as the plus, so the number does not jump across level
+        if (this.straightenLabel) this.straightenLabel.textContent = `${String(this.fine).replace('-', '\u2212')}°`;
+        this.dialEl?.style.setProperty('--cr-fine', String(this.fine));
+        this.dialEl?.classList.toggle('ottacropper-dial--off', this.fine !== 0);
         this.flipHBtn.setAttribute('aria-pressed', String(this.view.flipX));
         this.flipVBtn.setAttribute('aria-pressed', String(this.view.flipY));
         this.flipHBtn.classList.toggle('ottacropper-btn--on', this.view.flipX);
         this.flipVBtn.classList.toggle('ottacropper-btn--on', this.view.flipY);
+        // Reset leaves once it is done; the keyboard stays with the picture
+        const leaving = !state.dirty && document.activeElement === this.resetBtn;
         this.resetBtn.hidden = !state.dirty;
+        if (leaving) this.root.focus({ preventScroll: true });
+        let checked: HTMLButtonElement | null = null;
         for (const [value, btn] of this.presetBtns) {
             const on =
                 value === null ? this.aspect === null : this.aspect !== null && Math.abs(value - this.aspect) < 1e-6;
             btn.setAttribute('aria-checked', String(on));
             btn.classList.toggle('ottacropper-preset--on', on);
+            // One stop for Tab, then the arrow keys
+            btn.tabIndex = on ? 0 : -1;
+            if (on) checked = btn;
         }
+        if (!checked) for (const btn of this.presetBtns.values()) btn.tabIndex = 0;
+        if (checked !== this.markedPreset) this.markPreset(checked);
+    }
+
+    /** The marker under the chosen aspect slides there. Measured only when the choice or the width changes. */
+    private markPreset(btn: HTMLButtonElement | null) {
+        this.markedPreset = btn;
+        const marker = this.presetMarker;
+        if (!marker) return;
+        marker.hidden = !btn;
+        if (!btn) return;
+        marker.style.width = `${btn.offsetWidth}px`;
+        marker.style.height = `${btn.offsetHeight}px`;
+        marker.style.transform = `translate(${btn.offsetLeft}px, ${btn.offsetTop}px)`;
     }
 
     /** Run a discrete change with CSS transitions on; pointer gestures never go through here. */
@@ -542,10 +689,15 @@ export class Cropper {
     }
 
     /** Show the composition grid for a moment after a slider or wheel change. */
-    private touchGrid() {
+    private touchGrid(levelling = false) {
         this.root.classList.add('ottacropper--interacting');
+        // A finer grid while straightening: a horizon needs a line close to it
+        this.root.classList.toggle('ottacropper--levelling', levelling);
         if (this.gridTimer) clearTimeout(this.gridTimer);
-        this.gridTimer = setTimeout(() => this.root.classList.remove('ottacropper--interacting'), GRID_LINGER_MS);
+        this.gridTimer = setTimeout(
+            () => this.root.classList.remove('ottacropper--interacting', 'ottacropper--levelling'),
+            GRID_LINGER_MS,
+        );
     }
 
     // ─────────────────────────────────────────────────────────────── Public transforms
@@ -700,6 +852,7 @@ export class Cropper {
         }
         this.frame = next;
         this.apply();
+        this.markPreset(this.markedPreset);
     }
 
     // ─────────────────────────────────────────────────────────────── Export
@@ -710,7 +863,8 @@ export class Cropper {
         const img = this.img;
         const iw = img.naturalWidth;
         const ih = img.naturalHeight;
-        const v = this.view;
+        // Clamped again: a photo still held past its edge must not export the gap
+        const v = this.clamp(this.view);
         const ow = this.frame.w / v.scale;
         const oh = this.frame.h / v.scale;
         const k = this.options.maxOutput ? Math.min(1, this.options.maxOutput / Math.max(ow, oh)) : 1;
@@ -769,6 +923,8 @@ export class Cropper {
         const target = e.target as HTMLElement;
         if (target.closest('button')) return;
         e.preventDefault();
+        // The hand always wins over a move still running
+        this.root.classList.remove('ottacropper--animate');
         this.stage.setPointerCapture?.(e.pointerId);
         this.root.focus({ preventScroll: true });
         this.pointers.set(e.pointerId, this.stagePoint(e));
@@ -787,7 +943,7 @@ export class Cropper {
         this.pointers.set(e.pointerId, p);
         const g = this.gesture;
         if (g.kind === 'pan') {
-            this.view = this.clamp({ ...g.view0, cx: g.view0.cx + p.x - g.p0.x, cy: g.view0.cy + p.y - g.p0.y });
+            this.view = this.give({ ...g.view0, cx: g.view0.cx + p.x - g.p0.x, cy: g.view0.cy + p.y - g.p0.y });
         } else if (g.kind === 'pinch') {
             const [a, b] = [...this.pointers.values()] as [Point, Point];
             if (!b) return;
@@ -796,7 +952,7 @@ export class Cropper {
             const min = this.minScale();
             const scale = Math.min(min * this.options.maxZoom, Math.max(min, g.view0.scale * (dist / g.dist0)));
             const z = zoomAbout(g.view0, scale, g.mid0);
-            this.view = this.clamp({ ...z, cx: z.cx + mid.x - g.mid0.x, cy: z.cy + mid.y - g.mid0.y });
+            this.view = this.give({ ...z, cx: z.cx + mid.x - g.mid0.x, cy: z.cy + mid.y - g.mid0.y });
         } else {
             const dx = p.x - g.p0.x;
             const dy = p.y - g.p0.y;
@@ -836,6 +992,7 @@ export class Cropper {
             this.startGesture();
         }
         if (this.pointers.size === 0) {
+            this.settle();
             this.root.classList.remove('ottacropper--interacting', 'ottacropper--panning');
         }
     };
@@ -942,6 +1099,7 @@ export class Cropper {
         this.resizeObserver?.disconnect();
         if (this.gridTimer) clearTimeout(this.gridTimer);
         if (this.animTimer) clearTimeout(this.animTimer);
+        this.dialDrag = null;
         this.stage.removeEventListener('pointerdown', this.onPointerDown);
         this.stage.removeEventListener('pointermove', this.onPointerMove);
         this.stage.removeEventListener('pointerup', this.onPointerUp);
@@ -973,6 +1131,17 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className: string): H
     const node = document.createElement(tag);
     node.className = className;
     return node;
+}
+
+/** The outline of an aspect, beside its name. Dashed for a frame with no fixed one. */
+function aspectGlyph(value: number | null): HTMLSpanElement {
+    const glyph = el('span', 'ottacropper-shape');
+    const longest = 14;
+    const ratio = value ?? 1;
+    glyph.style.width = `${ratio >= 1 ? longest : longest * ratio}px`;
+    glyph.style.height = `${ratio >= 1 ? longest / ratio : longest}px`;
+    if (value === null) glyph.classList.add('ottacropper-shape--free');
+    return glyph;
 }
 
 function matchMediaReduced(): boolean {

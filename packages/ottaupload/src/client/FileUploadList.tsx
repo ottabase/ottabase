@@ -16,7 +16,10 @@ export function FileUploadList({ files, onRemove, onRetry, showRemove = true, cl
     }
 
     return (
-        <div className={`space-y-2 ${className}`}>
+        <ul
+            data-slot="file-list"
+            className={`flex flex-col divide-y divide-border border-y border-border ${className}`}
+        >
             {files.map((file) => (
                 <FileUploadItem
                     key={file.id}
@@ -26,6 +29,6 @@ export function FileUploadList({ files, onRemove, onRetry, showRemove = true, cl
                     showRemove={showRemove}
                 />
             ))}
-        </div>
+        </ul>
     );
 }

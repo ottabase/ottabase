@@ -38,7 +38,7 @@ function formatDimensions(item: MediaViewerItem | null): string | null {
         return null;
     }
 
-    return `${item.width} x ${item.height}`;
+    return `${item.width} by ${item.height}`;
 }
 
 export function MediaLightbox({
@@ -106,11 +106,16 @@ export function MediaLightbox({
         originalName: currentItem.originalName ?? '',
         storageKey: currentItem.url,
     });
-    const dimensions = formatDimensions(currentItem);
+    const facts = [
+        ['File', currentItem.originalName],
+        ['Size', currentItem.fileSize ? formatMediaFileSize(currentItem.fileSize) : null],
+        ['Dimensions', formatDimensions(currentItem)],
+        ['Type', currentItem.mimeType ?? currentItem.mediaKind],
+    ].filter((fact): fact is [string, string] => Boolean(fact[1]));
 
     return (
         <LightboxDialog
-            className="pointer-events-auto fixed inset-0"
+            className="pointer-events-auto fixed inset-0 animate-in fade-in-0 duration-normal"
             zIndex={zIndex}
             initialFocusRef={closeButtonRef}
             onClose={onClose}
@@ -118,19 +123,21 @@ export function MediaLightbox({
             {/* A click target for the mouse only: keyboard users close with Escape or the Close button. */}
             <button
                 type="button"
-                className="absolute inset-0 bg-background/90 backdrop-blur-md"
+                className="absolute inset-0 bg-card"
                 onClick={onClose}
                 tabIndex={-1}
                 aria-hidden="true"
             />
 
             <div className="relative flex h-full flex-col text-foreground">
-                <div className="flex items-center justify-between gap-4 border-b border-border/60 px-4 py-3 md:px-6">
+                <div className="flex items-center justify-between gap-4 border-b border-border py-3 pl-4 pr-3 md:pl-6 md:pr-4">
                     <div className="min-w-0">
                         <LightboxTitle asChild>
-                            <p className="truncate text-sm font-semibold text-foreground">{title}</p>
+                            <p className="truncate font-heading text-base font-semibold tracking-[-0.02em] text-foreground">
+                                {title}
+                            </p>
                         </LightboxTitle>
-                        <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
+                        <p className="text-[0.8125rem] tabular-nums text-muted-foreground">
                             {activeIndex + 1} of {items.length}
                         </p>
                     </div>
@@ -140,7 +147,7 @@ export function MediaLightbox({
                             href={currentItem.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors duration-normal hover:bg-muted/70 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors duration-normal hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                             aria-label="Open media in new tab"
                         >
                             <IconExternalLink className="h-5 w-5" />
@@ -150,7 +157,7 @@ export function MediaLightbox({
                             download={currentItem.originalName ?? undefined}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors duration-normal hover:bg-muted/70 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors duration-normal hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                             aria-label="Download media"
                         >
                             <IconArrowBarToDown className="h-5 w-5" />
@@ -158,7 +165,7 @@ export function MediaLightbox({
                         <button
                             type="button"
                             onClick={toggleFullscreen}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors duration-normal hover:bg-muted/70 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors duration-normal hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
                         >
                             {isFullscreen ? <IconMinimize className="h-5 w-5" /> : <IconMaximize className="h-5 w-5" />}
@@ -167,7 +174,7 @@ export function MediaLightbox({
                             ref={closeButtonRef}
                             type="button"
                             onClick={onClose}
-                            className="inline-flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors duration-normal hover:bg-muted/70 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
+                            className="inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors duration-normal hover:bg-muted hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
                             aria-label="Close media viewer"
                         >
                             <IconX className="h-5 w-5" />
@@ -183,7 +190,7 @@ export function MediaLightbox({
                 >
                     <div
                         ref={mediaContainerRef}
-                        className="relative flex min-h-0 items-center justify-center overflow-hidden rounded-xl bg-muted/40 p-4 md:p-6"
+                        className="relative flex min-h-0 items-center justify-center overflow-hidden rounded-xl bg-muted p-4 md:p-6"
                     >
                         {items.length > 1 && (
                             <>
@@ -191,7 +198,7 @@ export function MediaLightbox({
                                     type="button"
                                     onClick={onPrevious}
                                     disabled={!canGoPrevious}
-                                    className="absolute left-3 top-1/2 z-10 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-background text-muted-foreground shadow-sm ring-1 ring-border transition-colors duration-normal hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
+                                    className="absolute left-3 top-1/2 z-10 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-card text-foreground shadow-md transition duration-normal hover:bg-foreground hover:text-background focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-0"
                                     aria-label="Previous media item"
                                 >
                                     <IconChevronLeft className="h-6 w-6" />
@@ -200,7 +207,7 @@ export function MediaLightbox({
                                     type="button"
                                     onClick={onNext}
                                     disabled={!canGoNext}
-                                    className="absolute right-3 top-1/2 z-10 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-background text-muted-foreground shadow-sm ring-1 ring-border transition-colors duration-normal hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40"
+                                    className="absolute right-3 top-1/2 z-10 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-card text-foreground shadow-md transition duration-normal hover:bg-foreground hover:text-background focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-0"
                                     aria-label="Next media item"
                                 >
                                     <IconChevronRight className="h-6 w-6" />
@@ -220,68 +227,29 @@ export function MediaLightbox({
                     </div>
 
                     {showMetadata && (
-                        <aside className="rounded-xl bg-muted/40 p-5">
-                            <div className="space-y-5">
-                                <div>
-                                    <h3 className="text-[0.9375rem] font-semibold text-foreground">{title}</h3>
-                                    {currentItem.caption && (
-                                        <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                                            {currentItem.caption}
-                                        </p>
-                                    )}
-                                </div>
-
-                                <div className="grid gap-3 text-sm">
-                                    <div className="rounded-lg bg-background px-3 py-2 ring-1 ring-border">
-                                        <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                            Type
-                                        </p>
-                                        <p className="mt-1 text-foreground">{currentItem.mediaKind ?? 'media'}</p>
+                        <aside className="overflow-y-auto py-1 md:pl-2">
+                            <h3 className="font-heading text-lg font-semibold leading-snug tracking-[-0.025em] text-foreground">
+                                {title}
+                            </h3>
+                            {currentItem.caption && (
+                                <p className="mt-2 text-pretty text-sm leading-relaxed text-muted-foreground">
+                                    {currentItem.caption}
+                                </p>
+                            )}
+                            <dl className="mt-6 border-t border-border text-sm">
+                                {facts.map(([label, value]) => (
+                                    <div key={label} className="flex gap-4 border-b border-border py-2.5">
+                                        <dt className="w-24 shrink-0 text-muted-foreground">{label}</dt>
+                                        <dd className="min-w-0 break-words text-foreground">{value}</dd>
                                     </div>
-
-                                    <div className="rounded-lg bg-background px-3 py-2 ring-1 ring-border">
-                                        <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                            File Size
-                                        </p>
-                                        <p className="mt-1 text-foreground">
-                                            {formatMediaFileSize(currentItem.fileSize)}
-                                        </p>
-                                    </div>
-
-                                    {dimensions && (
-                                        <div className="rounded-lg bg-background px-3 py-2 ring-1 ring-border">
-                                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Dimensions
-                                            </p>
-                                            <p className="mt-1 text-foreground">{dimensions}</p>
-                                        </div>
-                                    )}
-
-                                    {currentItem.mimeType && (
-                                        <div className="rounded-lg bg-background px-3 py-2 ring-1 ring-border">
-                                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                MIME Type
-                                            </p>
-                                            <p className="mt-1 break-all text-foreground">{currentItem.mimeType}</p>
-                                        </div>
-                                    )}
-
-                                    {currentItem.originalName && (
-                                        <div className="rounded-lg bg-background px-3 py-2 ring-1 ring-border">
-                                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                Original Name
-                                            </p>
-                                            <p className="mt-1 break-all text-foreground">{currentItem.originalName}</p>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
+                                ))}
+                            </dl>
                         </aside>
                     )}
                 </div>
 
                 {items.length > 1 && (
-                    <div className="border-t border-border/60 px-4 py-3 md:px-6">
+                    <div className="border-t border-border px-4 py-3 md:px-6">
                         <div className="flex gap-2 overflow-x-auto pb-1">
                             {items.map((item, index) => {
                                 const itemTitle = getMediaDisplayTitle({
@@ -295,12 +263,13 @@ export function MediaLightbox({
                                         key={item.id}
                                         type="button"
                                         onClick={() => onSelectIndex(index)}
-                                        className={`h-20 w-20 shrink-0 overflow-hidden rounded-lg bg-muted/40 transition-all duration-normal focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
+                                        className={`h-16 w-16 shrink-0 overflow-hidden rounded-md bg-muted transition duration-normal focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${
                                             index === activeIndex
-                                                ? 'ring-2 ring-primary'
-                                                : 'opacity-70 ring-1 ring-border hover:opacity-100'
+                                                ? 'outline-2 -outline-offset-2 outline-primary'
+                                                : 'opacity-60 hover:opacity-100'
                                         }`}
                                         aria-label={`View ${itemTitle}`}
+                                        aria-current={index === activeIndex ? 'true' : undefined}
                                     >
                                         <MediaPreview item={item} mode="thumb" />
                                     </button>

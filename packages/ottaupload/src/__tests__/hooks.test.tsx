@@ -41,6 +41,88 @@ describe('React Hooks', () => {
             expect(onUploadError).toHaveBeenCalled();
         });
 
+        it('takes nothing more once it is full', () => {
+            const onUploadError = vi.fn();
+            const { result } = renderHook(() => useFileUpload({ maxFiles: 1, onUploadError }));
+            act(() => result.current.addFiles([new File(['1'], 'one.txt')]));
+            act(() => result.current.addFiles([new File(['2'], 'two.txt')]));
+            expect(result.current.files.map((entry) => entry.file.name)).toEqual(['one.txt']);
+            expect(onUploadError).toHaveBeenCalledWith(new Error('No more files fit. Remove one to add another'));
+        });
+
+        it('stops the upload of a file that is removed, without calling it a failure', async () => {
+            const requests: FakeRequest[] = [];
+            class FakeRequest extends EventTarget {
+                upload = new EventTarget();
+                aborted = false;
+                constructor() {
+                    super();
+                    requests.push(this);
+                }
+                open() {}
+                send() {}
+                abort() {
+                    this.aborted = true;
+                    this.dispatchEvent(new Event('abort'));
+                    this.dispatchEvent(new Event('loadend'));
+                }
+            }
+            vi.stubGlobal('XMLHttpRequest', FakeRequest);
+            try {
+                const onUploadError = vi.fn();
+                const { result } = renderHook(() => useFileUpload({ autoUpload: true, onUploadError }));
+                act(() => result.current.addFiles([new File(['1'], 'one.txt')]));
+                await act(async () => result.current.removeFile(result.current.files[0].id));
+                expect(requests[0].aborted).toBe(true);
+                expect(result.current.files).toEqual([]);
+                expect(result.current.isUploading).toBe(false);
+                expect(onUploadError).not.toHaveBeenCalled();
+            } finally {
+                vi.unstubAllGlobals();
+            }
+        });
+
+        it('reports a file that arrives on the second try', async () => {
+            const requests: FakeRequest[] = [];
+            class FakeRequest extends EventTarget {
+                upload = new EventTarget();
+                status = 0;
+                responseText = '';
+                constructor() {
+                    super();
+                    requests.push(this);
+                }
+                open() {}
+                send() {}
+                abort() {}
+                answer(status: number, body: unknown) {
+                    this.status = status;
+                    this.responseText = JSON.stringify(body);
+                    this.dispatchEvent(new Event('load'));
+                    this.dispatchEvent(new Event('loadend'));
+                }
+            }
+            vi.stubGlobal('XMLHttpRequest', FakeRequest);
+            try {
+                const onUploadComplete = vi.fn();
+                const { result } = renderHook(() => useFileUpload({ autoUpload: true, onUploadComplete }));
+                act(() => result.current.addFiles([new File(['1'], 'one.txt')]));
+                await waitFor(() => expect(requests).toHaveLength(1));
+                await act(async () => requests[0].answer(500, { error: 'The disk is full' }));
+                expect(result.current.files[0]).toMatchObject({ status: 'error', error: 'The disk is full' });
+                expect(onUploadComplete).not.toHaveBeenCalled();
+
+                act(() => void result.current.retryUpload(result.current.files[0].id));
+                await waitFor(() => expect(requests).toHaveLength(2));
+                await act(async () => requests[1].answer(200, { success: true, file: { url: '/one.txt' } }));
+                expect(onUploadComplete).toHaveBeenCalledWith([
+                    expect.objectContaining({ status: 'success', url: '/one.txt' }),
+                ]);
+            } finally {
+                vi.unstubAllGlobals();
+            }
+        });
+
         it('should validate file size', () => {
             const onUploadError = vi.fn();
             const { result } = renderHook(() =>

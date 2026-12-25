@@ -44,3 +44,24 @@ describe('MediaPreview video', () => {
         expect(container.querySelector('video')?.getAttribute('src')).toBe('https://example.com/other.mp4');
     });
 });
+
+describe('MediaPreview video without a picture of its own', () => {
+    // What the files API answers for an upload with no renditions: every address is the film itself
+    const BARE = { ...VIDEO, previewUrl: VIDEO.url, thumbnailUrl: VIDEO.url };
+
+    it('asks for its first frame instead of using the film as its own poster', () => {
+        const { container } = render(<MediaPreview item={BARE} mode="detail" />);
+        const video = container.querySelector('video')!;
+        expect(video.getAttribute('poster')).toBeNull();
+        expect(video.getAttribute('src')).toBe(`${VIDEO.url}#t=0.1`);
+        expect(video.getAttribute('preload')).toBe('metadata');
+    });
+
+    it('says how long it runs on a tile', () => {
+        const { container } = render(<MediaPreview item={BARE} mode="tile" />);
+        const video = container.querySelector('video')!;
+        Object.defineProperty(video, 'duration', { value: 74.2 });
+        fireEvent.loadedMetadata(video);
+        expect(screen.getByText('1:14')).toBeTruthy();
+    });
+});

@@ -1,141 +1,148 @@
 # @ottabase/ui-cropper
 
-Vanilla image cropper built on the fixed-viewfinder model used by every modern photo app: the frame fills the stage and
-the photo pans, pinches, zooms, rotates, straightens and flips underneath it. Zero dependencies, zero React, ~9 KB
-gzipped including icons.
+Lets somebody choose a picture and pick the part they want, as on a phone: the frame stands still, and the photo moves,
+turns and grows behind it. Reach for it before an upload, for an avatar, a cover or a product photo.
 
-## Why this model
+It is plain JavaScript, about 8 KB compressed, so it works with or without React.
 
-A crop box dragged over a static photo (the classic jQuery-era cropper) makes the output shape small, makes zoom
-meaningless and leaves the user guessing what they will get. Here the frame **is** the output: it fills the available
-width, the user composes the photo inside it, and zoom is "how much closer". That is how iOS Photos, Instagram and every
-avatar picker worth copying work.
+## Install
 
-- **The photo is a CSS-transformed `<img>`, the overlay is DOM.** Crisp on any display, GPU-smooth while dragging, every
-  pixel themeable. Canvas is used only to export.
-- **The frame is never empty.** Zoom can't go below "cover" and panning stops at the photo's edge, in any rotation.
-- **Rotation about the frame.** 90° turns and fine straightening (−45°…45°) pivot on what you're looking at; the photo
-  grows just enough to keep the frame full.
-- **Free frames reshape then refill.** With `aspectRatio: null` the frame has handles; drag one and on release the frame
-  grows back to fill the stage with its new proportions, the photo following. Turning a free frame turns it with the
-  photo.
-- **Touch first.** One finger pans, two pinch and pan together, with pointer capture so a drag survives leaving the
-  stage.
-- **Export sized for purpose.** `maxOutput` caps the longest side, so a 6000px photo yields a 512px avatar, not a 4000px
-  PNG. Circles export as PNG with transparent corners.
+Every app made from the `web` template has it. For another app:
 
-## Usage
+```bash
+pnpm --filter ./apps/my-app add "@ottabase/ui-cropper@workspace:*"
+```
 
-```ts
+## Quick example
+
+```typescript
 import { Cropper } from '@ottabase/ui-cropper';
 import '@ottabase/ui-cropper/styles.css';
 
 const cropper = new Cropper(document.getElementById('avatar')!, {
-    aspectRatio: 1,
     shape: 'circle',
-    height: 320,
-    maxOutput: 512,
     aspectPresets: false,
-    onImageLoad: () => (save.disabled = false),
+    maxOutput: 512,
 });
 
-cropper.loadFromUrl(currentAvatarUrl); // optional: start from the existing picture
-
-save.onclick = async () => {
-    const blob = await cropper.getBlob('image/png');
-    // upload…
-};
-
+const picture = await cropper.getBlob('image/png');
 cropper.destroy();
 ```
 
-Mount it in a plain container; the cropper owns its full surface (stage plus toolbar) and does not want a second card,
-border or padding around it.
+Until there is a photo, the stage asks for one: click it, or drop a file. `getBlob` gives you the part in the frame,
+ready to [upload](../ottaupload/README.md). It throws when there is no photo.
 
-## Options
+Give it an empty container without a border or padding. It draws the stage and the buttons itself.
 
-| Option               | Default                 | Description                                                                                              |
-| -------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------- |
-| `aspectRatio`        | `1`                     | Locked frame aspect (w/h). `16/9` landscape, `3/4` portrait, `null` = free, resizable frame.             |
-| `shape`              | `'rect'`                | `'rect'` or `'circle'` (an ellipse when the aspect isn't 1:1).                                           |
-| `aspectPresets`      | Free · 1:1 · 4:3 · 16:9 | Toolbar aspect buttons (`{ label, value }[]`); `false` hides them. `DEFAULT_ASPECT_PRESETS` is exported. |
-| `accept`             | `'image/*'`             | File input accept list. Anything the browser can decode works (PNG, JPEG, WebP, AVIF, GIF, SVG).         |
-| `height`             | `360`                   | Stage height in px. Width follows the container and the frame refits on resize.                          |
-| `maxZoom`            | `4`                     | How far past "cover" the photo may be enlarged.                                                          |
-| `maxOutput`          | `4096`                  | Longest side of the export in px; larger crops are downscaled.                                           |
-| `straighten`         | `false`                 | Show the fine-rotation slider (−45°…45°).                                                                |
-| `transitions`        | `true`                  | Animate rotate, flip, zoom buttons, aspect changes and reset. Pointer gestures are never animated.       |
-| `transitionDuration` | `240`                   | Animation length in ms.                                                                                  |
-| `onImageLoad`        | —                       | `(state) => void` after a photo loads from the picker, a drop, `loadFromFile` or `loadFromUrl`.          |
-| `onChange`           | —                       | `(state) => void` on every change to zoom, position, rotation, flips, frame or photo.                    |
-| `onError`            | —                       | `(message) => void` for a rejected file or a photo that failed to decode. The message is user-facing.    |
+## Use it in React
 
-## Methods
+```tsx
+import { Cropper } from '@ottabase/ui-cropper';
+import '@ottabase/ui-cropper/styles.css';
+import { useEffect, useRef, useState } from 'react';
 
-| Method                                | Description                                                                                                       |
-| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `loadFromFile(file)`                  | Load a `File`.                                                                                                    |
-| `loadFromUrl(url)`                    | Load from http(s), `blob:` or `data:`. Remote hosts must send CORS headers for export to work.                    |
-| `hasImage()`                          | A photo is on the stage.                                                                                          |
-| `getState()`                          | `{ hasImage, zoom, rotation, straighten, flipX, flipY, aspectRatio, output, dirty }`.                             |
-| `getZoom()` / `setZoom(z)`            | Zoom relative to cover: `1` fills the frame, up to `maxZoom`. Zooms about the frame centre.                       |
-| `zoomIn()` / `zoomOut()`              | ±25 %.                                                                                                            |
-| `rotate(deg = 90)`                    | Turn about the frame centre; positive is clockwise on screen, flips notwithstanding.                              |
-| `setStraighten(deg)`                  | Fine rotation, −45…45.                                                                                            |
-| `flipHorizontal()` / `flipVertical()` | Mirror what's in the frame about its centre line.                                                                 |
-| `reset()`                             | Back to the freshly loaded photo: base aspect, cover zoom, centred, upright.                                      |
-| `setAspectRatio(ratio \| null)`       | Lock a new aspect (or free the frame). Also becomes the Reset baseline.                                           |
-| `setShape(shape)`                     | `'rect'` or `'circle'`.                                                                                           |
-| `setHeight(px)`                       | Stage height; the content under the frame is preserved.                                                           |
-| `getBlob(mime?, quality?)`            | The framed region at native resolution (capped by `maxOutput`) as a `Blob`. Default JPEG 0.92; circles force PNG. |
-| `destroy()`                           | Remove listeners, revoke object URLs, empty the container.                                                        |
+export function CoverCropper({ onDone }: { onDone: (picture: Blob) => void }) {
+    const stage = useRef<HTMLDivElement>(null);
+    const cropper = useRef<Cropper | null>(null);
+    const [ready, setReady] = useState(false);
 
-`CropperState.output` tells you the export size before exporting, handy for a "too small for a cover image" hint.
+    useEffect(() => {
+        cropper.current = new Cropper(stage.current!, {
+            aspectRatio: 16 / 9,
+            onImageLoad: () => setReady(true),
+        });
+        return () => cropper.current?.destroy();
+    }, []);
 
-## Interactions
-
-| Input                                    | Effect                                                       |
-| ---------------------------------------- | ------------------------------------------------------------ |
-| Drop a file anywhere, or click the stage | Load a photo (the toolbar's **Replace** does the same later) |
-| Drag                                     | Pan the photo                                                |
-| Pinch · wheel · slider · `+` `-`         | Zoom (wheel and pinch zoom about the pointer)                |
-| Arrow keys, Shift for 10px               | Nudge the photo                                              |
-| `R` / `Shift+R`                          | Rotate right / left                                          |
-| `0` or double-click                      | Reset                                                        |
-| Handles (free aspect only)               | Reshape the frame; it refills the stage on release           |
-
-The rule-of-thirds grid shows only while the photo is being adjusted, and never for a circle. Reset appears in the
-toolbar only once something has changed.
-
-## Theming
-
-Tokens follow the same convention as `@ottabase/ottadate`: shadcn/tailwind variables hold raw HSL channels, so they are
-wrapped in `hsl()` with standalone fallbacks. Override any of them on `.ottacropper`:
-
-```css
-.ottacropper {
-    --cr-stage: hsl(var(--overlay, 150 17% 7%)); /* photo surface, dark in every theme */
-    --cr-dim: rgb(0 0 0 / 0.55); /* outside the frame */
-    --cr-frame: rgb(255 255 255 / 0.92);
-    --cr-grid: rgb(255 255 255 / 0.35);
-    --cr-handle: #fff;
-    --cr-radius: var(--radius, 0.5rem);
-    --cr-btn-size: 2rem;
+    const save = async () => onDone(await cropper.current!.getBlob());
+    return (
+        <>
+            <div ref={stage} />
+            <button disabled={!ready} onClick={save}>
+                Use this picture
+            </button>
+        </>
+    );
 }
 ```
 
-Every element carries a `data-slot` (`cropper`, `cropper-stage`, `cropper-frame`, `cropper-empty`, `cropper-toolbar`)
-for Tier 1 theming. The stage is a muted dropzone while empty and becomes the dark photo surface once a picture lands,
-so it never sits as a black block in a light dialog. Reduced-motion preferences disable every animation.
+## Start with a picture
 
-## Accessibility
+`cropper.loadFromUrl(url)` shows one that you have, and `cropper.loadFromFile(file)` one from your own file field. A
+picture from another site must allow it with CORS headers, or `getBlob` cannot read it.
 
-The container is focusable with the keyboard map above; aspect buttons are a `radiogroup`; flips expose `aria-pressed`;
-zoom and straighten are native range inputs. Toolbar controls are disabled, not hidden, until a photo loads so the
-layout never jumps.
+## Warn about a small picture
 
-## Geometry
+`getState().output` is the size that `getBlob` will give, before `maxOutput`:
 
-The headless math is exported for tests and custom UIs: `fitRect`, `coverScale`, `clampView`, `toImage` and the `View` /
-`Rect` / `Point` types. A `View` is the photo's centre, scale, rotation and flips in stage pixels; flips are applied
-after rotation so "flip horizontal" is always left-right on screen.
+```typescript
+import { Cropper } from '@ottabase/ui-cropper';
+
+new Cropper(document.getElementById('cover')!, {
+    aspectRatio: 16 / 9,
+    onChange: ({ output }) => {
+        document.getElementById('hint')!.hidden = output.width >= 1200;
+    },
+});
+```
+
+## Reference
+
+### Options
+
+| Option               | Meaning                                                                | Default                 |
+| -------------------- | ---------------------------------------------------------------------- | ----------------------- |
+| `aspectRatio`        | Width divided by height, or `null` for a frame that people can reshape | 1                       |
+| `shape`              | `rect` or `circle`                                                     | `rect`                  |
+| `aspectPresets`      | Buttons for the shape, `{ label, value }`. `false` hides them          | Free, 1:1, 4:3 and 16:9 |
+| `accept`             | Which files the picker offers                                          | `image/*`               |
+| `height`             | The height of the stage. The width follows the container               | 360                     |
+| `maxZoom`            | How far beyond filling the frame                                       | 4                       |
+| `maxOutput`          | The longest side of the result, in pixels                              | 4096                    |
+| `straighten`         | Shows a dial to turn the photo by up to 45 degrees                     | `false`                 |
+| `transitions`        | Moves smoothly on a button. A drag is always direct                    | `true`                  |
+| `transitionDuration` | How long that takes, in milliseconds                                   | 240                     |
+| `onImageLoad(state)` | A photo is there                                                       | None                    |
+| `onChange(state)`    | Anything changed                                                       | None                    |
+| `onError(message)`   | A file was refused or could not be read. You can show the message      | None                    |
+
+### Methods
+
+| Method                                                          | Does                                                                                             |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `getBlob(type, quality)`                                        | The result. JPEG at 0.92 if you say nothing, PNG for a circle                                    |
+| `getState()`                                                    | `hasImage`, `zoom`, `rotation`, `straighten`, `flipX`, `flipY`, `aspectRatio`, `output`, `dirty` |
+| `hasImage()`                                                    | Whether there is a photo                                                                         |
+| `setZoom(zoom)`, `getZoom()`, `zoomIn()`, `zoomOut()`           | 1 fills the frame                                                                                |
+| `rotate(degrees)`, `setStraighten(degrees)`                     | Turns to the right, 90 if you say nothing                                                        |
+| `flipHorizontal()`, `flipVertical()`                            | Mirrors                                                                                          |
+| `setAspectRatio(ratio)`, `setShape(shape)`, `setHeight(pixels)` | Changes the frame                                                                                |
+| `reset()`                                                       | Back to how the photo was when it loaded                                                         |
+| `destroy()`                                                     | Removes everything                                                                               |
+
+### Keys and gestures
+
+| Input                                           | Does                                      |
+| ----------------------------------------------- | ----------------------------------------- |
+| Drag, or the arrow keys, Shift for bigger steps | Moves the photo                           |
+| Pinch, wheel, slider, `+` and `-`               | Zooms                                     |
+| `R`, Shift and `R`                              | Turns right, left                         |
+| `0`, or a double-click                          | Resets                                    |
+| The handles of a free frame                     | Reshape it. It then fills the stage again |
+
+The frame is never left with an empty edge, whatever people do.
+
+### Styles
+
+The colours come from the [brand](../brand-engine/README.md). Change them on `.ottacropper`: `--cr-stage`, `--cr-dim`,
+`--cr-frame`, `--cr-grid`, `--cr-handle`, `--cr-radius`, `--cr-btn-size` and `--cr-tick`. Each part has a `data-slot`:
+`cropper`, `cropper-stage`, `cropper-frame`, `cropper-empty`, `cropper-dial` and `cropper-toolbar`.
+
+### Geometry
+
+For a cropper of your own, `fitRect`, `coverScale`, `clampView` and `toImage` are the calculations without the screen.
+
+## Limits
+
+- It opens what the browser can open. A photo in HEIC works in Safari only.
+- A moving GIF becomes one still picture.

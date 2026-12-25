@@ -32,6 +32,10 @@ const VIDEO_CONTROLS_GUARD = 64;
 const SLIDE_POSITIONS = ['-100%', '0%', '100%'] as const;
 const SLOT_IDS = ['a', 'b', 'c'] as const;
 
+/** The room is dark in both themes, so its controls carry their own colours: solid, so they read over any picture. */
+const CONTROL =
+    'inline-flex items-center justify-center rounded-full bg-black/75 text-white shadow-[inset_0_0_0_1px_rgb(255_255_255/0.16)] transition duration-normal hover:bg-white hover:text-black focus-visible:outline-hidden focus-visible:shadow-[0_0_0_2px_black,0_0_0_4px_white]';
+
 type SlotId = (typeof SLOT_IDS)[number];
 
 interface DragState {
@@ -431,10 +435,11 @@ export function MediaImmersiveLightbox({
     }
 
     const controlsClass = controlsVisible ? 'opacity-100' : 'opacity-0 pointer-events-none';
-    const caption = currentItem.caption || currentItem.title;
     const hasMultiple = items.length > 1;
-    // Reserve bottom space: thumbnails ~80px, or minimal padding
-    const bottomInset = hasMultiple ? 80 : 12;
+    // The words and the strip have room of their own under the picture, never on top of it
+    const stripHeight = hasMultiple ? 84 : 0;
+    const captionHeight = currentItem.caption || currentItem.title ? 56 : 0;
+    const bottomInset = stripHeight + captionHeight || 16;
     const slideTransition =
         reducedMotion || phase === 'dragging' || snap !== 0
             ? 'none'
@@ -465,7 +470,9 @@ export function MediaImmersiveLightbox({
 
     return (
         <LightboxDialog
-            className="pointer-events-auto fixed inset-0 overflow-hidden bg-black"
+            className={`pointer-events-auto fixed inset-0 animate-in fade-in-0 overflow-hidden bg-black duration-normal ${
+                controlsVisible ? '' : 'cursor-none'
+            }`}
             zIndex={zIndex}
             initialFocusRef={closeButtonRef}
             onClose={handleClose}
@@ -486,25 +493,22 @@ export function MediaImmersiveLightbox({
 
             {/* ── Top bar ────────────────────────────────────────────── */}
             <div
-                className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex items-center justify-between px-4 pt-4 pb-10 transition-opacity duration-normal md:px-6 ${controlsClass}`}
+                className={`pointer-events-none absolute inset-x-0 top-0 z-30 flex h-14 items-center justify-between px-4 transition-opacity duration-normal md:px-6 ${controlsClass}`}
             >
                 {hasMultiple && (
-                    <span
-                        className="pointer-events-auto select-none rounded-full bg-white/15 px-3 py-1 text-[0.6875rem] font-medium uppercase tabular-nums tracking-wide text-white backdrop-blur-md"
-                        style={counterStyle}
-                    >
-                        {activeIndex + 1} / {items.length}
+                    <span className="select-none text-sm tabular-nums text-white/70" style={counterStyle}>
+                        <span className="font-medium text-white">{activeIndex + 1}</span> of {items.length}
                     </span>
                 )}
                 {!hasMultiple && <span />}
-                <div className="pointer-events-auto flex items-center gap-1 rounded-full bg-white/10 p-1 backdrop-blur-md">
+                <div className="pointer-events-auto flex items-center gap-2">
                     <button
                         type="button"
                         onClick={(e) => {
                             e.stopPropagation();
                             toggleFullscreen();
                         }}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors duration-normal hover:bg-white/20 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60"
+                        className={`h-10 w-10 ${CONTROL}`}
                         aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
                     >
                         {isFullscreen ? <IconMinimize className="h-5 w-5" /> : <IconMaximize className="h-5 w-5" />}
@@ -515,7 +519,7 @@ export function MediaImmersiveLightbox({
                         target="_blank"
                         rel="noopener noreferrer"
                         onClick={(e) => e.stopPropagation()}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors duration-normal hover:bg-white/20 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60"
+                        className={`h-10 w-10 ${CONTROL}`}
                         aria-label="Download"
                     >
                         <IconArrowBarToDown className="h-5 w-5" />
@@ -527,7 +531,7 @@ export function MediaImmersiveLightbox({
                             e.stopPropagation();
                             handleClose();
                         }}
-                        className="inline-flex h-9 w-9 items-center justify-center rounded-full text-white transition-colors duration-normal hover:bg-white/20 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60"
+                        className={`h-10 w-10 ${CONTROL}`}
                         aria-label="Close gallery"
                     >
                         <IconX className="h-5 w-5" />
@@ -548,7 +552,7 @@ export function MediaImmersiveLightbox({
                                 onPrevious();
                             }}
                             disabled={!canGoPrevious || isBusy}
-                            className={`absolute left-2 top-1/2 z-20 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-md transition-all duration-normal hover:bg-white/25 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:cursor-default disabled:opacity-0 md:left-5 md:h-12 md:w-12 ${controlsClass}`}
+                            className={`absolute left-3 top-1/2 z-20 h-11 w-11 -translate-y-1/2 disabled:cursor-default disabled:opacity-0 md:left-6 md:h-12 md:w-12 ${CONTROL} ${controlsClass}`}
                             aria-label="Previous"
                         >
                             <IconChevronLeft className="h-5 w-5 md:h-6 md:w-6" />
@@ -561,7 +565,7 @@ export function MediaImmersiveLightbox({
                                 onNext();
                             }}
                             disabled={!canGoNext || isBusy}
-                            className={`absolute right-2 top-1/2 z-20 inline-flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-white/15 text-white backdrop-blur-md transition-all duration-normal hover:bg-white/25 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 disabled:cursor-default disabled:opacity-0 md:right-5 md:h-12 md:w-12 ${controlsClass}`}
+                            className={`absolute right-3 top-1/2 z-20 h-11 w-11 -translate-y-1/2 disabled:cursor-default disabled:opacity-0 md:right-6 md:h-12 md:w-12 ${CONTROL} ${controlsClass}`}
                             aria-label="Next"
                         >
                             <IconChevronRight className="h-5 w-5 md:h-6 md:w-6" />
@@ -572,7 +576,7 @@ export function MediaImmersiveLightbox({
                 {/* Media content — absolutely positioned to fit between top bar and thumbnails */}
                 <div
                     ref={mediaContainerRef}
-                    className="absolute inset-x-0 z-10 flex items-center justify-center px-14 md:px-20"
+                    className="absolute inset-x-0 z-10 flex items-center justify-center px-3 md:px-24"
                     style={{ top: 56, bottom: bottomInset }}
                     onPointerDown={handleMediaPointerDown}
                     onPointerMove={handleMediaPointerMove}
@@ -615,27 +619,30 @@ export function MediaImmersiveLightbox({
                 </div>
             </div>
 
-            {/* ── Caption overlay — quiet backdrop panel, tokenized text ──── */}
-            {caption && (
+            {/* ── The words, in the dark under the picture ─────────── */}
+            {captionHeight > 0 && (
                 <div
-                    className={`pointer-events-none absolute inset-x-0 z-20 flex justify-center px-6 transition-opacity duration-normal md:px-10 ${controlsClass}`}
-                    style={{ bottom: hasMultiple ? 100 : 12 }}
+                    key={currentItem.id}
+                    className="pointer-events-none absolute inset-x-0 z-20 flex animate-in fade-in-0 items-center justify-center px-6 duration-slow"
+                    style={{ bottom: stripHeight, height: captionHeight }}
                 >
-                    <p className="max-w-3xl rounded-full bg-black/40 px-4 py-1.5 text-center text-sm leading-relaxed text-white backdrop-blur-md">
-                        {caption}
+                    <p className="line-clamp-2 max-w-[72ch] text-pretty text-center text-sm leading-snug text-white/70">
+                        {currentItem.title && <span className="font-medium text-white">{currentItem.title}</span>}
+                        {currentItem.title && currentItem.caption && currentItem.caption !== currentItem.title && '. '}
+                        {currentItem.caption !== currentItem.title && currentItem.caption}
                     </p>
                 </div>
             )}
 
-            {/* ── Thumbnail strip ────────────────────────────────────── */}
+            {/* ── The rest of the set, on one line that follows you ──── */}
             {hasMultiple && (
                 <div
-                    className={`absolute inset-x-0 bottom-0 z-30 flex justify-center px-4 pb-4 pt-2 transition-opacity duration-normal md:px-6 md:pb-5 ${controlsClass}`}
+                    className={`absolute inset-x-0 bottom-0 z-30 flex items-start justify-center px-4 transition-opacity duration-normal md:px-6 ${controlsClass}`}
+                    style={{ height: stripHeight }}
                 >
                     <div
                         ref={thumbnailStripRef}
-                        className="flex max-w-[90vw] gap-1.5 overflow-x-auto bg-black/40 p-1.5 backdrop-blur-md scrollbar-none md:gap-2 md:p-2"
-                        style={{ borderRadius: 'var(--lb-strip-radius, 0.75rem)' }}
+                        className="relative flex max-w-full gap-[var(--strip-gap)] overflow-x-auto pb-2.5 [--strip-gap:0.375rem] [--strip-thumb:3rem] [scrollbar-width:none] md:[--strip-gap:0.5rem] md:[--strip-thumb:3.5rem]"
                     >
                         {items.map((item, index) => {
                             const isActive = index === activeIndex;
@@ -649,18 +656,26 @@ export function MediaImmersiveLightbox({
                                         onSelectIndex(index);
                                     }}
                                     disabled={isBusy}
-                                    className={`h-12 w-12 shrink-0 overflow-hidden bg-white/10 transition-all duration-normal focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-white/60 md:h-14 md:w-14 ${
-                                        isActive
-                                            ? 'ring-2 ring-white'
-                                            : 'opacity-50 ring-1 ring-white/30 hover:opacity-80'
+                                    aria-current={isActive ? 'true' : undefined}
+                                    className={`h-[var(--strip-thumb)] w-[var(--strip-thumb)] shrink-0 overflow-hidden transition-opacity duration-normal focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-white ${
+                                        isActive ? 'opacity-100' : 'opacity-45 hover:opacity-90'
                                     }`}
-                                    style={{ borderRadius: 'var(--lb-thumb-radius, 0.5rem)' }}
+                                    style={{ borderRadius: 'var(--lb-thumb-radius, 0.375rem)' }}
                                     aria-label={`View image ${index + 1}`}
                                 >
-                                    <MediaPreview item={item} mode="thumb" />
+                                    <MediaPreview item={item} mode="thumb" className="!rounded-none" />
                                 </button>
                             );
                         })}
+                        {/* Last, so the strip's children stay in step with the items */}
+                        <span
+                            aria-hidden="true"
+                            className="absolute bottom-0 left-0 h-0.5 w-[var(--strip-thumb)] rounded-full bg-white"
+                            style={{
+                                transform: `translateX(calc(${activeIndex} * (var(--strip-thumb) + var(--strip-gap))))`,
+                                transition: reducedMotion ? 'none' : 'transform 320ms cubic-bezier(0.16, 1, 0.3, 1)',
+                            }}
+                        />
                     </div>
                 </div>
             )}

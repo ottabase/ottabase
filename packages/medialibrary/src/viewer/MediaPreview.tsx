@@ -6,9 +6,9 @@ import {
     IconPhoto,
     IconPlayerPlay,
 } from '@tabler/icons-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import type { MediaViewerItem } from '../types';
-import { getMediaDisplayTitle, getMediaKindFromMimeType } from '../utils';
+import { getFileExtension, getMediaDisplayTitle, getMediaKindFromMimeType, getMediaPoster } from '../utils';
 import { ZoomableImage, type ZoomStartGesture } from './ZoomableImage';
 
 export interface MediaPreviewProps {
@@ -58,15 +58,14 @@ const IMAGE_SIZES: Record<NonNullable<MediaPreviewProps['mode']>, string> = {
 function getShellClassName(mode: NonNullable<MediaPreviewProps['mode']>, className?: string): string {
     const modeClassName =
         mode === 'thumb'
-            ? 'h-full w-full overflow-hidden rounded-md bg-muted/40'
+            ? 'h-full w-full overflow-hidden rounded-md bg-muted'
             : mode === 'detail'
-              ? 'h-full w-full overflow-hidden rounded-xl bg-muted/40'
+              ? 'h-full w-full overflow-hidden rounded-xl bg-muted'
               : mode === 'immersive'
-                ? // In immersive mode, a whisper of muted tint marks the media boundary without a hard border
-                  'h-full w-full flex items-center justify-center overflow-hidden bg-muted/5'
+                ? 'h-full w-full flex items-center justify-center overflow-hidden'
                 : mode === 'lightbox'
-                  ? 'h-full w-full overflow-hidden bg-muted/40'
-                  : 'h-full w-full overflow-hidden rounded-xl bg-muted/40';
+                  ? 'h-full w-full overflow-hidden'
+                  : 'h-full w-full overflow-hidden rounded-xl bg-muted';
 
     return [modeClassName, className].filter(Boolean).join(' ');
 }
@@ -91,6 +90,19 @@ interface VideoPreviewProps {
     compact: boolean;
 }
 
+/** 74 seconds as 1:14. */
+function formatDuration(seconds: number): string {
+    const whole = Math.round(seconds);
+    const minutes = Math.floor(whole / 60);
+    const rest = String(whole % 60).padStart(2, '0');
+    return minutes < 60
+        ? `${minutes}:${rest}`
+        : `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}:${rest}`;
+}
+
+const wantsStillness = () =>
+    typeof window !== 'undefined' && Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+
 /*
  * A video that cannot play (a codec the browser lacks, a host a content blocker or privacy setting stops,
  * a URL that answers with a page instead of a file) would show the browser's own error text, such as
@@ -99,6 +111,8 @@ interface VideoPreviewProps {
  */
 function VideoPreview({ src, poster, title, className, style, controls, muted, preload, compact }: VideoPreviewProps) {
     const [failed, setFailed] = useState(false);
+    const [duration, setDuration] = useState<number | null>(null);
+    const videoRef = useRef<HTMLVideoElement>(null);
 
     if (failed) {
         return (
@@ -116,8 +130,8 @@ function VideoPreview({ src, poster, title, className, style, controls, muted, p
                     />
                 ) : null}
                 <div className="relative flex flex-col items-center gap-2 p-4 text-center">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-background text-muted-foreground ring-1 ring-border">
-                        <IconPlayerPlay className="h-5 w-5" />
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-card text-muted-foreground shadow-sm">
+                        <IconPlayerPlay className="h-5 w-5" aria-hidden="true" />
                     </div>
                     {compact ? null : (
                         <>
@@ -140,9 +154,11 @@ function VideoPreview({ src, poster, title, className, style, controls, muted, p
         );
     }
 
-    return (
+    // Without a poster the first frame is asked for by name: a media fragment makes the browser draw it before play
+    const video = (
         <video
-            src={src}
+            ref={videoRef}
+            src={poster ? src : `${src}#t=0.1`}
             poster={poster}
             className={`h-full w-full ${className}`}
             style={style}
@@ -150,8 +166,56 @@ function VideoPreview({ src, poster, title, className, style, controls, muted, p
             muted={muted}
             playsInline
             preload={preload}
+            onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
             onError={() => setFailed(true)}
         />
+    );
+    if (controls) return video;
+
+    // A tile: a still that says it is a film, and runs under the pointer
+    return (
+        <div
+            className="relative h-full w-full"
+            onPointerEnter={(event) => {
+                if (event.pointerType !== 'mouse' || compact || wantsStillness()) return;
+                // Browsers refuse to start a film now and then (data saver, a hidden tab): the still is enough
+                void videoRef.current?.play()?.catch(() => undefined);
+            }}
+            onPointerLeave={() => {
+                const film = videoRef.current;
+                if (!film || film.paused) return;
+                film.pause();
+                film.currentTime = 0.1;
+            }}
+        >
+            {video}
+            <span className="pointer-events-none absolute bottom-1.5 left-1.5 inline-flex h-6 items-center gap-1 rounded-full bg-black/65 pl-1.5 pr-2 text-xs font-medium tabular-nums text-white">
+                <IconPlayerPlay className="h-3.5 w-3.5 fill-current" aria-hidden="true" />
+                {!compact && duration !== null && Number.isFinite(duration) ? formatDuration(duration) : null}
+            </span>
+        </div>
+    );
+}
+
+/** A file with no picture of its own: a sheet with a turned corner and its kind of file written on it. */
+function FileSheet({ extension, title, compact }: { extension: string; title: string; compact: boolean }) {
+    return (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-2.5 p-3 text-center">
+            <span
+                className={`relative grid aspect-[3/4] place-items-center bg-card dark:bg-input font-heading font-semibold uppercase tracking-[-0.02em] text-foreground shadow-md ${
+                    compact ? 'h-10 text-[0.5625rem]' : 'h-[min(6.5rem,54%)] text-sm'
+                }`}
+                style={{ clipPath: 'polygon(0 0, 72% 0, 100% 21%, 100% 100%, 0 100%)', borderRadius: 4 }}
+            >
+                <span
+                    aria-hidden="true"
+                    className="absolute right-0 top-0 h-[21%] w-[28%] bg-secondary dark:bg-border"
+                    style={{ clipPath: 'polygon(0 0, 100% 100%, 0 100%)' }}
+                />
+                {extension}
+            </span>
+            {!compact && <p className="line-clamp-2 max-w-full break-words text-xs text-muted-foreground">{title}</p>}
+        </div>
     );
 }
 
@@ -227,7 +291,7 @@ export function MediaPreview({
                 <VideoPreview
                     key={previewUrl}
                     src={previewUrl}
-                    poster={item.thumbnailUrl ?? undefined}
+                    poster={getMediaPoster(item) ?? undefined}
                     title={title}
                     className={objectFitClassName}
                     style={shellStyle}
@@ -240,15 +304,11 @@ export function MediaPreview({
         );
     }
 
-    if (mediaKind === 'audio' && previewUrl && mode !== 'thumb') {
+    if (mediaKind === 'audio' && previewUrl && mode !== 'thumb' && mode !== 'tile') {
         return (
-            <div className={`${shellClassName} flex min-h-[12rem] items-center justify-center p-6`}>
-                <div className="w-full space-y-4">
-                    <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-background text-muted-foreground ring-1 ring-border">
-                        <IconFileMusic className="h-7 w-7" />
-                    </div>
-                    <audio src={previewUrl} controls className="w-full" preload="metadata" />
-                </div>
+            <div className={`${shellClassName} flex flex-col items-center justify-center gap-4 p-4`} style={shellStyle}>
+                <IconFileMusic className="h-8 w-8 text-muted-foreground" stroke={1.5} aria-hidden="true" />
+                <audio src={previewUrl} controls className="w-full max-w-md" preload="metadata" />
             </div>
         );
     }
@@ -256,21 +316,25 @@ export function MediaPreview({
     // Documents (PDF included) show the placeholder card: files serve them as downloads
     // (`Content-Disposition: attachment`), because a browser PDF viewer cannot run under the
     // sandbox CSP every file is served with. An embedded frame would only start a download.
-    const PlaceholderIcon = getPlaceholderIcon(mediaKind);
-
-    return (
-        <div className={`${shellClassName} flex min-h-[10rem] items-center justify-center p-4`} style={shellStyle}>
-            <div className="flex flex-col items-center gap-3 text-center">
-                <div className="flex h-14 w-14 items-center justify-center rounded-full bg-background text-muted-foreground ring-1 ring-border">
-                    <PlaceholderIcon className="h-7 w-7" />
-                </div>
-                <div className="space-y-1">
-                    <p className="max-w-[18rem] truncate text-sm font-medium text-foreground">{title}</p>
-                    <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                        {mediaKind}
-                    </p>
-                </div>
+    const extension = getFileExtension(item.originalName);
+    if (extension && extension.length <= 5 && mediaKind !== 'image' && mediaKind !== 'video') {
+        return (
+            <div className={shellClassName} style={shellStyle}>
+                <FileSheet extension={extension} title={title} compact={mode === 'thumb'} />
             </div>
+        );
+    }
+
+    const PlaceholderIcon = getPlaceholderIcon(mediaKind);
+    return (
+        <div
+            className={`${shellClassName} flex flex-col items-center justify-center gap-3 p-4 text-center`}
+            style={shellStyle}
+        >
+            <PlaceholderIcon className="h-7 w-7 text-muted-foreground" stroke={1.5} aria-hidden="true" />
+            {mode !== 'thumb' && (
+                <p className="line-clamp-2 max-w-full break-words text-xs text-muted-foreground">{title}</p>
+            )}
         </div>
     );
 }

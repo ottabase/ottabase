@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/medialibrary",
     "version": "0.0.1",
-    "description": "Media library primitives and viewer components for Ottabase apps",
+    "description": "Browse, pick and show uploads.",
     "type": "module",
     "exports": {
         ".": {

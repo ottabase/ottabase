@@ -1,8 +1,18 @@
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import type { FileUploaderProps } from '../types';
 import { useFileUpload } from '../hooks/useFileUpload';
 import { useDragAndDrop } from '../hooks/useDragAndDrop';
 import { FileUploadList } from './FileUploadList';
+import { Icon, UploadButton } from './parts';
+import { describeLimits, sortOut } from './words';
+
+const ARROW = (
+    <>
+        <path d="M12 15V4" />
+        <path d="m7 9 5-5 5 5" />
+        <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+    </>
+);
 
 export function FileUploader({
     onUpload,
@@ -20,6 +30,7 @@ export function FileUploader({
     className = '',
 }: FileUploaderProps) {
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const [problems, setProblems] = useState<string[]>([]);
 
     const { files, isUploading, addFiles, uploadAll, removeFile, clearFiles, retryUpload } = useFileUpload({
         maxFiles,
@@ -33,190 +44,140 @@ export function FileUploader({
         onUploadProgress,
     });
 
+    const many = maxFiles > 1;
+
+    const take = (chosen: File[]) => {
+        if (chosen.length === 0) return;
+        if (onUpload) {
+            void onUpload(chosen);
+            return;
+        }
+        // One file at a time: choosing again means another one instead, unless the first is still on its way
+        const replaces = !many && files.length > 0 && !isUploading;
+        const { fits, problems: found } = sortOut(
+            chosen,
+            { maxFiles, maxFileSize, acceptedFileTypes },
+            replaces ? 0 : files.length,
+        );
+        setProblems(found);
+        for (const problem of found) onUploadError?.(new Error(problem));
+        if (fits.length === 0) return;
+        if (replaces) clearFiles();
+        addFiles(fits);
+    };
+
     const { isDragging, handleDragEnter, handleDragLeave, handleDragOver, handleDrop } = useDragAndDrop({
-        onDrop: (droppedFiles) => {
-            if (onUpload) {
-                onUpload(droppedFiles);
-            } else {
-                addFiles(droppedFiles);
-            }
-        },
-        accept: acceptedFileTypes,
-        multiple: maxFiles > 1,
+        onDrop: take,
+        // Files of the wrong kind are let through to be named; a host with its own handler still gets only the right ones
+        accept: onUpload ? acceptedFileTypes : undefined,
+        multiple: many,
         disabled,
     });
 
     const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const selectedFiles = Array.from(e.target.files || []);
-        if (selectedFiles.length > 0) {
-            if (onUpload) {
-                onUpload(selectedFiles);
-            } else {
-                addFiles(selectedFiles);
-            }
-        }
-        // Reset input
-        if (fileInputRef.current) {
-            fileInputRef.current.value = '';
-        }
+        take(Array.from(e.target.files || []));
+        // The same file can be chosen again
+        e.target.value = '';
     };
 
-    const handleBrowseClick = () => {
-        fileInputRef.current?.click();
-    };
+    const browse = () => fileInputRef.current?.click();
 
-    const handleUploadClick = async () => {
-        if (onUpload && files.length > 0) {
-            await onUpload(files.map((f) => f.file));
-        } else {
-            await uploadAll();
-        }
-    };
+    const waiting = files.filter((file) => file.status === 'pending').length;
+    const done = files.filter((file) => file.status === 'success').length;
+    const limits = describeLimits({ maxFiles, maxFileSize, acceptedFileTypes });
 
-    // Button variant
-    if (variant === 'button') {
-        return (
-            <div className={className}>
-                <input
-                    ref={fileInputRef}
-                    type="file"
-                    onChange={handleFileSelect}
-                    multiple={maxFiles > 1}
-                    accept={acceptedFileTypes?.join(',')}
-                    disabled={disabled}
-                    className="hidden"
-                    aria-label="File input"
-                />
-                <button
-                    type="button"
-                    onClick={handleBrowseClick}
-                    disabled={disabled}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-gray-700 bg-white border border-gray-300 rounded-lg hover:bg-gray-50 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                    <svg
-                        className="w-5 h-5"
-                        fill="none"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="2"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                    >
-                        <path d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                    </svg>
-                    Browse files
-                </button>
-
-                {files.length > 0 && (
-                    <div className="mt-4 space-y-4">
-                        <FileUploadList files={files} onRemove={removeFile} onRetry={retryUpload} />
-                        {!autoUpload && files.some((f) => f.status === 'pending') && (
-                            <button
-                                type="button"
-                                onClick={handleUploadClick}
-                                disabled={isUploading}
-                                className="w-full px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                            >
-                                {isUploading ? 'Uploading...' : 'Upload files'}
-                            </button>
-                        )}
-                    </div>
-                )}
-            </div>
-        );
-    }
-
-    // Dropzone variant (default)
     return (
-        <div className={className}>
+        <div data-slot="file-uploader" className={className}>
             <input
                 ref={fileInputRef}
                 type="file"
                 onChange={handleFileSelect}
-                multiple={maxFiles > 1}
+                multiple={many}
                 accept={acceptedFileTypes?.join(',')}
                 disabled={disabled}
                 className="hidden"
                 aria-label="File input"
             />
 
-            {/* Dropzone */}
-            <div
-                onDragEnter={handleDragEnter}
-                onDragLeave={handleDragLeave}
-                onDragOver={handleDragOver}
-                onDrop={handleDrop}
-                onClick={handleBrowseClick}
-                className={`
-          relative flex flex-col items-center justify-center
-          min-h-[200px] px-6 py-10
-          border-2 border-dashed rounded-lg
-          cursor-pointer transition-all
-          ${isDragging ? 'border-blue-500 bg-blue-50' : 'border-gray-300 bg-gray-50 hover:bg-gray-100'}
-          ${disabled ? 'opacity-50 cursor-not-allowed' : ''}
-        `}
-            >
-                {/* Upload Icon */}
-                <div
-                    className={`
-          w-12 h-12 mb-4 rounded-full flex items-center justify-center
-          ${isDragging ? 'bg-blue-100' : 'bg-white'}
-          border-2
-          ${isDragging ? 'border-blue-500' : 'border-gray-200'}
-        `}
+            {variant === 'button' ? (
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                    <UploadButton onClick={browse} disabled={disabled}>
+                        <Icon>{ARROW}</Icon>
+                        {many ? 'Choose files' : 'Choose a file'}
+                    </UploadButton>
+                    <span className="text-sm text-muted-foreground">{limits}</span>
+                </div>
+            ) : (
+                <button
+                    type="button"
+                    data-slot="drop-zone"
+                    data-dragging={isDragging || undefined}
+                    disabled={disabled}
+                    onClick={browse}
+                    onDragEnter={handleDragEnter}
+                    onDragLeave={handleDragLeave}
+                    onDragOver={handleDragOver}
+                    onDrop={handleDrop}
+                    className={`group/drop flex min-h-44 w-full flex-col items-center justify-center rounded-xl border-[1.5px] border-dashed px-6 py-8 text-center transition duration-normal ease-theme disabled:cursor-not-allowed disabled:opacity-50 ${
+                        isDragging ? 'border-primary bg-accent' : 'border-input bg-card enabled:hover:border-foreground'
+                    }`}
                 >
-                    <svg
-                        className={`w-6 h-6 ${isDragging ? 'text-blue-500' : 'text-gray-400'}`}
-                        fill="none"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        strokeWidth="2"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                    >
-                        <path d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" />
-                    </svg>
-                </div>
-
-                {/* Text */}
-                <div className="text-center">
-                    <p className="text-sm font-medium text-gray-900 mb-1">
-                        {isDragging ? 'Drop files here' : 'Browse file to upload'}
-                    </p>
-                    <p className="text-xs text-gray-500">
-                        {maxFiles > 1 ? `Up to ${maxFiles} files` : 'Single file'}
-                        {maxFileSize && ` • Max ${formatBytes(maxFileSize)}`}
-                    </p>
-                    {acceptedFileTypes && acceptedFileTypes.length > 0 && (
-                        <p className="text-xs text-gray-400 mt-1">{acceptedFileTypes.join(', ')}</p>
-                    )}
-                </div>
-            </div>
-
-            {/* File List */}
-            {files.length > 0 && (
-                <div className="mt-4 space-y-4">
-                    <FileUploadList files={files} onRemove={removeFile} onRetry={retryUpload} />
-                    {!autoUpload && files.some((f) => f.status === 'pending') && (
-                        <button
-                            type="button"
-                            onClick={handleUploadClick}
-                            disabled={isUploading}
-                            className="w-full px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                    {/* One wrapper that takes no pointer events: a file crossing the words does not leave the zone */}
+                    <span className="pointer-events-none flex flex-col items-center">
+                        <span
+                            className={`mb-3 transition duration-normal ease-theme group-enabled/drop:group-hover/drop:-translate-y-1 ${
+                                isDragging ? '-translate-y-1 text-primary' : 'text-foreground'
+                            }`}
                         >
-                            {isUploading ? 'Uploading...' : 'Upload files'}
-                        </button>
+                            <Icon className="size-7 [stroke-width:1.5]">{ARROW}</Icon>
+                        </span>
+                        <span className="text-sm font-semibold text-foreground">
+                            {isDragging
+                                ? 'Let go to add'
+                                : many
+                                  ? 'Drop files here, or choose them'
+                                  : 'Drop a file here, or choose one'}
+                        </span>
+                        <span className="mt-1 text-[0.8125rem] text-muted-foreground">{limits}</span>
+                    </span>
+                </button>
+            )}
+
+            {problems.length > 0 && (
+                <div role="alert" className="mt-3 flex flex-col gap-1 text-sm text-destructive-text">
+                    {problems.map((problem) => (
+                        <p key={problem} className="break-words">
+                            {problem}
+                        </p>
+                    ))}
+                </div>
+            )}
+
+            {files.length > 0 && (
+                <div className="mt-4 flex flex-col gap-4">
+                    <FileUploadList
+                        files={files}
+                        onRemove={(id) => {
+                            setProblems([]);
+                            removeFile(id);
+                        }}
+                        onRetry={(id) => void retryUpload(id)?.catch(() => undefined)}
+                    />
+                    <p role="status" className="sr-only">
+                        {`${done} of ${files.length} uploaded`}
+                    </p>
+                    {!autoUpload && waiting > 0 && (
+                        <UploadButton
+                            variant="default"
+                            className="self-start"
+                            disabled={isUploading}
+                            onClick={() => void uploadAll()}
+                        >
+                            {waiting === 1 ? 'Upload the file' : `Upload ${waiting} files`}
+                        </UploadButton>
                     )}
                 </div>
             )}
         </div>
     );
-}
-
-function formatBytes(bytes: number): string {
-    if (bytes === 0) return '0 Bytes';
-    const k = 1024;
-    const sizes = ['Bytes', 'KB', 'MB', 'GB'];
-    const i = Math.floor(Math.log(bytes) / Math.log(k));
-    return Math.round((bytes / Math.pow(k, i)) * 100) / 100 + ' ' + sizes[i];
 }

@@ -6,6 +6,7 @@ const VIDEO_PREFIX = 'video/';
 const AUDIO_PREFIX = 'audio/';
 
 const DOCUMENT_EXTENSIONS = new Set(['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'md', 'rtf']);
+const VIDEO_EXTENSIONS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi']);
 const ARCHIVE_EXTENSIONS = new Set(['zip', 'rar', '7z', 'tar', 'gz']);
 
 export function getFileExtension(fileName?: string | null): string | null {
@@ -106,6 +107,21 @@ export function formatMediaFileSize(bytes?: number | null): string {
     }
 
     return `${size >= 10 || index === 0 ? Math.round(size) : size.toFixed(1)} ${sizes[index]}`;
+}
+
+/**
+ * A still picture that stands for the file, or null. A file with no renditions of its own (a video, a PDF) is given its
+ * own address as its thumbnail, and a video used as its own poster is a blank box, so that address does not count.
+ */
+export function getMediaPoster(
+    media: Partial<Pick<MediaLibraryItemLike, 'url' | 'thumbnailUrl' | 'previewUrl'>>,
+): string | null {
+    const isImage = (address?: string | null): address is string => {
+        if (!address || address === media.url) return false;
+        const extension = getFileExtension(address.split(/[?#]/)[0]);
+        return !(extension && VIDEO_EXTENSIONS.has(extension));
+    };
+    return [media.thumbnailUrl, media.previewUrl].find(isImage) ?? null;
 }
 
 export function toMediaViewerItem(media: Partial<MediaLibraryItemLike>): MediaViewerItem {

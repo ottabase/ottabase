@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/ottaupload",
     "version": "1.0.0",
-    "description": "The files service (purposes, sniffing, metadata stripping, public and private R2 buckets, variants, quota) and drag-and-drop upload UI",
+    "description": "The file service and the upload field.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

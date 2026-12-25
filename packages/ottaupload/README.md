@@ -1,285 +1,262 @@
 # @ottabase/ottaupload
 
-Files for an Ottabase app: the browser side (drag-and-drop uploader, progress, hooks, a vanilla helper) and the server
-side, **the files service**: one object every writer of user files goes through, which decides what a file really is,
-strips what it should not carry, puts it in the right bucket, makes its variants, records it and serves it back to the
-right people.
+This package takes the files people upload, checks and cleans them, keeps them in R2 and gives them back to whoever may
+see them. Use it for every file that comes from a person: an avatar, a picture in a post, an attachment. Nothing else in
+an app should write such a file to a bucket.
 
-## The system in one page
-
-| Audience  | Who may read                                              | Bucket            | Served by                                         |
-| --------- | --------------------------------------------------------- | ----------------- | ------------------------------------------------- |
-| `public`  | anyone (a CDN may cache it)                               | `OBCF_R2`         | key: `/api/files/public/<key>` or a custom domain |
-| `members` | signed-in members of the owning organization, admins      | `OBCF_R2_PRIVATE` | id: `/api/files/:id`, after the check             |
-| `owner`   | the uploader, admins of the file's organization, platform | `OBCF_R2_PRIVATE` | id: `/api/files/:id`, after the check             |
-
-- **Every object in the public bucket is public by definition.** Nothing private is ever written there, so serving it by
-  key (or from a custom domain with no Worker in front) leaks nothing.
-- **The private bucket is never served by key.** Only `read()` opens it, after checking the viewer, or a signed `?t=`
-  token minted for that one file.
-- **System data is not a file.** Backups (Vault, in its own `OBCF_R2_VAULT`) and error artifacts never get a media row;
-  artifacts go to the private bucket.
-
-**Keys** are `<appId>/<purpose>/<id>.<ext>`: `id` is 32 hex chars from `crypto.randomUUID()` (the media row has the same
-id) and `ext` comes from the sniffed type. Variants are `<appId>/<purpose>/<id>/<variant>.webp`. A key is never written
-twice: replacing a file is a new key and a delete of the old one, so a year of immutable caching is always right. The
-original filename lives only in the row.
-
-**Purposes** are declared in kernel manifests (`files: [...]`, see `@ottabase/kernel`) and collected by the registry
-like tables. A purpose names its audience, an allow-list of sniffed MIME types (`image/*` covers the raster family), a
-byte cap, optional variants, `svg: true` for trusted admin purposes and `server: true` when only its own guarded route
-writes it. otta-web declares `avatar`, `media`, `attachment`, `brand-asset` and `share-image`; packages declare their
-own.
-
-### The pipeline (`put`)
-
-1. **Purpose**: unknown purposes are refused (400 `UNKNOWN_PURPOSE`).
-2. **Quota**: one `SUM(fileSize)` over the owner's rows (the organization's, or the user's outside one). An owner at the
-   limit is refused before a byte is read; one the file would push over is refused after (413 `QUOTA_EXCEEDED`).
-3. **Byte cap while reading**: a stream is read with a counter and cancelled the moment it passes `maxBytes` (413
-   `PAYLOAD_TOO_LARGE`).
-4. **Sniff the real type** from magic bytes: JPEG, PNG, GIF, WebP, AVIF, MP4, WebM, PDF, ICO; text must be valid UTF-8
-   without NULs and is told apart from SVG, HTML and XML. Never `file.type`, never the extension (CSV is the one label
-   the name may pick, and only after the bytes proved plain text).
-5. **Allow-list**: the sniffed type against the purpose's `types` (415 `UNSUPPORTED_TYPE`). SVG only where `svg: true`.
-6. **Strip metadata** from raster images, in code, without re-encoding: JPEG APP1 (Exif, XMP) and APP13 (IPTC) go, and
-   Orientation survives as a minimal EXIF holding only that tag; PNG `eXIf`, `tEXt`, `zTXt`, `iTXt` go; WebP `EXIF` and
-   `XMP ` chunks go and the VP8X flags follow. Width and height are read from the headers (turned for orientations 5-8).
-   **AVIF**, whose metadata sits in ISO-BMFF item boxes the code cannot rewrite, is re-encoded to WebP through the
-   `OBCF_IMAGES` binding (WebP output never carries metadata) and that WebP is the stored original; without the binding
-   it is refused (415). No unstripped original is ever stored.
-7. **Write** to the audience's bucket with `httpMetadata`: the content type; `inline` disposition for raster images and
-   video, `attachment` for everything else, PDF included (browsers' PDF viewers do not run under the sandbox CSP, and
-   inline with the sandbox relaxed is the combination to avoid); `public, max-age=31536000, immutable` for public files,
-   `private, no-store` otherwise.
-8. **Variants** through the `OBCF_IMAGES` binding when it is bound: fixed widths thumb 160, card 640, full 1600, WebP,
-   each made only when it is narrower than the original (a 500px image gets a thumb and nothing else; one whose width
-   could not be read gets none). Without the binding there are no variants and every variant URL is the original's.
-   There are no on-the-fly `/cdn-cgi/image` URLs: nobody can mint new sizes on your bill.
-9. **Row**: the media record. A failed put deletes what it wrote, so nothing counts against the quota.
-
-### Views
-
-URLs are never stored. `view(record)` computes them: a public file's `url` is `<R2_PUBLIC_URL>/<key>` (default
-`/api/files/public/<key>`), a private one's is `/api/files/<id>`; `thumbnailUrl` is the thumb variant and `previewUrl`
-the card variant, else the original; `srcSet` (public raster images with variants) offers the variants, and the original
-when no `full` was made, as width descriptors. Rows that reference a public file store its key; rows that reference a
-private file store its media id.
-
-**Content stores a `StoredFile`, never a URL.** A blog post, an editor block, a landing page or a menu item that holds
-an uploaded image keeps `storedFileOf(view)` from `@ottabase/utils/media` (`{ key, width, height, variants }`), or a
-plain string for an address someone typed. It renders through `imageSources(value)` (`src`, `srcSet`, `width`, `height`)
-with a `sizes` for its layout, and `fileUrl(value, variant?)` where one URL is needed (`fileUrl(value)`, the original,
-for og:image, feeds and mail, which do not all take WebP). The key format, the widths and the URL base live in
-`@ottabase/utils/media`; the app calls `configureMedia({ publicUrl })` in the Worker per request and in the browser at
-boot, so every URL follows `R2_PUBLIC_URL`.
-
-**Public URLs are absolute.** A relative `R2_PUBLIC_URL` (the default `/api/files/public`) is resolved against the app's
-public origin (the `origin` option; otta-web passes `AUTH_URL`), so a logo or an image works where the page is not: in
-mail, social cards, exports. `publicBase(env)` is that base; `url()`, views, signed URLs and the quarantine purge list
-all start with it, and `keyOf()` recognises a URL in either spelling. Without an origin they stay relative.
-
-## Server
-
-```typescript
-// apps/otta-web/ottabase/files.ts: the app's one instance
-import { mediaFileStore } from '@ottabase/ottaorm';
-import { createFiles, quotaBytes, type FilesBucket } from '@ottabase/ottaupload/server';
-import { getOttabaseConfig } from './config.loader';
-import { packages } from './registry';
-
-export const files = createFiles<CloudflareEnv>({
-    appId: (env) => getOttabaseConfig(env).appId,
-    purposes: () => packages.files(), // every manifest's `files`
-    store: mediaFileStore, // the Media model
-    buckets: (env) => ({
-        public: (env.OBCF_R2 ?? null) as FilesBucket | null,
-        private: (env.OBCF_R2_PRIVATE ?? null) as FilesBucket | null,
-    }),
-    images: (env) => env.OBCF_IMAGES, // optional: variants
-    publicUrl: (env) => env.R2_PUBLIC_URL, // default /api/files/public
-    origin: (env) => env.AUTH_URL, // relative public URLs are made absolute against it
-    signingSecret: (env) => env.FILES_SIGNING_SECRET, // unset: no signed URLs
-    quota: (env) => quotaBytes(env.FILES_QUOTA_MB), // default 1024 MB; a plan lookup goes here later
-});
-```
-
-| Method                                          | Does                                                                                   |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `put(env, { purpose, owner, file, name?, ...})` | the pipeline above; resolves to the `FileView`, throws `FilesError` when refused       |
-| `get(env, id)` / `view(env, record)`            | the record (this app's only) / the record with its URLs                                |
-| `url(env, key)` / `keyOf(env, url)`             | public URL of a public key / the key behind one of this app's public URLs              |
-| `signedUrl(env, id, { variant?, ttlSeconds? })` | `/api/files/<id>[/<variant>]?t=…`, readable without a session until it expires (1 h)   |
-| `read(env, request, { id, variant, viewer })`   | public: 302 to its URL; private: the bytes if the viewer (or the token) may; Range/304 |
-| `servePublic(env, request, key)`                | one key of the public bucket                                                           |
-| `update(env, id, { title, altText, caption })`  | the describing text (trimmed, capped)                                                  |
-| `remove(env, id)`                               | the file, its variants and its row                                                     |
-| `removeOwned(env, { appId, userId })`           | everything one user uploaded (an account erase)                                        |
-| `quarantine(env, id, { origin? })`              | stop serving it (see below); `{ file, purge, urls }`                                   |
-| `restore(env, id)`                              | serve a quarantined file again                                                         |
-| `purposes(env)` / `purpose(env, name)`          | the declared purposes                                                                  |
-
-`owner` is `{ appId, userId, organizationId }` and **always comes from the verified session**, never from the request. A
-file that belongs to the app rather than a person (brand logos, landing share images) has `userId: null` (and the owning
-organization, if any): an account erasure (`removeOwned`) of whoever uploaded it must never take a live logo. Put the
-uploader in `metadata` (`{ uploadedBy }`) and the audit log instead.
-
-**Quarantine** takes a file out of circulation without deleting it. A public file's objects (original and variants) move
-from the public bucket to the private one under the same keys, so neither `/api/files/public/*` nor the bucket's custom
-domain has them; every read path refuses a `quarantined` row. Public files are cached as immutable, so their URLs also
-have to leave the CDN: the `purge(env, urls)` option does that (otta-web calls Cloudflare's purge API with
-`CLOUDFLARE_FILES_ZONE_ID` and `CLOUDFLARE_PURGE_API_TOKEN`). Without it, or when it fails, the result says
-`purge: 'manual'` with the absolute `urls` to purge by hand. `restore` moves the objects back.
-`canModerateFile(record, viewer)`: admins of the file's organization and platform admins. `FilesError` carries `status`
-and `code` for `errorResponse`. Authorization helpers `canReadFile(record, viewer)` and `canChangeFile(record, viewer)`
-(the uploader and admins) are exported for routes.
-
-**Signed tokens** are `<exp>.<HMAC-SHA256>` over `['files.read', id, exp]` with `FILES_SIGNING_SECRET`: purpose-bound (a
-signature minted for anything else never opens a file), bound to one file, expiring, verified in constant time, and
-refused outright while the secret is unset.
-
-A package that stores files takes the service as an option and the composition passes `files`:
-
-```typescript
-import type { Files } from '@ottabase/ottaupload/server';
-
-export interface MyPackageOptions<Env> {
-    files?: Files<Env>;
-}
-
-// in a route, after the package's own guard:
-const view = await options.files!.put(env, { purpose: 'my-purpose', owner, file });
-```
-
-### Serving
-
-`servePublicFile(bucket, request, key)` is the public route on its own (otta-landing uses it): the key must be plain
-segments, the object is read with `onlyIf`/`range` from the request headers (ETag and If-Modified-Since → 304, Range →
-206 with `Content-Range`, a range past the end → 416), and every response carries `X-Content-Type-Options: nosniff`,
-`Content-Security-Policy: sandbox; default-src 'none'` and a `Content-Disposition` that is `inline` only for raster
-images and video. `applySafeObjectHeaders(headers, filename)` sets those three on any response.
-
-The pure pieces are exported too: `sniff`, `imageSize`, `stripMetadata`, `fileKey`, `signFileToken`, `verifyFileToken`,
-`dispositionFor`. Key and URL helpers (`variantKey`, `fileIdFromKey`, `FILE_VARIANT_WIDTHS`, `DEFAULT_PUBLIC_FILES_URL`)
-are in `@ottabase/utils/media`.
-
-## The routes (otta-web)
-
-| Route                                 | Who                                       | Does                                                                  |
-| ------------------------------------- | ----------------------------------------- | --------------------------------------------------------------------- |
-| `POST /api/files`                     | a session; `OBCF_RATE_LIMITER_UPLOADS`    | multipart `file`, `purpose`, optional `title`, `altText` → `{ file }` |
-| `GET\|HEAD /api/files/public/*`       | anyone                                    | the public bucket by key; no D1                                       |
-| `GET\|HEAD /api/files/:id[/:variant]` | per audience, or a `?t=` token            | 302 for public files, the bytes (`private, no-cache`) otherwise       |
-| `PATCH /api/files/:id`                | the uploader, org admins, platform admins | `{ title, altText, caption }`                                         |
-| `DELETE /api/files/:id`               | the uploader, org admins, platform admins | the file; `server` purposes answer 409 (their row owns them)          |
-| `POST /api/files/:id/quarantine`      | org admins of the file, platform admins   | quarantine (audited) → `{ file, purge, urls }`                        |
-| `DELETE /api/files/:id/quarantine`    | org admins of the file, platform admins   | restore (audited)                                                     |
-| `PUT\|DELETE /api/users/me/avatar`    | the session                               | sets or drops the avatar; deletes the previous file                   |
-
-Uploads (here and the avatar route) have a limiter of their own, `OBCF_RATE_LIMITER_UPLOADS`: 60 a minute per user, so a
-bulk media-library upload goes through; byte caps and the storage quota bound the volume. A production deploy without
-the binding refuses uploads (500) rather than let them through uncounted.
-
-Media rows are read through generic CRUD (`/api/ottaorm/media`, with the view URLs added); writes there are refused.
-
-## Client
-
-### React component
+It has two sides: an uploader for the page, and the files service for the Worker.
 
 ```tsx
 import { FileUploader } from '@ottabase/ottaupload/client';
 
-function App() {
+export function AddPictures({ onAdd }: { onAdd: (url: string) => void }) {
     return (
         <FileUploader
-            purpose="media" // default; sent with every file
+            purpose="media"
             maxFiles={5}
-            maxFileSize={10 * 1024 * 1024} // a hint: the purpose's cap is enforced on the server
-            acceptedFileTypes={['image/*', 'application/pdf']}
+            acceptedFileTypes={['image/*']}
             autoUpload
-            onUploadComplete={(files) => console.log(files.map((f) => f.uploaded?.url))}
+            onUploadComplete={(files) => files.forEach((file) => file.uploaded && onAdd(file.uploaded.url))}
         />
     );
 }
 ```
 
-| Prop                | Type                                           | Default        | Description                                                                          |
-| ------------------- | ---------------------------------------------- | -------------- | ------------------------------------------------------------------------------------ |
-| `variant`           | `'dropzone' \| 'button'`                       | `'dropzone'`   | UI style                                                                             |
-| `purpose`           | `string`                                       | `'media'`      | The file purpose                                                                     |
-| `uploadEndpoint`    | `string`                                       | `'/api/files'` | API endpoint                                                                         |
-| `maxFiles`          | `number`                                       | `1`            | Max file count                                                                       |
-| `maxFileSize`       | `number`                                       | `undefined`    | Max size in bytes (UX hint)                                                          |
-| `acceptedFileTypes` | `string[]`                                     | `undefined`    | MIME types (UX hint; the server sniffs)                                              |
-| `autoUpload`        | `boolean`                                      | `false`        | Upload on select                                                                     |
-| `disabled`          | `boolean`                                      | `false`        | Disable uploader                                                                     |
-| `onUpload`          | `(files: File[]) => void`                      | -              | Custom upload handler                                                                |
-| `onUploadComplete`  | `(files: UploadFile[]) => void`                | -              | Once per batch with the files that uploaded (`url`, `uploaded` set); skipped if none |
-| `onUploadError`     | `(error: Error) => void`                       | -              | Error callback (the server's message: unsupported type, too large, over the quota)   |
-| `onUploadProgress`  | `(progress: number, file: UploadFile) => void` | -              | Progress callback                                                                    |
+The web app is set up for this, and the demo is at `/demo/cloudflare/file-upload`.
 
-### Hooks
+## Choose a purpose
+
+Every file has a purpose, which says who may read it, what kinds are allowed and how large it may be. The web app has:
+
+| Purpose       | Who can read it             | What it takes                                | Up to |
+| ------------- | --------------------------- | -------------------------------------------- | ----- |
+| `media`       | Everyone                    | Pictures, MP4, WebM and PDF                  | 10 MB |
+| `attachment`  | Members of the organization | Pictures, PDF, plain text and CSV            | 10 MB |
+| `avatar`      | Everyone                    | Pictures. Only through the avatar route      | 5 MB  |
+| `brand-asset` | Everyone                    | Pictures, SVG and icons. Only from the admin | 5 MB  |
+| `share-image` | Everyone                    | PNG, JPEG and WebP. Only from the admin      | 2 MB  |
+
+Pictures are JPEG, PNG, GIF, WebP and AVIF. Add a purpose of your own in the manifest of your package:
+
+```typescript
+import { definePackage } from '@ottabase/kernel';
+
+export const helpdesk = definePackage<CloudflareEnv>({
+    key: 'helpdesk',
+    name: 'Helpdesk',
+    version: '1.0.0',
+    files: [
+        {
+            purpose: 'ticket-file',
+            label: 'Files on a ticket',
+            audience: 'owner',
+            types: ['image/png', 'image/jpeg', 'application/pdf'],
+            maxBytes: 5 * 1024 * 1024,
+        },
+    ],
+});
+```
+
+| `audience` | Who can read the file                                                               |
+| ---------- | ----------------------------------------------------------------------------------- |
+| `public`   | Everyone, also without signing in. A cache may keep it                              |
+| `members`  | The uploader, everyone in the organization the file belongs to, and platform admins |
+| `owner`    | The uploader, the admins of that organization, and platform admins                  |
+
+- `variants: ['thumb', 'card', 'full']` makes smaller WebP copies, 160, 640 and 1600 pixels wide.
+- `server: true` means only your own code may store it. `POST /api/files` then refuses the purpose.
+- `svg: true` allows SVG, which can carry scripts. Set it only where trusted admins upload.
+
+## Store a file from your own route
+
+Sign-in and permission are your route's job. The service does the rest.
+
+```typescript
+import { FilesError } from '@ottabase/ottaupload/server';
+import { errorResponse } from '@ottabase/utils/http-errors';
+import { files } from '../../ottabase/files'; // the app's files service
+
+export async function addTicketFile(request: Request, env: CloudflareEnv, owner: FileOwner) {
+    const file = (await request.formData()).get('file');
+    if (!(file instanceof File)) return errorResponse('Choose a file', 400);
+    try {
+        const stored = await files.put(env, { purpose: 'ticket-file', owner, file });
+        return Response.json({ file: stored }, { status: 201 });
+    } catch (error) {
+        if (error instanceof FilesError) return errorResponse(error.message, error.status, { code: error.code });
+        throw error;
+    }
+}
+```
+
+`owner` is `{ appId, userId, organizationId }`. **Take it from the session, never from the request.** For a file that
+belongs to the app and not to a person, such as a logo, set `userId` to `null`. Otherwise it disappears when that
+person's account is erased.
+
+A package cannot import the app's `files`. Take it as an option of type `Files` from `@ottabase/ottaupload/server`, and
+let the app pass it in.
+
+| Method                                               | What it does                                                                               |
+| ---------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `put(env, { purpose, owner, file, ... })`            | Checks, cleans and stores. Also takes `name`, `title`, `altText`, `caption` and `metadata` |
+| `get(env, id)`, `view(env, record)`                  | The record, and the record with its addresses                                              |
+| `read(env, request, { id, variant, viewer, token })` | The response that serves a file, after checking who asks                                   |
+| `signedUrl(env, id, { variant, ttlSeconds })`        | An address that works without signing in, for an hour by default                           |
+| `url(env, key)`, `keyOf(env, url)`                   | From a public key to its address, and back                                                 |
+| `update(env, id, fields)`                            | Changes `title`, `altText` or `caption`                                                    |
+| `remove(env, id)`                                    | Deletes the file, its copies and its record                                                |
+| `removeOwned(env, { appId, userId })`                | Deletes everything one person uploaded                                                     |
+| `quarantine(env, id)`, `restore(env, id)`            | Stops serving a file, and starts again                                                     |
+
+`canReadFile`, `canChangeFile` and `canModerateFile` answer the question of who may do what.
+
+## What happens to an upload
+
+1. **The size and the storage limit are checked first.** A file is not read past its limit. Each organization, or each
+   person outside one, has 1,024 MB. Change that with `FILES_QUOTA_MB`.
+2. **The real type is read from the bytes.** The name and the browser's label do not count.
+3. **Metadata such as the place a photo was taken is removed.** The picture itself is not touched, and stays the right
+   way up. An AVIF is stored as WebP, because its metadata cannot be cut out.
+4. **It is stored** under a new key, `<appId>/<purpose>/<id>.<extension>`. A key is never used twice, so a public file
+   can be cached for a year.
+5. **The smaller copies are made**, only where they are smaller than the original.
+6. **A record is written** to the `media` table. If the upload fails at any other step, what was stored is deleted. A
+   smaller copy that cannot be made is left out, and the original takes its place.
+
+Steps 3, for AVIF, and 5 need the `OBCF_IMAGES` binding. Without it an AVIF is refused, and the original is served in
+every size.
+
+| Refusal                                      | Status | When                                              |
+| -------------------------------------------- | ------ | ------------------------------------------------- |
+| `UNKNOWN_PURPOSE`                            | 400    | No such purpose, or one that is `server` only     |
+| `PAYLOAD_TOO_LARGE`                          | 413    | Over the limit of the purpose                     |
+| `QUOTA_EXCEEDED`                             | 413    | No storage left                                   |
+| `UNSUPPORTED_TYPE`                           | 415    | The bytes are of a kind the purpose does not take |
+| `IMAGE_UNPROCESSABLE`                        | 422    | The picture is damaged                            |
+| `STORAGE_UNAVAILABLE`, `SIGNING_UNAVAILABLE` | 503    | A bucket or `FILES_SIGNING_SECRET` is missing     |
+
+## Show a file
+
+Never store an address. `put()` and the API return a view with fresh ones:
+
+| Field                        | What it is                                                                        |
+| ---------------------------- | --------------------------------------------------------------------------------- |
+| `url`                        | The original. Public files have an address by key, private ones `/api/files/<id>` |
+| `thumbnailUrl`, `previewUrl` | The 160 and 640 pixel copies, or the original                                     |
+| `srcSet`                     | For an `<img>`, when a public picture has copies                                  |
+
+In your own record, keep the `id` of a private file. For a public picture in content, keep `storedFileOf(view)` and show
+it with `imageSources()`. Both come from [`@ottabase/utils/media`](../utils/README.md#show-a-stored-file).
+
+## Where files are kept
+
+| Bucket            | What it holds                              | How it is read                                     |
+| ----------------- | ------------------------------------------ | -------------------------------------------------- |
+| `OBCF_R2`         | Files for everyone                         | By key, at `R2_PUBLIC_URL` or `/api/files/public/` |
+| `OBCF_R2_PRIVATE` | Files for members and owners               | Only by id, after a check                          |
+| `OBCF_R2_VAULT`   | Backups, which are not files in this sense | By no route                                        |
+
+> [!WARNING]
+>
+> Everything in `OBCF_R2` is public. Never write anything private to it, and never give the other two buckets a public
+> address.
+
+The app has one service, `files` in `apps/otta-web/ottabase/files.ts`, made with `createFiles` from the buckets, the
+purposes of every package and `mediaFileStore` from [`@ottabase/ottaorm`](../ottaorm/README.md), which writes the
+records. [Cloudflare configuration](../../docs/CLOUDFLARE_CONFIGURATION_GUIDE.md) lists the bindings and settings.
+
+A record in `media` has:
+
+| Column                                    | What it holds                                      |
+| ----------------------------------------- | -------------------------------------------------- |
+| `id`, `storageKey`                        | 32 characters, the same as in the key              |
+| `appId`, `organizationId`, `userId`       | Whose it is                                        |
+| `purpose`, `audience`                     | As declared                                        |
+| `mimeType`, `mediaKind`, `extension`      | What it really is                                  |
+| `originalName`                            | The name it was uploaded with. It is in no address |
+| `title`, `altText`, `caption`             | Words people can change                            |
+| `fileSize`, `width`, `height`, `variants` | Its size, and the copies                           |
+| `status`                                  | `ready` or `quarantined`                           |
+| `metadata`                                | Anything of yours                                  |
+
+## Routes in the web app
+
+| Route                            | Who                     | What it does                                        |
+| -------------------------------- | ----------------------- | --------------------------------------------------- |
+| `POST /api/files`                | Anyone signed in        | Takes `file`, `purpose`, `title` and `altText`      |
+| `GET /api/files/public/<key>`    | Everyone                | Serves a public file                                |
+| `GET /api/files/:id`             | Whoever may read it     | Serves a private file. A public one is redirected   |
+| `GET /api/files/:id/:variant`    | The same                | Serves a copy: `thumb`, `card` or `full`            |
+| `PATCH /api/files/:id`           | The uploader and admins | Changes `title`, `altText` and `caption`            |
+| `DELETE /api/files/:id`          | The uploader and admins | Deletes it. 409 for a purpose that is `server` only |
+| `POST /api/files/:id/quarantine` | Admins                  | Stops serving it. `DELETE` serves it again          |
+| `PUT /api/users/me/avatar`       | The person              | Sets the avatar. `DELETE` removes it                |
+
+A signed address is a `GET` with `?t=`, and works for anyone who has it. A person can upload 60 files a minute
+(`OBCF_RATE_LIMITER_UPLOADS`). In production, uploads are refused while that binding is missing. To list files, read
+`/api/ottaorm/media`.
+
+## Take a file out of sight
+
+`quarantine()` stops a file at once without deleting it. A public file moves to the private bucket, but copies may still
+be in Cloudflare's cache. With `CLOUDFLARE_FILES_ZONE_ID` and `CLOUDFLARE_PURGE_API_TOKEN` set, those are removed too.
+Otherwise the answer has `purge: 'manual'` and the `urls` you have to purge by hand.
+
+## The uploader
+
+| Prop                                                      | Default      | What it does                                                                  |
+| --------------------------------------------------------- | ------------ | ----------------------------------------------------------------------------- |
+| `purpose`                                                 | `media`      | What the file is for                                                          |
+| `variant`                                                 | `dropzone`   | `dropzone` or `button`                                                        |
+| `maxFiles`                                                | 1            | With 1, choosing again replaces the file                                      |
+| `maxFileSize`, `acceptedFileTypes`                        |              | Hints for people, in bytes and types. The server decides                      |
+| `autoUpload`                                              | `false`      | Uploads as soon as a file is chosen                                           |
+| `uploadEndpoint`                                          | `/api/files` | Another route, which answers with `{ file }`                                  |
+| `onUploadComplete(files)`                                 |              | Once for a batch, with the files that made it. The view is in `file.uploaded` |
+| `onUploadError(error)`, `onUploadProgress(percent, file)` |              | What went wrong, in the server's words, and how far it is                     |
+| `onUpload(files)`                                         |              | Does the upload yourself                                                      |
+
+To build your own, use the hooks:
 
 ```tsx
 import { useDragAndDrop, useFileUpload } from '@ottabase/ottaupload';
 
-const { files, isUploading, addFiles, uploadAll, removeFile, clearFiles, retryUpload } = useFileUpload({
-    purpose: 'attachment',
-    maxFiles: 5,
-    autoUpload: true,
-});
-
-const { isDragging, handleDragEnter, handleDragLeave, handleDragOver, handleDrop } = useDragAndDrop({
-    onDrop: (dropped) => addFiles(dropped),
-    accept: ['image/*'],
-    multiple: true,
-});
+export function DropHere() {
+    const upload = useFileUpload({ purpose: 'attachment', maxFiles: 5, autoUpload: true });
+    const drop = useDragAndDrop({ onDrop: upload.addFiles, accept: ['image/*'], multiple: true });
+    return (
+        <div
+            onDragEnter={drop.handleDragEnter}
+            onDragOver={drop.handleDragOver}
+            onDragLeave={drop.handleDragLeave}
+            onDrop={drop.handleDrop}
+        >
+            {upload.files.map((file) => (
+                <p key={file.id}>{file.file.name}</p>
+            ))}
+        </div>
+    );
+}
 ```
 
-### Vanilla JavaScript
-
-For EditorJS tools, plain HTML, or any non-React context:
+`useFileUpload` also gives you `uploadAll`, `removeFile`, `clearFiles`, `retryUpload` and `isUploading`. Outside React,
+use `uploadFile`:
 
 ```typescript
 import { uploadFile } from '@ottabase/ottaupload/utils';
 
-const result = await uploadFile(file, {
-    purpose: 'media', // default; endpoint defaults to /api/files
-    maxFileSize: 10 * 1024 * 1024,
-    acceptedFileTypes: ['image/*'],
-    onProgress: (progress) => console.log(`${progress}%`),
-    onSuccess: (response) => console.log(response.file?.url),
-    onError: (error) => console.error(error.message),
+const { file: stored } = await uploadFile(file, {
+    purpose: 'media',
+    onProgress: (percent) => console.log(percent),
 });
 ```
 
-## Validation helpers
+`@ottabase/ottaupload/validation` has `validateFiles`, `validateFileType`, `validateFileSize` and `formatFileSize` for
+checks in the page. They trust the browser's label, so they are a courtesy and not a protection.
 
-```typescript
-import {
-    FILE_TYPES,
-    formatFileSize,
-    validateFiles,
-    validateFileSize,
-    validateFileType,
-} from '@ottabase/ottaupload/validation';
+## Serve files safely
 
-validateFileType(file, ['image/*', FILE_TYPES.PDF]); // the browser's label: a UX check only
-const { valid, errors } = validateFiles(files, { maxFiles: 5, maxFileSize: 10 * 1024 * 1024 });
-formatFileSize(1048576); // "1 MB"
-```
-
-## Package structure
-
-```
-@ottabase/ottaupload  # Headless root: hooks + server, validation, types, utils (no rendered UI)
-├── /client        # React components (FileUploader, FileUploadList, FileUploadItem)
-├── /server        # The files service, sniffing, metadata stripping, serving, tokens
-├── /validation    # Client-side validation and the upload config schema
-├── /types         # Types (FilePurpose, FileRecord, FileView, FileStore, ...)
-└── /utils         # Vanilla JS upload (non-React)
-```
-
-## License
-
-MIT
+If you serve a stored file from a route of your own, use `servePublicFile(bucket, request, key)` for a public one, or
+`applySafeObjectHeaders(headers, filename)` on any other. Only pictures and video open in the browser. Everything else,
+PDF included, is downloaded, and nothing in a file can run a script. If you give the public bucket a domain of its own,
+the Worker no longer sets those headers, so add them as [Deploy to Cloudflare](../../docs/CLOUDFLARE_DEPLOY.md) shows.

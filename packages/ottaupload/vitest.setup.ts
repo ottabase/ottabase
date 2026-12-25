@@ -30,6 +30,7 @@ class MockXMLHttpRequest {
     }
 
     open = vi.fn();
+    abort = vi.fn();
     send = vi.fn((data: FormData) => {
         // Simulate successful upload
         setTimeout(() => {

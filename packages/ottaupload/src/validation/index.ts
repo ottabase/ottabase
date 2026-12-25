@@ -106,9 +106,13 @@ export function validateFiles(
 ): { valid: boolean; errors: string[] } {
     const errors: string[] = [];
 
-    // Check file count
-    if (config.maxFiles && files.length > config.maxFiles) {
-        errors.push(`Maximum ${config.maxFiles} file${config.maxFiles > 1 ? 's' : ''} allowed`);
+    // Check file count. 0 is a limit too: the list is full
+    if (config.maxFiles !== undefined && files.length > config.maxFiles) {
+        errors.push(
+            config.maxFiles === 0
+                ? 'No more files fit. Remove one to add another'
+                : `Maximum ${config.maxFiles} file${config.maxFiles > 1 ? 's' : ''} allowed`,
+        );
     }
 
     // Validate each file

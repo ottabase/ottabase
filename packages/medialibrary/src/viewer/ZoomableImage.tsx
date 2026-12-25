@@ -263,7 +263,10 @@ export function ZoomableImage({
                 className={`flex h-full w-full items-center justify-center ${cursor}`}
                 style={{
                     transform: `scale(${zoom}) translate(${pan.x}px, ${pan.y}px)`,
-                    transition: isDragging || pinchRef.current || reducedMotion ? 'none' : 'transform 0.2s ease',
+                    transition:
+                        isDragging || pinchRef.current || reducedMotion
+                            ? 'none'
+                            : 'transform 240ms cubic-bezier(0.16, 1, 0.3, 1)',
                     transformOrigin: 'center center',
                 }}
             >
@@ -282,7 +285,7 @@ export function ZoomableImage({
 
             {/* Zoom level indicator */}
             {isZoomed && (
-                <span className="pointer-events-none absolute bottom-2 right-2 select-none rounded-full bg-white/15 px-2 py-0.5 text-[0.6875rem] font-medium tabular-nums text-white ring-1 ring-white/30 backdrop-blur-md">
+                <span className="pointer-events-none absolute bottom-3 right-3 select-none rounded-full bg-black/75 px-2.5 py-1 text-xs font-medium tabular-nums text-white">
                     {zoom.toFixed(1)}x
                 </span>
             )}

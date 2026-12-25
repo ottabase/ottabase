@@ -1,95 +1,16 @@
 # @ottabase/medialibrary
 
-Shared media-library primitives for Ottabase apps.
+This package shows stored media: a preview for any kind of file, and a full-screen viewer that people swipe, zoom and
+click through. Use it for a gallery, for the pictures of a post, or to present what is in the `media` table.
 
-This package provides:
-
-- Media classification and upload-to-record normalization helpers.
-- Reusable preview components for images, video, audio, and documents.
-- A production-ready lightbox provider with fullscreen viewing, keyboard navigation, and thumbnail strip support.
-- Two viewer styles: the default admin/editor viewer and an immersive public-gallery viewer.
-
-> **Note:** The `media` table (`mediaTable`, `MediaType`, `NewMediaType`) and the `Media` model are a core table in
-> `@ottabase/ottaorm`; import them from there.
-
-## Entry Points
-
-The package is split so that non-UI consumers never pull in rendered React or icon dependencies. All rendered UI lives
-behind a single isolated subpath.
-
-| Import                         | Contents                                                                                                                                                                                                                                   | Pulls in React / icons? |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------- |
-| `@ottabase/medialibrary`       | **Pure.** mime/kind helpers, upload-to-record normalization, selection/viewer payload mappers, the lightbox **state machine**, and all type-only exports. No React, no DOM globals — safe in a Worker.                                     | No                      |
-| `@ottabase/medialibrary/react` | **Browser surface.** `MediaLightbox`, `MediaImmersiveLightbox`, `MediaLightboxProvider` (+ `useMediaLightboxRegistration`, `useOptionalMediaLightbox`), `MediaPreview`, `ZoomableImage`, and the `useMediaLightboxUrlSync` deep-link hook. | Yes                     |
-
-Because rendered UI is isolated, `react`, `react-dom`, and `@tabler/icons-react` are **optional** peer dependencies —
-callers that only use the pure helpers or the state machine do not need them installed. The package sets
-`"sideEffects": false` for tree-shaking.
-
-### Pure root
-
-```typescript
-import {
-    getMediaKindFromMimeType, // mime → 'image' | 'video' | 'audio' | 'document'
-    toMediaSelectionPayload, // media view → editor picker payload
-    createMediaLightboxState, // pure lightbox state machine
-    getAdjacentMediaIndex,
-    clampMediaIndex,
-} from '@ottabase/medialibrary';
-```
-
-### Rendered UI
-
-```tsx
-import {
-    MediaLightboxProvider,
-    MediaLightbox,
-    MediaImmersiveLightbox,
-    MediaPreview,
-    ZoomableImage,
-    useMediaLightboxRegistration,
-    useOptionalMediaLightbox,
-    useMediaLightboxUrlSync, // deep-link hook (reads window)
-} from '@ottabase/medialibrary/react';
-```
-
-Storing files is not this package's job: the files service (`@ottabase/ottaupload`, `POST /api/files`) writes every
-media row and computes its URLs. This package types and presents what the API returns.
-
-## Basic Usage
-
-A media item (`MediaLibraryItemLike`) is a row plus the view fields the server computed: `url`, `thumbnailUrl` (the
-thumb variant, else the original), `previewUrl` (the card variant, else the original) and `srcSet` (the variants as
-width descriptors). `MediaPreview` and the lightbox use `srcSet`, so a tile loads a thumb and the lightbox the rendition
-that fits the screen. URLs are never stored: a selection carries `file`, the `StoredFile` content keeps.
-
-```typescript
-import { toMediaSelectionPayload, type MediaLibraryItemLike } from '@ottabase/medialibrary';
-import { imageSources } from '@ottabase/utils/media';
-
-// GET /api/ottaorm/media lists `media`-purpose rows with their view URLs
-const payload = toMediaSelectionPayload(item as MediaLibraryItemLike);
-// → { file: { key, width, height, variants }, url, alt, caption, ... }; `file` is null for a private file
-const { src, srcSet } = imageSources(payload.file); // at render time, on the configured base
-```
-
-## Wrap Renderer Output
+Storing files is the work of [`@ottabase/ottaupload`](../ottaupload/README.md). The web app has a finished media library
+at `/admin/content/media`, and a demo at `/demo/medialibrary`.
 
 ```tsx
 import { MediaLightboxProvider } from '@ottabase/medialibrary/react';
-import { OttaRenderer } from '@ottabase/ottarenderer';
+import { OttaRenderer, type RendererData } from '@ottabase/ottarenderer';
 
-// Admin / editor preview — shows metadata sidebar
-export function PostPreview({ content }: { content: any }) {
-    return (
-        <MediaLightboxProvider>
-            <OttaRenderer data={content} />
-        </MediaLightboxProvider>
-    );
-}
-
-// Public blog page — cinematic gallery with auto-hiding controls
-export function PostContent({ content }: { content: any }) {
+export function PostContent({ content }: { content: RendererData }) {
     return (
         <MediaLightboxProvider variant="immersive">
             <OttaRenderer data={content} />
@@ -98,182 +19,116 @@ export function PostContent({ content }: { content: any }) {
 }
 ```
 
-When the renderer's image blocks are inside the provider, they automatically register themselves for:
+Every picture and film of the post now opens in the viewer, one after the other.
 
-- fullscreen preview
-- previous / next navigation
-- keyboard controls (Escape, Arrow keys)
-- a modal dialog for keyboard and screen reader users: it is named after the item, focus moves to its Close button when
-  it opens, Tab stays inside it, and focus goes back to whatever opened it when it closes. Opened from inside a dialog
-  built on the UI kit's `Dialog`, it stacks above that dialog, and Escape closes only the viewer
-- bottom thumbnail rail
-- auto-hiding controls after inactivity (immersive only)
-- caption/title overlay (immersive only)
+| Import                         | What it holds                                                                     |
+| ------------------------------ | --------------------------------------------------------------------------------- |
+| `@ottabase/medialibrary`       | Helpers and types. No React, so a Worker can use it                               |
+| `@ottabase/medialibrary/react` | The previews and the viewer. Needs `react`, `react-dom` and `@tabler/icons-react` |
 
-`variant="default"` — rich admin/editor viewer with metadata sidebar, download, and open-in-tab actions.
-`variant="immersive"` — cinematic end-user gallery: pure black backdrop, auto-hiding chrome, caption overlay, smooth
-thumbnail scrolling.
+## Show the viewer around your content
 
-### Lightbox Lifecycle Hooks
+| Prop                                 | Default   | What it does                                                                                            |
+| ------------------------------------ | --------- | ------------------------------------------------------------------------------------------------------- |
+| `variant`                            | `default` | `immersive` for readers: black, with controls that fade. `default` for admins, with details at the side |
+| `loop`                               | `true`    | Goes from the last item to the first                                                                    |
+| `showMetadata`                       | `true`    | Shows the details in the `default` variant                                                              |
+| `syncWithUrl`                        | `false`   | Puts the open item in the address, as `?mgi=`, so people can share it. Back closes the viewer           |
+| `zIndex`                             | 100       | Where it stacks                                                                                         |
+| `onOpen(item, index)`                |           | It opened                                                                                               |
+| `onNavigate(item, index, direction)` |           | Another item came: `previous`, `next` or `jump`                                                         |
+| `onClose()`                          |           | It closed                                                                                               |
 
-`MediaLightboxProvider` supports lifecycle callbacks:
+For another name in the address, use `syncWithUrl={{ paramName: 'photo' }}`.
 
-- `onOpen(item, index)` — fired when the lightbox opens.
-- `onNavigate(item, index, direction)` — fired when the active item changes while open (`previous`, `next`, `jump`).
-- `onClose()` — fired when the lightbox closes.
-
-```tsx
-<MediaLightboxProvider
-    onOpen={(item) => console.log('opened', item.id)}
-    onNavigate={(item, index, direction) => console.log('navigate', { item, index, direction })}
-    onClose={() => console.log('closed')}
->
-    <OttaRenderer data={content} />
-</MediaLightboxProvider>
-```
-
-### Deep-linkable Gallery Items
-
-You can sync lightbox state with the URL query string using `syncWithUrl`:
+To put something of your own in the viewer, register it below the provider:
 
 ```tsx
-// Uses ?mgi=<registryKey>
-<MediaLightboxProvider syncWithUrl>
-    <OttaRenderer data={content} />
-</MediaLightboxProvider>
+import { useMediaLightboxRegistration } from '@ottabase/medialibrary/react';
 
-// Custom query parameter name
-<MediaLightboxProvider syncWithUrl={{ paramName: 'media' }}>
-    <OttaRenderer data={content} />
-</MediaLightboxProvider>
+export function Photo({ id, url, alt }: { id: string; url: string; alt: string }) {
+    const { open, isEnabled } = useMediaLightboxRegistration(id, { id, url, altText: alt, mediaKind: 'image' });
+    return (
+        <button type="button" onClick={open} disabled={!isEnabled}>
+            <img src={url} alt={alt} />
+        </button>
+    );
+}
 ```
 
-Behavior:
+Without a provider `isEnabled` is `false`, and `open` does nothing.
 
-- opening pushes a history entry with the active item key
-- next/previous updates replace the existing entry
-- back/forward rehydrates the lightbox item or closes when the param is removed
+If you hold the list and the open item yourself, use `MediaLightbox` or `MediaImmersiveLightbox` directly. They take
+`items`, `activeIndex`, `isOpen`, `onClose`, `onPrevious`, `onNext` and `onSelectIndex`.
 
-### Lightbox CSS Custom Properties
+## Show one file
 
-Lightbox media uses the app's runtime `--radius` theme token for both the media container and the visible image/video,
-with a `0.75rem` fallback when no theme stylesheet is present. The immersive lightbox also exposes CSS custom properties
-for border-radius customization of its thumbnail UI:
+```tsx
+import { MediaPreview } from '@ottabase/medialibrary/react';
 
-```css
-/* Defaults — override in your own CSS to customise */
---lb-strip-radius: 0.75rem; /* thumbnail strip container */
---lb-thumb-radius: 0.5rem; /* individual thumbnail buttons */
+<MediaPreview item={item} mode="tile" />;
 ```
 
-## Editor Picker Payload
+`item` is a row from `/api/ottaorm/media`, which comes with its addresses.
+
+| `mode`                  | For                                                  |
+| ----------------------- | ---------------------------------------------------- |
+| `tile`                  | A grid. A film plays without sound under the pointer |
+| `thumb`                 | A small square in a list                             |
+| `detail`                | One file on its page                                 |
+| `lightbox`, `immersive` | Inside the viewer, where a picture can be zoomed     |
+
+- `fit` is `cover` or `contain`, and `sizes` tells the browser how wide a picture will be.
+- Pictures load when they come into view, and keep their place while they load.
+- A film without a still shows its first frame.
+- A PDF or another document shows as a sheet with its extension. It cannot be shown in the page, because the app serves
+  documents as downloads. The viewer has a download button.
+
+`ZoomableImage` is the zoom alone: `<ZoomableImage src={url} alt={alt} />`.
+
+## Let someone pick a file
+
+The web app has a picker for the whole window. Ask for it with an event, and wait for the answer:
 
 ```typescript
-import { toMediaSelectionPayload } from '@ottabase/medialibrary';
+import type { MediaSelectionPayload } from '@ottabase/medialibrary';
 
-const payload = toMediaSelectionPayload(mediaItem);
-window.dispatchEvent(
-    new CustomEvent('media-library-selected-item', {
-        detail: {
-            media: payload,
-            openedVia: 'programmatic',
-        },
-    }),
-);
+function onPicked(event: Event) {
+    const { media, field } = (event as CustomEvent<{ media: MediaSelectionPayload; field?: string }>).detail;
+    if (field === 'cover' && media.file) saveCover(media.file);
+}
+
+window.addEventListener('media-library-selected-item', onPicked);
+window.dispatchEvent(new CustomEvent('media-library-open', { detail: { acceptKinds: ['image'], field: 'cover' } }));
 ```
 
-## Notes
+`field` comes back as you sent it, so several fields on one page can tell their answers apart. With `multiselect: true`
+you get one event for each file.
 
-- The `media` table is a core OttaORM table (defined in `@ottabase/ottaorm`), designed for RLS-aware apps.
-- The package is storage-provider agnostic for callers; the app decides how uploads are persisted.
-- The lightbox is intentionally opt-in. Wrap only the content areas where you want gallery behavior.
+**Store `media.file`, never `media.url`.** Addresses can change. `file` is `null` for a private file, which cannot go
+into public content. To show it later, use `imageSources` from
+[`@ottabase/utils/media`](../utils/README.md#show-a-stored-file).
 
-## ZoomableImage
+In a picker of your own, `toMediaSelectionPayload(item)` makes this answer from a row.
 
-Scroll-to-zoom image wrapper used inside both lightbox variants for image media.
+## Helpers
 
-```tsx
-import { ZoomableImage } from '@ottabase/medialibrary/react';
+| Function                                                               | What it gives you                                           |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `getMediaKindFromMimeType(type, name)`                                 | `image`, `video`, `audio`, `document`, `archive` or `other` |
+| `isImageMedia`, `isVideoMedia`, `isAudioMedia`, `isDocumentMedia`      | Whether a row is of that kind                               |
+| `isPreviewableMedia(item)`                                             | Whether there is anything to show                           |
+| `getMediaDisplayTitle(item)`                                           | Its title, or else its file name                            |
+| `formatMediaFileSize(bytes)`                                           | "1.4 MB"                                                    |
+| `toMediaViewerItem(item)`                                              | A row as an item for the viewer                             |
+| `createMediaLightboxState`, `getAdjacentMediaIndex`, `clampMediaIndex` | The next and previous item, for a viewer of your own        |
 
-<ZoomableImage src="/photo.jpg" alt="Description" mode="lightbox" />;
-```
+The types are `MediaLibraryItemLike` for a row, `MediaViewerItem` for the viewer and `MediaSelectionPayload` for a pick.
 
-- **Scroll wheel** zooms in/out (1×–5×, 0.25× steps)
-- **Click** toggles 2× zoom by default (`zoomStart="double"` opts into double-click)
-- **Pinch-to-zoom** on touch devices
-- **Double-tap** toggles 2× zoom on touch devices
-- **Drag to pan** when zoomed in
-- Zoom level indicator appears in the bottom-right corner when zoom > 1×
-- Zoom and pan reset automatically when `src` changes
+## How people use the viewer
 
-## Fullscreen
-
-Both lightbox variants include a fullscreen toggle button. Clicking it calls the browser Fullscreen API
-(`requestFullscreen` / `exitFullscreen`). The button icon updates to reflect the current state.
-
-The button makes the whole page fullscreen. Closing the viewer (Close, the backdrop, Escape, Back, or the parent
-unmounting it) ends a fullscreen the viewer started. A page that was already fullscreen when the viewer opened stays
-fullscreen.
-
-## Download
-
-Both lightbox variants include a download button that links directly to the media URL with the original filename. The
-download link uses `target="_blank"` and `rel="noopener noreferrer"` so browsers that ignore the `download` attribute
-for some remote HTTPS URLs do not navigate away from the app tab. In the immersive lightbox, the download button sits in
-the top-right control bar alongside the fullscreen toggle.
-
-## Gallery Gestures
-
-The immersive lightbox supports horizontal drag navigation with both mouse and touch. A left drag advances to the next
-item and a right drag goes to the previous item. The active item follows the pointer, resists at the first/last item,
-and springs back when released short of the swipe threshold. The neighboring item is visible while dragging, so the
-navigation direction is always clear; a committed drag completes into that neighboring item instead of bouncing back
-before it changes.
-
-- **Commit:** a drag commits past 90px (or 20% of a narrow slide), or as a fling — at least 36px with a _release_ speed
-  of 0.45px/ms, measured over the last ~80ms rather than averaged over the whole gesture.
-- **Intent is decided once.** A press becomes a swipe after 8px of mostly-horizontal travel and then tracks the pointer
-  however diagonal it gets; a gesture that starts vertical never becomes a swipe; a few pixels of wobble stay a click.
-- **Gestures that win over swiping:** pan and pinch on a zoomed image; a pinch from 1× (a second finger abandons the
-  swipe and springs it back); a press on a video's native control bar (the bottom 64px), so scrubbing and volume work.
-  An embedded PDF captures its own pointer events, so swipe beside it or use the arrows.
-- **Wrap-around** needs `loop` (the Provider passes it). Without it there is no neighbor past the first/last item, so a
-  drag there only rubber-bands, even if `canGoPrevious` / `canGoNext` allow a button to wrap.
-
-The three slides are DOM slots whose items are derived from the visual index on every render. Buttons, keys, thumbnails
-and URL changes swap content in place without moving a slot; a committed drag rotates the slots so the node dragged into
-view becomes the active one (its decoded image is kept), with transitions suppressed until the browser has applied the
-rotation. During dragging, the offset is applied through a CSS custom property so pointer movement does not trigger a
-React render for every event. Neighbors stay mounted and load eagerly, so they are ready before they are swiped in, but
-they are `inert` (out of the tab order and the accessibility tree), their videos use `preload="none"`, and a neighboring
-PDF shows its placeholder rather than an embedded document. Clicks on the full media surface toggle zoom and never close
-the gallery; clicking the backdrop outside that surface closes the lightbox. A click that develops horizontal drag
-intent remains navigation, so a drag does not accidentally toggle zoom.
-
-## Reduced Motion
-
-The viewer follows Ottabase's motion setting, so there is nothing to configure in this package. Motion is reduced when
-the OS asks for it (`prefers-reduced-motion: reduce`) or when the active brand kit turns on **Disable animations**
-(Admin → Brand kit → Motion), which emits `--motion-duration-*: 0s`. Either way, slide and spring-back transitions, the
-zoom ease, the counter pulse and smooth thumbnail scrolling become instant. A drag still follows the pointer, because
-that is direct manipulation rather than animation. Class-based transitions (`duration-normal` …) already follow the
-motion tokens.
-
-## MediaPreview Performance
-
-For non-lightbox image rendering (`tile`, `thumb`, `detail`), `MediaPreview` now:
-
-- uses `loading="lazy"`
-- uses `decoding="async"`
-- forwards intrinsic `width`/`height` when available to reserve layout space and reduce CLS
-
-## Documents
-
-PDFs and other documents preview as a document card, not an embedded viewer. The files service serves them as downloads
-(`Content-Disposition: attachment`): browsers' PDF viewers do not run under the sandbox CSP every file carries, and
-rendering a document inline with the sandbox relaxed is the combination to avoid. The lightbox's download link opens
-them.
-
-- **appId consistency:** The media RLS policy filters by `appId`. The files service writes the `appId` from server
-  configuration (`ottabase.config.ts`), never from a header, so every upload path, vanilla editor tools included, lands
-  in the partition the listing reads.
+- **Keys:** arrows go to the previous and next item, and Escape closes. Focus stays inside, and returns to where it was.
+- **Touch and mouse:** in the `immersive` variant, drag sideways to go on.
+- **Zoom:** scroll, pinch, click or double tap, up to five times. Drag to move a zoomed picture.
+- **Full screen and download** have a button each.
+- **Less motion:** when the person or the brand asks for it, nothing slides.

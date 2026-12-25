@@ -48,7 +48,7 @@ export interface CropperOptions {
     height?: number;
     /** How far past "cover" the photo may be enlarged. Default 4. */
     maxZoom?: number;
-    /** Longest side of the exported image in px; larger crops are downscaled. Default: native. */
+    /** Longest side of the exported image in px; larger crops are downscaled. Default 4096; 0 keeps every pixel. */
     maxOutput?: number;
     /** Show the fine-rotation slider (-45..45°). Default false. */
     straighten?: boolean;
