@@ -10,7 +10,7 @@
 import { bootstrapFirstUser, createSessionCookieForUser } from '@ottabase/auth/backend';
 import { Comment, CommentReaction } from '@ottabase/comments';
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
-import { Post } from '@ottabase/ottablog';
+import { Post, signUnlockToken } from '@ottabase/ottablog';
 import { autoInit } from '@ottabase/ottaorm';
 import { User } from '@ottabase/ottaorm/models';
 import { beforeAll, describe, expect, it } from 'vitest';
@@ -51,8 +51,12 @@ function sessionKv(): KVNamespace {
     }) as unknown as KVNamespace;
 }
 
-async function call(reader: Reader, path: string, init: { method?: string; body?: unknown } = {}) {
-    const headers = new Headers();
+async function call(
+    reader: Reader,
+    path: string,
+    init: { method?: string; body?: unknown; headers?: Record<string, string> } = {},
+) {
+    const headers = new Headers(init.headers);
     if (cookies[reader]) headers.set('cookie', cookies[reader]);
     if (init.method && init.method !== 'GET') {
         headers.set('origin', ORIGIN);
@@ -616,5 +620,77 @@ describe('what must keep working', () => {
             depth: 1,
             parentId: ids.visibleEdit,
         });
+    });
+});
+
+describe('comments on a post that is not open to everyone', () => {
+    const posts: Record<string, { id: string; comment: string }> = {};
+    const list = (reader: Reader, id: string, headers: Record<string, string> = {}) =>
+        call(
+            reader,
+            `/api/ottaorm/comments?where=${encodeURIComponent(JSON.stringify({ targetType: 'post', targetId: id }))}`,
+            { headers },
+        );
+
+    beforeAll(async () => {
+        const cases = {
+            draft: { status: 'draft' },
+            archived: { status: 'archived' },
+            scheduled: { status: 'scheduled', publishAt: Date.now() + 86_400_000 },
+            locked: { status: 'published', isProtected: true, passwordHash: 'x'.repeat(32) },
+        };
+        for (const [name, fields] of Object.entries(cases)) {
+            const post = await Post.create({
+                title: name,
+                slug: `shut-${name}`,
+                appId,
+                organizationId: null,
+                userId: 'pat',
+                authorId: 'pat',
+                ...fields,
+            } as never);
+            const id = String(post.get('id'));
+            const comment = await Comment.create({
+                targetType: 'post',
+                targetId: id,
+                organizationId: null,
+                appId,
+                body: `SECRET on ${name}`,
+                userId: 'sam',
+            } as never);
+            posts[name] = { id, comment: String(comment.get('id')) };
+        }
+    });
+
+    for (const name of ['draft', 'archived', 'scheduled'] as const) {
+        it(`${name}: strangers find no post, by its id or by a comment's id, and a moderator reads on`, async () => {
+            for (const reader of ['anon', 'kim'] as const) {
+                const listed = await list(reader, posts[name].id);
+                expect(listed.status).toBe(404);
+                expect(listed.text).not.toContain('SECRET');
+                expect((await call(reader, `/api/ottaorm/comments/${posts[name].comment}`)).status).toBe(404);
+            }
+            expect((await list('pat', posts[name].id)).text).toContain('SECRET');
+        });
+    }
+
+    it('locked: asks for the password, and shows the comments to a reader who unlocked it', async () => {
+        const refused = await list('kim', posts.locked.id);
+        expect(refused.status).toBe(403);
+        expect(refused.body.code).toBe('POST_LOCKED');
+        expect(refused.text).not.toContain('SECRET');
+
+        const { token } = await signUnlockToken(String(env.AUTH_SECRET), {
+            postId: posts.locked.id,
+            appId,
+            organizationId: null,
+        });
+        expect((await list('kim', posts.locked.id, { 'x-post-unlock': token })).text).toContain('SECRET');
+        // The proof is for this post only
+        expect((await list('kim', posts.draft.id, { 'x-post-unlock': token })).status).toBe(404);
+    });
+
+    it('leaves people their own comment, wherever it is', async () => {
+        expect((await call('sam', `/api/ottaorm/comments/${posts.draft.comment}`)).status).toBe(200);
     });
 });

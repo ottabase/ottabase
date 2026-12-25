@@ -40,6 +40,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   subscription is confirmed on Amazon's own hosts only.
 - **An unsubscribe link asks first.** Opening it unsubscribed at once, so a mail filter did too. It now shows a page
   with a button; one-click unsubscribe in mail apps works as before.
+- **Comments follow the post they are on.** Anyone with a post's id could read the comments of a draft, scheduled,
+  archived or password-protected post. An unpublished post now answers 404, a locked one 403 `POST_LOCKED` until
+  `X-Post-Unlock` proves it was opened. Model list hooks take `headers` for this.
 - **Layouts**: `sidebarCollapsible` and `sidebarPosition` are gone from `LayoutConfig` (nothing read them), and the
   small header follows `headerSticky` like the large one.
 - **Scheduled posts publish themselves.** `createOttablogPackage` brings the task `ottablog:publish-scheduled` (every

@@ -137,6 +137,11 @@ function installAuthorizedPostExecution(
 }
 // otta:end ottablog
 
+/** A post anyone may read, as `Post.first` gives it. */
+const publishedPost = (fields: Record<string, unknown>) => ({
+    get: (key: string) => ({ status: 'published', ...fields })[key as 'status'] ?? null,
+});
+
 describe('handleOttaormCrud (posts concurrency)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -827,9 +832,7 @@ describe('handleOttaormCrud (comments)', () => {
                 method: 'POST',
                 body: { body: 'hello', targetType: 'post', targetId: 'post-1' },
             });
-            (Post.first as any).mockResolvedValue({
-                get: (key: string) => (key === 'organizationId' ? 'org-POST' : null),
-            });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-POST' }));
             (Comment.validateReplyParent as any).mockResolvedValue({ ok: true, depth: 0 });
             (executeSecureCrudRequest as any).mockResolvedValue({ success: true, data: { id: 'c1' }, status: 201 });
 
@@ -871,7 +874,7 @@ describe('handleOttaormCrud (comments)', () => {
                 method: 'POST',
                 body: { body: 'hello', targetType: 'post', targetId: 'post-1', parentId: 'other-org-comment' },
             });
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
             (Comment.validateReplyParent as any).mockResolvedValue({ ok: false });
 
             const response = await handleOttaormCrud(createContext());
@@ -892,7 +895,7 @@ describe('handleOttaormCrud (comments)', () => {
                 method: 'POST',
                 body: { body: 'reply', targetType: 'post', targetId: 'post-1', parentId: 'parent-1', depth: 999 },
             });
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
             (Comment.validateReplyParent as any).mockResolvedValue({ ok: true, depth: 2 });
             (executeSecureCrudRequest as any).mockResolvedValue({ success: true, data: {}, status: 201 });
 
@@ -906,9 +909,14 @@ describe('handleOttaormCrud (comments)', () => {
     describe('POST create on a password-protected post', () => {
         const SECRET = 'auth-secret-for-unlock-tokens-32ch';
         const lockedPost = (key: string) =>
-            ({ id: 'post-1', organizationId: 'org-1', isProtected: true, passwordHash: 'hash', authorId: 'author-9' })[
-                key
-            ] ?? null;
+            ({
+                id: 'post-1',
+                status: 'published',
+                organizationId: 'org-1',
+                isProtected: true,
+                passwordHash: 'hash',
+                authorId: 'author-9',
+            })[key] ?? null;
 
         async function setUpLockedCreate(context = signedInContext()) {
             const { parseCrudRequest, executeSecureCrudRequest } = await import('@ottabase/ottaorm');
@@ -1010,7 +1018,7 @@ describe('handleOttaormCrud (comments)', () => {
                 body: { body: 'hello', targetType: 'post', targetId: 'post-1', authorName: 'Ada' },
             });
             // A platform blog post: no organization.
-            (Post.first as any).mockResolvedValue({ get: (key: string) => (key === 'allowComments' ? true : null) });
+            (Post.first as any).mockResolvedValue(publishedPost({ allowComments: true }));
             (Comment.validateReplyParent as any).mockResolvedValue({ ok: true, depth: 0 });
             (executeSecureCrudRequest as any).mockResolvedValue({
                 success: true,
@@ -1105,7 +1113,7 @@ describe('handleOttaormCrud (comments)', () => {
                 method: 'POST',
                 body: { body: 'hello', targetType: 'post', targetId: 'post-1' },
             });
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
             (Comment.validateReplyParent as any).mockResolvedValue({ ok: true, depth: 0 });
             (executeSecureCrudRequest as any).mockResolvedValue({ success: true, data: { id: 'c1' }, status: 201 });
 
@@ -1124,9 +1132,7 @@ describe('handleOttaormCrud (comments)', () => {
                 method: 'POST',
                 body: { body: 'hello', targetType: 'post', targetId: 'post-1' },
             });
-            (Post.first as any).mockResolvedValue({
-                get: (key: string) => (key === 'allowComments' ? false : 'org-1'),
-            });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1', allowComments: false }));
 
             const response = await handleOttaormCrud(createContext());
             const body = (await response.json()) as any;
@@ -1154,7 +1160,7 @@ describe('handleOttaormCrud (comments)', () => {
             (Comment.find as any).mockResolvedValue(
                 makeCommentStub({ id: 'c1', targetType: 'post', targetId: 'post-1', organizationId: 'org-1' }),
             );
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
 
             const response = await handleOttaormCrud(createContext());
             const body = (await response.json()) as any;
@@ -1179,7 +1185,7 @@ describe('handleOttaormCrud (comments)', () => {
             (Comment.find as any).mockResolvedValue(
                 makeCommentStub({ id: 'c1', targetType: 'post', targetId: 'post-1', organizationId: 'org-EVIL' }),
             );
-            (Post.first as any).mockResolvedValue({ get: () => 'org-REAL' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-REAL' }));
 
             const response = await handleOttaormCrud(createContext());
             const body = (await response.json()) as any;
@@ -1202,7 +1208,7 @@ describe('handleOttaormCrud (comments)', () => {
             });
             const stub = makeCommentStub({ id: 'c1', targetType: 'post', targetId: 'post-1', organizationId: 'org-1' });
             (Comment.find as any).mockResolvedValue(stub);
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
             (CommentReaction.reactionsFor as any).mockResolvedValue(new Map([['c1', { '👍': ['user-1'] }]]));
 
             const response = await handleOttaormCrud(createContext());
@@ -1243,7 +1249,7 @@ describe('handleOttaormCrud (comments)', () => {
                         userId: overrides.commentUserId,
                     }),
                 );
-                (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+                (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
             };
         }
 
@@ -1308,7 +1314,7 @@ describe('handleOttaormCrud (comments)', () => {
                     userId: 'author',
                 }),
             );
-            (Post.first as any).mockResolvedValue({ get: () => 'org-X' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-X' }));
 
             const response = await handleOttaormCrud(createContext());
             const body = (await response.json()) as any;
@@ -1345,7 +1351,7 @@ describe('handleOttaormCrud (comments)', () => {
                     userId: 'author',
                 }),
             );
-            (Post.first as any).mockResolvedValue({ get: () => 'org-X' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-X' }));
             (executeSecureCrudRequest as any).mockResolvedValue({ success: true, data: {}, status: 200 });
 
             const response = await handleOttaormCrud(createContext());
@@ -1375,7 +1381,7 @@ describe('handleOttaormCrud (comments)', () => {
                     status: 'hidden',
                 }),
             );
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
 
             const response = await handleOttaormCrud(createContext());
 
@@ -1403,7 +1409,7 @@ describe('handleOttaormCrud (comments)', () => {
                     userId: 'user-1',
                 }),
             );
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
             (executeSecureCrudRequest as any).mockResolvedValue({ success: true, data: {}, status: 200 });
 
             await handleOttaormCrud(createContext());
@@ -1443,9 +1449,7 @@ describe('handleOttaormCrud (comments)', () => {
                 method: 'GET',
                 query: { where: { targetType: 'post', targetId: 'post-1', status: 'active' } },
             });
-            (Post.first as any).mockResolvedValue({
-                get: (key: string) => (key === 'organizationId' ? 'org-POST' : null),
-            });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-POST' }));
             (executeSecureCrudRequest as any).mockResolvedValue({ success: true, data: { data: [] }, status: 200 });
 
             await handleOttaormCrud(createContext());
@@ -1460,7 +1464,7 @@ describe('handleOttaormCrud (comments)', () => {
 
             const where = { targetType: 'post', targetId: 'post-1', status: 'pending' };
             (parseCrudRequest as any).mockResolvedValue({ model: 'comments', method: 'GET', query: { where } });
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
             (executeSecureCrudRequest as any).mockResolvedValue({ success: true, data: { data: [] }, status: 200 });
 
             await handleOttaormCrud(createContext());
@@ -1477,7 +1481,7 @@ describe('handleOttaormCrud (comments)', () => {
             (getSecurityContext as any).mockResolvedValueOnce(signedInContext({ permissions: ['comments:moderate'] }));
             const where = { targetType: 'post', targetId: 'post-1', status: 'pending' };
             (parseCrudRequest as any).mockResolvedValue({ model: 'comments', method: 'GET', query: { where } });
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
             (executeSecureCrudRequest as any).mockResolvedValue({ success: true, data: { data: [] }, status: 200 });
 
             await handleOttaormCrud(createContext());
@@ -1563,7 +1567,7 @@ describe('handleOttaormCrud (comments)', () => {
         it('refuses to filter, look up or sort on the hidden authorEmail', async () => {
             const { parseCrudRequest, executeSecureCrudRequest } = await import('@ottabase/ottaorm');
             const { Post } = await import('@ottabase/ottablog');
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
             const target = { targetType: 'post', targetId: 'post-1' };
 
             for (const query of [
@@ -1596,7 +1600,7 @@ describe('handleOttaormCrud (comments)', () => {
                     status: 'pending',
                 }),
             );
-            (Post.first as any).mockResolvedValue({ get: () => 'org-1' });
+            (Post.first as any).mockResolvedValue(publishedPost({ organizationId: 'org-1' }));
 
             const response = await handleOttaormCrud(createContext());
 
