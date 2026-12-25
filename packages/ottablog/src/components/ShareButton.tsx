@@ -2,7 +2,7 @@
  * ShareButton — single share icon that opens a dropdown with sharing options.
  *
  * Renders: Copy link, X/Twitter, Facebook, LinkedIn, Email.
- * When the browser supports Web Share API, a native "Share…" option appears first.
+ * Where the browser can hand a page to another app, "Share with an app" comes first.
  */
 import {
     Button,
@@ -13,7 +13,7 @@ import {
     DropdownMenuTrigger,
     useClipboard,
 } from '@ottabase/ui';
-import { Check, Copy, ExternalLink, Mail, Share2 } from 'lucide-react';
+import { Check, Link2, Mail, Share, Share2 } from 'lucide-react';
 import { useCallback } from 'react';
 
 export interface ShareButtonProps {
@@ -27,7 +27,7 @@ export interface ShareButtonProps {
 
 const SOCIAL_LINKS = [
     {
-        label: 'X / Twitter',
+        label: 'X',
         href: (url: string, title: string) =>
             `https://twitter.com/intent/tweet?url=${encodeURIComponent(url)}&text=${encodeURIComponent(title)}`,
     },
@@ -68,7 +68,7 @@ export function ShareButton({ url, title, description }: ShareButtonProps) {
                     className="gap-1.5 text-muted-foreground"
                     aria-label="Share this post"
                 >
-                    <Share2 className="h-4 w-4" />
+                    <Share2 className="draw-line" />
                     Share
                 </Button>
             </DropdownMenuTrigger>
@@ -76,16 +76,22 @@ export function ShareButton({ url, title, description }: ShareButtonProps) {
                 {supportsNativeShare && (
                     <>
                         <DropdownMenuItem onClick={handleNativeShare}>
-                            <ExternalLink className="mr-2 h-4 w-4" />
-                            Share…
+                            <Share />
+                            Share with an app
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                     </>
                 )}
 
-                <DropdownMenuItem onClick={() => void copy(url)}>
-                    {copied ? <Check className="mr-2 h-4 w-4 text-green-600" /> : <Copy className="mr-2 h-4 w-4" />}
-                    {copied ? 'Copied!' : 'Copy link'}
+                {/* The menu stays open for this one: closing it would hide the answer */}
+                <DropdownMenuItem
+                    onSelect={(event) => {
+                        event.preventDefault();
+                        void copy(url);
+                    }}
+                >
+                    {copied ? <Check className="draw-in text-success-text" /> : <Link2 />}
+                    <span aria-live="polite">{copied ? 'Link copied' : 'Copy link'}</span>
                 </DropdownMenuItem>
 
                 <DropdownMenuSeparator />
@@ -99,7 +105,7 @@ export function ShareButton({ url, title, description }: ShareButtonProps) {
                 ))}
 
                 <DropdownMenuItem onClick={handleEmail}>
-                    <Mail className="mr-2 h-4 w-4" />
+                    <Mail />
                     Email
                 </DropdownMenuItem>
             </DropdownMenuContent>

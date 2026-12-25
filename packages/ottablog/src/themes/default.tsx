@@ -1,177 +1,85 @@
 /**
  * @ottabase/ottablog - Default Theme
  *
- * Clean, modern default theme with dark mode support
+ * The house style: one left axis from the title to the last footnote, a large set title, and pictures that pass the
+ * words on both sides. Everything is drawn from the app's tokens, so a brand kit repaints it.
  */
 
 import { OttaRenderer } from '@ottabase/ottarenderer';
-import { safeImageProps, sanitizeUrl } from '@ottabase/utils/sanitize';
+import { safeImageProps } from '@ottabase/utils/sanitize';
 import { BlurbCard } from '../components/BlurbCard';
 import { PhotoJournalGallery } from '../components/PhotoJournalGallery';
+import { Byline, EntryRow } from '../components/pieces';
 import type { EditorJSData } from '../types';
-import { contentTypeLabel, formatDate as defaultFormatDate } from '../types';
 import type { Theme } from './types';
 
-/**
- * Default Theme - Modern, clean design with dark mode
- */
+/** The hero may pass the 46rem article by 8rem on each side. Without that room the smaller figure still holds. */
+const HERO_SIZES = '(min-width: 70rem) 62rem, calc(100vw - 2rem)';
+
 export const defaultTheme: Theme = {
     metadata: {
         id: 'default',
         name: 'Default',
-        description: 'Clean, modern default theme with dark mode support',
-        version: '1.0.0',
+        description: 'Large titles, one clean column, and room for pictures. Follows your brand in light and dark.',
+        version: '2.0.0',
     },
     config: {
         classes: {
-            container: 'blog-post max-w-3xl mx-auto px-4 py-8',
-            header: 'mb-8',
-            hero: 'mb-10',
-            title: 'font-serif text-4xl sm:text-5xl font-semibold tracking-[-0.03em] leading-[1.1] text-foreground',
-            metadata:
-                'flex flex-wrap items-center justify-center gap-x-3 gap-y-2 mt-5 mb-10 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground',
-            excerpt: 'text-lg text-muted-foreground mb-8 leading-relaxed',
-            content: 'mb-12',
-            footnotes: 'mt-12 rounded-xl bg-muted/40 p-5',
-            series: 'rounded-xl bg-muted/40 px-4 py-3 mb-8',
-            footer: 'mt-12 pt-8 border-t border-border/60',
-            card: 'blog-card',
-            blurb: 'max-w-3xl mx-auto',
+            container: 'blog-article',
+            hero: 'blog-hero',
+            title: 'blog-article__title',
+            excerpt: 'blog-article__lead',
+            content: 'blog-article__body',
+            footnotes: 'blog-article__notes',
+            series: 'blog-part',
+            blurb: 'mx-auto max-w-3xl',
             photoJournal: 'mx-auto max-w-6xl',
-            archiveContainer: 'max-w-4xl mx-auto px-4 py-8 space-y-8',
-            archiveTitle: 'text-3xl font-bold tracking-tight',
         },
     },
     renderers: {
         renderBlurb: (post, props) => <BlurbCard post={post} props={props} tone="editorial" />,
         renderPhotoJournal: (post, props) => <PhotoJournalGallery post={post} props={props} tone="editorial" />,
         renderHero: (post, props) => {
-            // The article column: max-w-3xl less its px-4 gutters.
-            const image = props.showHeroImage
-                ? safeImageProps(post.heroImage?.image, '(min-width: 48rem) 46rem, calc(100vw - 2rem)')
-                : null;
+            const image = props.showHeroImage ? safeImageProps(post.heroImage?.image, HERO_SIZES) : null;
             if (!post.heroImage || !image) return null;
-            // Same print-edge treatment as the photo journal's frames: a barely-there radius that
-            // reads as a photographic print rather than a UI card, and a hairline over the image so
-            // a light photo still has an edge. The caption is set like a journal's, not a browser's.
+            const { maxHeight, alt, caption } = post.heroImage;
             return (
-                <figure className={`${props.className || ''} ${defaultTheme.config?.classes?.hero || ''}`}>
+                <figure className={defaultTheme.config?.classes?.hero}>
+                    {/* A fixed shape, or the author's height, so the words below never jump as the picture loads */}
                     <div
-                        className={`relative overflow-hidden rounded-[0.2rem] bg-muted/40 ${post.heroImage.maxHeight ? '' : 'aspect-[16/9]'}`}
-                        style={post.heroImage.maxHeight ? { maxHeight: `${post.heroImage.maxHeight}px` } : undefined}
+                        className={`blog-hero__frame${maxHeight ? '' : ' aspect-[16/9]'}`}
+                        style={maxHeight ? { maxHeight: `${maxHeight}px` } : undefined}
                     >
-                        <img
-                            {...image}
-                            alt={post.heroImage.alt || post.title}
-                            className="h-full w-full object-cover"
-                            loading="eager"
-                            decoding="async"
-                        />
-                        <span
-                            className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-black/5"
-                            aria-hidden="true"
-                        />
+                        <img {...image} alt={alt || post.title} loading="eager" decoding="async" />
                     </div>
-                    {post.heroImage.caption && (
-                        <figcaption className="mt-2.5 text-xs leading-relaxed text-muted-foreground">
-                            {post.heroImage.caption}
-                        </figcaption>
-                    )}
+                    {caption && <figcaption>{caption}</figcaption>}
                 </figure>
             );
         },
-        /**
-         * Article masthead, built like the photo journal's: a structural eyebrow, a serif display
-         * title, and a centred block that hands off to left-aligned body copy. The eyebrow carries
-         * real information — what this is and how long it takes — rather than decorating the page.
-         */
-        renderTitle: (post, props) => {
-            if (!props.showTitle) return null;
-            const kind = contentTypeLabel(post.contentType ?? 'blog');
-            const minutes = post.readingTimeMinutes;
-            return (
-                <div className="mx-auto max-w-2xl text-center">
-                    <p className="mb-4 text-[0.625rem] font-semibold uppercase tracking-[0.24em] text-muted-foreground">
-                        {kind}
-                        {minutes ? ` · ${minutes} min read` : ''}
-                    </p>
-                    <h1 className={`${props.className || ''} ${defaultTheme.config?.classes?.title || ''}`}>
-                        {post.title}
-                    </h1>
-                </div>
-            );
-        },
-        renderMetadata: (post, props) => {
-            if (!props.showMetadata) return null;
-            const formatDate = props.formatDate || defaultFormatDate;
-            return (
-                <div className={`${defaultTheme.config?.classes?.metadata || ''}`}>
-                    {post.author?.name && (
-                        <div className="flex items-center gap-2">
-                            {post.author?.image && (
-                                <img
-                                    src={sanitizeUrl(post.author.image)}
-                                    alt={post.author.name}
-                                    className="h-6 w-6 rounded-full object-cover ring-1 ring-border"
-                                />
-                            )}
-                            {props.onAuthorClick && post.authorId ? (
-                                <button
-                                    type="button"
-                                    className="rounded-sm text-sm font-medium normal-case tracking-normal text-foreground hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                                    onClick={() => props.onAuthorClick!(post.authorId!)}
-                                >
-                                    {post.author.name}
-                                </button>
-                            ) : (
-                                <span className="text-sm font-medium normal-case tracking-normal text-foreground">
-                                    {post.author.name}
-                                </span>
-                            )}
-                        </div>
-                    )}
-                    {post.publishedAt && (
-                        <time
-                            dateTime={
-                                typeof post.publishedAt === 'string'
-                                    ? post.publishedAt
-                                    : new Date(post.publishedAt).toISOString()
-                            }
-                        >
-                            {formatDate(post.publishedAt)}
-                        </time>
-                    )}
-                    {/* Reading time lives in the masthead eyebrow now — repeating it here read as
-                        two different facts rather than one. */}
-                    {post.isFeatured && (
-                        <span className="rounded-full bg-background px-2.5 py-0.5 text-muted-foreground ring-1 ring-border">
-                            Featured
-                        </span>
-                    )}
-                </div>
-            );
-        },
-        renderExcerpt: (post, props) => {
-            if (!props.showExcerpt || !post.excerpt) return null;
-            return <p className={`${defaultTheme.config?.classes?.excerpt || ''}`}>{post.excerpt}</p>;
-        },
+        renderTitle: (post, props) =>
+            props.showTitle ? <h1 className={defaultTheme.config?.classes?.title}>{post.title}</h1> : null,
+        renderMetadata: (post, props) => (props.showMetadata ? <Byline post={post} props={props} /> : null),
+        renderExcerpt: (post, props) =>
+            props.showExcerpt && post.excerpt ? (
+                <p className={defaultTheme.config?.classes?.excerpt}>{post.excerpt}</p>
+            ) : null,
         renderContent: (post, props) => {
-            const hasContent = post.content?.blocks && post.content.blocks.length > 0;
-            if (!hasContent) return null;
+            if (!post.content?.blocks?.length) return null;
             return (
-                <div className={`${props.contentClassName || ''} ${defaultTheme.config?.classes?.content || ''}`}>
-                    <OttaRenderer data={post.content as EditorJSData} ugc={Boolean(post.organizationId)} />
+                <div className={`${defaultTheme.config?.classes?.content} ${props.contentClassName || ''}`.trim()}>
+                    <OttaRenderer
+                        className="ottarenderer--lg"
+                        data={post.content as EditorJSData}
+                        ugc={Boolean(post.organizationId)}
+                    />
                 </div>
             );
         },
         renderFootnotes: (post, props) => {
-            const hasFootnotes = post.footnotes?.blocks && post.footnotes.blocks.length > 0;
-            if (!props.showFootnotes || !hasFootnotes) return null;
+            if (!props.showFootnotes || !post.footnotes?.blocks?.length) return null;
             return (
-                <aside className={`${defaultTheme.config?.classes?.footnotes || ''}`}>
-                    <h2 className="mb-3 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                        Footnotes
-                    </h2>
+                <aside className={defaultTheme.config?.classes?.footnotes} aria-labelledby={`notes-${post.id}`}>
+                    <h2 id={`notes-${post.id}`}>Footnotes</h2>
                     <OttaRenderer
                         className="ottarenderer--sm text-muted-foreground"
                         data={post.footnotes as EditorJSData}
@@ -187,66 +95,18 @@ export const defaultTheme: Theme = {
             if (post.contentType === 'photo') {
                 return defaultTheme.renderers.renderPhotoJournal?.(post, { ...props, variant: 'timeline' });
             }
-            const formatDate = props.formatDate || defaultFormatDate;
-            const thumb = props.showHeroImage ? safeImageProps(post.heroImage?.image, '6rem') : null;
-            return (
-                <article
-                    className={`group rounded-xl border border-transparent bg-muted/40 transition-colors duration-normal hover:bg-muted/70 ${defaultTheme.config?.classes?.card || ''}`}
-                >
-                    <div className="p-5 flex gap-4">
-                        {post.seriesOrder != null && (
-                            <div className="flex items-center justify-center w-9 h-9 rounded-full bg-background text-muted-foreground ring-1 ring-border font-semibold text-sm shrink-0">
-                                {post.seriesOrder}
-                            </div>
-                        )}
-                        {thumb && (
-                            <img
-                                {...thumb}
-                                alt={post.heroImage?.alt || post.title}
-                                className="w-24 h-24 object-cover rounded-lg shrink-0 hidden sm:block"
-                                loading="lazy"
-                                decoding="async"
-                            />
-                        )}
-                        <div className="min-w-0 flex-1">
-                            <h2 className="text-[0.9375rem] font-semibold line-clamp-1 flex items-center gap-2">
-                                {post.title}
-                                {post.isProtected && (
-                                    <span className="text-muted-foreground text-xs shrink-0" title="Protected">
-                                        {'\u{1F512}'}
-                                    </span>
-                                )}
-                            </h2>
-                            {props.showExcerpt && post.excerpt && (
-                                <p className="text-sm leading-relaxed text-muted-foreground mt-1 line-clamp-2">
-                                    {post.excerpt}
-                                </p>
-                            )}
-                            {props.showMetadata && (
-                                <div className="flex items-center gap-3 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground mt-2">
-                                    {post.author?.name && <span>{post.author.name}</span>}
-                                    {post.publishedAt && <time>{formatDate(post.publishedAt)}</time>}
-                                    {post.readingTimeMinutes && <span>{post.readingTimeMinutes} min read</span>}
-                                </div>
-                            )}
-                        </div>
-                    </div>
-                </article>
-            );
+            return <EntryRow post={post} props={props} />;
         },
         renderSeries: (post, props) => {
-            const hasSeriesInfo = post.seriesId && post.seriesTitle;
-            if (!props.showSeries || !hasSeriesInfo) return null;
+            if (!props.showSeries || !post.seriesId || !post.seriesTitle) return null;
             return (
-                <div className={`${defaultTheme.config?.classes?.series || ''}`}>
-                    <span className="text-sm text-muted-foreground">
-                        Part of series: <strong className="font-medium text-foreground">{post.seriesTitle}</strong>
+                <div className={defaultTheme.config?.classes?.series}>
+                    <span>
+                        {post.seriesOrder && post.seriesTotalParts
+                            ? `Part ${post.seriesOrder} of ${post.seriesTotalParts} in `
+                            : 'Part of '}
+                        <strong>{post.seriesTitle}</strong>
                     </span>
-                    {post.seriesOrder && post.seriesTotalParts && (
-                        <span className="ml-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            (Part {post.seriesOrder} of {post.seriesTotalParts})
-                        </span>
-                    )}
                     {props.renderSeriesNav?.(post)}
                 </div>
             );

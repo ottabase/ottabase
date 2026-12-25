@@ -72,8 +72,7 @@ export class PostTag extends BaseModel {
             sortable: true,
             uiConfig: {
                 label: 'Name',
-                description: 'Tag name',
-                placeholder: 'Enter tag name...',
+                placeholder: 'Sourdough',
             },
             formConfig: {
                 visible: true,
@@ -98,8 +97,8 @@ export class PostTag extends BaseModel {
             sortable: true,
             uiConfig: {
                 label: 'Slug',
-                description: 'URL-friendly identifier',
-                placeholder: 'auto-generated-from-name',
+                description: 'The end of its address. Left empty, it is made from the name',
+                placeholder: 'sourdough',
             },
             formConfig: {
                 visible: true,
@@ -114,8 +113,8 @@ export class PostTag extends BaseModel {
             type: 'string',
             editable: true,
             uiConfig: {
-                label: 'Color',
-                description: 'Tag color (hex code)',
+                label: 'Colour',
+                description: 'Shown beside the tag',
                 placeholder: '#3b82f6',
             },
             formConfig: {
@@ -133,7 +132,7 @@ export class PostTag extends BaseModel {
             filterable: true,
             uiConfig: {
                 label: 'Type',
-                description: 'Content type (post, news, docs, etc.)',
+                description: 'What it is for: post, news, docs, or a word of your own',
                 defaultValue: 'post',
             },
             formConfig: {

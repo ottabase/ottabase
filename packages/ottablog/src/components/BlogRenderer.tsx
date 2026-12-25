@@ -18,6 +18,7 @@ import type { BlurbRendererProps, BlogExcerptCardProps, BlogPostData, BlogRender
 import { BlurbText, BlurbTextLinksAllowed } from './BlurbText';
 import { CrosspostsRow } from './Crossposts';
 import { PhotoJournalRenderer } from './PhotoJournalRenderer';
+import { Byline } from './pieces';
 import { usePostRenderLifecycle } from './usePostRenderLifecycle';
 
 export { BlurbText } from './BlurbText';
@@ -75,7 +76,10 @@ export function BlurbRenderer({
     } catch (error) {
         console.error('Error in theme renderBlurb:', redactErrorForLog(error));
         rendered = (
-            <BlurbText text={renderedText} className={variant === 'detail' ? 'text-xl leading-relaxed' : 'text-base'} />
+            <BlurbText
+                text={renderedText}
+                className={variant === 'detail' ? 'blog-thought__words' : 'blog-note__words'}
+            />
         );
     }
 
@@ -314,21 +318,21 @@ function ArticleBlogRenderer({
             {/* Theme renderer: Title */}
             {renderers.renderTitle(filteredPost, props)}
 
+            {/* Theme renderer: Excerpt. It finishes the title's sentence, so it follows the title */}
+            {renderers.renderExcerpt(filteredPost, props)}
+
             {/* Theme renderer: Metadata */}
             {renderers.renderMetadata(filteredPost, props)}
+
+            {/* Crossposts sit outside the theme's metadata renderer on purpose: every theme,
+                including ones written after this feature, should credit an external original
+                rather than each having to remember to. Renders nothing when there are none. */}
+            {showMetadata && <CrosspostsRow post={filteredPost} />}
 
             {/* Hero sits BELOW the masthead, the way a photo journal and any printed feature open:
                 the headline says what this is, the image illustrates it. Leading with the image
                 pushes the title under the fold on a phone and reads like a stock template. */}
             {renderers.renderHero(filteredPost, props)}
-
-            {/* Crossposts sit outside the theme's metadata renderer on purpose: every theme,
-                including ones written after this feature, should credit an external original
-                rather than each having to remember to. Renders nothing when there are none. */}
-            {showMetadata && <CrosspostsRow post={filteredPost} className="mt-2" />}
-
-            {/* Theme renderer: Excerpt */}
-            {renderers.renderExcerpt(filteredPost, props)}
 
             {/* Theme renderer: Main Content */}
             {renderers.renderContent({ ...filteredPost, content: filteredContent }, props)}
@@ -379,7 +383,7 @@ export function BlogExcerptCard({
         );
         if (LinkComponent) {
             return (
-                <LinkComponent href={cardHref} className="block rounded-xl outline-hidden">
+                <LinkComponent href={cardHref} className="block rounded-xl">
                     {blurb}
                 </LinkComponent>
             );
@@ -408,7 +412,7 @@ export function BlogExcerptCard({
         );
         if (LinkComponent) {
             return (
-                <LinkComponent href={cardHref} className="block rounded-2xl outline-hidden">
+                <LinkComponent href={cardHref} className="block rounded-xl">
                     {journal}
                 </LinkComponent>
             );
@@ -457,43 +461,16 @@ export function BlogExcerptCard({
 
     return (
         <Wrapper>
-            {/* Hero Image */}
-            {showHeroImage && heroImage && (
-                <div className="blog-card__image-wrapper">
-                    <img
-                        {...heroImage}
-                        alt={post.heroImage?.alt || post.title}
-                        className="blog-card__image"
-                        loading="lazy"
-                        decoding="async"
-                    />
-                    {post.isFeatured && <span className="blog-card__featured-badge">Featured</span>}
+            {heroImage && (
+                <div className="blog-entry__image">
+                    <img {...heroImage} alt={post.heroImage?.alt || post.title} loading="lazy" decoding="async" />
                 </div>
             )}
-
-            <div className="blog-card__body">
-                {/* Content Type Badge */}
-                {post.contentType && post.contentType !== 'blog' && (
-                    <span className="blog-card__type-badge">{post.contentType}</span>
-                )}
-
-                {/* Title */}
-                <h2 className="blog-card__title">{post.title}</h2>
-
-                {/* Excerpt */}
-                {showExcerpt && post.excerpt && <p className="blog-card__excerpt">{post.excerpt}</p>}
-
-                {/* Metadata */}
-                {showMetadata && (
-                    <div className="blog-card__meta">
-                        {post.author?.name && <span className="blog-card__author">{post.author.name}</span>}
-                        {post.publishedAt && <time className="blog-card__date">{formatDate(post.publishedAt)}</time>}
-                        {post.readingTimeMinutes && (
-                            <span className="blog-card__reading-time">{post.readingTimeMinutes} min</span>
-                        )}
-                    </div>
-                )}
-            </div>
+            <h2 className="blog-entry__title">
+                <span>{post.title}</span>
+            </h2>
+            {showExcerpt && post.excerpt && <p className="blog-entry__lead">{post.excerpt}</p>}
+            {showMetadata && <Byline post={post} props={{ formatDate }} compact />}
         </Wrapper>
     );
 }

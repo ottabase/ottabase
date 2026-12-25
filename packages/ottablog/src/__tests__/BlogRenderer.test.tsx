@@ -3,6 +3,7 @@ import type { ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import type { BlogPostData } from '../components/blog-renderer-types';
 import { BlogExcerptCard, BlogRenderer, BlurbRenderer } from '../components/BlogRenderer';
+import { journalRows } from '../components/PhotoJournalGallery';
 
 /** A stored file's key, as the files service writes it, for the photograph numbered `n`. */
 const storedKey = (n: number) => `app/media/${String(n).repeat(32)}.jpg`;
@@ -190,7 +191,7 @@ describe('BlogRenderer', () => {
             expect(container.textContent).toContain('<img src=x onerror=alert(1)>');
         });
 
-        it('renders a photo journal as an editorial contact sheet', () => {
+        it('renders a photo journal with its note, its count and its photographs', () => {
             const journal = createMockPost({
                 title: 'Kyoto, in the rain',
                 contentType: 'photo',
@@ -209,7 +210,7 @@ describe('BlogRenderer', () => {
             const { container } = render(<BlogRenderer post={journal} disableHooks />);
 
             expect(container.querySelector('.blog-photo-journal--detail')).toBeTruthy();
-            expect(container.textContent).toContain('Photo journal · 1 frame');
+            expect(container.textContent).toContain('1 photograph');
             expect(container.textContent).toContain('A quiet blue hour.');
             expect(container.querySelector('img')?.getAttribute('alt')).toBe('Lanterns reflected in a wet lane');
         });
@@ -240,7 +241,7 @@ describe('BlogRenderer', () => {
 
             const owned = render(<BlogRenderer post={journal} showTitle={false} showMetadata={false} disableHooks />);
             expect(owned.container.querySelector('h1')).toBeNull();
-            expect(owned.container.textContent).not.toContain('Photo journal · 1 frame');
+            expect(owned.container.textContent).not.toContain('1 photograph');
             expect(owned.container.textContent).not.toContain('Test Author');
             // The field note is authored body copy, not chrome — the excerpt is derived FROM it —
             // so owning the header must never delete it.
@@ -253,7 +254,7 @@ describe('BlogRenderer', () => {
             // defaults, so anything other than an explicit `false` keeps the full header.
             const { container } = render(<BlogRenderer post={journal} disableHooks />);
             expect(container.querySelector('h1')?.textContent).toBe('Kyoto, in the rain');
-            expect(container.textContent).toContain('Photo journal · 1 frame');
+            expect(container.textContent).toContain('1 photograph');
             expect(container.textContent).toContain('Test Author');
         });
 
@@ -271,22 +272,29 @@ describe('BlogRenderer', () => {
             });
             const { container } = render(<BlogRenderer post={journal} disableHooks />);
 
-            const figures = Array.from(container.querySelectorAll('figure'));
-            const frameOf = (figure: Element) => figure.querySelector('button')?.className ?? '';
-
-            // Each photograph keeps its own shape — this variation is the layout, not a side effect.
-            expect(frameOf(figures[0])).toContain('aspect-[3/2]');
-            expect(frameOf(figures[1])).toContain('aspect-[3/4]');
-            expect(frameOf(figures[2])).toContain('aspect-square');
-            expect(frameOf(figures[4])).toContain('aspect-[4/3]');
+            const shapes = Array.from(container.querySelectorAll<HTMLElement>('figure')).map((figure) =>
+                Number(figure.style.getPropertyValue('--r')),
+            );
+            // Each photograph keeps its own shape: this variation is the layout, not a side effect.
+            expect(shapes[0]).toBe(1.5);
+            expect(shapes[2]).toBe(1);
+            expect(shapes[4]).toBeCloseTo(4 / 3, 2);
+            // A phone screenshot is held in rather than allowed to tower over its row.
+            expect(shapes[1]).toBe(0.6);
             // Unknown dimensions still vary rather than collapsing to one ratio.
-            expect(frameOf(figures[3])).toMatch(/aspect-\[3\/4\]|aspect-\[4\/3\]/);
-            // Four distinct ratios across five photographs: the grid is never uniform brickwork.
-            expect(new Set(figures.map((figure) => frameOf(figure).split(' ')[0])).size).toBeGreaterThanOrEqual(3);
+            expect([0.75, 4 / 3]).toContain(shapes[3]);
 
-            // The grid must not stretch a short tile: that padding was the empty frame.
-            const grid = container.querySelector('.blog-photo-journal--detail .grid');
-            expect(grid?.className).toContain('items-start');
+            // The frame takes that same shape, and a row knows the sum of its own: widths in proportion to
+            // shapes are what make every photograph in a row end at one line, with nothing padded or stretched.
+            for (const row of container.querySelectorAll<HTMLElement>('.blog-journal__row')) {
+                const own = Array.from(row.querySelectorAll<HTMLElement>('figure')).map((figure) =>
+                    Number(figure.style.getPropertyValue('--r')),
+                );
+                expect(Number(row.style.getPropertyValue('--row'))).toBeCloseTo(
+                    own.reduce((total, value) => total + value, 0),
+                    5,
+                );
+            }
         });
 
         it('offers journal tiles their renditions sized to the grid cell, and the lightbox the original', () => {
@@ -305,35 +313,33 @@ describe('BlogRenderer', () => {
             expect(first.getAttribute('srcset')).toBe(
                 `${stem(6)}/thumb.webp 160w, ${stem(6)}/card.webp 640w, ${stem(6)}/full.webp 1600w`,
             );
-            // The wide lead tile: the whole phone row, eight of twelve columns beside it.
-            expect(first.getAttribute('sizes')).toBe('(min-width: 72rem) 48rem, (min-width: 48rem) 67vw, 100vw');
+            // Its share of the row (4:3 beside 3:4), and on a phone a line to itself.
+            expect(first.getAttribute('sizes')).toBe('(min-width: 72rem) 46rem, (min-width: 40rem) 64vw, 100vw');
             // No `full` was made, so the 1200px original is the largest offered.
             expect(second.getAttribute('src')).toBe(`${FILES}/${storedKey(7)}`);
             expect(second.getAttribute('srcset')).toBe(
                 `${stem(7)}/thumb.webp 160w, ${stem(7)}/card.webp 640w, ${FILES}/${storedKey(7)} 1200w`,
             );
-            expect(second.getAttribute('sizes')).toBe('(min-width: 72rem) 24rem, (min-width: 48rem) 33vw, 50vw');
+            expect(second.getAttribute('sizes')).toBe('(min-width: 72rem) 26rem, (min-width: 40rem) 36vw, 50vw');
         });
 
-        it('pairs journal column spans so a row fills exactly twelve', () => {
-            const journal = createMockPost({
-                contentType: 'photo',
-                photoAlbum: Array.from({ length: 6 }, (_, index) => ({
-                    id: `p${index}`,
-                    image: `https://images.test/${index}.jpg`,
-                })),
-                content: null,
-            });
-            const { container } = render(<BlogRenderer post={journal} disableHooks />);
-
-            const spans = Array.from(container.querySelectorAll('figure')).map(
-                (figure) => Number(figure.className.match(/md:col-span-(\d+)/)?.[1]) || 0,
-            );
-            // Pairs that sum to 12 keep the two photographs in a row close in height, which is what
-            // keeps the ragged edge pleasant instead of gaping.
-            expect(spans[0] + spans[1]).toBe(12);
-            expect(spans[2] + spans[3]).toBe(12);
-            expect(spans[4] + spans[5]).toBe(12);
+        it('lays an album out in rows of one height, in order, losing no photograph', () => {
+            const wide = 1.5;
+            const tall = 0.667;
+            for (const album of [
+                [wide],
+                [tall],
+                [wide, tall],
+                Array(7).fill(wide),
+                [tall, tall, tall, wide, wide, tall],
+            ]) {
+                expect(journalRows(album).reduce((total, take) => total + take, 0)).toBe(album.length);
+            }
+            // Two landscapes, or a landscape between two portraits, make a row; an odd one opens the journal rather than trailing it
+            expect(journalRows([wide, wide, wide, wide])).toEqual([2, 2]);
+            expect(journalRows([tall, wide, tall])).toEqual([3]);
+            expect(journalRows(Array(5).fill(wide))).toEqual([1, 2, 2]);
+            expect(journalRows([])).toEqual([]);
         });
 
         it('runs the content lifecycle for a journal body, and only on the detail view', async () => {
@@ -482,7 +488,7 @@ describe('BlogRenderer', () => {
             removeHook(HOOKS['post.render.after'], 'async-render-after');
         });
 
-        it('uses a compact photo collage in listing cards', async () => {
+        it('uses one strip of film in listing cards', async () => {
             const journal = createMockPost({
                 contentType: 'photo',
                 photoAlbum: [
@@ -493,7 +499,7 @@ describe('BlogRenderer', () => {
             });
             const { container } = render(<BlogExcerptCard post={journal} />);
             await waitFor(() => expect(container.querySelector('.blog-photo-journal--timeline')).toBeTruthy());
-            expect(container.textContent).toContain('Photo journal · 2 frames');
+            expect(container.textContent).toContain('2 photographs');
         });
 
         it('should handle empty content blocks without crashing', async () => {
@@ -600,7 +606,7 @@ describe('BlogRenderer', () => {
                     expect(img?.getAttribute('srcset')).toBe(
                         `${stem}/thumb.webp 160w, ${stem}/card.webp 640w, ${stem}/full.webp 1600w`,
                     );
-                    expect(img?.getAttribute('sizes')).toBe('(min-width: 48rem) 46rem, calc(100vw - 2rem)');
+                    expect(img?.getAttribute('sizes')).toBe('(min-width: 70rem) 62rem, calc(100vw - 2rem)');
                     expect(img?.getAttribute('width')).toBe('3000');
                     expect(img?.getAttribute('alt')).toBe('Rain on the lane');
                 },
@@ -667,7 +673,7 @@ describe('BlogRenderer', () => {
                     // A feature opens with its headline; the image illustrates it.
                     const position = heading!.compareDocumentPosition(figure!);
                     expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-                    // The eyebrow carries what this is and how long it takes.
+                    // The byline says how long it takes.
                     expect(container.textContent).toContain('6 min read');
                 },
                 { timeout: 3000 },

@@ -28,6 +28,18 @@ import {
 
 export const OTTABLOG_PACKAGE_KEY = 'ottablog';
 
+/** The scheduled task that publishes what is due. Its name is also its row's name in Admin, Scheduled tasks. */
+export const OTTABLOG_PUBLISH_HANDLER = 'ottablog:publish-scheduled';
+
+/** One run publishes at most this many batches (90 posts each), then leaves the rest to the next minute. */
+const MAX_PUBLISH_BATCHES = 5;
+
+async function publishDue(publish: () => Promise<{ hasMore: boolean }>): Promise<void> {
+    for (let batch = 0; batch < MAX_PUBLISH_BATCHES; batch++) {
+        if (!(await publish()).hasMore) return;
+    }
+}
+
 export interface OttablogPackageOptions<Env> extends PackageExtras<Env> {
     /**
      * `platform`: one blog per app, slugs unique app-wide. `org`: every organization has its own
@@ -61,7 +73,7 @@ export function ottablogOrgModePolicies(): ModelRLSConfig[] {
 
 /** The blog package as the app registers it. The host adds the routes (its handlers own sessions and SEO). */
 export function createOttablogPackage<Env = unknown>(options: OttablogPackageOptions<Env> = {}): OttaPackage<Env> {
-    const { mode = 'platform', ...extras } = options;
+    const { mode = 'platform', cron, ...extras } = options;
     const org = mode === 'org';
     return definePackage<Env>({
         key: OTTABLOG_PACKAGE_KEY,
@@ -97,6 +109,18 @@ export function createOttablogPackage<Env = unknown>(options: OttablogPackageOpt
             PostTranslation,
         ],
         policies: org ? ottablogOrgModePolicies() : [],
+        cron: {
+            [OTTABLOG_PUBLISH_HANDLER]: {
+                description: 'Blog: publish posts and translations whose time has come.',
+                handler: async () => {
+                    await publishDue(() => Post.publishScheduled());
+                    await publishDue(() => PostTranslation.publishScheduled());
+                },
+                schedule: '* * * * *',
+                payload: null,
+            },
+            ...cron,
+        },
         ...extras,
     });
 }

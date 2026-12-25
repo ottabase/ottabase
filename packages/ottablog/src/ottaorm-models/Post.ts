@@ -515,8 +515,7 @@ export class Post extends BaseModel {
             sortable: true,
             uiConfig: {
                 label: 'Title',
-                description: 'Post title',
-                placeholder: 'Enter post title...',
+                placeholder: 'What we will not build next year',
             },
             formConfig: {
                 visible: true,
@@ -551,8 +550,8 @@ export class Post extends BaseModel {
             sortable: true,
             uiConfig: {
                 label: 'Slug',
-                description: 'URL-friendly identifier',
-                placeholder: 'auto-generated-from-title',
+                description: 'The end of its address: small letters, numbers and dashes',
+                placeholder: 'what-we-will-not-build-next-year',
             },
             formConfig: {
                 visible: true,
@@ -569,8 +568,8 @@ export class Post extends BaseModel {
             searchable: true,
             uiConfig: {
                 label: 'Excerpt',
-                description: 'Short summary (auto-generated if empty)',
-                placeholder: 'Brief description of the post...',
+                description: 'A line or two for lists and search. Left empty, the first lines stand in',
+                placeholder: 'A summary, or let the first lines stand in',
             },
             formConfig: {
                 visible: true,
@@ -585,9 +584,9 @@ export class Post extends BaseModel {
             editable: true,
             searchable: true,
             uiConfig: {
-                label: 'Blurb',
-                description: 'Short-form thought shown directly in the blog timeline',
-                placeholder: 'Share a quick thought...',
+                label: 'Thought',
+                description: 'Shown whole in the blog, with no page to open',
+                placeholder: 'What is on your mind',
             },
             formConfig: {
                 visible: true,
@@ -602,7 +601,7 @@ export class Post extends BaseModel {
             editable: true,
             uiConfig: {
                 label: 'Also posted at',
-                description: 'The same post on Instagram, X, Facebook — flag one as the original if it started there',
+                description: 'The same post on Instagram, X, Facebook. Mark one as the original if it started there',
             },
             formConfig: {
                 visible: false,
@@ -617,8 +616,8 @@ export class Post extends BaseModel {
             searchable: true,
             uiConfig: {
                 label: 'Field note',
-                description: 'Optional short context for a photo-first journal',
-                placeholder: 'A few words about this place, day, or moment...',
+                description: 'A little context for the photos',
+                placeholder: 'A few words about the place, the day or the moment',
             },
             formConfig: {
                 visible: true,
@@ -663,17 +662,14 @@ export class Post extends BaseModel {
             filterable: true,
             sortable: true,
             uiConfig: {
-                label: 'Content Type',
+                label: 'Content type',
                 description: 'Type of content',
                 defaultValue: 'blog',
             },
             formConfig: {
                 visible: true,
                 fieldType: 'select',
-                options: Object.entries(CONTENT_TYPES).map(([value, { label }]) => ({
-                    label,
-                    value,
-                })) as any,
+                options: Object.entries(CONTENT_TYPES).map(([id, { label }]) => ({ id, name: label })),
             },
             tableConfig: {
                 visible: true,
@@ -693,10 +689,7 @@ export class Post extends BaseModel {
             formConfig: {
                 visible: true,
                 fieldType: 'select',
-                options: Object.entries(POST_STATUSES).map(([value, { label }]) => ({
-                    label,
-                    value,
-                })) as any,
+                options: Object.entries(POST_STATUSES).map(([id, { label }]) => ({ id, name: label })),
             },
             tableConfig: {
                 visible: true,
@@ -725,8 +718,8 @@ export class Post extends BaseModel {
             editable: true,
             sortable: true,
             uiConfig: {
-                label: 'Series Order',
-                description: 'Position within the series (1, 2, 3...)',
+                label: 'Series order',
+                description: 'Its place in the series: 1, 2, 3',
             },
             formConfig: {
                 visible: true,
@@ -741,7 +734,7 @@ export class Post extends BaseModel {
             type: 'json',
             editable: true,
             uiConfig: {
-                label: 'Hero Image',
+                label: 'Hero image',
                 description: 'Featured image',
             },
             formConfig: {
@@ -756,7 +749,7 @@ export class Post extends BaseModel {
             type: 'json',
             editable: true,
             uiConfig: {
-                label: 'SEO Metadata',
+                label: 'SEO metadata',
                 description: 'SEO and social media metadata',
             },
             formConfig: {
@@ -771,8 +764,8 @@ export class Post extends BaseModel {
             type: 'json',
             editable: true,
             uiConfig: {
-                label: 'Originally Written',
-                description: 'When the content was originally created — supports fuzzy dates like "Late May 2010"',
+                label: 'Originally written',
+                description: 'When it was first written. A rough date like "Late May 2010" works',
             },
             formConfig: {
                 visible: true,
@@ -786,7 +779,7 @@ export class Post extends BaseModel {
             type: 'json',
             editable: true,
             uiConfig: {
-                label: 'Custom Meta',
+                label: 'Custom meta',
                 description: 'Free-form key/value metadata (not used by the blog engine)',
             },
             formConfig: {
@@ -801,7 +794,7 @@ export class Post extends BaseModel {
             type: 'json',
             editable: true,
             uiConfig: {
-                label: 'Private Notes',
+                label: 'Private notes',
             },
             formConfig: {
                 visible: true,
@@ -846,7 +839,7 @@ export class Post extends BaseModel {
             editable: false,
             sortable: true,
             uiConfig: {
-                label: 'Reading Time',
+                label: 'Reading time',
             },
             tableConfig: {
                 visible: true,
@@ -858,7 +851,7 @@ export class Post extends BaseModel {
             editable: false,
             sortable: true,
             uiConfig: {
-                label: 'Word Count',
+                label: 'Word count',
             },
             tableConfig: {
                 visible: true,
@@ -889,7 +882,7 @@ export class Post extends BaseModel {
             editable: true,
             filterable: true,
             uiConfig: {
-                label: 'Allow Comments',
+                label: 'Allow comments',
                 description: 'Enable comments',
                 defaultValue: true,
             },
@@ -936,7 +929,7 @@ export class Post extends BaseModel {
             uiConfig: {
                 label: 'Password hint',
                 description: 'Optional hint shown on the lock screen',
-                placeholder: 'e.g. Our wedding date',
+                placeholder: 'The year we met',
             },
             formConfig: {
                 visible: true,
@@ -951,7 +944,7 @@ export class Post extends BaseModel {
             editable: true,
             sortable: true,
             uiConfig: {
-                label: 'Publish At',
+                label: 'Publish on',
             },
             formConfig: {
                 visible: true,
@@ -967,7 +960,7 @@ export class Post extends BaseModel {
             editable: true,
             sortable: true,
             uiConfig: {
-                label: 'Published At',
+                label: 'Published',
             },
             tableConfig: {
                 visible: true,
@@ -979,7 +972,7 @@ export class Post extends BaseModel {
             editable: false,
             sortable: true,
             uiConfig: {
-                label: 'Posted At',
+                label: 'Posted',
             },
             tableConfig: {
                 visible: false,
@@ -1026,7 +1019,7 @@ export class Post extends BaseModel {
             type: 'number',
             editable: true,
             uiConfig: {
-                label: 'Max Versions',
+                label: 'Max versions',
                 description: 'Max versions to retain',
             },
             formConfig: {

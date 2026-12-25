@@ -59,8 +59,7 @@ export class PostSeries extends BaseModel {
             sortable: true,
             uiConfig: {
                 label: 'Title',
-                description: 'Series title',
-                placeholder: 'Enter series title...',
+                placeholder: 'A year of bread',
             },
             formConfig: {
                 visible: true,
@@ -85,8 +84,8 @@ export class PostSeries extends BaseModel {
             sortable: true,
             uiConfig: {
                 label: 'Slug',
-                description: 'URL-friendly identifier',
-                placeholder: 'auto-generated-from-title',
+                description: 'The end of its address. Left empty, it is made from the title',
+                placeholder: 'a-year-of-bread',
             },
             formConfig: {
                 visible: true,
@@ -103,8 +102,7 @@ export class PostSeries extends BaseModel {
             searchable: true,
             uiConfig: {
                 label: 'Description',
-                description: 'Series description',
-                placeholder: 'What is this series about?',
+                placeholder: 'One loaf a month, and what each one taught',
             },
             formConfig: {
                 visible: true,
@@ -119,8 +117,8 @@ export class PostSeries extends BaseModel {
             type: 'json',
             editable: true,
             uiConfig: {
-                label: 'Cover Image',
-                description: 'Series cover image',
+                label: 'Cover image',
+                description: 'Shown over the series',
             },
             formConfig: {
                 visible: true,
@@ -137,7 +135,7 @@ export class PostSeries extends BaseModel {
             sortable: true,
             uiConfig: {
                 label: 'Complete',
-                description: 'Mark series as complete',
+                description: 'Tells readers there is no next part to wait for',
                 defaultValue: false,
             },
             formConfig: {
@@ -154,8 +152,8 @@ export class PostSeries extends BaseModel {
             editable: true,
             sortable: true,
             uiConfig: {
-                label: 'Sort Order',
-                description: 'Display order (lower = first)',
+                label: 'Sort order',
+                description: 'Lower numbers come first',
                 defaultValue: 0,
             },
             formConfig: {

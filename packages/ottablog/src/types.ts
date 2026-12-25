@@ -690,34 +690,13 @@ export function createPhotoJournalExcerpt(note: string | null, items: PhotoJourn
  * All content types with their labels
  */
 export const CONTENT_TYPES: Record<ContentType, { label: string; description: string }> = {
-    blog: {
-        label: 'Blog Post',
-        description: 'Standard blog article',
-    },
-    blurb: {
-        label: 'Blurb',
-        description: 'A short thought that appears in the blog timeline',
-    },
-    photo: {
-        label: 'Photo Journal',
-        description: 'A photo-first story, travel log, or visual field note',
-    },
-    changelog: {
-        label: 'Changelog',
-        description: 'Product updates and release notes',
-    },
-    docs: {
-        label: 'Documentation',
-        description: 'Help articles and guides',
-    },
-    news: {
-        label: 'News',
-        description: 'Company news and press releases',
-    },
-    announcement: {
-        label: 'Announcement',
-        description: 'Important announcements and notices',
-    },
+    blog: { label: 'Article', description: 'A title and a text.' },
+    blurb: { label: 'Thought', description: 'A few lines, no title. It shows whole in the timeline.' },
+    photo: { label: 'Photo journal', description: 'Pictures first, with as many words as they need.' },
+    changelog: { label: 'Changelog', description: 'What changed in the product. It lives at /changelog.' },
+    docs: { label: 'Guide', description: 'Help and guides. It lives at /docs.' },
+    news: { label: 'News', description: 'What happened, on the blog.' },
+    announcement: { label: 'Announcement', description: 'Something everyone should know, on the blog.' },
 };
 
 /**
@@ -736,22 +715,10 @@ export function contentTypeLabel(contentType: string): string {
  * All post statuses with their labels
  */
 export const POST_STATUSES: Record<PostStatus, { label: string; description: string }> = {
-    draft: {
-        label: 'Draft',
-        description: 'Work in progress, not visible to public',
-    },
-    published: {
-        label: 'Published',
-        description: 'Live and visible to public',
-    },
-    archived: {
-        label: 'Archived',
-        description: 'Hidden from listings but accessible via direct link',
-    },
-    scheduled: {
-        label: 'Scheduled',
-        description: 'Will be published at a future date',
-    },
+    draft: { label: 'Draft', description: 'Only people who can edit it see it.' },
+    published: { label: 'Published', description: 'Anyone can read it.' },
+    archived: { label: 'Archived', description: 'Off the site and kept here. Its address answers "not found".' },
+    scheduled: { label: 'Scheduled', description: 'Out of sight until its time, then it publishes itself.' },
 };
 
 /**

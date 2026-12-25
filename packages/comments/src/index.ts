@@ -22,6 +22,11 @@ export type {
 } from './moderation';
 
 // Types
-export { COMMENT_AUTHOR_NAME_MAX_LENGTH, DEFAULT_REACTIONS, UNPUBLISHED_COMMENT_STATUSES } from './types';
+export {
+    COMMENT_AUTHOR_NAME_MAX_LENGTH,
+    COMMENT_BODY_MAX_LENGTH,
+    DEFAULT_REACTIONS,
+    UNPUBLISHED_COMMENT_STATUSES,
+} from './types';
 export type { CommentStatus, CreateCommentParams, DefaultReaction, ListCommentsParams } from './types';
 export { COMMENTS_PACKAGE_KEY, commentsPolicies, createCommentsPackage, type CommentsPackageOptions } from './manifest';

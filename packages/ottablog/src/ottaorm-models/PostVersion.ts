@@ -150,7 +150,7 @@ export class PostVersion extends BaseModel {
             type: 'json',
             editable: false,
             uiConfig: {
-                label: 'Private Notes',
+                label: 'Private notes',
             },
             tableConfig: {
                 visible: false,
@@ -181,7 +181,7 @@ export class PostVersion extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'Changed By',
+                label: 'Changed by',
                 description: 'Who made this change',
             },
             tableConfig: {
@@ -193,7 +193,7 @@ export class PostVersion extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'Change Note',
+                label: 'Change note',
                 description: 'Reason for this change',
             },
             tableConfig: {

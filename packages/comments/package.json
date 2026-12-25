@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/comments",
     "version": "0.0.1",
-    "description": "Threaded comment system for Ottabase apps — polymorphic, nestable, with reactions and moderation",
+    "description": "Threads, reactions and moderation.",
     "ottabase": {
         "key": "comments",
         "tables": {
@@ -22,6 +22,10 @@
         "./schema": {
             "types": "./src/schema.ts",
             "default": "./src/schema.ts"
+        },
+        "./types": {
+            "types": "./src/types.ts",
+            "default": "./src/types.ts"
         },
         "./moderation": {
             "types": "./src/moderation.ts",

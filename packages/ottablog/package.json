@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/ottablog",
     "version": "0.0.1",
-    "description": "Blog and content management system for Ottabase apps - articles, blurbs, photo journals, changelogs, and documentation",
+    "description": "Articles, short posts, photo journals, changelogs and docs.",
     "ottabase": {
         "key": "ottablog",
         "tables": {

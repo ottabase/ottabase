@@ -4,6 +4,8 @@ import React from 'react';
 export interface BlurbTextProps {
     text: string;
     className?: string;
+    /** Set on a long thought, which is typeset smaller */
+    'data-long'?: string;
 }
 
 const URL_PATTERN = /(https?:\/\/[^\s<]+)/g;
@@ -20,15 +22,20 @@ const TRAILING_PUNCTUATION = /[),.!?;:]+$/;
 export const BlurbTextLinksAllowed = React.createContext(true);
 
 /** Render escaped plain text with safe, clickable HTTP(S) URLs. */
-export function BlurbText({ text, className = '' }: BlurbTextProps) {
+export function BlurbText({ text, className = '', ...rest }: BlurbTextProps) {
     const linksAllowed = React.useContext(BlurbTextLinksAllowed);
     const paragraphClassName = `whitespace-pre-wrap break-words ${className}`.trim();
 
-    if (!linksAllowed) return <p className={paragraphClassName}>{text}</p>;
+    if (!linksAllowed)
+        return (
+            <p className={paragraphClassName} {...rest}>
+                {text}
+            </p>
+        );
 
     const parts = text.split(URL_PATTERN);
     return (
-        <p className={paragraphClassName}>
+        <p className={paragraphClassName} {...rest}>
             {parts.map((part, index) => {
                 if (!/^https?:\/\//.test(part)) return <React.Fragment key={index}>{part}</React.Fragment>;
 
@@ -39,12 +46,7 @@ export function BlurbText({ text, className = '' }: BlurbTextProps) {
 
                 return (
                     <React.Fragment key={index}>
-                        <a
-                            href={href}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="underline decoration-border underline-offset-4 transition-colors hover:text-foreground"
-                        >
+                        <a href={href} target="_blank" rel="noopener noreferrer" className="blog-link">
                             {rawUrl}
                         </a>
                         {punctuation}

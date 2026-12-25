@@ -11,7 +11,8 @@ import { addAction, addFilter, hookRegistry } from '../hooks';
 class PluginRegistryImpl implements PluginRegistry {
     private plugins: Map<string, Plugin> = new Map();
     private activePlugins: Set<string> = new Set();
-    private hookIds: Map<string, Map<string, string>> = new Map(); // pluginId -> hookName -> hookId
+    /** What each active plugin registered: a hook may have several of its callbacks. */
+    private hookIds: Map<string, [hook: string, id: string][]> = new Map();
 
     /**
      * Register a plugin
@@ -52,11 +53,11 @@ class PluginRegistryImpl implements PluginRegistry {
 
         // Register hooks
         if (plugin.hooks) {
-            const hookIds = new Map<string, string>();
+            const hookIds: [hook: string, id: string][] = [];
             for (const [hookName, registrations] of Object.entries(plugin.hooks)) {
                 for (const registration of registrations) {
                     const hookId = registration.id || `${id}_${hookName}_${Math.random().toString(36).substr(2, 9)}`;
-                    const priority = registration.priority || 10;
+                    const priority = registration.priority ?? 10;
 
                     // Determine if it's a filter or action based on hook name
                     if (hookName.includes('.filter') || hookName.includes('filter')) {
@@ -65,7 +66,7 @@ class PluginRegistryImpl implements PluginRegistry {
                         addAction(hookName, registration.callback as any, priority, hookId);
                     }
 
-                    hookIds.set(hookName, hookId);
+                    hookIds.push([hookName, hookId]);
                 }
             }
             this.hookIds.set(id, hookIds);
@@ -95,8 +96,8 @@ class PluginRegistryImpl implements PluginRegistry {
 
         // Remove hooks
         const hookIds = this.hookIds.get(id);
-        if (hookIds && plugin.hooks) {
-            for (const [hookName, hookId] of hookIds.entries()) {
+        if (hookIds) {
+            for (const [hookName, hookId] of hookIds) {
                 hookRegistry.removeHook(hookName, hookId);
             }
             this.hookIds.delete(id);

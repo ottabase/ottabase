@@ -155,9 +155,9 @@ export function PhotoJournalRenderer({
                 className={`blog-photo-journal blog-photo-journal--${variant} ${theme.config?.classes?.photoJournal ?? ''} ${rest.className ?? ''}`.trim()}
             >
                 {rendered}
-                {body && <div className="mx-auto mt-12 max-w-3xl sm:mt-16">{body}</div>}
+                {body && <div className="blog-journal__body">{body}</div>}
                 {/* Same row every content type gets; renders nothing when there are no links. */}
-                <CrosspostsRow post={filteredPost} className="mx-auto mt-8 max-w-3xl" />
+                <CrosspostsRow post={filteredPost} />
             </article>
         </BlurbTextLinksAllowed.Provider>
     );

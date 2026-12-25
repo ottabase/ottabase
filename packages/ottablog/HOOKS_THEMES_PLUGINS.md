@@ -1,223 +1,112 @@
-# Ottablog Hooks, Themes & Plugins
+# Hooks, themes and plugins
 
-Ottablog supports a WordPress-style extensibility system with hooks, themes, and plugins.
+Three ways to change how posts look and read, from the smallest to the largest:
 
-## Hooks System
+- A **hook** changes one thing in a post just before it is drawn.
+- A **plugin** is a set of hooks with a name, which an admin can switch on and off.
+- A **theme** draws the parts of a post itself.
 
-Hooks allow you to modify blog post content and behavior at specific points in the rendering process.
+All three live in the browser's memory. [Blog Studio](./STUDIO.md) keeps the choice of theme and plugins in the
+database.
 
-### Available Hooks
+## Hooks
 
-#### Content Hooks
+A filter gets a value and returns it, changed or not. An action gets told that something happened.
 
-- `post.content.filter` - Filter/modify post content (EditorJS format)
-- `post.excerpt.filter` - Filter/modify post excerpt
-- `post.title.filter` - Filter/modify post title
+```ts
+import { addFilter, HOOKS, type BlogPostData } from '@ottabase/ottablog';
 
-#### Render Hooks (Actions)
-
-- `post.render.before` - Execute before rendering starts
-- `post.render.after` - Execute after rendering completes
-- `post.content.before` - Execute before content rendering
-- `post.content.after` - Execute after content rendering
-
-### Using Hooks
-
-```typescript
-import { addFilter, addAction, HOOKS } from '@ottabase/ottablog';
-
-// Add a filter hook
-addFilter(
-    HOOKS['post.content.filter'],
-    async (content, post) => {
-        // Modify content
-        return modifiedContent;
-    },
-    10,
-); // Priority (lower = earlier execution)
-
-// Add an action hook
-addAction(
-    HOOKS['post.render.before'],
-    async (post, props) => {
-        console.log('Rendering post:', post.title);
-    },
-    10,
+addFilter<string>(HOOKS['post.title.filter'], (title, post: BlogPostData) =>
+    post.isFeatured ? `${title}, our pick` : title,
 );
 ```
 
-## Theme System
+| Hook                           | Kind   | Gets                                | Runs for               |
+| ------------------------------ | ------ | ----------------------------------- | ---------------------- |
+| `post.title.filter`            | Filter | The title, the post                 | Articles               |
+| `post.excerpt.filter`          | Filter | The excerpt, the post               | Articles               |
+| `post.content.filter`          | Filter | The Editor.js document, the post    | Articles and journals  |
+| `post.blurb.filter`            | Filter | The text, the post                  | Blurbs                 |
+| `post.photoJournal.filter`     | Filter | The photos, the post                | Photo journals         |
+| `post.render.before`, `after`  | Action | The post, the props of the renderer | Every kind             |
+| `post.content.before`, `after` | Action | The post, the props of the renderer | Every kind with a body |
 
-Themes control how blog posts are rendered visually.
+- Callbacks may be `async`. The post is drawn as it is first, and again once the filters are done.
+- They run in order of priority, lowest first. The default is 10.
+- One that throws is logged and skipped. The post is drawn with what came before it.
+- `addFilter()` and `addAction()` return an id. `removeHook(hook, id)` takes it back.
+- `after` runs when the post leaves the page, or is drawn anew.
+- `HOOKS` has more names than this table, such as `post.card.before`. Nothing in the package calls those.
+- `disableHooks` on `BlogRenderer` draws a post without any of them.
 
-### Default Theme
+## Plugins
 
-Ottablog includes a default theme with modern styling and dark mode support.
+```ts
+import { activatePlugin, HOOKS, registerPlugin, type EditorJSData, type Plugin } from '@ottabase/ottablog';
 
-### Creating a Custom Theme
-
-```typescript
-import { registerTheme, setActiveTheme } from '@ottabase/ottablog';
-import type { Theme } from '@ottabase/ottablog';
-
-const myTheme: Theme = {
-	metadata: {
-		id: 'my-theme',
-		name: 'My Custom Theme',
-		description: 'A beautiful custom theme',
-		version: '1.0.0',
-	},
-	config: {
-		classes: {
-			container: 'my-blog-container',
-			title: 'my-title-class',
-			// ... more classes
-		},
-	},
-	renderers: {
-		renderHero: (post, props) => {
-			// Custom hero rendering
-			return <div>...</div>;
-		},
-		renderTitle: (post, props) => {
-			// Custom title rendering
-			return <h1>...</h1>;
-		},
-		// ... more renderers
-	},
-};
-
-// Register and activate
-registerTheme(myTheme);
-setActiveTheme('my-theme');
-```
-
-### Theme Renderers
-
-Available renderer functions:
-
-- `renderHeader` - Custom header above post
-- `renderHero` - Hero image rendering
-- `renderTitle` - Title rendering
-- `renderMetadata` - Author, date, reading time
-- `renderExcerpt` - Excerpt rendering
-- `renderContent` - Main content rendering
-- `renderFootnotes` - Footnotes rendering
-- `renderSeries` - Series navigation
-- `renderFooter` - Footer rendering
-- `renderCard` - Post card rendering (for listings)
-
-## Plugin System
-
-Plugins extend functionality through hooks and custom renderers.
-
-### Example Plugin: Post Content Plugin
-
-The Post Content Plugin injects content into posts at specified positions.
-
-```typescript
-import { registerPlugin, activatePlugin, postContentPlugin } from '@ottabase/ottablog';
-
-// Create plugin instance
-const plugin = postContentPlugin.end('<div class="alert">This is injected content!</div>', {
-    priority: 10,
-    contentTypes: ['blog'], // Only inject for blog posts
-    postIds: [], // Optional: specific post IDs
-});
-
-// Register and activate
-registerPlugin(plugin);
-activatePlugin('post-content-plugin');
-```
-
-### Creating a Custom Plugin
-
-```typescript
-import { registerPlugin, activatePlugin, HOOKS } from '@ottabase/ottablog';
-import type { Plugin } from '@ottabase/ottablog';
-
-const myPlugin: Plugin = {
-    metadata: {
-        id: 'my-plugin',
-        name: 'My Plugin',
-        description: 'Adds custom functionality',
-        version: '1.0.0',
-    },
-    lifecycle: {
-        onActivate: async () => {
-            console.log('Plugin activated!');
-        },
-        onDeactivate: async () => {
-            console.log('Plugin deactivated!');
-        },
-    },
+const signOff: Plugin = {
+    metadata: { id: 'sign-off', name: 'Sign-off', description: 'One line under every article' },
     hooks: {
         [HOOKS['post.content.filter']]: [
             {
-                callback: async (content, post) => {
-                    // Modify content
-                    return modifiedContent;
-                },
-                priority: 10,
+                callback: (content: EditorJSData | null) => ({
+                    ...content,
+                    blocks: [...(content?.blocks ?? []), { type: 'paragraph', data: { text: 'Written in Porto.' } }],
+                }),
             },
         ],
     },
 };
 
-registerPlugin(myPlugin);
-activatePlugin('my-plugin');
+registerPlugin(signOff);
+await activatePlugin('sign-off');
 ```
 
-## Initialization
+Registering puts a plugin on the list and does nothing else. Activating adds its hooks, and `deactivatePlugin()` removes
+them. `lifecycle.onActivate` and `lifecycle.onDeactivate` run at those moments.
 
-Initialize ottablog in your app:
+### The one that comes with it
 
-```typescript
-import { initOttablog } from '@ottabase/ottablog/renderer';
+`createContentInjectorPlugin({ content, position, contentTypes, priority })` adds a paragraph to posts: at the
+`beginning`, at the `end`, or in a `random` place that stays the same for each post. An empty `contentTypes` means every
+kind.
 
-// Initialize with default theme
-initOttablog({ defaultThemeId: 'default' });
+> [!WARNING]
+>
+> The text is used as HTML inside a paragraph. Take it only from people you trust, or clean it before you store it.
+
+## Themes
+
+```tsx
+import { registerTheme, setActiveTheme, type Theme } from '@ottabase/ottablog';
+
+const letterpress: Theme = {
+    metadata: { id: 'letterpress', name: 'Letterpress', description: 'Centred, with a wide margin' },
+    config: { classes: { container: 'mx-auto max-w-prose text-center' } },
+    renderers: {
+        renderTitle: (post) => <h1 className="font-heading text-5xl">{post.title}</h1>,
+    },
+};
+
+registerTheme(letterpress);
+setActiveTheme('letterpress');
 ```
 
-## Integration Example
+Draw only what is different. For the rest the default theme steps in, except for the header and the footer, which are
+empty unless a theme fills them.
 
-```typescript
-// apps/my-app/src/ottabase/blog/init.ts
-import { registerTheme, registerPlugin, activatePlugin, postContentPlugin } from '@ottabase/ottablog';
-import { initOttablog } from '@ottabase/ottablog/renderer';
+| Renderer                                     | Draws                                       |
+| -------------------------------------------- | ------------------------------------------- |
+| `renderHeader`, `renderFooter`               | Something of yours above and below the post |
+| `renderHero`, `renderTitle`, `renderExcerpt` | The picture, the title, the first sentences |
+| `renderMetadata`                             | Author, date and reading time               |
+| `renderContent`, `renderFootnotes`           | The body and its notes                      |
+| `renderSeries`                               | The way through a series                    |
+| `renderCard`                                 | A post in a list                            |
+| `renderBlurb`, `renderPhotoJournal`          | The two short kinds, alone and in a list    |
 
-export function initBlogSystem() {
-    // Initialize ottablog
-    initOttablog({ defaultThemeId: 'default' });
-
-    // Register custom theme
-    registerTheme(myCustomTheme);
-    setActiveTheme('my-custom-theme');
-
-    // Register and activate plugin
-    const plugin = postContentPlugin.end('<div class="bg-blue-50 p-4 my-4 rounded">Plugin content!</div>', {
-        priority: 10,
-    });
-    registerPlugin(plugin);
-    activatePlugin('post-content-plugin');
-}
-```
-
-Then call `initBlogSystem()` in your app's provider or main entry point.
-
-## Priority System
-
-Hooks execute in priority order (lower numbers = earlier execution):
-
-- `1-5`: Very early (core functionality)
-- `6-10`: Early (important modifications)
-- `11-20`: Normal (default)
-- `21+`: Late (final touches)
-
-## Best Practices
-
-1. **Use filters for data transformation** - Modify content, titles, excerpts
-2. **Use actions for side effects** - Logging, analytics, external API calls
-3. **Set appropriate priorities** - Lower for core functionality, higher for cosmetic changes
-4. **Test plugins thoroughly** - Ensure they work with different themes
-5. **Document your plugins** - Include usage examples and configuration options
+- A renderer gets the post, already filtered, and the props of `BlogRenderer`.
+- One that throws is logged and draws nothing. The rest of the post stays.
+- `config.classes` adds classes to a part without drawing it yourself.
+- `themeId` on `BlogRenderer` draws one post in another theme.
+- `default` and `minimal` come with the package. `initOttablog()` from `@ottabase/ottablog/renderer` registers both.

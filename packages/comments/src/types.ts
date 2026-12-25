@@ -4,6 +4,9 @@ export type CommentStatus = 'active' | 'pending' | 'deleted' | 'flagged' | 'hidd
 /** Statuses kept out of public reads: a comment list returns them to moderators only. */
 export const UNPUBLISHED_COMMENT_STATUSES = ['pending', 'hidden'] as const satisfies readonly CommentStatus[];
 
+/** The longest comment. */
+export const COMMENT_BODY_MAX_LENGTH = 10_000;
+
 /** The longest display name an anonymous commenter may give. */
 export const COMMENT_AUTHOR_NAME_MAX_LENGTH = 80;
 

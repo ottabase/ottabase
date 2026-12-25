@@ -2,6 +2,7 @@ import { BaseModel, DomainValidationError, ModelFields, type PackageType } from 
 import { moderateComment } from '../moderation';
 import {
     COMMENT_AUTHOR_NAME_MAX_LENGTH,
+    COMMENT_BODY_MAX_LENGTH,
     DEFAULT_REACTIONS,
     type DefaultReaction,
     UNPUBLISHED_COMMENT_STATUSES,
@@ -87,7 +88,7 @@ export class Comment extends BaseModel {
             formConfig: { visible: true, fieldType: 'textarea' },
             tableConfig: { visible: true, colWidth: 'auto' },
             validation: {
-                rules: 'required|max:10000',
+                rules: `required|max:${COMMENT_BODY_MAX_LENGTH}`,
                 messages: { required: 'Comment body is required', max: 'Comment must be 10,000 characters or fewer' },
             },
         },
@@ -95,7 +96,7 @@ export class Comment extends BaseModel {
             type: 'string',
             editable: false,
             sortable: true,
-            uiConfig: { label: 'Target Type', description: 'Entity type this comment belongs to' },
+            uiConfig: { label: 'Target type', description: 'Entity type this comment belongs to' },
             tableConfig: { visible: true, colWidth: 120 },
             validation: { rules: 'required', messages: { required: 'Target type is required' } },
         },
@@ -111,7 +112,7 @@ export class Comment extends BaseModel {
             type: 'string',
             editable: false,
             sortable: false,
-            uiConfig: { label: 'Parent Comment' },
+            uiConfig: { label: 'Parent comment' },
             tableConfig: { visible: false },
         },
         userId: {
@@ -307,7 +308,7 @@ export class Comment extends BaseModel {
         if (row.status === undefined && typeof row.body === 'string') {
             const verdict = await moderateComment({
                 // The model's own limit; a longer body is refused by validation right after.
-                body: row.body.slice(0, 10_000),
+                body: row.body.slice(0, COMMENT_BODY_MAX_LENGTH),
                 targetType: String(row.targetType ?? ''),
                 targetId: String(row.targetId ?? ''),
                 parentId,

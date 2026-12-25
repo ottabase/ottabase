@@ -17,7 +17,7 @@ describe('BlogPagination', () => {
 
     it('collapses a long range around the current page', () => {
         render(<BlogPagination page={6} lastPage={12} onPageChange={vi.fn()} />);
-        expect(labels()).toEqual(['Previous', '1', '...', '5', '6', '7', '...', '12', 'Next']);
+        expect(labels()).toEqual(['Previous', '1', '…', '5', '6', '7', '…', '12', 'Next']);
         expect(screen.getByRole('button', { name: '6' })).toHaveAttribute('aria-current', 'page');
     });
 

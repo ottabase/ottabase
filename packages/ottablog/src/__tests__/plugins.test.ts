@@ -10,7 +10,7 @@ import {
     getActivePlugins,
 } from '../plugins/registry';
 import type { Plugin } from '../plugins/types';
-import { hookRegistry } from '../hooks';
+import { applyFilters, hookRegistry } from '../hooks';
 
 describe('Plugin Registry', () => {
     beforeEach(() => {
@@ -50,6 +50,18 @@ describe('Plugin Registry', () => {
             } as Plugin;
 
             expect(() => registerPlugin(invalidPlugin)).toThrow('Plugin must have a metadata.id');
+        });
+
+        it('takes every callback of a hook back when it is switched off, in the order of their priority', async () => {
+            const add = (text: string) => ({ callback: async (title: string) => `${title} ${text}` });
+            registerPlugin({
+                metadata: { id: 'two-on-one-hook', name: 'Two on one hook' },
+                hooks: { 'post.title.filter': [add('second'), { ...add('first'), priority: 0 }] },
+            });
+            await activatePlugin('two-on-one-hook');
+            expect(await applyFilters('post.title.filter', 'Ink')).toBe('Ink first second');
+            await deactivatePlugin('two-on-one-hook');
+            expect(await applyFilters('post.title.filter', 'Ink')).toBe('Ink');
         });
 
         it('should allow re-registering the same plugin', () => {

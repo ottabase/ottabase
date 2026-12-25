@@ -1,10 +1,11 @@
 import { useMediaLightboxRegistration } from '@ottabase/medialibrary/react';
 import { fileUrl } from '@ottabase/utils/media';
-import type { PhotoJournalItem } from '../types';
-import { formatDate as defaultFormatDate } from '../types';
 import { safeImageProps } from '@ottabase/utils/sanitize';
+import type { CSSProperties } from 'react';
+import type { PhotoJournalItem } from '../types';
 import type { BlogPostData, PhotoJournalRendererProps } from './blog-renderer-types';
 import { BlurbText } from './BlurbText';
+import { Byline, readableDate } from './pieces';
 
 export interface PhotoJournalGalleryProps {
     post: BlogPostData;
@@ -12,61 +13,55 @@ export interface PhotoJournalGalleryProps {
     tone?: 'editorial' | 'minimal';
 }
 
-/**
- * Column widths, in pairs that fill the 12-column row exactly.
- *
- * Each photograph keeps its OWN height (see `photoAspect`) — that variation is the point, and a
- * grid of identical rectangles reads like brickwork rather than a contact sheet. What the pairs
- * fix is the empty frame: a row used to be as tall as its tallest member while every other tile
- * kept its own height, and the difference showed as blank space inside the short one. Pairing
- * 8+4, 5+7, 6+6 keeps the two photographs in a row close in height, and `items-start` on the grid
- * stops the shorter one from stretching into a void.
- */
-const EDITORIAL_SPANS = [
-    { className: 'col-span-2 md:col-span-8', sizes: tileSizes(2, 8) },
-    { className: 'col-span-1 md:col-span-4', sizes: tileSizes(1, 4) },
-    { className: 'col-span-1 md:col-span-5', sizes: tileSizes(1, 5) },
-    { className: 'col-span-1 md:col-span-7', sizes: tileSizes(1, 7) },
-    { className: 'col-span-1 md:col-span-6', sizes: tileSizes(1, 6) },
-    { className: 'col-span-1 md:col-span-6', sizes: tileSizes(1, 6) },
-];
+const photographs = (count: number) => `${count} ${count === 1 ? 'photograph' : 'photographs'}`;
 
 /**
- * A tile's `sizes`: its share of the two-column phone grid, then of the 12-column grid, which
- * stops growing at the journal's max-w-6xl (72rem, so 6rem a column).
+ * A photograph's own shape, width over height. One without a stored size alternates between upright and wide, so an
+ * album of outside addresses still has a rhythm. Extremes are held in: a panorama or a phone screenshot is cropped
+ * a little rather than allowed to flatten its row.
  */
-function tileSizes(phoneColumns: number, columns: number): string {
-    return `(min-width: 72rem) ${columns * 6}rem, (min-width: 48rem) ${Math.round((columns / 12) * 100)}vw, ${phoneColumns * 50}vw`;
-}
-
-/**
- * The photograph's own shape decides the frame, leaning portrait when nothing else says otherwise:
- * a journal reads better with vertical frames punctuating the wide ones, and an album whose files
- * carry no dimensions still varies rather than settling into a single ratio.
- */
-function photoAspect(item: PhotoJournalItem, index: number): string {
+export function photoRatio(item: PhotoJournalItem, index: number): number {
     const { width, height } = typeof item.image === 'string' ? {} : item.image;
-    if (!width || !height) return index % 3 === 0 ? 'aspect-[4/3]' : 'aspect-[3/4]';
-    const ratio = width / height;
-    if (ratio < 0.95) return 'aspect-[3/4]';
-    if (ratio > 1.45) return 'aspect-[3/2]';
-    if (ratio > 1.15) return 'aspect-[4/3]';
-    return 'aspect-square';
+    if (!width || !height) return index % 3 === 0 ? 4 / 3 : 3 / 4;
+    return Math.round(Math.min(2.4, Math.max(0.6, width / height)) * 1000) / 1000;
 }
 
-function renderableDate<T extends Date | string | number>(
-    value: T,
-    format: (timestamp: T) => string,
-): { iso: string; label: string } | null {
-    try {
-        const date = new Date(value);
-        return { iso: date.toISOString(), label: format(value) };
-    } catch {
-        return null;
+/** The shape a row aims for: two landscapes, or a landscape between two portraits. */
+const ROW_SHAPE = 2.7;
+const ROW_LIMIT = 4;
+
+/**
+ * Splits an album into rows, in order, so that every row comes out as close to one height as its photographs allow.
+ * In a row each photograph is as wide as its shape asks for, so all of them end at the same line, whole, with no gap
+ * beside or under any. Returns how many photographs each row takes.
+ */
+export function journalRows(ratios: number[]): number[] {
+    // best[i]: the cheapest way to lay out the first i photographs, and the size of its last row
+    const best: { cost: number; take: number }[] = [{ cost: 0, take: 0 }];
+    for (let end = 1; end <= ratios.length; end++) {
+        let shape = 0;
+        let choice = { cost: Infinity, take: 1 };
+        for (let take = 1; take <= Math.min(ROW_LIMIT, end); take++) {
+            shape += ratios[end - take]!;
+            const cost = best[end - take]!.cost + (shape - ROW_SHAPE) ** 2;
+            // On a tie the longer row goes last, so an odd photograph opens the journal instead of trailing it
+            if (cost <= choice.cost + 1e-6) choice = { cost, take };
+        }
+        best.push(choice);
     }
+    const rows: number[] = [];
+    for (let end = ratios.length; end > 0; end -= best[end]!.take) rows.unshift(best[end]!.take);
+    return rows;
 }
 
-function formatPhotoDate(value: number): string {
+const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
+const vars = (values: Record<string, number>) => values as CSSProperties;
+
+/** A frame's `sizes`: its share of the journal's 72rem, and on a phone the line or half of it. */
+const frameSizes = (share: number, tall: boolean) =>
+    `(min-width: 72rem) ${Math.round(share * 72)}rem, (min-width: 40rem) ${Math.round(share * 100)}vw, ${tall ? 50 : 100}vw`;
+
+function formatPhotoDate(value: Date | string | number): string {
     return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value));
 }
 
@@ -92,169 +87,139 @@ function photoViewerItem(item: PhotoJournalItem) {
     };
 }
 
-function PhotoTile({
+/** One photograph on the journal's page: the print, its number, and what was written on the back. */
+function Frame({
     item,
     index,
+    ratio,
+    share,
     postId,
-    interactive,
-    tone,
-    sizes,
 }: {
     item: PhotoJournalItem;
     index: number;
+    ratio: number;
+    share: number;
     postId: string;
-    interactive: boolean;
-    tone: 'editorial' | 'minimal';
-    /** The tile's rendered width, for the browser to pick a rendition. */
-    sizes: string;
 }) {
     const viewerItem = photoViewerItem(item);
-    const sources = safeImageProps(item.image, sizes);
-    const takenAt = item.takenAt ? renderableDate(item.takenAt, formatPhotoDate) : null;
-    const { open, isEnabled } = useMediaLightboxRegistration(
-        `photo-journal-${postId}-${item.id}`,
-        interactive ? viewerItem : null,
-    );
+    const tall = ratio < 1;
+    const sources = safeImageProps(item.image, frameSizes(share, tall));
+    const takenAt = readableDate(item.takenAt || null, formatPhotoDate);
+    const { open, isEnabled } = useMediaLightboxRegistration(`photo-journal-${postId}-${item.id}`, viewerItem);
     if (!viewerItem || !sources) return null;
 
-    const image = (
-        <>
-            <img
-                {...sources}
-                alt={item.alt || item.caption || item.title || ''}
-                loading={interactive && index < 2 ? 'eager' : 'lazy'}
-                decoding="async"
-                className="h-full w-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.015]"
-            />
-            <span className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-black/5" aria-hidden="true" />
-            {(item.caption || item.location) && (
-                <span
-                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-linear-to-t from-black/75 via-black/25 to-transparent px-4 pb-3 pt-10 text-left text-white opacity-0 transition-opacity duration-300 group-hover:opacity-100 group-focus-visible:opacity-100"
-                    aria-hidden="true"
-                >
-                    {item.caption && <span className="block text-sm leading-snug">{item.caption}</span>}
-                    {item.location && (
-                        <span className="mt-1 block text-[0.6875rem] font-medium uppercase tracking-[0.16em] text-white/75">
-                            {item.location}
-                        </span>
-                    )}
-                </span>
-            )}
-        </>
+    const print = (
+        <img
+            {...sources}
+            alt={item.alt || item.caption || item.title || ''}
+            loading={index < 2 ? 'eager' : 'lazy'}
+            decoding="async"
+        />
     );
-
-    const frameClass = `${interactive ? photoAspect(item, index) : 'h-full min-h-0'} group relative block w-full overflow-hidden bg-muted/40 ${
-        tone === 'editorial' ? 'rounded-[0.2rem]' : 'rounded-none'
-    }`;
     return (
-        <figure
-            className={
-                interactive ? EDITORIAL_SPANS[index % EDITORIAL_SPANS.length].className : 'flex h-full min-h-0 flex-col'
-            }
-        >
-            {interactive ? (
+        <figure className="blog-frame" style={vars({ '--r': ratio })} data-tall={tall || undefined}>
+            {isEnabled ? (
                 <button
                     type="button"
-                    className={`${frameClass} cursor-zoom-in outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2`}
-                    onClick={isEnabled ? open : undefined}
+                    className="blog-frame__print"
+                    onClick={() => open()}
                     aria-label={`Open photograph ${index + 1}${item.caption ? `: ${item.caption}` : ''}`}
                 >
-                    {image}
+                    {print}
                 </button>
             ) : (
-                <div className={frameClass}>{image}</div>
+                <div className="blog-frame__print">{print}</div>
             )}
-            {interactive && (item.caption || item.location || takenAt) && (
-                <figcaption className="mt-2 flex shrink-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs leading-relaxed text-muted-foreground">
-                    <span>{item.caption || item.alt || `Photograph ${index + 1}`}</span>
-                    <span className="flex gap-2 text-[0.625rem] font-medium uppercase tracking-[0.14em]">
-                        {item.location && <span>{item.location}</span>}
-                        {takenAt && <time dateTime={takenAt.iso}>{takenAt.label}</time>}
-                    </span>
+            {(item.caption || item.location || takenAt) && (
+                <figcaption>
+                    <span className="blog-frame__number">{index + 1}</span>
+                    {item.caption && <span className="blog-frame__caption">{item.caption}</span>}
+                    {(item.location || takenAt) && (
+                        <span className="blog-byline blog-byline--sm">
+                            {item.location && <span>{item.location}</span>}
+                            {takenAt && <time dateTime={takenAt.iso}>{takenAt.label}</time>}
+                        </span>
+                    )}
                 </figcaption>
             )}
         </figure>
     );
 }
 
-/** The timeline collage sits in a list column (about 48rem): a lead two thirds wide and two side tiles. */
-const COLLAGE_SIZES = {
-    alone: '(min-width: 48rem) 48rem, 100vw',
-    lead: '(min-width: 48rem) 32rem, 67vw',
-    side: '(min-width: 48rem) 16rem, 33vw',
-};
+/** A journal in a list: as many of its first photographs as make one strip, and how many more there are. */
+function Strip({ post, props }: Pick<PhotoJournalGalleryProps, 'post' | 'props'>) {
+    const album = post.photoAlbum ?? [];
+    const all = album
+        .map((item, index) => ({ item, ratio: photoRatio(item, index), source: safeImageProps(item.image, '100vw') }))
+        .filter((frame) => frame.source);
+    if (all.length === 0) return null;
 
-function TimelineCollage({ post, tone }: { post: BlogPostData; tone: 'editorial' | 'minimal' }) {
-    const photos = (post.photoAlbum ?? []).slice(0, 3);
-    if (photos.length === 0) return null;
+    let count = 1;
+    while (count < Math.min(all.length, 5) && sum(all.slice(0, count + 1).map((frame) => frame.ratio)) <= 3.6) count++;
+    count = Math.max(count, Math.min(2, all.length));
+    const frames = all.slice(0, count);
+    const shape = sum(frames.map((frame) => frame.ratio));
+    const phoneShape = sum(frames.slice(0, 2).map((frame) => frame.ratio));
+    const hidden = album.length - count;
+
     return (
-        <div
-            className={`overflow-hidden bg-muted/40 ${tone === 'editorial' ? 'rounded-2xl' : 'border-y border-border/60'}`}
-        >
+        <div className="blog-strip">
             <div
-                className={`grid aspect-[16/10] gap-0.5 bg-background ${photos.length === 1 ? 'grid-cols-1' : 'grid-cols-3'}`}
+                className="blog-strip__film"
+                style={vars({
+                    '--strip': Math.min(3.6, Math.max(1.9, shape)),
+                    '--strip-sm': Math.min(2.2, Math.max(1.3, phoneShape)),
+                })}
             >
-                <div className={photos.length === 1 ? '' : 'col-span-2'}>
-                    <PhotoTile
-                        item={photos[0]}
-                        index={0}
-                        postId={post.id}
-                        interactive={false}
-                        tone={tone}
-                        sizes={photos.length === 1 ? COLLAGE_SIZES.alone : COLLAGE_SIZES.lead}
-                    />
-                </div>
-                {photos.length > 1 && (
-                    <div className="grid grid-rows-2 gap-0.5">
-                        <PhotoTile
-                            item={photos[1]}
-                            index={1}
-                            postId={post.id}
-                            interactive={false}
-                            tone={tone}
-                            sizes={COLLAGE_SIZES.side}
+                {frames.map(({ item, ratio }, index) => (
+                    <div
+                        key={item.id}
+                        className="blog-strip__frame"
+                        style={vars({ '--r': ratio })}
+                        data-wide-only={index > 1 || undefined}
+                    >
+                        <img
+                            {...safeImageProps(
+                                item.image,
+                                `(min-width: 40rem) ${Math.round((ratio / shape) * 100)}vw, 60vw`,
+                            )}
+                            alt={item.alt || ''}
+                            loading="lazy"
+                            decoding="async"
                         />
-                        {photos[2] ? (
-                            <PhotoTile
-                                item={photos[2]}
-                                index={2}
-                                postId={post.id}
-                                interactive={false}
-                                tone={tone}
-                                sizes={COLLAGE_SIZES.side}
-                            />
-                        ) : (
-                            <div className="bg-muted/60" />
+                        {hidden > 0 && index === count - 1 && (
+                            <span className="blog-strip__more" aria-hidden="true">
+                                {`+${hidden}`}
+                            </span>
                         )}
                     </div>
-                )}
+                ))}
             </div>
-            <div className="flex items-end justify-between gap-4 px-5 py-4 sm:px-6">
-                <div className="min-w-0">
-                    <p className="mb-1 text-[0.625rem] font-medium uppercase tracking-[0.18em] text-muted-foreground">
-                        Photo journal · {post.photoAlbum?.length ?? 0} frames
-                    </p>
-                    <h2 className="truncate text-xl font-semibold tracking-tight sm:text-2xl">{post.title}</h2>
-                    {post.photoNote && (
-                        <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{post.photoNote}</p>
-                    )}
-                </div>
-                <span className="shrink-0 text-2xl font-light text-muted-foreground" aria-hidden="true">
-                    ↗
-                </span>
-            </div>
+            <h2 className="blog-strip__title">
+                <span>{post.title}</span>
+            </h2>
+            {post.photoNote && <p className="blog-strip__note">{post.photoNote}</p>}
+            {props.showMetadata !== false && (
+                <Byline post={post} props={props} compact>
+                    <span>{photographs(album.length)}</span>
+                </Byline>
+            )}
         </div>
     );
 }
 
 /** Shared photo-journal visual language used by built-in themes. */
 export function PhotoJournalGallery({ post, props, tone = 'editorial' }: PhotoJournalGalleryProps) {
-    const variant = props.variant ?? 'detail';
-    if (variant === 'timeline') return <TimelineCollage post={post} tone={tone} />;
+    if (props.variant === 'timeline') return <Strip post={post} props={props} />;
 
     const photos = post.photoAlbum ?? [];
-    const formatDate = props.formatDate || defaultFormatDate;
-    const publishedDate = post.publishedAt ? renderableDate(post.publishedAt, formatDate) : null;
+    const ratios = photos.map(photoRatio);
+    let next = 0;
+    const rows = journalRows(ratios).map((take) => {
+        const start = next;
+        next += take;
+        return { start, end: next, shape: sum(ratios.slice(start, next)) };
+    });
 
     /*
      * The same visibility contract every other renderer honours (BlogRendererProps declares these
@@ -269,58 +234,35 @@ export function PhotoJournalGallery({ post, props, tone = 'editorial' }: PhotoJo
      */
     const showTitle = props.showTitle !== false;
     const showMetadata = props.showMetadata !== false;
-    const byline = showMetadata && (post.author?.name || publishedDate);
 
     return (
-        <div className="space-y-10 sm:space-y-14">
-            {(showTitle || byline || post.photoNote) && (
-                <header className="mx-auto max-w-3xl text-center">
-                    {showTitle && (
-                        <>
-                            <p className="mb-4 text-[0.625rem] font-semibold uppercase tracking-[0.24em] text-muted-foreground">
-                                Photo journal · {photos.length} {photos.length === 1 ? 'frame' : 'frames'}
-                            </p>
-                            <h1
-                                className={`${tone === 'editorial' ? 'font-serif' : 'font-light'} text-4xl tracking-[-0.035em] sm:text-6xl`}
-                            >
-                                {post.title}
-                            </h1>
-                        </>
-                    )}
-                    {byline && (
-                        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                            {post.author?.name && <span>{post.author.name}</span>}
-                            {post.author?.name && publishedDate && <span aria-hidden="true">·</span>}
-                            {publishedDate && <time dateTime={publishedDate.iso}>{publishedDate.label}</time>}
-                        </div>
-                    )}
-                    {post.photoNote && (
-                        <BlurbText
-                            text={post.photoNote}
-                            className="mx-auto mt-7 max-w-2xl text-base leading-8 text-muted-foreground sm:text-lg"
-                        />
+        <div className={`blog-journal${tone === 'minimal' ? ' blog-journal--minimal' : ''}`}>
+            {(showTitle || showMetadata || post.photoNote) && (
+                <header className="blog-journal__head">
+                    {showTitle && <h1 className="blog-journal__title">{post.title}</h1>}
+                    {post.photoNote && <BlurbText text={post.photoNote} className="blog-journal__note" />}
+                    {showMetadata && (
+                        <Byline post={post} props={props}>
+                            <span>{photographs(photos.length)}</span>
+                        </Byline>
                     )}
                 </header>
             )}
 
-            {/*
-             * `items-start` is the whole fix: grid items stretch to the row by default, so a short
-             * photograph was handed a tall frame and padded the difference with blank space. Let each
-             * tile end where its photograph does and the rows go pleasantly ragged instead.
-             */}
-            <div
-                className={`grid grid-cols-2 items-start gap-x-2 gap-y-5 md:grid-cols-12 md:gap-x-3 md:gap-y-8 ${tone === 'minimal' ? 'md:gap-x-1' : ''}`}
-            >
-                {photos.map((item, index) => (
-                    <PhotoTile
-                        key={item.id}
-                        item={item}
-                        index={index}
-                        postId={post.id}
-                        interactive
-                        tone={tone}
-                        sizes={EDITORIAL_SPANS[index % EDITORIAL_SPANS.length].sizes}
-                    />
+            <div className="blog-journal__rows">
+                {rows.map((row) => (
+                    <div key={row.start} className="blog-journal__row" style={vars({ '--row': row.shape })}>
+                        {photos.slice(row.start, row.end).map((item, offset) => (
+                            <Frame
+                                key={item.id}
+                                item={item}
+                                index={row.start + offset}
+                                ratio={ratios[row.start + offset]!}
+                                share={ratios[row.start + offset]! / row.shape}
+                                postId={post.id}
+                            />
+                        ))}
+                    </div>
                 ))}
             </div>
         </div>

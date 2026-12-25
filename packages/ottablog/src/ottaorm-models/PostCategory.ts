@@ -55,8 +55,7 @@ export class PostCategory extends BaseModel {
             sortable: true,
             uiConfig: {
                 label: 'Name',
-                description: 'Category name',
-                placeholder: 'Enter category name...',
+                placeholder: 'Travel',
             },
             formConfig: {
                 visible: true,
@@ -81,8 +80,8 @@ export class PostCategory extends BaseModel {
             sortable: true,
             uiConfig: {
                 label: 'Slug',
-                description: 'URL-friendly identifier',
-                placeholder: 'auto-generated-from-name',
+                description: 'The end of its address. Left empty, it is made from the name',
+                placeholder: 'travel',
             },
             formConfig: {
                 visible: true,
@@ -99,8 +98,7 @@ export class PostCategory extends BaseModel {
             searchable: true,
             uiConfig: {
                 label: 'Description',
-                description: 'Category description',
-                placeholder: 'Brief description of this category...',
+                placeholder: 'Slow trips, mostly by train',
             },
             formConfig: {
                 visible: true,
@@ -116,8 +114,8 @@ export class PostCategory extends BaseModel {
             editable: true,
             filterable: true,
             uiConfig: {
-                label: 'Parent Category',
-                description: 'Parent category for nesting',
+                label: 'Parent category',
+                description: 'The category it sits inside',
             },
             formConfig: {
                 visible: true,
@@ -133,8 +131,8 @@ export class PostCategory extends BaseModel {
             editable: true,
             sortable: true,
             uiConfig: {
-                label: 'Sort Order',
-                description: 'Display order (lower = first)',
+                label: 'Sort order',
+                description: 'Lower numbers come first',
                 defaultValue: 0,
             },
             formConfig: {
@@ -152,7 +150,7 @@ export class PostCategory extends BaseModel {
             filterable: true,
             uiConfig: {
                 label: 'Type',
-                description: 'Content type (post, news, docs, etc.)',
+                description: 'What it is for: post, news, docs, or a word of your own',
                 defaultValue: 'post',
             },
             formConfig: {

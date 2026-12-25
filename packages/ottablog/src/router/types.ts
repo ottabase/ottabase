@@ -171,10 +171,11 @@ export interface BlogRouterConfig<Env = unknown> {
 
     /**
      * Whether an organization's policy (for example two-factor) holds this caller back from acting
-     * in it. Asked for the POST ROW's own organization when a preview token is minted, the caller's
-     * own posts included, so a policy that a route-level guard enforces elsewhere is not skipped on
-     * the author fast-path. True refuses the mint (as a missing post, 404). When absent, no such
-     * policy applies.
+     * in it. Asked in one place: when someone mints a preview token for their OWN post, about the
+     * post row's organization, because authors skip `canManagePost` there. For anyone else's post
+     * `canManagePost` is asked instead, and has to apply the same policy itself. A post without an
+     * organization is not asked about. True refuses the mint (as a missing post, 404). When absent,
+     * no such policy applies.
      */
     organizationHoldsCallerBack?: (ctx: BlogRequestContext<Env>, organizationId: string) => Promise<boolean> | boolean;
 

@@ -33,8 +33,8 @@ const storedKey = (n: number) => `app/media/${n.toString(16).padStart(32, '0')}.
 describe('ottablog helpers', () => {
     describe('contentTypeLabel', () => {
         it('labels the known content types', () => {
-            expect(contentTypeLabel('blurb')).toBe('Blurb');
-            expect(contentTypeLabel('photo')).toBe('Photo Journal');
+            expect(contentTypeLabel('blurb')).toBe('Thought');
+            expect(contentTypeLabel('photo')).toBe('Photo journal');
         });
 
         it('falls back to the raw value for a type this build does not know', () => {

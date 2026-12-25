@@ -10,18 +10,21 @@ export interface BlogPaginationProps {
 }
 
 /** Page numbers with an ellipsis: every page up to 7, else first, last and the current page's neighbours. */
-function pageNumbers(page: number, lastPage: number): (number | '...')[] {
+function pageNumbers(page: number, lastPage: number): (number | '…')[] {
     if (lastPage <= 7) return Array.from({ length: lastPage }, (_, i) => i + 1);
 
-    const pages: (number | '...')[] = [1];
-    if (page > 3) pages.push('...');
+    const pages: (number | '…')[] = [1];
+    if (page > 3) pages.push('…');
     for (let i = Math.max(2, page - 1); i <= Math.min(lastPage - 1, page + 1); i++) pages.push(i);
-    if (page < lastPage - 2) pages.push('...');
+    if (page < lastPage - 2) pages.push('…');
     pages.push(lastPage);
     return pages;
 }
 
-/** Numbered pagination for post lists: previous/next plus page numbers (numbers hide below `md`). */
+const STEP =
+    'inline-flex h-11 items-center gap-2 rounded-md px-3 text-sm font-medium text-foreground transition-colors duration-fast ease-theme hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:text-muted-foreground disabled:opacity-60 sm:h-9';
+
+/** Numbered pagination for post lists: previous and next, with the page numbers between them from `md` up. */
 export function BlogPagination({
     page = 1,
     lastPage = 1,
@@ -31,63 +34,68 @@ export function BlogPagination({
     onPageChange,
 }: BlogPaginationProps) {
     return (
-        <nav aria-label="Pagination" className="flex items-center justify-between border-t border-border px-4 sm:px-0">
-            <div className="-mt-px flex w-0 flex-1">
-                {showNextPrev && (
-                    <button
-                        type="button"
-                        onClick={() => page > 1 && onPageChange(page - 1)}
-                        disabled={isLoading || page === 1}
-                        className="inline-flex items-center border-t-2 border-transparent pr-1 pt-4 text-sm font-medium text-muted-foreground hover:border-border hover:text-foreground disabled:opacity-50"
-                    >
-                        <ArrowLeft aria-hidden="true" className="mr-3 h-5 w-5 text-muted-foreground" />
-                        Previous
-                    </button>
-                )}
-            </div>
+        <nav
+            aria-label="Pagination"
+            className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-input pt-4"
+        >
+            {showNextPrev && (
+                <button
+                    type="button"
+                    onClick={() => page > 1 && onPageChange(page - 1)}
+                    disabled={isLoading || page === 1}
+                    className={`${STEP} -ml-3`}
+                >
+                    <ArrowLeft aria-hidden="true" className="draw-line size-4" />
+                    Previous
+                </button>
+            )}
 
-            <div className="hidden md:-mt-px md:flex">
-                {showPageNumbers &&
-                    pageNumbers(page, lastPage).map((pageNum, index) =>
-                        pageNum === '...' ? (
-                            <span
-                                key={`ellipsis-${index}`}
-                                className="inline-flex items-center border-t-2 border-transparent px-4 pt-4 text-sm font-medium text-muted-foreground"
-                            >
-                                ...
-                            </span>
-                        ) : (
-                            <button
-                                type="button"
-                                key={pageNum}
-                                onClick={() => onPageChange(pageNum)}
-                                disabled={isLoading}
-                                aria-current={pageNum === page ? 'page' : undefined}
-                                className={`inline-flex items-center border-t-2 px-4 pt-4 text-sm font-medium ${
-                                    pageNum === page
-                                        ? 'border-primary text-primary'
-                                        : 'border-transparent text-muted-foreground hover:border-border hover:text-foreground'
-                                }`}
-                            >
-                                {pageNum}
-                            </button>
-                        ),
-                    )}
-            </div>
+            {showPageNumbers && (
+                <>
+                    <div className="hidden items-center gap-1 md:flex">
+                        {pageNumbers(page, lastPage).map((pageNum, index) =>
+                            pageNum === '…' ? (
+                                <span
+                                    key={`ellipsis-${index}`}
+                                    className="w-9 text-center text-sm font-medium text-muted-foreground"
+                                >
+                                    …
+                                </span>
+                            ) : (
+                                <button
+                                    type="button"
+                                    key={pageNum}
+                                    onClick={() => onPageChange(pageNum)}
+                                    disabled={isLoading}
+                                    aria-current={pageNum === page ? 'page' : undefined}
+                                    className={`h-9 min-w-9 rounded-md px-2 text-sm font-medium tabular-nums transition-colors duration-fast ease-theme focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
+                                        pageNum === page
+                                            ? 'bg-accent text-accent-foreground'
+                                            : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+                                    }`}
+                                >
+                                    {pageNum}
+                                </button>
+                            ),
+                        )}
+                    </div>
+                    <p className="text-sm tabular-nums text-muted-foreground md:hidden">
+                        {page} of {lastPage}
+                    </p>
+                </>
+            )}
 
-            <div className="-mt-px flex w-0 flex-1 justify-end">
-                {showNextPrev && (
-                    <button
-                        type="button"
-                        onClick={() => page < lastPage && onPageChange(page + 1)}
-                        disabled={isLoading || page === lastPage}
-                        className="inline-flex items-center border-t-2 border-transparent pl-1 pt-4 text-sm font-medium text-muted-foreground hover:border-border hover:text-foreground disabled:opacity-50"
-                    >
-                        Next
-                        <ArrowRight aria-hidden="true" className="ml-3 h-5 w-5 text-muted-foreground" />
-                    </button>
-                )}
-            </div>
+            {showNextPrev && (
+                <button
+                    type="button"
+                    onClick={() => page < lastPage && onPageChange(page + 1)}
+                    disabled={isLoading || page === lastPage}
+                    className={`${STEP} -mr-3`}
+                >
+                    Next
+                    <ArrowRight aria-hidden="true" className="draw-line size-4" />
+                </button>
+            )}
         </nav>
     );
 }

@@ -34,6 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   subscription is confirmed on Amazon's own hosts only.
 - **An unsubscribe link asks first.** Opening it unsubscribed at once, so a mail filter did too. It now shows a page
   with a button; one-click unsubscribe in mail apps works as before.
+- **Scheduled posts publish themselves.** `createOttablogPackage` brings the task `ottablog:publish-scheduled` (every
+  minute); nothing ran it before. An app that is already set up needs `POST /api/ottaorm/init` once.
 - **A filter on a field that does not exist is refused** (400 `INVALID_QUERY`, `UnknownFieldError` in code). It was
   skipped, so a typing mistake returned every row.
 - **Seven theme presets are new** (`default`, `neo`, `crisp`, `funky`, `artisan`, `midnight`, `rose`), with every colour
@@ -97,6 +99,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Mails keep their links in plain text.** The text part dropped every address, so verify and reset mails had none.
   `renderEmail` takes a `preheader`, and sign-in mails say how many minutes the link works.
 - **Dark embeds are dark.** `@ottabase/ottarenderer`'s fallback tokens sat outside a layer and beat the theme's.
+- **Post kinds and states have one set of words** (`CONTENT_TYPES`, `POST_STATUSES`): Article, Thought, Photo journal,
+  Guide. `@ottabase/ui`'s status language gains `post`. Model field labels are in sentence case.
 - **`RealtimeClient.disconnect()` stays disconnected.** The closing socket's own event used to start a reconnect, and
   two calls to `connect()` opened two sockets.
 - **The auth client passes on the server's reason**: `code` and `fieldErrors` on refused sign-in, sign-up and magic
@@ -1237,6 +1241,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   moment.") instead of "Internal Server Error", or "HTTP 500" over HTTP/2. The same for a timeout and a lost connection;
   the browser's own words are in `details`.
 - **`@ottabase/ottaupload`**: a file that uploads on the second try is reported through `onUploadComplete`.
+- **`@ottabase/ottablog`**: a plugin with two callbacks on one hook left the first one running after it was switched
+  off, and a priority of 0 counted as 10. The guides to hooks, themes, plugins and Blog Studio are rewritten from the
+  code; the old one taught a plugin that does not exist.
 - **A right password or code goes through when the count of wrong tries cannot be cleared.** The password change in
   otta-web cleared that count with nothing to catch a failure, so one failed database write answered 500 and kept the
   old password although everything typed was right. The same clear at the second sign-in step lost a recovery code for

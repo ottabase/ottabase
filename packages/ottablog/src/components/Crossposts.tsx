@@ -15,7 +15,7 @@ import { BlurbTextLinksAllowed } from './BlurbText';
  */
 function CrosspostLink({ href, label, origin }: { href: string; label: string; origin: boolean }) {
     const linksAllowed = React.useContext(BlurbTextLinksAllowed);
-    const className = `normal-case tracking-normal ${origin ? 'u-url' : 'u-syndication'}`;
+    const className = origin ? 'u-url' : 'u-syndication';
 
     if (!linksAllowed) return <span className={className}>{label}</span>;
     return (
@@ -23,7 +23,7 @@ function CrosspostLink({ href, label, origin }: { href: string; label: string; o
             href={href}
             target="_blank"
             rel={origin ? 'noopener noreferrer' : 'noopener noreferrer syndication'}
-            className={`${className} underline decoration-border underline-offset-4 transition-colors hover:text-foreground`}
+            className={`${className} blog-link`}
         >
             {label}
         </a>
@@ -37,7 +37,7 @@ export interface CrosspostsProps {
 }
 
 /**
- * "originally on instagram.com · also on x.com · facebook.com"
+ * "originally on instagram.com", then "also on x.com, facebook.com"
  *
  * Split by direction on purpose. "Originally on" is attribution — this post is the copy — and
  * reads as part of the byline next to the author. "Also on" points outward at copies. One list
@@ -60,16 +60,16 @@ export function Crossposts({ post, className = '' }: CrosspostsProps) {
     return (
         <>
             {origin && (
-                <span className={`flex items-center gap-1 normal-case tracking-normal ${className}`.trim()}>
+                <span className={className || undefined}>
                     originally on <CrosspostLink href={origin.href} label={origin.label} origin />
                 </span>
             )}
             {syndicated.length > 0 && (
-                <span className={`flex flex-wrap items-center gap-1 normal-case tracking-normal ${className}`.trim()}>
+                <span className={className || undefined}>
                     also on{' '}
                     {syndicated.map((item, index) => (
                         <React.Fragment key={item.href}>
-                            {index > 0 && <span aria-hidden="true">·</span>}
+                            {index > 0 && ', '}
                             <CrosspostLink href={item.href} label={item.label} origin={false} />
                         </React.Fragment>
                     ))}
@@ -86,9 +86,7 @@ export function Crossposts({ post, className = '' }: CrosspostsProps) {
 export function CrosspostsRow({ post, className = '' }: CrosspostsProps) {
     if (!post.crossposts?.length) return null;
     return (
-        <div
-            className={`blog-crossposts flex flex-wrap items-center gap-x-3 gap-y-2 text-[0.6875rem] font-medium text-muted-foreground ${className}`.trim()}
-        >
+        <div className={`blog-crossposts ${className}`.trim()}>
             <Crossposts post={post} />
         </div>
     );

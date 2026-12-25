@@ -1,113 +1,31 @@
-# Ottablog Studio
+# Blog Studio
 
-Management system for **themes** and **plugins**. State lives in the DB (`ottablog_themes`, `ottablog_plugins`); the app
-loads it and applies it to **in-memory registries** so `BlogRenderer` uses the right theme and plugin hooks.
+Which theme a blog wears, which plugins run and which languages it speaks are rows in the database, so an admin changes
+them without a deploy. The browser loads them and applies them to the registries that
+[hooks, themes and plugins](./HOOKS_THEMES_PLUGINS.md) describes.
 
----
+## Where it is kept
 
-## Architecture
+| Model              | One row for           | Holds                                                                         |
+| ------------------ | --------------------- | ----------------------------------------------------------------------------- |
+| `OttablogTheme`    | Each theme of an app  | `isActive` (one at most), `config` with its classes, `tokens` for its colours |
+| `OttablogPlugin`   | Each plugin of an app | `enabled`, and `config` with its settings                                     |
+| `OttablogSettings` | The blog              | The default language, the languages it offers, and the fallback               |
 
-```
-DB (ottablog_themes, ottablog_plugins)
-    → StudioManager.initialize() / getState()
-    → Theme registry (active theme) + Plugin registry (enabled plugins, hooks)
-    → BlogRenderer: getActiveTheme() + applyFilters(...)
-```
+`config` and `tokens` are JSON in a text column. A damaged value reads as `null` and is logged once, without the value.
+The other rows of the query still count. A database or permission error is not hidden: the call fails.
 
-- **DB** = source of truth (which theme is active, which plugins enabled, plugin `config`).
-- **Registries** = in-memory; must be synced from DB at init (client) or per request (server).
-- **BlogRenderer** reads theme from registry and runs hooks (plugins register filters); `contentType: 'blurb'`
-  dispatches to `renderBlurb`, while `contentType: 'photo'` dispatches to `renderPhotoJournal`. No direct DB access in
-  render.
-
----
-
-## Theme registry (in-memory)
-
-Singleton. Map of `themeId` → `Theme`; one `activeThemeId`.
-
-```ts
-import { registerTheme, setActiveTheme, getActiveTheme, getAllThemes } from '@ottabase/ottablog';
-
-registerTheme(myTheme); // add to Map
-setActiveTheme('minimal'); // set activeThemeId
-const theme = getActiveTheme(); // used by BlogRenderer for layout
-getAllThemes(); // list all registered
-```
-
-**Theme** = `{ metadata: { id, name, description?, ... }, renderHeader?, renderHero?, renderContent?, ... }`.  
-`BlogRenderer` calls `getActiveTheme()` and uses its renderers for header, hero, content, etc.
-
----
-
-## Plugin registry (in-memory)
-
-Singleton. Map of `pluginId` → `Plugin`; Set of **active** plugin ids. Activating a plugin **registers its hooks** with
-the hook system; deactivating removes them.
-
-```ts
-import { registerPlugin, activatePlugin, deactivatePlugin, isPluginActive, getPlugin } from '@ottabase/ottablog';
-
-registerPlugin(plugin); // add to Map (not active yet)
-await activatePlugin('content-injector-plugin'); // register hooks, add to active set
-await deactivatePlugin('content-injector-plugin'); // remove hooks, remove from active set
-isPluginActive('content-injector-plugin');
-getPlugin('content-injector-plugin');
-```
-
-**Plugin** =
-`{ metadata: { id, name, ... }, hooks: { 'post.content.filter': [{ callback, priority }] }, options?: {...} }`.  
-On `activate`, the registry calls `addFilter(hookName, callback, priority)` (and `addAction` for actions) so
-`BlogRenderer`’s `applyFilters(HOOKS['post.content.filter'], content, post)` runs all active plugins’ callbacks.
-
----
-
-## Hooks (used by plugins)
-
-Filters transform data; actions run side effects. `BlogRenderer` runs e.g.:
-
-- `applyFilters('post.title.filter', post.title, post)`
-- `applyFilters('post.excerpt.filter', post.excerpt, post)`
-- `applyFilters('post.content.filter', post.content, post)`
-- `applyFilters('post.photoJournal.filter', post.photoAlbum, post)`
-
-Plugins register on these via `hooks` in their definition; only **active** plugins’ callbacks run.
-
----
-
-## DB models
-
-- **OttablogTheme** – `themeId`, `name`, `isActive`, `config`, `appId`. One row per theme per app; at most one
-  `isActive` per app.
-- **OttablogPlugin** – `pluginId`, `name`, `enabled`, `config`, `appId`. One row per plugin per app. `config` = JSON
-  (e.g. Content Injector: content, position, contentTypes, priority).
-
----
-
-## StudioManager (server)
-
-Syncs DB → registries; used by API handlers.
+## On the server
 
 ```ts
 import { StudioManager } from '@ottabase/ottablog';
 
-// Apply DB state to registries (set active theme, activate enabled plugins by id)
-await StudioManager.initialize(appId);
-
-// Read DB state for admin UI (themes + plugins lists)
 const state = await StudioManager.getState(appId);
-// { activeThemeId, themes: StudioThemeState[], plugins: StudioPluginState[] }
+// { activeThemeId, themes, plugins }
 ```
 
-`initialize` does **not** apply plugin `config`; that’s done on the client when building plugin instances from
-`row.config`.
-
-Studio `config` and theme `tokens` remain SQLite `TEXT` columns, but their Drizzle column mapper treats malformed legacy
-JSON as `null` for that field and logs once per worker isolate and column without logging the stored value. Valid rows
-in the same query remain usable. Database, schema, and RLS errors are not converted to empty state; they propagate so
-callers fail closed and operators retain an accurate failure signal.
-
----
+`StudioManager.initialize(appId)` puts the same state into the registries of the Worker. It switches plugins on by their
+id and does not read their settings: the browser does that when it builds them.
 
 ## Multilingual publishing
 
@@ -132,63 +50,50 @@ sitemap index endpoint so every paginated file is discoverable.
 
 Language endpoints:
 
-- `GET/POST /api/blog/studio/languages` — read or update the blog policy (admin).
+- `GET/POST /api/blog/studio/languages` — read the blog policy, or update it (admin).
 - `GET /api/blog/posts/{postId}/translations` — list translations (content editor).
 - `POST /api/blog/posts/{postId}/translations` — create a translation.
 - `PATCH/DELETE /api/blog/posts/{postId}/translations/{language}` — update or remove one translation.
 
 ## API (worker)
 
-| Method | Path                              | Body                    | Action                                                                                 |
-| ------ | --------------------------------- | ----------------------- | -------------------------------------------------------------------------------------- |
-| GET    | `/api/blog/studio/state`          | -                       | `StudioManager.getState(appId)`; optionally seed default theme + plugin rows if empty. |
-| POST   | `/api/blog/studio/theme/activate` | `{ themeId }`           | Find or create theme row, `theme.activate({ appId })`.                                 |
-| POST   | `/api/blog/studio/plugin/enable`  | `{ pluginId, enabled }` | Find or create plugin row, set `enabled`, save.                                        |
-| POST   | `/api/blog/studio/plugin/config`  | `{ pluginId, config }`  | `pluginRow.updateConfig(config)`.                                                      |
-
----
+| Method | Path                              | Body                                                          | Action                                                                                                        |
+| ------ | --------------------------------- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/blog/studio/state`          | -                                                             | `StudioManager.getState(appId)`; optionally seed default theme + plugin rows if empty.                        |
+| POST   | `/api/blog/studio/theme/activate` | `{ themeId }`                                                 | Find or create theme row, `theme.activate({ appId })`.                                                        |
+| POST   | `/api/blog/studio/theme/tokens`   | `{ themeId, tokens }`                                         | Set the theme's own brand tokens (`{ light, dark }`), or `null` to drop them. 404 before the theme has a row. |
+| GET    | `/api/blog/studio/languages`      | -                                                             | The language policy. Everyone may read it.                                                                    |
+| POST   | `/api/blog/studio/languages`      | `{ defaultLanguage, supportedLanguages, fallbackToDefault? }` | Change the language policy.                                                                                   |
+| POST   | `/api/blog/studio/plugin/enable`  | `{ pluginId, enabled }`                                       | Find or create plugin row, set `enabled`, save.                                                               |
+| POST   | `/api/blog/studio/plugin/config`  | `{ pluginId, config }`                                        | `pluginRow.updateConfig(config)`.                                                                             |
 
 ## Client init
 
-1. **Register defaults**: `initOttablog()`, then `registerPlugin(contentInjectorPlugin.end(...))` with a default static
-   content (fallback until state is applied).
-2. **Fetch state**: `GET /api/blog/studio/state`. Use an **in-flight dedupe** so concurrent calls (e.g. React Strict
-   Mode) share one request: if a request is already in flight, await that promise instead of firing another.
-3. **Apply state**:
-    - `setActiveTheme(activeThemeId)`.
-    - For each plugin that is **disabled** in state (e.g. content-injector): if registered, `deactivatePlugin(pluginId)`
-      so the default static plugin does not run.
-    - For each **enabled** plugin with `config`: for **Content Injector**, **replace** the default plugin with the
-      config-based one: if already registered, `deactivatePlugin(pluginId)` (removes hooks), then
-      `createContentInjectorPlugin(config)`, `registerPlugin(plugin)`, `activatePlugin(pluginId)`. Rendered content then
-      comes from DB config, not the default static message. For other plugins, create from config, register, activate.
-4. Set `isReady` (e.g. BlogStudioContext) and key `BlogRenderer` on it so the tree re-mounts after registries are
-   updated.
+The set-up starts with the first page that draws a post, not with the app: it brings the renderer, its styles and one
+request with it. In otta-web a page calls `useBlogStudio()`.
+
+1. **Register the themes** with `initOttablog()`.
+2. **Fetch the state** from `GET /api/blog/studio/state`. Callers at the same moment share one request.
+3. **Apply it**: `setActiveTheme(activeThemeId)`, then every enabled plugin with the settings stored for it. A plugin
+   that is off is never registered, so nothing of it can show.
+4. **Set `isReady`** and key `BlogRenderer` on it, so posts are drawn again with the registries in place.
 
 ```ts
-// Example: apply studio state (simplified; with Content Injector replacement)
 const state = await api('/api/blog/studio/state');
 if (state.activeThemeId) setActiveTheme(state.activeThemeId);
-// Deactivate disabled plugins (e.g. content-injector when disabled)
-for (const p of state.plugins.filter((x) => !x.enabled && x.pluginId === 'content-injector-plugin'))
-    if (hasPlugin(p.pluginId)) await deactivatePlugin(p.pluginId);
-// Apply enabled plugins: replace default with config-based for Content Injector
 for (const p of state.plugins.filter((x) => x.enabled)) {
     if (p.pluginId === 'content-injector-plugin') {
+        // Registered again with the stored settings
         if (hasPlugin(p.pluginId)) await deactivatePlugin(p.pluginId);
-        const plugin = createContentInjectorPlugin(p.config || {});
-        registerPlugin(plugin);
+        registerPlugin(createContentInjectorPlugin(p.config ?? {}));
     }
     await activatePlugin(p.pluginId);
 }
 ```
 
----
-
 ## Admin UI
 
 - **Blog Studio** page: list themes (Activate) and plugins (Enable/Enabled + Configure for Content Injector).
-- **Content Studio**: the content list includes a quick blurb composer; opening a blurb uses the focused short-form
 - **Content Studio**: the content list includes a quick blurb composer; opening a blurb uses the focused short-form
   editor rather than mounting OttaEditor. Photo journals use a dedicated photo-first editor backed by the existing media
   library, with multi-select/upload, cover ordering, captions, alt text, place/date metadata, tags, scheduling,
@@ -197,8 +102,6 @@ for (const p of state.plugins.filter((x) => x.enabled)) {
   Mode does not double-fetch.
 - Enable/disable only on the row; no “enabled” in config modal.
 - Config modal: Content, Position, Content types, Priority → `POST /api/blog/studio/plugin/config`.
-
----
 
 ## Content Injector – security (XSS)
 
@@ -214,8 +117,6 @@ DOMPurify) in the admin UI before saving to prevent XSS.
 | `contentTypes` | string[]                           | Filter by content type; empty = all. |
 | `priority`     | number                             | Hook priority.                       |
 
----
-
 ## Adding a new theme
 
 1. Implement `Theme` (metadata + renderers). See `themes/default.tsx`.
@@ -224,11 +125,12 @@ DOMPurify) in the admin UI before saving to prevent XSS.
    or let `POST theme/activate` find-or-create by `themeId`.
 
 ```ts
-const myTheme = { metadata: { id: 'my-theme', name: 'My Theme' }, renderContent: (post, props) => <div>...</div> };
+const myTheme = {
+    metadata: { id: 'my-theme', name: 'My Theme' },
+    renderers: { renderContent: (post, props) => <div>...</div> },
+};
 registerTheme(myTheme);
 ```
-
----
 
 ## Adding a new plugin
 
@@ -248,8 +150,6 @@ const plugin = {
 registerPlugin(plugin);
 await activatePlugin('my-plugin');
 ```
-
----
 
 ## Exports
 
