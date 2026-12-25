@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
     renderBindingsErrorPage,
+    renderLockdownPage,
     renderLockedPage,
     renderMaintenancePage,
     renderPromoteOwnerPage,
@@ -34,7 +35,7 @@ const readyState = stateOf({ state: 'READY', source: 'db', reason: 'Platform sta
 const notReadyState = stateOf();
 
 /** Every page is served straight from the worker, so each must stand alone. */
-const ALL_PAGES: Array<[string, string]> = [
+const OPERATOR_PAGES: Array<[string, string]> = [
     ['wizard (fresh)', renderWizardPage(notReadyState)],
     ['wizard (ready)', renderWizardPage(readyState)],
     ['reseed', renderReseedPage(readyState)],
@@ -44,6 +45,8 @@ const ALL_PAGES: Array<[string, string]> = [
     ['bindings-error', renderBindingsErrorPage(stateOf({ bindings: bindings({ d1: false, kv: false }) }))],
     ['unauthorized', renderUnauthorizedPage()],
 ];
+/** The one page an app's own visitors see. */
+const ALL_PAGES: Array<[string, string]> = [...OPERATOR_PAGES, ['lockdown', renderLockdownPage()]];
 
 describe('bootstrap pages — shared contract', () => {
     it.each(ALL_PAGES)('%s is a complete, self-contained document', (_name, html) => {
@@ -62,7 +65,7 @@ describe('bootstrap pages — shared contract', () => {
         expect(html).not.toContain('&mdash;');
     });
 
-    it.each(ALL_PAGES)('%s shows the wordmark without an icon', (_name, html) => {
+    it.each(OPERATOR_PAGES)('%s shows the wordmark without an icon', (_name, html) => {
         expect(html).toContain('<span class="brand">Ottabase</span>');
         expect(html).not.toContain('LOGO_SVG');
     });
@@ -122,7 +125,7 @@ describe('client state hygiene', () => {
     it.each(ALL_PAGES)('%s applies dark tokens to the media query and the override alike', (_name, html) => {
         // Both blocks are interpolated from one DARK_TOKENS constant — if this count
         // ever drops to 1, the toggle and the system default have drifted apart.
-        const occurrences = html.split('--background: 150 16.7% 7.1%;').length - 1;
+        const occurrences = html.split('--background: 156 22% 5.2%;').length - 1;
         expect(occurrences).toBe(2);
         expect(html).toContain(":root:not([data-theme='light'])");
         expect(html).toContain(":root[data-theme='dark']");
@@ -289,6 +292,15 @@ describe('renderUnauthorizedPage — no valid token', () => {
         expect(html).not.toContain('OBCF_D1');
         expect(html).not.toContain('AUTH_SECRET');
         expect(html).not.toContain('MIGRATION_SECRET');
+    });
+});
+
+describe('renderLockdownPage', () => {
+    it('does not put the name or the mark of the framework before an app’s visitors', () => {
+        const html = renderLockdownPage();
+        expect(html).not.toContain('Ottabase');
+        expect(html).not.toContain('M15.5 66A16');
+        expect(html).toContain('<title>Closed for now</title>');
     });
 });
 

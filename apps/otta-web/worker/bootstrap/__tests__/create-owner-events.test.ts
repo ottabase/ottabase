@@ -27,6 +27,7 @@ vi.mock('../state-resolver', () => ({ ensureMetaTable: vi.fn(async () => undefin
 vi.mock('../../lib/user-provisioning', () => ({ provisionDefaultOrganizationForUser: m.provision }));
 vi.mock('../../lib/auth-utils', () => ({
     emitAccountEvent: m.emitAccountEvent,
+    recordSignUp: vi.fn(),
     reconcileSystemRoleSessions: vi.fn(),
 }));
 vi.mock('../../../ottabase/packages', () => ({ packages: {} }));

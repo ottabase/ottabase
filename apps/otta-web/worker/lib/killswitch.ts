@@ -1,7 +1,5 @@
+import { renderLockdownPage } from '../bootstrap/pages';
 import { errorResponse } from '@ottabase/utils/http-errors';
-
-const LOCKDOWN_HTML =
-    '<!doctype html><html><head><meta charset="utf-8"><title>LOCKDOWN</title></head><body style="font-family:system-ui;padding:2rem;text-align:center;">LOCKDOWN ENFORCED</body></html>';
 
 export function isTrue(value: any): boolean {
     const v = String(value ?? '').toLowerCase();
@@ -31,11 +29,13 @@ export function rejectScannerProbe(pathname: string): Response | null {
 export function checkKillSwitches(request: Request, env: Record<string, any>): Response | null {
     const { readonly, lockdown } = getKillSwitchStatus(env);
     if (lockdown) {
-        return new Response(LOCKDOWN_HTML, {
+        return new Response(renderLockdownPage(), {
             status: 503,
             headers: {
                 'Content-Type': 'text/html; charset=utf-8',
                 'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+                'X-Frame-Options': 'DENY',
             },
         });
     }

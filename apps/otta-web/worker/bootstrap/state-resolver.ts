@@ -300,7 +300,7 @@ export async function resolvePlatformState(env: CloudflareEnv): Promise<Platform
             state: 'UNINITIALIZED',
             source: 'probe',
             panic: false,
-            reason: 'No _ottabase_meta table found — fresh installation',
+            reason: 'No _ottabase_meta table: a fresh installation',
             bindings,
         };
     }

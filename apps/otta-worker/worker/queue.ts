@@ -13,7 +13,8 @@ function build() {
         console.warn(JSON.stringify({ event: 'queue_unknown_job_type', type: job.type }));
         ctx.ack();
     });
-    return createQueueHandler(registry);
+    // Jobs sent with `then` go back to the same queue
+    return createQueueHandler(registry, { chainQueue: (env) => env.OBCF_QUEUE });
 }
 
 let handler: ReturnType<typeof build> | null = null;

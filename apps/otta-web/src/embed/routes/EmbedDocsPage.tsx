@@ -52,5 +52,13 @@ export function EmbedDocsPage() {
         [navigate],
     );
 
-    return <DocsLayout config={docsConfig} activeSlug={activeSlug} onNavigate={handleNavigate} />;
+    return (
+        <DocsLayout
+            config={docsConfig}
+            activeSlug={activeSlug}
+            onNavigate={handleNavigate}
+            // No app header above it in a frame
+            className="[--header-h:0px]"
+        />
+    );
 }

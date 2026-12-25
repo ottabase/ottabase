@@ -52,7 +52,7 @@ curl -s -X POST http://localhost:3004/__bootstrap__/api/init -H "X-Bootstrap-Sec
 Four steps, one action each, driven by a left rail that doubles as the progress indicator:
 
 1. **Database** — probe bindings, then create tables and run migrations
-2. **Roles** — seed the six built-in roles and their permissions
+2. **Roles** — seed the seven built-in roles and their permissions
 3. **Owner** — create the platform owner account (auto-signs the browser in)
 4. **Launch** — pre-flight checks, then mark the platform `READY`
 

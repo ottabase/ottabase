@@ -42,7 +42,7 @@ main.tsx
 | OttaQueryProvider                    | QueryClient (static config, no refetch on focus) |
 | ProviderFont                         | —                                                |
 | ProviderNextThemes                   | NextThemesProvider                               |
-| ThemeProvider + BrandThemeApplicator | —                                                |
+| ThemeProvider + BrandThemeApplicator | The default theme's stylesheet, light and dark   |
 | SpotlightProvider                    | —                                                |
 
 **API calls on embed routes: zero** (docs content is bundled via `import.meta.glob`).

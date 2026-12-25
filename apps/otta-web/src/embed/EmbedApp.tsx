@@ -13,6 +13,7 @@
 
 import { NotFoundPage } from '@/components/NotFoundPage';
 import { RouteLoadingFallback } from '@/components/RouteLoadingFallback';
+import { buildBrandStylesheet, getThemeOrDefault, registerBuiltInThemes, resolveTheme } from '@ottabase/brand-engine';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
     Outlet,
@@ -42,15 +43,32 @@ const embedQueryClient = new QueryClient({
 });
 
 // ---------------------------------------------------------------------------
-// Embed Root Layout — applies theme from ?theme= query param, no shell chrome
+// Theme. There is no BrandProvider here, so the default theme's own stylesheet goes in instead:
+// without it a package stylesheet's light fallbacks are the last word, and a dark embed stays light.
+// ---------------------------------------------------------------------------
+registerBuiltInThemes();
+const base = getThemeOrDefault('verdant');
+const embedThemeCss = buildBrandStylesheet(resolveTheme({ base, mode: 'light' }), resolveTheme({ base, mode: 'dark' }));
+
+/** `?theme=dark|light`, read before the first paint so a dark embed never flashes light. */
+export function requestedTheme(search: string = window.location.search): 'dark' | 'light' | undefined {
+    const theme = new URLSearchParams(search).get('theme');
+    return theme === 'dark' || theme === 'light' ? theme : undefined;
+}
+
+// ---------------------------------------------------------------------------
+// Embed Root Layout — no shell chrome
 // ---------------------------------------------------------------------------
 function EmbedRootLayout() {
     // No focus manager override needed — refetchOnWindowFocus is already
     // disabled on the embed QueryClient configuration above.
     return (
-        <div className="min-h-screen bg-background font-sans">
-            <Outlet />
-        </div>
+        <>
+            <style>{embedThemeCss}</style>
+            <div className="min-h-screen bg-background font-sans text-foreground">
+                <Outlet />
+            </div>
+        </>
     );
 }
 
@@ -105,7 +123,7 @@ export function EmbedApp() {
             <NextThemesProvider
                 attribute="class"
                 storageKey="ottabase.embed.theme"
-                defaultTheme="light"
+                defaultTheme={requestedTheme() ?? 'light'}
                 enableSystem={false}
                 disableTransitionOnChange={false}
             >

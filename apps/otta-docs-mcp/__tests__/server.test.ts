@@ -7,6 +7,7 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../worker/app';
+import { landingPage } from '../worker/landing';
 import { MAX_DOC_CHARS, SERVER_NAME, SERVER_VERSION } from '../worker/server';
 import { corpus } from './fixture';
 
@@ -175,10 +176,18 @@ describe('the other routes', () => {
         const html = await page.text();
         expect(html).toContain(`${ORIGIN}/mcp`);
         expect(html).toContain('search_docs');
+        // Self-contained: nothing is fetched to draw it.
+        expect(html).not.toMatch(/<link|<script[^>]+src=|<img/i);
 
         expect(await (await get('/health')).json()).toMatchObject({ ok: true, docs: corpus.docs.length });
         expect((await get('/nope')).status).toBe(404);
         expect((await get('/', { method: 'POST' })).status).toBe(405);
+    });
+
+    it('write the address they were asked on as text, never as markup', () => {
+        const html = landingPage('https://x.test"><img src=x onerror=alert(1)>', corpus);
+        expect(html).not.toContain('<img');
+        expect(html).toContain('&lt;img src=x');
     });
 
     it('answer a browser preflight and open every MCP response to other origins', async () => {

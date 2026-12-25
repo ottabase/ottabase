@@ -29,6 +29,14 @@ describe('the Worker', () => {
         expect(body).toContain('vault:backup');
         expect(body).toContain('<code>fleet</code>');
         expect(body).toContain('/api/fleet');
+        expect(body).not.toMatch(/<link|<script|<img/i);
+    });
+
+    it('writes its name and environment as text, never as markup', async () => {
+        const hostile = '<img src=x onerror=alert(1)>';
+        const body = await (await call('/', {}, { APP_ID: hostile, ENVIRONMENT: hostile } as never)).text();
+        expect(body).not.toContain('<img');
+        expect(body).toContain('&lt;img src=x');
     });
 
     it('answers the public health probe and the operator report, token-gated outside development', async () => {

@@ -30,7 +30,7 @@ import { getAllSchemas } from '../../ottabase/db/schemas-helper';
 import { buildAppMigrations } from '../../ottabase/migrations';
 import { packages } from '../../ottabase/packages';
 import { ensurePackageSchedules } from '../lib/package-schedules';
-import { emitAccountEvent, reconcileSystemRoleSessions } from '../lib/auth-utils';
+import { emitAccountEvent, reconcileSystemRoleSessions, recordSignUp } from '../lib/auth-utils';
 import { timingSafeEqual } from '@ottabase/utils/hmac-signature';
 import { enforceBruteForceThrottle } from '../lib/rate-limiting';
 import { getClientIpAddress } from '../lib/utils';
@@ -482,8 +482,8 @@ async function handleSeed(context: BootstrapContext): Promise<Response> {
         ensureOrmConnection(env);
 
         // Seed default brand kit + route mappings for current app (brand kits are always app-scoped)
-        const { appId, appName } = getOttabaseConfig(env);
-        await ensureAppBrandDefaults(appName, appId);
+        const { appId } = getOttabaseConfig(env);
+        await ensureAppBrandDefaults(appId);
 
         // Seed default roles (platform_owner, owner, admin, editor, viewer, member) AND reconcile
         // existing system-role permission sets to the canonical definitions in place (e.g. after a
@@ -684,14 +684,16 @@ async function handleCreateOwner(context: BootstrapContext): Promise<Response> {
         );
 
         // Past every rollback: the owner exists, created verified.
-        await emitAccountEvent(env, 'user.created', {
+        const account = {
             userId,
             email,
             name: name || null,
             organizationId,
-            method: 'credentials',
+            method: 'credentials' as const,
             at: verifiedAt,
-        });
+        };
+        await emitAccountEvent(env, 'user.created', account);
+        await recordSignUp(env, request, account);
         await emitAccountEvent(env, 'user.verified', { userId, email, at: verifiedAt });
 
         const responseData = {
@@ -784,7 +786,7 @@ async function handleFinalize(context: BootstrapContext): Promise<Response> {
         // Verify tables actually exist before marking READY
         const tableCheck = await verifyCoreTables(env);
         if (!tableCheck.ok) {
-            return errorResponse('Core tables missing — run initialization first', 400, {
+            return errorResponse('The core tables are missing. Create them first', 400, {
                 code: 'CORE_TABLES_MISSING',
                 metadata: { missing: tableCheck.missing },
             });
@@ -794,7 +796,7 @@ async function handleFinalize(context: BootstrapContext): Promise<Response> {
         const userRow = await env.OBCF_D1.prepare('SELECT COUNT(*) as count FROM users').first<any>();
         const userCount = Number(userRow?.count ?? 0);
         if (userCount === 0) {
-            return errorResponse('No admin account found — create a platform owner account first', 400, {
+            return errorResponse('There is no owner yet. Create the owner account first', 400, {
                 code: 'NO_OWNER',
             });
         }
@@ -803,7 +805,7 @@ async function handleFinalize(context: BootstrapContext): Promise<Response> {
         const roleRow = await env.OBCF_D1.prepare('SELECT COUNT(*) as count FROM roles').first<any>();
         const roleCount = Number(roleRow?.count ?? 0);
         if (roleCount === 0) {
-            return errorResponse('No roles found — run RBAC seed first', 400, { code: 'NO_ROLES' });
+            return errorResponse('There are no roles yet. Create them first', 400, { code: 'NO_ROLES' });
         }
 
         // Mark platform as READY in both DB and KV

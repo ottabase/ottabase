@@ -15,6 +15,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   neutrals, Sora headings, 12px cards and a real elevation scale, in `verdant.json`, the engine defaults, `ui.css`, the
   bootstrap pages and the operator page alike. All-caps micro-labels are gone across the app and the package screens.
   See `docs/DESIGN_SYSTEM.md`.
+    - **Everything outside the app follows**: setup draws the mark one confirmed step at a time, the operator, lockdown
+      and short-link pages share its look, the three landing themes are new, every mail is one table layout with a real
+      button and a dark version, and social images carry a large title.
     - **Charts are redrawn**: names at the end of their lines, gaps shown as gaps, every chart readable by keyboard and
       as a table, and chart colours that colour-blind readers can tell apart. The analytics page opens with its answer,
       and shortlinks, referrals, AI keys and premium packages are new pages.

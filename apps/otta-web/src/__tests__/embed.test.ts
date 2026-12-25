@@ -49,5 +49,13 @@ describe('Embed system', () => {
             expect(mod.EmbedApp).toBeDefined();
             expect(typeof mod.EmbedApp).toBe('function');
         });
+
+        it('takes the theme from the address, and only a theme it knows', COLD_IMPORT, async () => {
+            const { requestedTheme } = await import('../embed/EmbedApp');
+            expect(requestedTheme('?theme=dark')).toBe('dark');
+            expect(requestedTheme('?theme=light&x=1')).toBe('light');
+            expect(requestedTheme('?theme=neon')).toBeUndefined();
+            expect(requestedTheme('')).toBeUndefined();
+        });
     });
 });
