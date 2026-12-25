@@ -1,10 +1,11 @@
-import { AnalyticsQueryError, queryEvents, validateAnalyticsConfig } from '@ottabase/analytics/query';
+import { queryEvents, validateAnalyticsConfig } from '@ottabase/analytics/query';
 import { getRequestCountry, trackEvent } from '@ottabase/analytics/track';
 import { SHORT_CODE, Shortlink, buildRedirectResponse, renderShortlinkNotFoundPage } from '@ottabase/shortlinks';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { paginatedJsonResponse, parseBoundedInteger, parsePaginationParams } from '@ottabase/utils/pagination';
 import { getOttabaseConfig } from '../../ottabase/config.loader';
+import { analyticsDataset, analyticsErrorResponse, analyticsRowLimit } from '../lib/analytics-query';
 import { requireAdminAccess } from '../lib/admin-guard';
 import { ensureDbConnection } from '../lib/db-utils';
 import { readJson } from '../lib/utils';
@@ -70,7 +71,7 @@ export async function handleShortlinksList(context: ApiRouteContext): Promise<Re
         total: paginationResult.total,
         page: paginationResult.page,
         perPage: paginationResult.perPage,
-        path: '/api/shortlinks',
+        path: url.pathname + url.search,
     });
 }
 
@@ -316,11 +317,11 @@ export async function handleShortlinksAnalytics(context: ShortlinkContext): Prom
         const result = await queryEvents(
             { accountId: env.CLOUDFLARE_ACCOUNT_ID!, apiToken: env.CLOUDFLARE_ANALYTICS_API_TOKEN! },
             {
-                dataset: 'shortlink_clicks',
+                dataset: analyticsDataset(env, 'shortlink_clicks'),
                 indexFilter: shortCode || undefined,
                 days,
                 groupBy: resolvedGroupBy,
-                limit: groupBy === 'day' ? 90 : 100,
+                limit: analyticsRowLimit(groupBy),
             },
         );
 
@@ -328,10 +329,7 @@ export async function handleShortlinksAnalytics(context: ShortlinkContext): Prom
             data: result.data,
             meta: { groupBy, days, shortCode: shortCode || null },
         });
-    } catch (e) {
-        if (e instanceof AnalyticsQueryError) {
-            return errorResponse('Analytics query failed', 502, { code: 'ANALYTICS_ERROR', details: e.detail });
-        }
-        throw e;
+    } catch (error) {
+        return analyticsErrorResponse(error);
     }
 }

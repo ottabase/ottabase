@@ -40,6 +40,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   subscription is confirmed on Amazon's own hosts only.
 - **An unsubscribe link asks first.** Opening it unsubscribed at once, so a mail filter did too. It now shows a page
   with a button; one-click unsubscribe in mail apps works as before.
+- **Privacy: a referrer no longer sees who signed up.** `GET /api/referrals/tracking` and `GET /api/referrals/user`
+  answered with the other person's IP address, browser, country and account id. The first now holds the name in the
+  link, the state and the two dates, the second only totals.
 - **Comments follow the post they are on.** Anyone with a post's id could read the comments of a draft, scheduled,
   archived or password-protected post. An unpublished post now answers 404, a locked one 403 `POST_LOCKED` until
   `X-Post-Unlock` proves it was opened. Model list hooks take `headers` for this.
@@ -108,6 +111,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   exist.
 - **Links to the next and previous page keep the search, filter and order**, and a page size over the limit gives the
   limit instead of the default.
+- **Referrals**: clicks carry their campaign, a link to a name nobody has no longer blocks later ones, `/r/` works in
+  development, and the public click route is rate limited.
 - **`toUTC` leaves text that names its own zone alone** (`2026-01-15T14:30:00Z`).
 - **`useFileUpload` keeps its limit when the list is full**, and removing a file stops its upload.
 - **Mails keep their links in plain text.** The text part dropped every address, so verify and reset mails had none.

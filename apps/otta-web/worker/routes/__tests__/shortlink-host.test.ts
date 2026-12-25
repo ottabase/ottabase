@@ -51,7 +51,7 @@ describe('handleShortlinkRedirect (/s/<code>)', () => {
         );
         expect(page.status).toBe(404);
         expect(page.headers.get('Content-Type')).toContain('text/html');
-        expect(await page.text()).toContain('Link not found');
+        expect(await page.text()).toContain('There is no link here');
 
         const json = await handleShortlinkRedirect(ctx('https://app.test/s/nope'), 'nope');
         expect(json.status).toBe(404);

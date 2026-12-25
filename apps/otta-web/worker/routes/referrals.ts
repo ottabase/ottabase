@@ -1,4 +1,4 @@
-import { AnalyticsQueryError, queryEvents, validateAnalyticsConfig } from '@ottabase/analytics/query';
+import { queryEvents, validateAnalyticsConfig } from '@ottabase/analytics/query';
 import { getRequestCountry, trackEvent } from '@ottabase/analytics/track';
 import { getSession } from '@ottabase/auth/backend';
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
@@ -9,9 +9,11 @@ import { errorResponse } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { paginatedJsonResponse, parseBoundedInteger, parsePaginationParams } from '@ottabase/utils/pagination';
 import { getOttabaseConfig } from '../../ottabase/config.loader';
+import { analyticsDataset, analyticsErrorResponse, analyticsRowLimit } from '../lib/analytics-query';
 import { requireAdminAccess } from '../lib/admin-guard';
 import { getAuthOptions } from '../lib/auth-utils';
-import { readJson } from '../lib/utils';
+import { enforceRateLimit } from '../lib/rate-limiting';
+import { getClientIpAddress, readJson } from '../lib/utils';
 import type { ApiRouteContext } from './router';
 
 export interface ReferralRouteContext {
@@ -27,6 +29,10 @@ export async function handleReferralTrack(context: ReferralRouteContext): Promis
             code: 'CONFIG_ERROR',
         });
     }
+
+    // Anyone can call this, and each call looks a name up and writes an event
+    const limited = await enforceRateLimit(request, env, `referrals:track:${getClientIpAddress(request)}`);
+    if (limited) return limited;
 
     registerConnection('default', createD1Driver(env.OBCF_D1));
 
@@ -90,10 +96,11 @@ export async function handleReferralVanityRedirect(
     if (!referrer) return null;
 
     // Keep any UTM or other params the sharer added: /r/jane?utm_source=x → /?utm_source=x&ref=jane
-    const destination = new URL('/', url);
-    destination.search = url.search;
-    destination.searchParams.set(referralParam || 'ref', referrer.get('referralUsername'));
-    return Response.redirect(destination.toString(), 302);
+    const params = new URLSearchParams(url.search);
+    params.set(referralParam || 'ref', referrer.get('referralUsername'));
+    // Without a host: the Worker can stand behind another address (the dev server on port 3003 does), and the visitor stays
+    // on the one they opened
+    return new Response(null, { status: 302, headers: { Location: `/?${params}` } });
 }
 
 export async function handleReferralStats(context: ReferralRouteContext): Promise<Response> {
@@ -159,10 +166,8 @@ export async function handleReferralUser(context: ReferralRouteContext): Promise
         }
     }
 
+    // Totals only: the sign-ups come from /api/referrals/tracking, which holds nothing about who they are
     const stats = await ReferralTracking.getStats(userId);
-    const trackingRecords = await ReferralTracking.forUser(userId, {
-        limit: 100,
-    });
 
     return jsonResponse({
         user: {
@@ -173,7 +178,6 @@ export async function handleReferralUser(context: ReferralRouteContext): Promise
             referredById: user.get('referredById'),
         },
         stats,
-        tracking: trackingRecords.map((t) => t.toJson()),
     });
 }
 
@@ -254,16 +258,18 @@ export async function handleReferralTrackingList(context: ReferralRouteContext):
         offset,
     });
 
-    const allRecords = await ReferralTracking.forUser(userId, {
-        status: status || undefined,
+    // The row also holds the other person's id, IP address, browser and country. None of it is the referrer's to see.
+    const data = trackingRecords.map((record) => {
+        const { id, referralCode, status, createdAt, conversionAt } = record.toJson() as Record<string, unknown>;
+        return { id, referralCode, status, createdAt, conversionAt };
     });
 
     return paginatedJsonResponse({
-        data: trackingRecords.map((t) => t.toJson()),
-        total: allRecords.length,
+        data,
+        total: await ReferralTracking.count({ userId, ...(status ? { status } : {}) }),
         page,
         perPage,
-        path: '/api/referrals/tracking',
+        path: url.pathname + url.search,
     });
 }
 
@@ -302,11 +308,11 @@ export async function handleReferralsAnalytics(context: ReferralRouteContext): P
         const result = await queryEvents(
             { accountId: env.CLOUDFLARE_ACCOUNT_ID!, apiToken: env.CLOUDFLARE_ANALYTICS_API_TOKEN! },
             {
-                dataset: 'referral_clicks',
+                dataset: analyticsDataset(env, 'referral_clicks'),
                 indexFilter: referralCode || undefined,
                 days,
                 groupBy: resolvedGroupBy,
-                limit: groupBy === 'day' ? 90 : 100,
+                limit: analyticsRowLimit(groupBy),
             },
         );
 
@@ -314,10 +320,7 @@ export async function handleReferralsAnalytics(context: ReferralRouteContext): P
             data: result.data,
             meta: { groupBy, days, referralCode: referralCode || null },
         });
-    } catch (e) {
-        if (e instanceof AnalyticsQueryError) {
-            return errorResponse('Analytics query failed', 502, { code: 'ANALYTICS_ERROR', details: e.detail });
-        }
-        throw e;
+    } catch (error) {
+        return analyticsErrorResponse(error);
     }
 }

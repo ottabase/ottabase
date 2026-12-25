@@ -28,11 +28,11 @@ describe('GET /r/{username}', () => {
         mocks.findByReferralUsername.mockResolvedValue({ get: () => 'jane' });
     });
 
-    it('302s home with the configured param, keeping the sharer’s other params', async () => {
+    it('302s home on the visitor’s own address with the configured param, keeping the sharer’s other params', async () => {
         mocks.referrals.referralParam = 'invite';
         const res = await redirect('/r/jane?utm_source=x', 'jane');
         expect(res!.status).toBe(302);
-        expect(res!.headers.get('location')).toBe('https://app.test/?utm_source=x&invite=jane');
+        expect(res!.headers.get('location')).toBe('/?utm_source=x&invite=jane');
     });
 
     it('falls through for an unknown username', async () => {

@@ -14,12 +14,14 @@ vi.mock('@/ottabase/config', () => ({ REFERRALS_CONFIG: cfg }));
 // referrals.ts imports './api' at module load; we never exercise it here.
 vi.mock('../api', () => ({ api: vi.fn() }));
 
+import { api } from '../api';
 import {
     buildReferralLink,
     clearStoredReferralCode,
     getReferralParamKey,
     getStoredReferralCode,
     storeReferralCode,
+    trackReferralClick,
 } from '../referrals';
 
 afterEach(() => {
@@ -93,5 +95,48 @@ describe('stored referral code', () => {
         storeReferralCode('carol');
         clearStoredReferralCode();
         expect(localStorage.getItem(KEY)).toBeNull();
+    });
+});
+
+describe('trackReferralClick', () => {
+    beforeEach(() => {
+        const values = new Map<string, string>();
+        vi.stubGlobal('window', {
+            dispatchEvent: () => true,
+            location: { search: '?ref=alice&utm_source=letter&utm_campaign=may' },
+            localStorage: {
+                getItem: (key: string) => values.get(key) ?? null,
+                setItem: (key: string, value: string) => values.set(key, value),
+                removeItem: (key: string) => values.delete(key),
+            },
+        });
+        vi.spyOn(console, 'log').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+    });
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+    });
+
+    it('sends the campaign under the names the server reads', async () => {
+        vi.mocked(api).mockResolvedValueOnce({ success: true });
+        await trackReferralClick('alice');
+        expect(vi.mocked(api).mock.calls.at(-1)![1]).toMatchObject({
+            body: { referralCode: 'alice', meta: { utm: { source: 'letter', campaign: 'may' } } },
+        });
+    });
+
+    it('forgets a name nobody has, so it cannot shut out the next link', async () => {
+        storeReferralCode('nobody');
+        vi.mocked(api).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'INVALID_REFERRAL_CODE' }));
+        expect(await trackReferralClick('nobody')).toBe(false);
+        expect(getStoredReferralCode()).toBeNull();
+    });
+
+    it('keeps a name when the server could not answer', async () => {
+        storeReferralCode('alice');
+        vi.mocked(api).mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'RATE_LIMITED' }));
+        await trackReferralClick('alice');
+        expect(getStoredReferralCode()).toBe('alice');
     });
 });

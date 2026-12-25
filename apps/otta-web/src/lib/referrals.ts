@@ -96,7 +96,10 @@ export async function trackReferralClick(referralCode: string, meta?: Record<str
                 referer: typeof document !== 'undefined' ? document.referrer : undefined,
                 meta: {
                     ...meta,
-                    utm: extractUtmParams(),
+                    // The server and the `referral_tracking` table say `source`, the address says `utm_source`
+                    utm: Object.fromEntries(
+                        Object.entries(extractUtmParams()).map(([key, value]) => [key.replace('utm_', ''), value]),
+                    ),
                 },
             },
         });
@@ -108,6 +111,11 @@ export async function trackReferralClick(referralCode: string, meta?: Record<str
 
         return true;
     } catch (error) {
+        // Nobody has that name. Kept, it would shut out every real link this person opens later
+        if ((error as { code?: string }).code === 'INVALID_REFERRAL_CODE') {
+            clearStoredReferralCode();
+            return false;
+        }
         console.error('Error tracking referral:', error);
         return false;
     }
@@ -123,14 +131,10 @@ export function extractUtmParams(): Record<string, string> {
         const params = new URLSearchParams(window.location.search);
         const utm: Record<string, string> = {};
 
-        const utmKeys = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content'];
-
-        utmKeys.forEach((key) => {
+        for (const key of ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content']) {
             const value = params.get(key);
-            if (value) {
-                utm[key] = value;
-            }
-        });
+            if (value) utm[key] = value;
+        }
 
         return utm;
     } catch (error) {
