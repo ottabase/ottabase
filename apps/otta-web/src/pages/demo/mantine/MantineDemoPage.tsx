@@ -1,314 +1,359 @@
-import { APP_META, appConfig } from '@/ottabase/config';
-import { appStateAtom, sidebarStateAtom, themeAtom } from '@/ottabase/state/appState';
-import { OttaSelect, type OttaSelectItem } from '@ottabase/ottaselect';
-import { BlogPagination } from '@ottabase/ottablog/pagination';
-import { DarkModeToggle } from '@ottabase/ui';
-import { Logo } from '@/components/Logo';
-import {
-    Badge,
-    Button,
-    Card,
-    Code,
-    Container,
-    Group,
-    MANTINE_DEMO_THEME_COLORS,
-    Stack,
-    Switch,
-    Text,
-    Title,
-} from '@ottabase/ui-mantine';
-import { useAtom, useAtomValue } from 'jotai';
-import { useState } from 'react';
-import { mantineThemePresetAtom, type MantineThemePreset } from './MantineLayout';
+import * as Mantine from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
+import * as Kit from '@ottabase/ui';
+import type { MantineThemePreset } from '@ottabase/ui-mantine';
+import { useAtom } from 'jotai';
+import { useState, type CSSProperties, type ReactNode } from 'react';
+import '../../home/home.css';
+import { PAINTS, type Paint } from '../../home/OttabaseHero';
+import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
+import { MANTINE_SCOPE, mantineThemePresetAtom } from './MantineLayout';
 
-const sampleItems = [
-    { id: '1', name: 'Apple', category: 'Fruit', color: 'Red', price: 2.99 },
-    { id: '2', name: 'Banana', category: 'Fruit', color: 'Yellow', price: 1.99 },
-    {
-        id: '3',
-        name: 'Carrot',
-        category: 'Vegetable',
-        color: 'Orange',
-        price: 0.99,
-    },
-    { id: '4', name: 'Durian', category: 'Fruit', color: 'Green', price: 12.99 },
-    {
-        id: '5',
-        name: 'Eggplant',
-        category: 'Vegetable',
-        color: 'Purple',
-        price: 3.49,
-    },
-];
+const LOOKS: Record<MantineThemePreset, string> = {
+    app: 'This app',
+    'mantine-slate': 'Slate',
+    'mantine-graphite': 'Graphite',
+    'mantine-azure': 'Azure',
+    'mantine-aurora': 'Aurora',
+    'mantine-artisan': 'Artisan',
+};
+const PAPERS = ['Cotton, 600 gsm', 'Handmade, deckle edge', 'Board, warm grey'];
+const LEAF = { '--primary': 'var(--app-primary)' } as CSSProperties;
+const STAGES = ['Proof', 'Press', 'Packed'];
+
+/** One order, held once and shown by both sides: change it on the left and the right follows. */
+function useOrder() {
+    const [name, setName] = useState('Wedding invitations');
+    const [paper, setPaper] = useState(PAPERS[0]);
+    const [rush, setRush] = useState(true);
+    const [depth, setDepth] = useState(60);
+    const [stage, setStage] = useState(STAGES[1]);
+    return { name, setName, paper, setPaper, rush, setRush, depth, setDepth, stage, setStage };
+}
+type Order = ReturnType<typeof useOrder>;
 
 export function MantineDemoPage() {
-    const appState = useAtomValue(appStateAtom);
-    const [theme, setTheme] = useAtom(themeAtom);
-    const [sidebarState, setSidebarState] = useAtom(sidebarStateAtom);
-    const [mantineTheme, setMantineTheme] = useAtom(mantineThemePresetAtom);
+    const [look, setLook] = useAtom(mantineThemePresetAtom);
+    const [paint, setPaint] = useState<Paint>('leaf');
+    const order = useOrder();
 
-    const [localCounter, setLocalCounter] = useState(0);
-    const [singleSelectValue, setSingleSelectValue] = useState<OttaSelectItem | null>(null);
-    const [multiSelectValue, setMultiSelectValue] = useState<OttaSelectItem[] | null>(null);
-
-    const toggleTheme = () => {
-        setTheme(theme === 'light' ? 'dark' : 'light');
-    };
+    const code = [
+        "import { ProviderUIMantine } from '@ottabase/ui-mantine';",
+        "import { Select, TextInput } from '@mantine/core';",
+        "import { useTheme } from 'next-themes';",
+        '',
+        '// Around the one route that needs it, never around the app',
+        'export function MantineRoute({ children }) {',
+        '    const { resolvedTheme } = useTheme();',
+        '    return (',
+        look === 'app'
+            ? "        <ProviderUIMantine colorScheme={resolvedTheme === 'dark' ? 'dark' : 'light'}>"
+            : `        <ProviderUIMantine colorScheme={resolvedTheme === 'dark' ? 'dark' : 'light'} baseTheme="${look}">`,
+        '            {children}',
+        '        </ProviderUIMantine>',
+        '    );',
+        '}',
+    ].join('\n');
 
     return (
-        <Container size="md" py="xl">
-            <Stack gap="xl">
-                <div>
-                    <Title order={1} mb="md">
-                        {APP_META.appName} - Demo Components
-                    </Title>
-                    <Text size="lg" c="dimmed">
-                        Mantine demo (wrapped in a Mantine provider). In a real app, you can delete the entire /demo
-                        directory.
-                    </Text>
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="A second library, for the part the kit does not have. It wears your brand, and it stays on the page that asked for it." />
 
-                    {/* Proof-of-concept notice — explains the wrapper pattern used on this page */}
-                    <div
-                        style={{
-                            background: 'rgba(250,204,21,0.12)',
-                            border: '1px solid rgba(250,204,21,0.5)',
-                            borderRadius: 8,
-                            padding: '12px 16px',
-                            marginTop: 24,
-                        }}
-                    >
-                        <p style={{ margin: '0 0 4px', fontWeight: 600, fontSize: 14 }}>
-                            ⚠ Proof of Concept for seamless third-party UI library integration: Mantine Wrapper Required
-                            (MantineLayout)
-                        </p>
-                        <p style={{ margin: 0, fontSize: 13, lineHeight: 1.6 }}>
-                            This page is a <strong>proof of concept</strong> for <code>@ottabase/ui-mantine</code>.
-                            Mantine requires its own provider (<code>MantineLayout</code>) scoped only to this route -
-                            the core app and core layout are <em>not</em> affected. <code>MantineDemoRoute</code> wraps
-                            this page in <code>MantineLayout</code> so there is zero overhead anywhere else in the app.
-                            Apply the same wrapper pattern for any production route that needs Mantine.
-                        </p>
-                    </div>
-                    {/* <Group mt="lg">
-                        <Button component="a" href="/demo/ui" variant="outline">
-                            Explore the UI kit demo
-                        </Button>
-                        <Button component="a" href="/demo/ottaeditor" variant="outline">
-                            Explore OttaEditor demo
-                        </Button>
-                        <Button component="a" href="/demo/state" variant="outline">
-                            Explore State demo
-                        </Button>
-                    </Group> */}
-                </div>
-
-                <Card shadow="sm" padding="lg" radius="md" withBorder>
-                    <Title order={2} size="h3" mb="md">
-                        Global State & Theme Demo
-                    </Title>
-
-                    <Stack gap="md">
-                        <Group justify="space-between">
-                            <Text>App Name:</Text>
-                            <Badge variant="light">{appState.appName}</Badge>
-                        </Group>
-
-                        <Group justify="space-between">
-                            <Text>Color Scheme (Light/Dark):</Text>
-                            <Badge color={theme === 'dark' ? 'dark' : 'blue'}>{theme}</Badge>
-                            <Button size="xs" onClick={toggleTheme}>
-                                Toggle Light/Dark
-                            </Button>
-                        </Group>
-
-                        <div>
-                            <Text size="sm" fw={500} mb="xs">
-                                Mantine Theme Preset:
-                            </Text>
-                            <Group gap="xs">
-                                {(
-                                    [
-                                        'mantine-slate',
-                                        'mantine-graphite',
-                                        'mantine-azure',
-                                        'mantine-aurora',
-                                        'mantine-artisan',
-                                    ] as MantineThemePreset[]
-                                ).map((preset) => (
-                                    <Button
-                                        key={preset}
-                                        size="sm"
-                                        variant={mantineTheme === preset ? 'filled' : 'outline'}
-                                        onClick={() => setMantineTheme(preset)}
+            {/* Mantine's variables live here, inside the paint, so they pick up its colours. The leaf paint adds nothing of
+                its own, so its swatch has to ask for the app's colour from outside. */}
+            <div style={{ '--app-primary': 'var(--primary)' } as CSSProperties} className="contents">
+                <div {...{ [MANTINE_SCOPE]: '' }} data-paint={paint} className="flex flex-col gap-12">
+                    <Stage
+                        title="The same order, twice"
+                        description="Two libraries, one brand. Change either side and the other follows. Then change the brand."
+                        code={code}
+                        controls={
+                            <>
+                                <StageControl label="Brand">
+                                    <div role="group" aria-label="Brand" className="flex items-center">
+                                        {PAINTS.map((option) => (
+                                            <button
+                                                key={option.id}
+                                                type="button"
+                                                data-paint={option.id}
+                                                style={option.id === 'leaf' ? LEAF : undefined}
+                                                aria-label={option.name}
+                                                title={option.name}
+                                                aria-pressed={paint === option.id}
+                                                onClick={() => setPaint(option.id)}
+                                                className="group flex size-9 items-center justify-center rounded-full"
+                                            >
+                                                <span className="size-5 rounded-full bg-primary ring-2 ring-transparent ring-offset-2 ring-offset-card transition duration-normal ease-theme group-hover:scale-110 group-aria-pressed:ring-primary" />
+                                            </button>
+                                        ))}
+                                    </div>
+                                </StageControl>
+                                <StageControl label="Mantine wears" htmlFor="mantine-look">
+                                    <Kit.NativeSelect
+                                        id="mantine-look"
+                                        value={look}
+                                        onChange={(event) => setLook(event.target.value as MantineThemePreset)}
                                     >
-                                        {preset.replace('mantine-', '')}
-                                    </Button>
-                                ))}
-                            </Group>
-                            <Text size="xs" c="dimmed" mt="xs">
-                                Current: <Code>{mantineTheme}</Code>
-                            </Text>
+                                        {Object.entries(LOOKS).map(([value, label]) => (
+                                            <Kit.NativeSelectOption key={value} value={value}>
+                                                {label}
+                                            </Kit.NativeSelectOption>
+                                        ))}
+                                    </Kit.NativeSelect>
+                                </StageControl>
+                            </>
+                        }
+                    >
+                        <div className="grid w-full max-w-4xl gap-8 md:grid-cols-2">
+                            <Side from="@ottabase/ui">
+                                <KitOrder order={order} />
+                            </Side>
+                            <Side from="@mantine/core">
+                                <MantineOrder order={order} />
+                            </Side>
                         </div>
+                    </Stage>
 
-                        <Group justify="space-between">
-                            <Text>Sidebar Open:</Text>
-                            <Switch
-                                checked={sidebarState.isOpen}
-                                onChange={(event) =>
-                                    setSidebarState({
-                                        ...sidebarState,
-                                        isOpen: event.currentTarget.checked,
-                                    })
-                                }
-                            />
-                        </Group>
+                    <Stage
+                        title="What you would come here for"
+                        description="Parts Mantine has and the kit does not, in the same brand."
+                        code={[
+                            "import { AngleSlider, RingProgress, Stepper } from '@mantine/core';",
+                            '',
+                            `<Stepper active={${STAGES.indexOf(order.stage)}}>`,
+                            ...STAGES.map((stage) => `    <Stepper.Step label="${stage}" />`),
+                            '</Stepper>',
+                            `<RingProgress sections={[{ value: ${order.depth}, color: 'hsl(var(--primary))' }]} />`,
+                            '<AngleSlider value={angle} onChange={setAngle} />',
+                        ].join('\n')}
+                    >
+                        <OnlyHere order={order} />
+                    </Stage>
+                </div>
+            </div>
 
-                        <Group justify="space-between">
-                            <Text>Is Loading:</Text>
-                            <Badge variant="light">{appState.isLoading ? 'Yes' : 'No'}</Badge>
-                        </Group>
+            <section aria-labelledby="which" className="flex flex-col gap-4">
+                <h2 id="which" className="text-xl font-semibold tracking-[-0.03em]">
+                    Which one to take
+                </h2>
+                <dl className="divide-y border-y text-sm">
+                    {[
+                        ['Anything the kit has', 'The kit', 'It is loaded already, and every other page uses it.'],
+                        [
+                            'One part it does not have',
+                            'Mantine',
+                            'On that route alone. The rest of the app never loads it.',
+                        ],
+                        [
+                            'A screen you bring from a Mantine app',
+                            'Mantine',
+                            'It works as it is and takes your brand. Move it over later, or never.',
+                        ],
+                        [
+                            'A dialog, a menu or a notice',
+                            'The kit',
+                            'Two libraries that both trap the focus get in each other’s way.',
+                        ],
+                    ].map(([need, take, because]) => (
+                        <div
+                            key={need}
+                            className="grid gap-x-8 gap-y-0.5 py-3 sm:grid-cols-[minmax(0,1.2fr)_6rem_minmax(0,2fr)]"
+                        >
+                            <dt className="font-medium">{need}</dt>
+                            <dd className="font-medium text-primary">{take}</dd>
+                            <dd className="text-muted-foreground">{because}</dd>
+                        </div>
+                    ))}
+                </dl>
+            </section>
 
-                        <Group justify="space-between">
-                            <Text>Is Authenticated:</Text>
-                            <Badge variant="light" color={appState.isAuthenticated ? 'green' : 'gray'}>
-                                {appState.isAuthenticated ? 'Yes' : 'No'}
-                            </Badge>
-                        </Group>
-                    </Stack>
-                </Card>
+            <Facts
+                items={[
+                    {
+                        title: 'It leaves nothing behind',
+                        text: 'Mantine normally restyles the body, the buttons and the fields of the whole page. This provider leaves that part out.',
+                    },
+                    {
+                        title: 'Light and dark come from you',
+                        text: 'Pass it the theme the app is in. It keeps none of its own, so the two can never disagree.',
+                    },
+                    {
+                        title: 'Or a look of its own',
+                        text: 'Five complete themes come with the package, for a screen that should not look like the rest.',
+                    },
+                ]}
+            />
+        </div>
+    );
+}
 
-                <Card shadow="sm" padding="lg" radius="md" withBorder>
-                    <Title order={2} size="h3" mb="md">
-                        Local State Demo
-                    </Title>
+function Side({ from, children }: { from: string; children: ReactNode }) {
+    return (
+        <section aria-label={from} className="flex min-w-0 flex-col gap-3">
+            <h3 className="font-mono text-[0.8125rem] text-muted-foreground">{from}</h3>
+            <div className="flex flex-1 flex-col rounded-xl border bg-card p-5 shadow-sm">{children}</div>
+        </section>
+    );
+}
 
-                    <Group justify="space-between">
-                        <Text>Local Counter: {localCounter}</Text>
-                        <Group>
-                            <Button size="xs" onClick={() => setLocalCounter((c) => c - 1)}>
-                                -1
-                            </Button>
-                            <Button size="xs" onClick={() => setLocalCounter((c) => c + 1)}>
-                                +1
-                            </Button>
-                            <Button size="xs" variant="light" onClick={() => setLocalCounter(0)}>
-                                Reset
-                            </Button>
-                        </Group>
-                    </Group>
-                </Card>
+function KitOrder({ order }: { order: Order }) {
+    return (
+        <div className="flex flex-1 flex-col gap-5">
+            <div className="flex items-start justify-between gap-3">
+                <h4 className="text-lg font-semibold tracking-[-0.03em]">FH-1042</h4>
+                <Kit.Badge>New</Kit.Badge>
+            </div>
+            <Kit.Field>
+                <Kit.FieldLabel htmlFor="kit-name">Name</Kit.FieldLabel>
+                <Kit.Input id="kit-name" value={order.name} onChange={(event) => order.setName(event.target.value)} />
+            </Kit.Field>
+            <Kit.Field>
+                <Kit.FieldLabel htmlFor="kit-paper">Paper</Kit.FieldLabel>
+                <Kit.Select value={order.paper} onValueChange={order.setPaper}>
+                    <Kit.SelectTrigger id="kit-paper">
+                        <Kit.SelectValue />
+                    </Kit.SelectTrigger>
+                    <Kit.SelectContent>
+                        {PAPERS.map((paper) => (
+                            <Kit.SelectItem key={paper} value={paper}>
+                                {paper}
+                            </Kit.SelectItem>
+                        ))}
+                    </Kit.SelectContent>
+                </Kit.Select>
+            </Kit.Field>
+            <Kit.ToggleGroup
+                type="single"
+                value={order.stage}
+                onValueChange={(next) => next && order.setStage(next)}
+                aria-label="Stage"
+                className="w-full [&>button]:flex-1"
+            >
+                {STAGES.map((stage) => (
+                    <Kit.ToggleGroupItem key={stage} value={stage}>
+                        {stage}
+                    </Kit.ToggleGroupItem>
+                ))}
+            </Kit.ToggleGroup>
+            <div className="flex flex-col gap-3">
+                <span className="text-sm font-medium">Depth of the impression</span>
+                <Kit.Slider
+                    aria-label="Depth of the impression"
+                    value={[order.depth]}
+                    onValueChange={([next]) => order.setDepth(next)}
+                />
+            </div>
+            <div className="flex items-center gap-2.5 text-sm">
+                <Kit.Switch id="kit-rush" checked={order.rush} onCheckedChange={order.setRush} />
+                <label htmlFor="kit-rush">Rush job</label>
+            </div>
+            <div className="mt-auto flex gap-2 pt-1">
+                <Kit.Button>Save the order</Kit.Button>
+                <Kit.Button variant="outline">Print a slip</Kit.Button>
+            </div>
+        </div>
+    );
+}
 
-                <Card shadow="sm" padding="lg" radius="md" withBorder>
-                    <Title order={2} size="h3" mb="md">
-                        Ottabase Components in a Mantine Page
-                    </Title>
+function MantineOrder({ order }: { order: Order }) {
+    return (
+        <div className="flex flex-1 flex-col gap-5">
+            <div className="flex items-start justify-between gap-3">
+                <Mantine.Title order={4} size="h4">
+                    FH-1042
+                </Mantine.Title>
+                <Mantine.Badge variant="light">New</Mantine.Badge>
+            </div>
+            <Mantine.TextInput
+                label="Name"
+                value={order.name}
+                onChange={(event) => order.setName(event.currentTarget.value)}
+            />
+            <Mantine.Select
+                label="Paper"
+                data={PAPERS}
+                value={order.paper}
+                onChange={(next) => next && order.setPaper(next)}
+                allowDeselect={false}
+                // Inside the scope, where the variables are
+                comboboxProps={{ withinPortal: false }}
+            />
+            <Mantine.SegmentedControl
+                fullWidth
+                data={STAGES}
+                value={order.stage}
+                onChange={order.setStage}
+                aria-label="Stage"
+            />
+            <div className="flex flex-col gap-3">
+                <span className="text-sm font-medium">Depth of the impression</span>
+                <Mantine.Slider
+                    thumbLabel="Depth of the impression"
+                    size="sm"
+                    value={order.depth}
+                    onChange={order.setDepth}
+                />
+            </div>
+            <Mantine.Switch
+                label="Rush job"
+                checked={order.rush}
+                onChange={(event) => order.setRush(event.currentTarget.checked)}
+            />
+            <div className="mt-auto flex gap-2 pt-1">
+                <Mantine.Button>Save the order</Mantine.Button>
+                <Mantine.Button variant="default">Print a slip</Mantine.Button>
+            </div>
+        </div>
+    );
+}
 
-                    <BlogPagination
-                        onPageChange={(page) => console.log('Page changed to:', page)}
-                        page={1}
-                        lastPage={10}
+function OnlyHere({ order }: { order: Order }) {
+    const [angle, setAngle] = useState(24);
+    const narrow = useMediaQuery('(max-width: 40em)');
+    return (
+        <div className="flex w-full max-w-4xl flex-col items-center gap-10">
+            <Mantine.Stepper
+                active={STAGES.indexOf(order.stage)}
+                onStepClick={(step) => order.setStage(STAGES[step] ?? STAGES[0])}
+                size="sm"
+                orientation={narrow ? 'vertical' : 'horizontal'}
+                className="max-w-2xl sm:w-full"
+            >
+                <Mantine.Stepper.Step label="Proof" description="Marie says yes" />
+                <Mantine.Stepper.Step label="Press" description="Two passes" />
+                <Mantine.Stepper.Step label="Packed" description="In tissue" />
+            </Mantine.Stepper>
+            <div className="flex flex-wrap items-center justify-center gap-x-16 gap-y-8">
+                <Mantine.RingProgress
+                    size={132}
+                    thickness={12}
+                    roundCaps
+                    rootColor="hsl(var(--secondary))"
+                    sections={[{ value: order.depth, color: 'hsl(var(--primary))' }]}
+                    label={
+                        <p className="text-center font-heading text-2xl font-semibold tabular-nums tracking-[-0.03em]">
+                            {order.depth}%
+                        </p>
+                    }
+                />
+                <div className="flex items-center gap-6">
+                    <Mantine.AngleSlider
+                        aria-label="Angle of the stamp"
+                        size={92}
+                        thumbSize={12}
+                        formatLabel={(degrees) => `${degrees}°`}
+                        value={angle}
+                        onChange={setAngle}
                     />
-
-                    <Stack gap="md" mt="md">
-                        <Group justify="space-between">
-                            <Text>Dark Mode Toggle (Button):</Text>
-                            <DarkModeToggle type="button" />
-                        </Group>
-
-                        <Group justify="space-between">
-                            <Text>Logo Component:</Text>
-                            <Logo appName={APP_META.appName} logoUrl={APP_META.logoUrl} />
-                        </Group>
-
-                        <Group justify="space-between">
-                            <Text>Logo with Dark Mode Toggle:</Text>
-                            <Logo appName={APP_META.appName} darkModeSwitcher={true} />
-                        </Group>
-                    </Stack>
-                </Card>
-
-                <Card shadow="sm" padding="lg" radius="md" withBorder>
-                    <Title order={2} size="h3" mb="md">
-                        OttaSelect Component
-                    </Title>
-                    <Text size="sm" c="dimmed" mb="lg">
-                        A select with flexible input and standardized output.
-                    </Text>
-
-                    <Stack gap="lg">
-                        <div>
-                            <Text size="sm" fw={500} mb="xs">
-                                Single Select:
-                            </Text>
-                            <OttaSelect
-                                mode="single"
-                                items={sampleItems}
-                                value={singleSelectValue}
-                                onChange={(value) => setSingleSelectValue(value as OttaSelectItem | null)}
-                                placeholder="Select a fruit or vegetable"
-                            />
-                            {singleSelectValue ? (
-                                <Code block mt="xs" style={{ fontSize: '11px' }}>
-                                    {JSON.stringify(singleSelectValue, null, 2)}
-                                </Code>
-                            ) : null}
-                        </div>
-
-                        <div>
-                            <Text size="sm" fw={500} mb="xs">
-                                Multi Select:
-                            </Text>
-                            <OttaSelect
-                                mode="multiple"
-                                items={sampleItems}
-                                value={multiSelectValue}
-                                onChange={(value) => setMultiSelectValue(value as OttaSelectItem[] | null)}
-                                placeholder="Select multiple items"
-                            />
-                            {multiSelectValue && multiSelectValue.length > 0 ? (
-                                <Code
-                                    block
-                                    mt="xs"
-                                    style={{
-                                        fontSize: '11px',
-                                        maxHeight: '150px',
-                                        overflow: 'auto',
-                                    }}
-                                >
-                                    {JSON.stringify(multiSelectValue, null, 2)}
-                                </Code>
-                            ) : null}
-                        </div>
-                    </Stack>
-                </Card>
-
-                <Card shadow="sm" padding="lg" radius="md" withBorder>
-                    <Title order={2} size="h3" mb="md">
-                        Configuration Demo
-                    </Title>
-
-                    <Stack gap="sm">
-                        <Group justify="space-between">
-                            <Text size="sm">UI Layout Min Width:</Text>
-                            <Code>{appConfig.ui.layout.minWidth}px</Code>
-                        </Group>
-                        <Group justify="space-between">
-                            <Text size="sm">UI Layout Max Width:</Text>
-                            <Code>{appConfig.ui.layout.maxWidth}px</Code>
-                        </Group>
-                        <Group justify="space-between">
-                            <Text size="sm">Available Theme Colors:</Text>
-                            <Group gap="xs">
-                                {Object.keys(MANTINE_DEMO_THEME_COLORS).map((colorName) => (
-                                    <Badge key={colorName} variant="light" size="sm">
-                                        {colorName}
-                                    </Badge>
-                                ))}
-                            </Group>
-                        </Group>
-                    </Stack>
-                </Card>
-            </Stack>
-        </Container>
+                    <span
+                        className="rounded-md border-2 border-primary px-4 py-2 font-heading text-lg font-semibold tracking-[-0.02em] text-primary"
+                        style={{ rotate: `${angle > 180 ? angle - 360 : angle}deg` }}
+                    >
+                        Approved
+                    </span>
+                </div>
+            </div>
+        </div>
     );
 }

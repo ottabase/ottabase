@@ -1,325 +1,178 @@
+import { AppMark } from '@/components/AppMark';
 import { Breadcrumbs } from '@/components/Breadcrumbs';
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
-import { Link } from '@tanstack/react-router';
-import { Slash } from 'lucide-react';
+import { toPath } from '@/pages/admin/appearance/layouts/routes';
+import { PretendRoute, titleOf } from '@/pages/admin/appearance/menus/PretendRoute';
+import { Input, Slider, Switch, ToggleGroup, ToggleGroupItem } from '@ottabase/ui';
+import { ChevronRight, Slash } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
+
+const EXAMPLES: Array<[path: string, about: string]> = [
+    ['/demo/cloudflare/rate-limiting', 'In the navigation'],
+    ['/shop/bread/two-day_sourdough', 'Not in it'],
+    ['/docs/guides/hosting/regions/europe/frankfurt', 'Long'],
+    ['/', 'The top'],
+];
+const SEPARATORS = {
+    chevron: { node: undefined, code: '' },
+    slash: { node: <Slash className="size-3 -rotate-12" />, code: 'separator={<Slash />}' },
+    word: { node: <span className="text-xs">in</span>, code: 'separator={<span>in</span>}' },
+} as const;
+type Separator = keyof typeof SEPARATORS;
 
 export function BreadcrumbsDemoPage() {
+    const [typed, setTyped] = useState(EXAMPLES[0][0]);
+    const [path, setPath] = useState(typed);
+    const [homeIcon, setHomeIcon] = useState(false);
+    const [limit, setLimit] = useState(7);
+    const [separator, setSeparator] = useState<Separator>('chevron');
+    const inputId = useId();
+    const iconId = useId();
+    const maxItems = limit > 6 ? 0 : limit;
+
+    // Every key is an address on the way to the one meant, so the trail waits until the typing rests
+    useEffect(() => {
+        const timer = setTimeout(() => setPath(toPath(typed)), 160);
+        return () => clearTimeout(timer);
+    }, [typed]);
+    const go = (next: string) => {
+        setTyped(next);
+        setPath(next);
+    };
+
+    const options = [
+        homeIcon && 'homeIcon',
+        maxItems > 0 && `maxItems={${maxItems}}`,
+        SEPARATORS[separator].code,
+    ].filter(Boolean);
+
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="Smart Breadcrumbs"
-                description="Automatic breadcrumb navigation that intelligently uses route metadata and generates human-readable labels from URLs. Fully integrated with TanStack Router."
-                actions={
-                    <Badge
-                        variant="outline"
-                        className="rounded-full border-transparent bg-background text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border"
-                    >
-                        Navigation
-                    </Badge>
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="The way back, worked out from the address. Nobody has to write it for each page." />
+
+            <Stage
+                title="Type any address"
+                description="Then walk back up the trail: the steps are links."
+                bleed
+                code={`import { Breadcrumbs } from '@/components/Breadcrumbs';\n\n<Breadcrumbs${options.length ? ` ${options.join(' ')}` : ''} />`}
+                controls={
+                    <>
+                        <StageControl label="At most" className="[&>label]:whitespace-nowrap">
+                            <Slider
+                                value={[limit]}
+                                onValueChange={([value]) => setLimit(value)}
+                                min={3}
+                                max={7}
+                                step={1}
+                                aria-label="Most steps to show"
+                                className="w-28"
+                            />
+                            <span className="w-14 shrink-0 text-xs tabular-nums text-muted-foreground">
+                                {maxItems ? `${maxItems} steps` : 'all steps'}
+                            </span>
+                        </StageControl>
+                        <StageControl label="Between">
+                            <ToggleGroup
+                                type="single"
+                                value={separator}
+                                onValueChange={(value) => value && setSeparator(value as Separator)}
+                                aria-label="Between the steps"
+                            >
+                                <ToggleGroupItem value="chevron" aria-label="Chevron">
+                                    <ChevronRight className="draw-line" />
+                                </ToggleGroupItem>
+                                <ToggleGroupItem value="slash" aria-label="Slash">
+                                    <Slash className="draw-line" />
+                                </ToggleGroupItem>
+                                <ToggleGroupItem value="word">in</ToggleGroupItem>
+                            </ToggleGroup>
+                        </StageControl>
+                        <div className="flex h-9 items-center gap-2.5 text-sm">
+                            <Switch id={iconId} checked={homeIcon} onCheckedChange={setHomeIcon} />
+                            <label htmlFor={iconId} className="font-medium text-muted-foreground">
+                                Home as an icon
+                            </label>
+                        </div>
+                    </>
                 }
+            >
+                <div className="flex flex-col gap-6 p-5 sm:p-8">
+                    <div className="flex flex-col gap-3">
+                        <label htmlFor={inputId} className="text-sm font-medium">
+                            Address
+                        </label>
+                        <Input
+                            id={inputId}
+                            value={typed}
+                            onChange={(event) => setTyped(event.target.value)}
+                            onBlur={() => go(toPath(typed))}
+                            spellCheck={false}
+                            autoCapitalize="none"
+                            autoComplete="off"
+                            className="h-12 bg-card font-mono text-base"
+                        />
+                        <div role="group" aria-label="Addresses to try" className="flex flex-wrap gap-1.5">
+                            {EXAMPLES.map(([example, about]) => (
+                                <button
+                                    key={example}
+                                    type="button"
+                                    aria-pressed={path === example}
+                                    title={example}
+                                    onClick={() => go(example)}
+                                    className="h-8 rounded-full border bg-card px-3 text-[0.8125rem] text-subtle-foreground transition duration-fast ease-theme hover:border-input hover:text-foreground aria-pressed:border-accent-line aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                                >
+                                    {about}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
+
+                    <div className="overflow-hidden rounded-xl border bg-card shadow-md">
+                        <PretendRoute path={path} onGo={go}>
+                            <div className="flex min-h-14 items-center gap-4 border-b bg-background px-4 py-3 sm:px-5">
+                                <AppMark className="size-5 shrink-0" />
+                                <Breadcrumbs
+                                    homeIcon={homeIcon}
+                                    maxItems={maxItems}
+                                    separator={SEPARATORS[separator].node}
+                                    className="min-w-0"
+                                />
+                            </div>
+                        </PretendRoute>
+                        <div className="flex flex-col gap-4 px-6 pb-12 pt-9 sm:px-10">
+                            <p
+                                key={path}
+                                className="break-words text-3xl font-semibold tracking-[-0.04em] duration-slow ease-theme animate-in fade-in-0"
+                            >
+                                {titleOf(path)}
+                            </p>
+                            <span aria-hidden="true" className="flex flex-col gap-2.5">
+                                {['w-3/4', 'w-4/5', 'w-2/5'].map((width) => (
+                                    <span key={width} className={`h-2 rounded-full bg-secondary ${width}`} />
+                                ))}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </Stage>
+
+            <Facts
+                items={[
+                    {
+                        title: 'Words from addresses',
+                        text: 'Dashes and underscores become spaces, and short names like KV and i18n are spelled as they should be.',
+                    },
+                    {
+                        title: 'Name the ones that matter',
+                        text: 'A page in the navigation is called the same here. ROUTE_LABELS names the rest, if you want to.',
+                    },
+                    {
+                        title: 'A long trail stays on one idea',
+                        text: 'With a limit, the first step and the last ones stay. The middle folds into the dots: press them.',
+                    },
+                ]}
             />
-
-            {/* Current Breadcrumbs */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Current Page Breadcrumbs</CardTitle>
-                    <CardDescription>Automatically generated from your current location</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                        <Breadcrumbs />
-                    </div>
-                    <p className="text-sm text-muted-foreground">
-                        Navigate to different pages to see the breadcrumbs update automatically.
-                    </p>
-                </CardContent>
-            </Card>
-
-            {/* Variants */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Variants</CardTitle>
-                    <CardDescription>Different configurations and display options</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-6">
-                    {/* Default */}
-                    <div className="space-y-2">
-                        <div className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Default
-                        </div>
-                        <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                            <Breadcrumbs />
-                        </div>
-                        <code className="rounded bg-muted px-2 py-1 text-xs">{'<Breadcrumbs />'}</code>
-                    </div>
-
-                    {/* With Home Icon */}
-                    <div className="space-y-2">
-                        <div className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            With Home Icon
-                        </div>
-                        <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                            <Breadcrumbs homeIcon />
-                        </div>
-                        <code className="rounded bg-muted px-2 py-1 text-xs">{'<Breadcrumbs homeIcon />'}</code>
-                    </div>
-
-                    {/* Max Items (Ellipsis) */}
-                    <div className="space-y-2">
-                        <div className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Limited Items (shows ellipsis for long paths)
-                        </div>
-                        <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                            <Breadcrumbs maxItems={3} />
-                        </div>
-                        <code className="rounded bg-muted px-2 py-1 text-xs">{'<Breadcrumbs maxItems={3} />'}</code>
-                        <p className="text-xs text-muted-foreground">
-                            Shows first, last, and limited middle segments. Useful for deep navigation.
-                        </p>
-                    </div>
-
-                    {/* Custom Separator */}
-                    <div className="space-y-2">
-                        <div className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Custom Separator
-                        </div>
-                        <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                            <Breadcrumbs separator={<Slash className="h-3.5 w-3.5" />} />
-                        </div>
-                        <code className="rounded bg-muted px-2 py-1 text-xs">
-                            {'<Breadcrumbs separator={<Slash />} />'}
-                        </code>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Features */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Key Features</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <ul className="grid gap-3 text-sm">
-                        <li className="flex gap-2">
-                            <span className="text-success">✓</span>
-                            <div>
-                                <strong>Automatic Generation:</strong> No manual configuration needed - breadcrumbs are
-                                built from current route
-                            </div>
-                        </li>
-                        <li className="flex gap-2">
-                            <span className="text-success">✓</span>
-                            <div>
-                                <strong>Smart Labeling:</strong> Uses route metadata and custom labels instead of raw
-                                URLs
-                            </div>
-                        </li>
-                        <li className="flex gap-2">
-                            <span className="text-success">✓</span>
-                            <div>
-                                <strong>Human-Readable:</strong> Converts kebab-case paths like{' '}
-                                <code className="text-xs">/demo/cloudflare/rate-limiting</code> to "Cloudflare Services
-                                → Rate Limiting"
-                            </div>
-                        </li>
-                        <li className="flex gap-2">
-                            <span className="text-success">✓</span>
-                            <div>
-                                <strong>Configurable:</strong> Home icons, custom separators, ellipsis for long paths
-                            </div>
-                        </li>
-                        <li className="flex gap-2">
-                            <span className="text-success">✓</span>
-                            <div>
-                                <strong>Accessible:</strong> Proper ARIA attributes and semantic HTML
-                            </div>
-                        </li>
-                        <li className="flex gap-2">
-                            <span className="text-success">✓</span>
-                            <div>
-                                <strong>TanStack Router Native:</strong> Uses router context, no extra state needed
-                            </div>
-                        </li>
-                    </ul>
-                </CardContent>
-            </Card>
-
-            {/* Configuration */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Custom Route Labels</CardTitle>
-                    <CardDescription>Configure display names in the component</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="space-y-3">
-                        <p className="text-sm text-muted-foreground">
-                            The component includes a <code className="text-xs bg-muted px-1 rounded">ROUTE_LABELS</code>{' '}
-                            configuration object for path-to-label mapping:
-                        </p>
-                        <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                            <pre className="text-xs overflow-x-auto">
-                                <code>{`const ROUTE_LABELS: Record<string, string> = {
-  '/': 'Home',
-  '/demo': 'Demos',
-  '/demo/ottaorm': 'OttaORM',
-  '/demo/cloudflare/d1': 'D1 Database',
-  // ... add your custom labels
-};`}</code>
-                            </pre>
-                        </div>
-                        <p className="text-sm text-muted-foreground">
-                            Fallback: If no custom label exists, the component automatically generates one from the path
-                            segment (kebab-case → Title Case).
-                        </p>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Usage */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Usage Examples</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="space-y-2">
-                        <div className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Basic Implementation
-                        </div>
-                        <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                            <pre className="text-xs overflow-x-auto">
-                                <code>{`import { Breadcrumbs } from '@/components/Breadcrumbs';
-
-function MyPage() {
-  return (
-    <div>
-      <Breadcrumbs />
-      {/* Your page content */}
-    </div>
-  );
-}`}</code>
-                            </pre>
-                        </div>
-                    </div>
-
-                    <div className="space-y-2">
-                        <div className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            In Layout Component
-                        </div>
-                        <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                            <pre className="text-xs overflow-x-auto">
-                                <code>{`function Layout() {
-  return (
-    <div>
-      <header>
-        <Breadcrumbs homeIcon />
-      </header>
-      <main>
-        <Outlet />
-      </main>
-    </div>
-  );
-}`}</code>
-                            </pre>
-                        </div>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Test Links */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Test Navigation</CardTitle>
-                    <CardDescription>Navigate to these pages to see breadcrumbs in action</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                        <Button asChild variant="outline" size="sm">
-                            <Link to="/">Home</Link>
-                        </Button>
-                        <Button asChild variant="outline" size="sm">
-                            <Link to="/demo">Demos</Link>
-                        </Button>
-                        <Button asChild variant="outline" size="sm">
-                            <a href="/demo/ottaorm">OttaORM</a>
-                        </Button>
-                        <Button asChild variant="outline" size="sm">
-                            <a href="/demo/cloudflare">Cloudflare Services</a>
-                        </Button>
-                        <Button asChild variant="outline" size="sm">
-                            <a href="/demo/cloudflare/d1">D1 Database</a>
-                        </Button>
-                        <Button asChild variant="outline" size="sm">
-                            <a href="/demo/cloudflare/rate-limiting">Rate Limiting</a>
-                        </Button>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* API Props */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Component Props</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <div className="overflow-x-auto rounded-lg bg-background ring-1 ring-border">
-                        <table className="min-w-full divide-y divide-border/60 text-sm">
-                            <thead>
-                                <tr className="text-left">
-                                    <th className="px-4 py-3 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Prop
-                                    </th>
-                                    <th className="px-4 py-3 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Type
-                                    </th>
-                                    <th className="px-4 py-3 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Default
-                                    </th>
-                                    <th className="px-4 py-3 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Description
-                                    </th>
-                                </tr>
-                            </thead>
-                            <tbody className="divide-y divide-border/60 text-muted-foreground">
-                                <tr>
-                                    <td className="px-4 py-3">
-                                        <code className="text-xs">className</code>
-                                    </td>
-                                    <td className="px-4 py-3">string</td>
-                                    <td className="px-4 py-3">-</td>
-                                    <td className="px-4 py-3">Custom className for nav element</td>
-                                </tr>
-                                <tr>
-                                    <td className="px-4 py-3">
-                                        <code className="text-xs">homeIcon</code>
-                                    </td>
-                                    <td className="px-4 py-3">boolean</td>
-                                    <td className="px-4 py-3">false</td>
-                                    <td className="px-4 py-3">Show home icon instead of "Home" text</td>
-                                </tr>
-                                <tr>
-                                    <td className="px-4 py-3">
-                                        <code className="text-xs">maxItems</code>
-                                    </td>
-                                    <td className="px-4 py-3">number</td>
-                                    <td className="px-4 py-3">0</td>
-                                    <td className="px-4 py-3">
-                                        Max segments to show (0 = unlimited). Shows ellipsis when exceeded
-                                    </td>
-                                </tr>
-                                <tr>
-                                    <td className="px-4 py-3">
-                                        <code className="text-xs">separator</code>
-                                    </td>
-                                    <td className="px-4 py-3">ReactNode</td>
-                                    <td className="px-4 py-3">ChevronRight</td>
-                                    <td className="px-4 py-3">Custom separator between items</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </CardContent>
-            </Card>
         </div>
     );
 }

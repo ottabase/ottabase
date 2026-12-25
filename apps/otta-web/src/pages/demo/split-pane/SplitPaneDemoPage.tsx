@@ -1,307 +1,141 @@
+import { SplitPane, Switch, ToggleGroup, ToggleGroupItem } from '@ottabase/ui';
+import { File, FileCode2, FolderOpen, Terminal } from 'lucide-react';
 import { useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle, SplitPane } from '@ottabase/ui';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
+
+const FILES = [
+    { name: 'app.tsx', icon: FileCode2 },
+    { name: 'router.tsx', icon: FileCode2 },
+    { name: 'brand.json', icon: File },
+];
+
+/** A workbench small enough to read and real enough to want: files, an editor, and a terminal under it. */
+function Workbench({ split, snap }: { split: 'vertical' | 'horizontal'; snap: boolean }) {
+    const [file, setFile] = useState(FILES[0].name);
+    return (
+        <SplitPane
+            key={`${split}-${snap}`}
+            split={split}
+            defaultSize={split === 'vertical' ? 220 : 160}
+            minWidth={140}
+            maxWidth={420}
+            minHeight={96}
+            maxHeight={300}
+            snapPoints={snap ? [160, 220, 320] : undefined}
+            snapThreshold={24}
+        >
+            <div className="flex h-full flex-col gap-px bg-background p-3">
+                <span className="flex items-center gap-2 px-2 pb-2 text-sm font-medium">
+                    <FolderOpen className="size-4 text-primary" />
+                    my-app
+                </span>
+                {FILES.map(({ name, icon: Icon }) => (
+                    <button
+                        key={name}
+                        type="button"
+                        aria-pressed={file === name}
+                        onClick={() => setFile(name)}
+                        className="flex h-8 items-center gap-2 rounded-md px-2 font-mono text-[0.8125rem] text-muted-foreground transition duration-fast ease-theme hover:text-foreground aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+                    >
+                        <Icon className="draw-line size-4 shrink-0" />
+                        <span className="truncate">{name}</span>
+                    </button>
+                ))}
+            </div>
+            <SplitPane split="horizontal" defaultSize="64%" minHeight={96}>
+                <div className="flex h-full flex-col gap-2 overflow-hidden bg-card p-5">
+                    <span className="font-mono text-[0.8125rem] text-muted-foreground">{file}</span>
+                    {/* The shape of a file, not a file */}
+                    {[72, 54, 0, 38, 83, 61, 46].map((width, index) => (
+                        <span
+                            key={index}
+                            className="h-2 rounded-full bg-secondary"
+                            style={{ width: `${width}%`, opacity: width ? 1 : 0 }}
+                        />
+                    ))}
+                </div>
+                <div
+                    data-brand-scope="terminal"
+                    className="flex h-full items-start gap-2 overflow-hidden bg-background p-4 font-mono text-[0.8125rem] text-foreground"
+                >
+                    <Terminal className="mt-0.5 size-4 shrink-0 text-primary" />
+                    <span>
+                        pnpm dev
+                        <span className="block text-muted-foreground">ready on localhost:3003</span>
+                    </span>
+                </div>
+            </SplitPane>
+        </SplitPane>
+    );
+}
 
 export function SplitPaneDemoPage() {
-    const [size1, setSize1] = useState<number>(50);
-    const [size2, setSize2] = useState<number>(50);
-    const [size3, setSize3] = useState<number>(50);
+    const [split, setSplit] = useState<'vertical' | 'horizontal'>('vertical');
+    const [snap, setSnap] = useState(false);
+    const code = [
+        '<SplitPane',
+        `    split="${split}"`,
+        split === 'vertical'
+            ? '    defaultSize={220}\n    minWidth={140}\n    maxWidth={420}'
+            : '    defaultSize={160}\n    minHeight={96}\n    maxHeight={300}',
+        ...(snap ? ['    snapPoints={[160, 220, 320]}'] : []),
+        '>',
+        '    <Files />',
+        '    <SplitPane split="horizontal" defaultSize="64%">',
+        '        <Editor />',
+        '        <Terminal />',
+        '    </SplitPane>',
+        '</SplitPane>',
+    ].join('\n');
 
     return (
-        <div className="space-y-8">
-            <DemoPageHeader title="Split Pane" description="Minimal, clean split-pane component with no frills" />
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="Two panes and a divider you can drag, nudge with the arrow keys, or snap to the sizes you choose. Nest them for a workbench." />
 
-            {/* Basic Vertical Split */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Basic Vertical Split</CardTitle>
-                    <CardDescription>Simple vertical split with 50/50 default size</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="h-[300px] rounded-lg border border-border/60">
-                        <SplitPane split="vertical" defaultSize="50%">
-                            <div className="h-full p-4 bg-muted/30">
-                                <p className="font-medium">Left Pane</p>
-                                <p className="text-sm text-muted-foreground mt-1">Drag the divider to resize</p>
-                            </div>
-                            <div className="h-full p-4 bg-muted/50">
-                                <p className="font-medium">Right Pane</p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    This pane will flex to fill remaining space
-                                </p>
-                            </div>
-                        </SplitPane>
-                    </div>
-                </CardContent>
-            </Card>
+            <Stage
+                title="Drag any divider"
+                bleed
+                className="h-[26rem]"
+                code={code}
+                controls={
+                    <>
+                        <StageControl label="First split">
+                            <ToggleGroup
+                                type="single"
+                                value={split}
+                                onValueChange={(value) => value && setSplit(value as typeof split)}
+                                aria-label="First split"
+                            >
+                                <ToggleGroupItem value="vertical">Side by side</ToggleGroupItem>
+                                <ToggleGroupItem value="horizontal">Stacked</ToggleGroupItem>
+                            </ToggleGroup>
+                        </StageControl>
+                        <StageControl label="Snap to 160, 220 and 320" htmlFor="split-snap">
+                            <Switch id="split-snap" checked={snap} onCheckedChange={setSnap} />
+                        </StageControl>
+                    </>
+                }
+            >
+                <Workbench split={split} snap={snap} />
+            </Stage>
 
-            {/* Basic Horizontal Split */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Basic Horizontal Split</CardTitle>
-                    <CardDescription>Simple horizontal split with 40/60 default size</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="h-[300px] rounded-lg border border-border/60">
-                        <SplitPane split="horizontal" defaultSize="40%">
-                            <div className="h-full p-4 bg-muted/30">
-                                <p className="font-medium">Top Pane</p>
-                                <p className="text-sm text-muted-foreground mt-1">40% of the height</p>
-                            </div>
-                            <div className="h-full p-4 bg-muted/50">
-                                <p className="font-medium">Bottom Pane</p>
-                                <p className="text-sm text-muted-foreground mt-1">Fills remaining 60%</p>
-                            </div>
-                        </SplitPane>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Nested Split Panes */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Nested Split Panes</CardTitle>
-                    <CardDescription>Create complex layouts by nesting split panes</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="h-[400px] rounded-lg border border-border/60">
-                        <SplitPane split="vertical" defaultSize="30%">
-                            <div className="h-full p-4 bg-muted/30">
-                                <p className="font-medium">Sidebar</p>
-                                <p className="text-sm text-muted-foreground mt-1">Fixed width sidebar</p>
-                            </div>
-                            <SplitPane split="horizontal" defaultSize="50%">
-                                <div className="h-full p-4 bg-muted/50">
-                                    <p className="font-medium">Top Content</p>
-                                    <p className="text-sm text-muted-foreground mt-1">Nested horizontal split</p>
-                                </div>
-                                <div className="h-full p-4 bg-muted/70">
-                                    <p className="font-medium">Bottom Content</p>
-                                    <p className="text-sm text-muted-foreground mt-1">
-                                        You can nest as many levels as needed
-                                    </p>
-                                </div>
-                            </SplitPane>
-                        </SplitPane>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Styled Split Pane */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Styled Split Pane</CardTitle>
-                    <CardDescription>Customize the appearance with custom styles</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="h-[300px] rounded-lg border border-border/60">
-                        <SplitPane
-                            split="vertical"
-                            defaultSize="50%"
-                            resizerStyle={{
-                                background: '#228be6',
-                                opacity: 0.6,
-                            }}
-                            pane1Style={{
-                                background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)',
-                                color: 'white',
-                                padding: '1rem',
-                            }}
-                            pane2Style={{
-                                background: 'linear-gradient(135deg, #f093fb 0%, #f5576c 100%)',
-                                color: 'white',
-                                padding: '1rem',
-                            }}
-                        >
-                            <div>
-                                <p className="text-lg font-bold">Styled Left Pane</p>
-                                <p className="text-sm mt-2">Custom gradient background</p>
-                            </div>
-                            <div>
-                                <p className="text-lg font-bold">Styled Right Pane</p>
-                                <p className="text-sm mt-2">Different gradient background</p>
-                            </div>
-                        </SplitPane>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Snap Points */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Snap Points</CardTitle>
-                    <CardDescription>Define specific positions where the divider will snap</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="h-[300px] rounded-lg border border-border/60">
-                        <SplitPane
-                            split="vertical"
-                            defaultSize={300}
-                            snapPoints={[200, 400, 600]}
-                            snapThreshold={30}
-                            onChange={setSize2}
-                        >
-                            <div className="h-full p-4 bg-muted/30">
-                                <p className="font-medium">Left Pane</p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    Snap points at: 200px, 400px, 600px
-                                </p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    Current size:{' '}
-                                    <code className="rounded bg-muted px-1 py-0.5 font-mono text-sm">
-                                        {Math.round(size2)}px
-                                    </code>
-                                </p>
-                            </div>
-                            <div className="h-full p-4 bg-muted/50">
-                                <p className="font-medium">Right Pane</p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    Drag the divider and it will snap to the nearest point when within 30px
-                                </p>
-                            </div>
-                        </SplitPane>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Percentage Configuration */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Percentage Configuration</CardTitle>
-                    <CardDescription>Use percentage-based sizing for responsive layouts</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="h-[300px] rounded-lg border border-border/60">
-                        <SplitPane split="vertical" defaultSize="33%" minWidth={100} onChange={setSize3}>
-                            <div className="h-full p-4 bg-muted/30">
-                                <p className="font-medium">33% Default Width</p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    Current size:{' '}
-                                    <code className="rounded bg-muted px-1 py-0.5 font-mono text-sm">
-                                        {Math.round(size3)}%
-                                    </code>
-                                </p>
-                                <p className="text-sm text-muted-foreground mt-1">Minimum size: 100px</p>
-                            </div>
-                            <div className="h-full p-4 bg-muted/50">
-                                <p className="font-medium">67% Remaining</p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    Resize the window to see the percentage-based behavior
-                                </p>
-                            </div>
-                        </SplitPane>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Min/Max Width Constraints */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Min/Max Width Constraints</CardTitle>
-                    <CardDescription>
-                        Limit the resizing range with minWidth and maxWidth for vertical splits
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="h-[300px] rounded-lg border border-border/60">
-                        <SplitPane split="vertical" defaultSize={300} minWidth={150} maxWidth={500} onChange={setSize1}>
-                            <div className="h-full p-4 bg-muted/30">
-                                <p className="font-medium">Constrained Pane</p>
-                                <p className="text-sm text-muted-foreground mt-1">Min Width: 150px, Max Width: 500px</p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    Current:{' '}
-                                    <code className="rounded bg-muted px-1 py-0.5 font-mono text-sm">
-                                        {Math.round(size1)}px
-                                    </code>
-                                </p>
-                            </div>
-                            <div className="h-full p-4 bg-muted/50">
-                                <p className="font-medium">Right Pane</p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    Try dragging - the left pane width can't go below 150px or above 500px
-                                </p>
-                            </div>
-                        </SplitPane>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Min/Max Height Constraints */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Min/Max Height Constraints</CardTitle>
-                    <CardDescription>
-                        Limit the resizing range with minHeight and maxHeight for horizontal splits
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="h-[400px] rounded-lg border border-border/60">
-                        <SplitPane split="horizontal" defaultSize={150} minHeight={100} maxHeight={250}>
-                            <div className="h-full p-4 bg-muted/30">
-                                <p className="font-medium">Top Pane</p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    Min Height: 100px, Max Height: 250px
-                                </p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    Try dragging - this pane's height is constrained
-                                </p>
-                            </div>
-                            <div className="h-full p-4 bg-muted/50">
-                                <p className="font-medium">Bottom Pane</p>
-                                <p className="text-sm text-muted-foreground mt-1">
-                                    This pane flexes to fill the remaining space
-                                </p>
-                            </div>
-                        </SplitPane>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Complex Nested Example */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Complex Nested Layout</CardTitle>
-                    <CardDescription>IDE-like layout with multiple nested panes</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="h-[500px] rounded-lg border border-border/60">
-                        <SplitPane split="vertical" defaultSize="20%">
-                            {/* Sidebar */}
-                            <div className="h-full p-4" style={{ background: '#2c3e50', color: 'white' }}>
-                                <p className="font-bold">Explorer</p>
-                                <p className="text-xs text-gray-400 mt-1">File tree would go here</p>
-                            </div>
-
-                            {/* Main area */}
-                            <SplitPane split="vertical" defaultSize="70%">
-                                {/* Editor area */}
-                                <SplitPane split="horizontal" defaultSize="70%">
-                                    <div className="h-full p-4" style={{ background: '#1e1e1e', color: 'white' }}>
-                                        <p className="font-bold">Editor</p>
-                                        <p className="text-xs text-gray-400 mt-1">Code editor would go here</p>
-                                    </div>
-                                    <div className="h-full p-4" style={{ background: '#252526', color: 'white' }}>
-                                        <p className="font-bold">Terminal</p>
-                                        <p className="text-xs text-gray-400 mt-1">Terminal output</p>
-                                    </div>
-                                </SplitPane>
-
-                                {/* Right panel */}
-                                <SplitPane split="horizontal" defaultSize="50%">
-                                    <div className="h-full p-4" style={{ background: '#37474f', color: 'white' }}>
-                                        <p className="font-bold">Properties</p>
-                                        <p className="text-xs text-gray-400 mt-1">Component properties</p>
-                                    </div>
-                                    <div className="h-full p-4" style={{ background: '#455a64', color: 'white' }}>
-                                        <p className="font-bold">Console</p>
-                                        <p className="text-xs text-gray-400 mt-1">Debug console</p>
-                                    </div>
-                                </SplitPane>
-                            </SplitPane>
-                        </SplitPane>
-                    </div>
-                </CardContent>
-            </Card>
+            <Facts
+                items={[
+                    {
+                        title: 'Sizes in pixels or percent',
+                        text: 'Start at 220 or at 30%. A percentage keeps its share when the window changes.',
+                    },
+                    {
+                        title: 'Limits you set',
+                        text: 'minWidth and maxWidth side by side, minHeight and maxHeight stacked. The divider stops there.',
+                    },
+                    {
+                        title: 'Works from the keyboard',
+                        text: 'The divider takes focus. Arrows move it 1% or 10px, Home and End jump to the limits.',
+                    },
+                ]}
+            />
         </div>
     );
 }

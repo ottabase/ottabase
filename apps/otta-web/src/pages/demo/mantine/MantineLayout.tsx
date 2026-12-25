@@ -1,31 +1,23 @@
-import { appConfig } from '@/ottabase/config';
-import { themeAtom } from '@/ottabase/state/appState';
-import { MANTINE_DEMO_COLOR_DEFAULT, MANTINE_DEMO_THEME_COLORS, ProviderUIMantine } from '@ottabase/ui-mantine';
+import { ProviderUIMantine, type MantineThemePreset } from '@ottabase/ui-mantine';
 import { atom, useAtomValue } from 'jotai';
+import { useTheme } from 'next-themes';
+import type { ReactNode } from 'react';
 
-// Mantine theme preset (local to this demo component)
-export type MantineThemePreset =
-    | 'mantine-slate'
-    | 'mantine-graphite'
-    | 'mantine-azure'
-    | 'mantine-aurora'
-    | 'mantine-artisan';
+/** The element that carries Mantine's variables on the demo page, so its paints reach them. */
+export const MANTINE_SCOPE = 'data-mantine-scope';
 
-export const mantineThemePresetAtom = atom<MantineThemePreset>('mantine-slate');
+export const mantineThemePresetAtom = atom<MantineThemePreset>('app');
 
-export function MantineLayout({ children }: { children: React.ReactNode }) {
-    const globalTheme = useAtomValue(themeAtom);
-    const mantineThemePreset = useAtomValue(mantineThemePresetAtom);
-
-    const validTheme = globalTheme === 'light' || globalTheme === 'dark' ? globalTheme : 'light';
+/** Mantine for one route. Nothing outside it loads Mantine or changes when it does. */
+export function MantineLayout({ children }: { children: ReactNode }) {
+    const { resolvedTheme } = useTheme();
+    const preset = useAtomValue(mantineThemePresetAtom);
 
     return (
         <ProviderUIMantine
-            storagePrefix={appConfig.storage.prefix}
-            themeColors={MANTINE_DEMO_THEME_COLORS}
-            primaryColor={MANTINE_DEMO_COLOR_DEFAULT}
-            baseTheme={mantineThemePreset}
-            colorScheme={validTheme}
+            colorScheme={resolvedTheme === 'dark' ? 'dark' : 'light'}
+            baseTheme={preset}
+            scope={`[${MANTINE_SCOPE}]`}
         >
             {children}
         </ProviderUIMantine>
