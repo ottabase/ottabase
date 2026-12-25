@@ -67,6 +67,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ui-mantine` stays on its page.** One visit to a page with Mantine restyled the whole app until a reload.
   It wears the app's brand by default (`app`), `themeOverride` merges, and `storagePrefix`, `MANTINE_DEMO_COLOR_DEFAULT`
   and `MANTINE_DEMO_THEME_COLORS` are gone.
+- **Migrations show the difference first.** Opening the page used to change the database. It now asks what would change
+  (`POST /api/ottaorm/init` with `{ "dryRun": true }`), lists it table by table, and a button names the change it makes.
+  Two people pressing at once are safe: a run holds a lease in `_ottabase_migration_lease`, and the second one waits,
+  then finds nothing to do or gets 409 `MIGRATION_RUNNING`. The audit log records a run only when it changed something.
+  `@ottabase/ottaorm` exports `planInit` and `withMigrationLease`, results also carry `indexesCreated`, `tablesRebuilt`,
+  `columnsDropped`, `columnsBlocked` and `failures`, and a failed read of the tables is an error instead of "no tables".
 - **`@ottabase/docs`**: `notFound` on `DocsLayout`. It no longer renders a `<main>`, because the app around it has one.
 - **`@ottabase/legal`**: a value that is still a placeholder counts as missing. Its clause is left out, and one line
   under the title says that the document is a draft and what is not set. `missingFromLegalConfig()` gives the list.
