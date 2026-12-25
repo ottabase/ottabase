@@ -43,14 +43,17 @@ describe('LeadForm', () => {
             expect(tag, name).toContain('required=""');
         }
         expect(html).toContain('>Name</label>');
-        expect(html).toContain('>Send message</button>');
+        // The hidden second label holds the button's width while it sends.
+        expect(html).toMatch(
+            /<button[^>]*><span class="grid"><span[^>]*>Send message<\/span><span class="[^"]*invisible">Sending…</,
+        );
     });
 
     it('asks a signup for an email only, labelled for screen readers', () => {
         const html = render('signup', { buttonLabel: 'Subscribe' });
         expect(html).not.toContain('name="name"');
         expect(html).toContain('class="sr-only"');
-        expect(html).toContain('>Subscribe</button>');
+        expect(html).toMatch(/<button[^>]*>.*>Subscribe<\/span>/);
     });
 
     it('hides the bot trap from people and assistive tech', () => {
@@ -78,6 +81,19 @@ describe('leadDigest', () => {
         expect(body).toContain('&#60;script&#62;');
         expect(body).not.toMatch(/\{\{|\}\}/);
         expect(body).toContain('href="https://admin.acme.dev/admin/content/landing/leads"');
-        expect(leadDigest('<Acme>', [nasty]).header).toContain('&#60;Acme&#62;: a new form entry');
+        expect(leadDigest('Acme', [lead({ name: '<Eve>' })]).header).toBe('&#60;Eve&#62; wrote to you');
+    });
+
+    it('says who, what and when, and leaves one paragraph that is only a link for the button', () => {
+        const { header, body } = leadDigest(
+            'Acme',
+            [lead({ message: 'Line one\nline two' }), lead({ kind: 'signup', name: '', message: '' })],
+            'https://admin.acme.dev/inbox',
+        );
+        expect(header).toBe('2 new entries');
+        expect(body).toContain('Line one<br>line two');
+        expect(body).toContain('New signup');
+        expect(body).toContain('Sent from /contact on 11 October 2026 at 09:00 UTC');
+        expect(body.match(/<p><a /g)).toHaveLength(1);
     });
 });

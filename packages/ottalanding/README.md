@@ -1,291 +1,225 @@
 # @ottabase/ottalanding
 
-Database-backed landing sites for Ottabase apps. The whole marketing site is typed content in D1: site settings,
-navigation, footer and every page's sections. It is edited in otta-web's admin and rendered by one of three themes.
-Switching theme never touches content.
+Holds your marketing site as content: pages made of sections, menus and settings, which you edit in the admin and show
+in one of three themes. Reach for it when you want a public site beside your app, and want to change it without a
+deploy.
 
-```text
-otta-web admin (/admin/content/landing) ──writes──▶ D1 (landing_sites, landing_pages) ◀──reads── apps/otta-landing
-                                                     │
-                                       @ottabase/ottalanding (models + contracts + themes)
-```
+The site itself is a small Next.js app, [`apps/otta-landing`](../../apps/otta-landing/README.md). Its manual has the
+deploy, the search engine side and the keys for the bot check. A [blog](../ottablog/README.md) is another package.
 
-## What's in the box
-
-| Entry                          | Contents                                                                                                              |
-| ------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
-| `@ottabase/ottalanding`        | Headless: `LandingSite` / `LandingPage` models, tables, section catalog, Zod schemas, theme metadata, starter content |
-| `@ottabase/ottalanding/schema` | The Drizzle tables only (for migration registries)                                                                    |
-| `@ottabase/ottalanding/react`  | `LandingView` (server-safe page renderer) and `LandingPreview` (client, scaled admin preview)                         |
-
-The package ships TypeScript source and has no build step (the src-exports carve-out in `AGENTS.MD`). Apps that render
-it must transpile it and include `packages/ottalanding/src/**` in their Tailwind `content`.
-
-## Content model
-
-**Site** (`landing_sites`, one row per app, `settings` JSON): name, tagline, theme, logo, favicon, brand color, public
-URL, navigation links, a nav button, footer links and a footer note.
-
-**Page** (`landing_pages`, unique per `(app_id, path)`): path, title, description, published flag, and an ordered
-`sections` JSON array.
-
-**Sections**, an opinionated catalog where each type has the fields a good landing page needs:
-
-| Type           | Fields                                                                                              |
-| -------------- | --------------------------------------------------------------------------------------------------- |
-| `hero`         | eyebrow, headline\*, subheadline, buttons, image, image description                                 |
-| `logos`        | heading, logos (name\*, logo image)                                                                 |
-| `features`     | heading, intro, features (title\*, description\*)                                                   |
-| `testimonials` | heading, quotes (quote\*, name\*, role, photo)                                                      |
-| `pricing`      | heading, intro, plans (name\*, price\*, period, description, included lines, button, featured flag) |
-| `faq`          | heading, questions (question\*, answer\*)                                                           |
-| `cta`          | heading\*, supporting line, buttons                                                                 |
-| `contact`      | heading, intro, button label, thank-you message (the form asks for name, email and message)         |
-| `signup`       | heading, intro, button label, thank-you message (one email field: a waitlist or newsletter)         |
-| `text`         | heading, body\* (paragraphs separated by blank lines)                                               |
-
-### One descriptor, three jobs
-
-Every shape is declared once as **field descriptors** (`SECTIONS[type].fields`, `SITE_FIELDS`). From that one
-declaration:
-
-- `Data<F>` derives the TypeScript type (`SectionData<'pricing'>` requires `name` and `price`, and `featured` is a
-  boolean),
-- `toZod(F)` builds the runtime validator used by the models (server) and the admin (browser),
-- otta-web's `FieldsForm` renders the editing form.
-
-Adding a field is a one-line change, and the type, the validation and the admin form all follow.
-
-Links accept `https://`, site-relative `/path` (not protocol-relative), `#anchor`, `mailto:` and `tel:`. A field marked
-`absolute` (the site's public URL) accepts only a full `http(s)://host` address. Every rendered href and outside image
-address also goes through `sanitizeUrl`.
-
-**Images** (`kind: 'image'`: hero `image`, a logo's `logo`, a quote's `avatar`, the site's `logo` and `favicon`, the
-social image's `background` and `image`) hold a `FileSource` from `@ottabase/utils/media`. A media library pick or
-upload is stored as a `StoredFile` (`{ key, width, height, variants }`), never as a URL; an address typed in stays the
-trimmed string (`https://…` or `/path`). Validation takes a well-formed stored file (`isStoredFile`), such an address,
-or empty. URLs are built at render time on the configured public files base (`configureMedia`), so moving the bucket to
-a custom domain moves every image. The themes render through `imageSources()`: the WebP renditions in `srcSet`, with a
-`sizes` that fits each slot (the hero at its column width, logos `10rem`, quote photos `2.5rem`, the site logo `12rem`).
-Places that need one absolute URL (og:image, JSON-LD) use `fileUrl(image)`, the original. The landing app binds the same
-public R2 bucket and serves `/api/files/public/<key>` too. An image field may name an `altKey`: picking a library image
-fills that description field from the image's alt text while it is still empty. **Colors** (`kind: 'color'`) are
-`#rrggbb`, or empty for the theme's own.
-
-```ts
-import { imageSources, type StoredFile } from '@ottabase/utils/media';
-
-// A hero image picked from the media library: a 2400px original with all three renditions.
-const image: StoredFile = {
-    key: 'otta-web/media/0123456789abcdef0123456789abcdef.png',
-    width: 2400,
-    height: 1200,
-    variants: ['thumb', 'card', 'full'],
-};
-imageSources(image).srcSet; // '…/thumb.webp 160w, …/card.webp 640w, …/full.webp 1600w' (the original is not offered)
-```
-
-**Stored data is read leniently.** Rules can tighten over time, so `getSettings()` uses `parseLenient()`: every valid
-setting is kept, invalid list items are dropped, and only a field that no longer fits falls back to its starter value.
-One bad field can never revert the whole site. Stored sections work the same way: `parseSections()` drops only the
-invalid section.
-
-**Accessibility:** every page has exactly one `<h1>`: the first hero's headline (later heroes render `<h2>`), or a
-visually hidden title (`<LandingView title>`) when a page has no hero. Hero images use their **image description** as
-`alt`, and are treated as decorative when it's empty.
-
-## Models
-
-```ts
-import { LandingPage, LandingSite } from '@ottabase/ottalanding';
-
-await LandingSite.findForApp(appId); // public read; null until set up, never writes
-await LandingSite.ensureForApp(appId); // admin/init: seeds starter settings + pages once (idempotent)
-await LandingSite.saveSettings(appId, input); // validates; throws DomainValidationError with fieldErrors
-site.getSettings(); // validated settings, field by field (see above)
-
-await LandingPage.findPublished(appId, '/pricing'); // public read
-await LandingPage.publishedPaths(appId); // [{ path, updatedAt }] for the sitemap
-await LandingPage.forApp(appId);
-await LandingPage.createFor(appId, input); // validates, unique path → PATH_TAKEN
-await LandingPage.updateFor(appId, id, input); // null if the page is not in this app
-await LandingPage.deleteFor(appId, id); // the home page can't be deleted (HOME_PAGE_REQUIRED)
-await LandingPage.previewTokenFor(appId, id, reset?); // draft preview-link token; reset retires old links
-await LandingPage.findForPreview(appId, path, token); // the page whose token matches, published or not
-page.toPage(); // plain data; stored sections that no longer match the catalog are dropped
-```
-
-Validation failures throw the ORM's `DomainValidationError` with dotted field paths (`sections.2.data.items.0.title`),
-which the admin shows on the exact input.
-
-**Scoping:** content is app-global and platform-owned, like brand data, so it's keyed by `appId` only. The app always
-comes from server configuration, never from the request.
-
-## Leads (contact and signup forms)
-
-The `contact` and `signup` sections render `LeadForm` (`@ottabase/ottalanding/react`, a client component each theme
-styles). It posts JSON to `LEAD_ENDPOINT` (`/api/leads`, served by the landing app), which checks
-`LandingLead.overLimit(appId, ipHash)` and the bot check, then calls `LandingLead.submit(appId, body, { ipHash })` and
-stores a `landing_leads` row in the shared D1.
-
-```ts
-await LandingLead.overLimit(appId, ipHash); // true once this network sent LEAD_RATE_LIMIT.max in the window (429)
-await LandingLead.submit(appId, input, { ipHash }); // 'stored' | 'ignored'; field errors throw (422)
-await LandingLead.inbox(appId, { kind, limit, offset }); // { leads, total, unread }, newest first
-await LandingLead.setRead(appId, id, read);
-await LandingLead.deleteFor(appId, id);
-await LandingLead.pendingNotification(appId); // not yet emailed, oldest first
-await LandingLead.markNotified(appId, ids);
-await LandingLead.announceNew(appId, emit); // each entry not yet announced, once, as a LeadCreatedEvent
-leadsToCsv(leads); // spreadsheet export; formula-like cells are defused
-leadDigest(siteName, leads, inboxUrl?); // { subject, header, body } for the notification email, all escaped
-```
-
-**Spam.** Two cheap bot checks: a hidden `website` field people never fill in, and the time spent on the form (under
-`LEAD_MIN_FILL_MS`, a person can't have typed it). Either one makes `submit` return `ignored`. The visitor still sees
-the thank-you, so a bot learns nothing. On top of that, each network (a salted SHA-256 of app + IP, never the IP itself)
-is limited to `LEAD_RATE_LIMIT` entries per window: `overLimit` turns true and the route answers 429. A repeat signup
-for the same email is accepted but stored once.
-
-**Turnstile.** `LeadForm` renders Cloudflare's widget (`useTurnstile` from `@ottabase/ui/turnstile`, action
-`LEAD_TURNSTILE_ACTION`, `lead`) above its button and sends the token with the submit. It reads the site key from the
-`<meta name="turnstile-site-key">` the host page renders, after mount, so the server render and hydration agree. Without
-that meta tag the widget is absent and no header is sent. The route checks the token after the rate limit
-(`requireHuman` from `@ottabase/cf/turnstile`); a refusal (403 `TURNSTILE_FAILED`) shows as the form's error.
-
-**Notifications** live in otta-web, where the bus and the mail provider are. An every-minute DB-scheduler task
-(`landing:notify-leads`, seeded on install, visible and pausable in Admin › Cron) does two jobs, each on its own marker
-column, so neither holds the other back. A run with nothing to send writes nothing to KV; it is still one queue message
-a minute, so pause it or slow its expression on an account that is close to its Queues limit:
-
-- **The bus** (`announcedAt`): every new entry goes out once as `lead.created`
-  (`{ leadId, kind, email, name, message, pagePath, at }`, `LeadCreatedEvent`; `at` is when it was stored), oldest
-  first, marked once the emit resolves. Delivery is at-least-once: an entry whose emit throws stays pending for the next
-  run, so subscribers must be idempotent (key on `leadId`).
-- **The digest** (`notifiedAt`): one email of everything new to **Email new form entries to** (`leadEmail`) through
-  `resolveAppMailer`, then those entries are marked notified. With no address set, pending entries are retired without a
-  send, so a later address isn't flooded. With no working mail provider, the task fails visibly and the entries stay
-  pending until mail works; their `lead.created` has gone out regardless.
-
-The admin inbox is at `/admin/content/landing/leads`: filter by messages or signups, read (opening an entry marks it
-read), reply by email, mark unread, delete, and export CSV.
-
-## Social images
-
-The picture link previews show (X, LinkedIn, Slack, iMessage…) is typed content like everything else: `SHARE_FIELDS`
-holds the heading, supporting text, color, `background` image and the rendered `image`. The site has a default card
-(`settings.share`), and any page may have its own (`landing_pages.share`, null means "use the site's").
-
-The admin draws the card in the browser with `drawShareCard(ctx, scene)` from `@ottabase/ottalanding/react` (canvas
-types keep it off the Worker-safe root), a pure function. The editor's live canvas and the uploaded PNG come from the
-same call, so what you see is exactly what gets shared:
-
-- 1200×630; the heading uses the theme's heading font (`themeFonts()`) at the largest size that fits three lines;
-- the color defaults to the brand color, else the theme's accent (`themeAccent()`), with ink chosen by contrast;
-- a background image is drawn cover-fit under a dark shade, with white text on top;
-- the logo and domain sit in the top row, and the site name is left out when the heading already is the name.
-
-otta-web stores the PNG through its files service as a `share-image` file (`POST /api/landing/share-image`, type and
-size checked there; that purpose makes no renditions) and answers with its `StoredFile`, which the card keeps as
-`image`. Every render is a new file at a new key, so caches never serve a stale one; once a save points at the new one,
-the previous image is deleted, and a deleted page's image goes with it. The site's card is re-rendered on every settings
-save and theme switch; a page's on every save of that page.
-
-## Themes
-
-| Theme       | Preset     | Character                                                                                                    |
-| ----------- | ---------- | ------------------------------------------------------------------------------------------------------------ |
-| `launch`    | `neo`      | Modern SaaS: frosted sticky nav, centered hero, split features, tiered pricing, solid closing panel          |
-| `editorial` | `rose`     | Long-form magazine: side navigation, large serif, logos as a sentence, pricing as a menu, drop cap on prose  |
-| `bold`      | `midnight` | Dark and loud: oversized type, logo ticker (respects reduced motion), bento features, inverted featured plan |
-
-A theme is a Brand Engine preset for colours, type and radius, plus its own React components: a `Shell` (navigation and
-footer) and one component per section type. `themeStyles(themeId, selector, brandColor?)` returns the preset's tokens
-for **both** colour schemes. Use `:root` on the live site and a scoping selector for previews.
-
-A **brand color** replaces the preset's accent (`--primary`, `--ring`) through Brand Engine overrides.
-`--primary-foreground` becomes whichever of white or near-black has the higher WCAG contrast on it (`readableOn()`). The
-site's **logo** appears in every theme's navigation (`SiteBrand`), next to the name unless "the logo already shows the
-site name" is on, in which case the name becomes the logo's alt text.
-
-```tsx
-import { getTheme, SCHEME_STORAGE_KEY, themeStyles } from '@ottabase/ottalanding';
-import { LandingView } from '@ottabase/ottalanding/react';
-import { sanitizeJsonForScript } from '@ottabase/utils/sanitize';
-
-// Fixed markup declared in the file that renders it, which the sanitized-inner-html lint rule accepts.
-const SCHEME_INIT_SCRIPT = `try{var s=localStorage.getItem(${sanitizeJsonForScript(SCHEME_STORAGE_KEY)});if(s==='light'||s==='dark')document.documentElement.setAttribute('data-scheme',s)}catch(e){}`;
-
-const theme = getTheme(site.theme);
-const { css, fonts } = themeStyles(theme.id); // inject in <head>
-<html data-scheme={theme.scheme} suppressHydrationWarning>
-    <head>
-        <script dangerouslySetInnerHTML={{ __html: SCHEME_INIT_SCRIPT }} /> {/* before the styles */}…
-    </head>
-    <LandingView site={site} sections={page.sections} currentPath="/pricing" />
-</html>;
-```
-
-### Light and dark
-
-Every theme has a designed default (Launch and Editorial are light, Bold is dark) and a full palette for the other mode,
-taken from its preset.
-
-- **Visitors** switch with the toggle in the navigation (`SchemeToggle`). It sets `data-scheme` on `<html>` and saves
-  the choice in `localStorage` under `ottalanding.scheme`.
-- **First paint** is already correct: the layout's `SCHEME_INIT_SCRIPT` re-applies a saved choice before the stylesheet
-  paints. Without a saved choice, the theme's default (server-rendered as `data-scheme`) stays.
-- **CSS:** `selector` holds the default palette, and `selector[data-scheme="light|dark"]` pins either one. Components
-  use only design tokens, so nothing inside a theme needs a `dark:` variant.
-- **Admin preview:** `<LandingPreview scheme="dark">` renders a page in either mode inside its own scoped frame.
-
-All three themes share:
-
-- a light/dark switch in the navigation
-- sanitized links, with external links opening in a new tab
-- a JS-free `<details>` mobile menu
-- visible focus rings
-- `aria-current` on the active nav link
-- an anchor id on the first section of each type, so `/#pricing` works
-
-### Adding a theme
-
-1. Add an entry to `THEMES` (`src/themes.ts`) with a built-in preset and color scheme.
-2. Create `src/react/themes/<id>.tsx` exporting a `ThemeComponents` object (a `Shell` plus all eight sections;
-   TypeScript enforces completeness).
-3. Register it in `THEME_COMPONENTS` (`src/react/view.tsx`).
-
-The admin theme picker, the validation and the site renderer pick it up automatically.
-
-### Adding a section type
-
-Add it to `SECTIONS` (`src/sections.ts`), then implement it in every theme. TypeScript lists each theme that is missing
-it.
-
-## App integration (otta-web)
-
-Listed in `ottabase/packages.ts` as `createOttalandingPackage({ routes, cron })` (`ottabase/packages/ottalanding.ts`):
-
-- tables, models and a defensive app-scoped, platform-admin RLS policy from the manifest (generic CRUD default-denies
-  the models)
-- tables re-exported from `db/schema.ts` for drizzle-kit
-- the `landing:notify-leads` cron handler (`lead.created` on the app's bus, and the digest), seeded every minute on
-  install; saving a notification address adds the admin inbox URL to its payload
-- `/api/landing` routes, platform admin only (including `POST /share-image` for rendered social images)
-- admin pages at `/admin/content/landing`
-- starter content seeded by `/api/ottaorm/init`
-
-## Testing
+## Install
 
 ```bash
-pnpm --filter @ottabase/ottalanding test
+pnpm otta add ottalanding my-app
+pnpm otta new landing my-site --web my-app
 ```
 
-The model tests run against a real in-memory SQLite database (`node:sqlite` behind a D1-shaped shim) and create the
-tables through OttaORM's own auto-migration. They cover constraints, JSON casts and app isolation. The theme tests
-server-render every theme with the starter content and check link sanitization, anchors and each image slot's
-`srcSet`/`sizes`.
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/ottalanding.ts`, the
+line in the package list and the admin pages. The second command makes the site and points it at the same database. Then
+[run the migrations](../kernel/README.md#install-packages-in-an-app) to create the tables. They also make a first site,
+with pages for you to change. otta-web already has it. No preset does.
 
-## License
+## Quick example
 
-MIT
+Open Admin > Content > Landing site, change a headline and save. The next visit to the site shows it.
+
+The site reads the pages like this:
+
+```tsx
+import { LandingPage, LandingSite } from '@ottabase/ottalanding';
+import { LandingView } from '@ottabase/ottalanding/react';
+
+export async function render(appId: string, path: string) {
+    const site = await LandingSite.findForApp(appId);
+    const page = await LandingPage.findPublished(appId, path);
+    if (!site || !page) return null;
+    const { title, sections } = page.toPage();
+    return <LandingView site={site.getSettings()} sections={sections} currentPath={path} title={title} />;
+}
+```
+
+Take `appId` from the server's settings, never from the request.
+
+## Build a page
+
+A page has a path, a title and a list of sections. These are the sections:
+
+| Type           | For                                                             |
+| -------------- | --------------------------------------------------------------- |
+| `hero`         | What it is, with buttons and a picture                          |
+| `logos`        | Who uses it                                                     |
+| `features`     | What it does, up to 12                                          |
+| `testimonials` | What people say                                                 |
+| `pricing`      | Plans, up to 4, one of them marked                              |
+| `faq`          | Questions, up to 20                                             |
+| `cta`          | One more nudge, with buttons                                    |
+| `contact`      | A form with name, email and message                             |
+| `signup`       | A form with one email field, for a waiting list or a newsletter |
+| `text`         | Plain paragraphs, for a page such as About                      |
+
+- The first section of each type can be linked to: `/#pricing`.
+- A page is a draft until you publish it. "Share preview" in the editor makes a private link to a draft, and "Reset
+  link" ends all earlier ones.
+- The home page stays at `/`. You can unpublish it, not delete it.
+
+## Choose a theme
+
+| Theme       | Looks like                                                                               |
+| ----------- | ---------------------------------------------------------------------------------------- |
+| `launch`    | A software launch: cobalt on white, with bars that climb behind the headline             |
+| `editorial` | A magazine: oxblood on rose paper, contents down the side, prices set like a menu        |
+| `bold`      | A poster: yellow on aubergine, with type from edge to edge that widens under the pointer |
+
+You can change it at any time. The content stays the same. A brand colour in the settings takes the place of the theme's
+own, and the text on it turns light or dark by itself.
+
+Each theme has a light and a dark side, and visitors can switch. Text stands out by at least 4.5 to 1 on both. The menu
+on a phone opens without JavaScript.
+
+The logo stands beside the name of the site. If the logo already shows the name, say so in the settings, and the name
+becomes its description.
+
+## Receive messages and sign-ups
+
+Entries from the two forms land under Admin > Content > Landing site, in the inbox. There you read, answer, delete and
+export them.
+
+To get them by mail, fill in "Send new entries to" in the site's settings. One mail collects what is new.
+
+Your code can hear of each entry too, as `lead.created` on the [bus](../events/README.md):
+
+```typescript
+import type { Subscription } from '@ottabase/events';
+import type { LeadCreatedEvent } from '@ottabase/ottalanding';
+
+export const addToList: Subscription<CloudflareEnv, LeadCreatedEvent> = {
+    event: 'lead.created',
+    handler: async ({ payload }) => {
+        if (payload.kind === 'signup') console.log(payload.leadId, payload.email);
+    },
+};
+```
+
+An entry can come twice, so remember its `leadId`.
+
+The task `landing:notify-leads` does both, once a minute. If your Queues limit is tight, make it slower under Admin >
+Infrastructure > Scheduled tasks. Without a working mail provider the task fails, and the entries wait.
+
+### Spam
+
+A hidden field and a form filled in within 2.5 seconds give a bot away. It sees the thank-you, and nothing is stored.
+One network can send 5 entries in 10 minutes. Its address is kept only as a hash. For more, switch on
+[Turnstile](../../apps/otta-landing/README.md#contact-and-signup-forms).
+
+## Make the picture for shared links
+
+Chats and social sites show a picture for a link. The admin draws it, 1200 by 630 pixels, from a heading, a line and a
+background in the theme's own look. There is one for the site, and a page can have its own. It is drawn again each time
+you save.
+
+## Add a field or a section
+
+Every field is declared once, in `src/sections.ts` for sections and in `src/site.ts` for the settings. The type, the
+check and the form in the admin all come from there:
+
+```typescript
+import { defineFields } from '@ottabase/ottalanding';
+
+export const team = defineFields({
+    heading: { kind: 'text', label: 'Heading', required: true },
+    people: {
+        kind: 'list',
+        label: 'People',
+        itemLabel: 'Person',
+        max: 12,
+        fields: {
+            name: { kind: 'text', label: 'Name', required: true },
+            photo: { kind: 'image', label: 'Photo' },
+        },
+    },
+});
+```
+
+A new section also needs a component in each theme. TypeScript tells you which are missing.
+
+The kinds are `text`, `textarea`, `url`, `email`, `image`, `color`, `boolean`, `select`, `lines`, `list` and `group`. An
+image holds a [stored file](../ottaupload/README.md) or an address, and never an address of a stored file, so your files
+can move.
+
+## Add a theme
+
+1. Add it to `THEMES` and its look to `LOOKS`, both in `src/themes.ts`: two fonts, a light and a dark palette, the
+   corners.
+2. Write `src/react/themes/<id>.tsx`, with a `Shell` for the menu and the footer and one component for each section.
+3. List it in `THEME_COMPONENTS` in `src/react/view.tsx`.
+
+Use the tokens of the [brand](../brand-engine/README.md), and no `dark:` classes. Let the layout follow the width of its
+container (`@3xl:`), not of the window, or the preview in the admin will be wrong.
+
+To use a theme in an app of your own, let Tailwind read the package, or it has no styles:
+
+```css
+@source '../../../packages/ottalanding/src';
+```
+
+Then put `themeStyles(theme, ':root', brandColor)` in the head: it has the styles and the fonts.
+`apps/otta-landing/app/layout.tsx` shows how, with the visitor's light or dark choice from the first paint. For stored
+pictures, tell `configureMedia` where your files are, as `lib/content.ts` does there.
+
+To show a page inside your own admin, use `LandingPreview`. It takes what `LandingView` takes, and `scheme` and `width`.
+With `onPick` a click on a section gives you its id, `nameOf` puts a word on its frame, and `focusId` brings one into
+view inside the element in `scroller`.
+
+## Reference
+
+### Entry points
+
+| Import                         | Holds                                                            |
+| ------------------------------ | ---------------------------------------------------------------- |
+| `@ottabase/ottalanding`        | The models, the sections, the themes, `createOttalandingPackage` |
+| `@ottabase/ottalanding/react`  | `LandingView`, `LandingPreview`, `SchemeToggle`, `drawShareCard` |
+| `@ottabase/ottalanding/schema` | The tables                                                       |
+
+The package is TypeScript source, so a Next.js app needs it in `transpilePackages`.
+
+### Models
+
+| Method                                                    | Does                                                      |
+| --------------------------------------------------------- | --------------------------------------------------------- |
+| `LandingSite.findForApp(appId)`                           | The site, or `null`                                       |
+| `LandingSite.ensureForApp(appId)`                         | The site, made first if there is none                     |
+| `LandingSite.saveSettings(appId, input)`                  | Checks and saves the settings                             |
+| `LandingPage.findPublished(appId, path)`, `forApp(appId)` | A page for visitors, and all pages                        |
+| `LandingPage.createFor`, `updateFor`, `deleteFor`         | Change pages. An address that is taken gives `PATH_TAKEN` |
+| `LandingPage.findForPreview(appId, path, token)`          | A draft, for a private link                               |
+| `LandingPage.publishedPaths(appId)`                       | For a sitemap                                             |
+| `LandingLead.submit(appId, input, { ipHash })`            | Takes an entry: `stored` or `ignored`                     |
+| `LandingLead.overLimit(appId, ipHash)`                    | Whether this network has sent too many                    |
+| `LandingLead.inbox(appId, { kind, limit, offset })`       | The entries                                               |
+
+Something wrong in the input throws a `DomainValidationError` that names the field, such as
+`sections.2.data.items.0.title`.
+
+### Tables
+
+`landing_sites`, `landing_pages` and `landing_leads`. They belong to an app, not to an organization, and only platform
+administrators can change them.
+
+### Routes
+
+`/api/landing` in the web app, for platform administrators. `POST /api/leads` in the landing app, for everybody.
+
+### Scheduled tasks
+
+`landing:notify-leads`, every minute.
+
+### Events
+
+`lead.created` carries `leadId`, `kind` (`contact` or `signup`), `email`, `name`, `message`, `pagePath` and `at`.
+
+## Limits
+
+- The sections of one page may have 512 KB together.
+- When a rule gets stricter, a stored section that no longer fits is left out, and the rest of the page stays.
+- The two apps must have the same database, the same public bucket and the same app id.
+- No theme loads content from another place. For anything the sections cannot say, write a page in the Next.js app.

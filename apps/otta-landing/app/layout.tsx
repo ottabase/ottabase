@@ -45,7 +45,14 @@ export default async function RootLayout({ children }: { children: React.ReactNo
     return (
         // data-scheme starts as the theme's default; the inline script swaps in the visitor's
         // saved light/dark choice before first paint (hence suppressHydrationWarning).
-        <html lang="en" data-scheme={theme.scheme} suppressHydrationWarning>
+        <html
+            lang="en"
+            data-scheme={theme.scheme}
+            // In-page links glide; Next.js reads the attribute to switch that off while it changes pages.
+            data-scroll-behavior="smooth"
+            className="motion-safe:scroll-smooth"
+            suppressHydrationWarning
+        >
             <head>
                 <script dangerouslySetInnerHTML={{ __html: SCHEME_INIT_SCRIPT }} />
                 <style id="landing-theme" dangerouslySetInnerHTML={{ __html: sanitizeCssForStyleTag(css) }} />

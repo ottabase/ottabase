@@ -4,7 +4,7 @@
  */
 
 import { SHARE_CARD_SIZE } from './share-card';
-import { readableOn } from './themes';
+import { readableOn, type ThemeId } from './themes';
 
 /** What `drawShareCard` needs: the card's text and colors, already-loaded images, and font families. */
 export type ShareCardScene = {
@@ -18,6 +18,8 @@ export type ShareCardScene = {
     /** Shown top-right, e.g. `acme.dev`. */
     domain?: string;
     fonts: { heading: string; body: string };
+    /** Sets the heading in the theme's own voice and adds its figure. Without one the card is plain. */
+    theme?: ThemeId;
 };
 
 /** The slice of CanvasRenderingContext2D the card uses (lets tests pass a fake). */
@@ -80,13 +82,53 @@ function cover(img: { width: number; height: number }, w: number, h: number) {
     return [(img.width - sw) / 2, (img.height - sh) / 2, sw, sh] as const;
 }
 
-const PAD = 80;
+const PAD = 72;
+
+/** How each theme speaks on a card: the cut of its heading face, its largest size and its line height. */
+const VOICES: Record<ThemeId | 'plain', { cut: string; max: number; leading: number }> = {
+    plain: { cut: '700', max: 108, leading: 1.06 },
+    launch: { cut: '800', max: 112, leading: 1 },
+    editorial: { cut: '400', max: 128, leading: 0.98 },
+    bold: { cut: '900 extra-condensed', max: 184, leading: 1 },
+};
+
+/** Every cut a card is written in, as CSS font shorthands: a canvas draws a fallback for one not loaded yet. */
+export function shareCardFonts({ theme, fonts }: Pick<ShareCardScene, 'theme' | 'fonts'>): string[] {
+    return [
+        `${VOICES[theme ?? 'plain'].cut} 76px "${fonts.heading}"`,
+        `600 34px "${fonts.body}"`,
+        `500 34px "${fonts.body}"`,
+    ];
+}
+
+/** The theme's figure, in the ink at low strength, so it never fights the words over it. */
+function drawFigure(ctx: Ctx, theme: ThemeId | undefined, W: number, H: number): void {
+    if (theme === 'launch') {
+        // The climbing bars, from the baseline of the card up its right side.
+        const bars = 26;
+        const width = W / bars;
+        for (let n = 0; n < bars; n++) {
+            const t = n / (bars - 1);
+            const height = H * (0.02 + 0.9 * t ** 2.6);
+            ctx.globalAlpha = 0.03 + 0.17 * t;
+            // Whole pixels: a bar on a half pixel shows a seam beside the next one.
+            const x = Math.round(n * width);
+            ctx.fillRect(x, Math.round(H - height), Math.round((n + 1) * width) - x, Math.ceil(height));
+        }
+    } else if (theme === 'editorial') {
+        // The two rules under a magazine's name.
+        ctx.fillRect(PAD, 132, W - PAD * 2, 4);
+        ctx.fillRect(PAD, 141, W - PAD * 2, 1);
+    }
+    ctx.globalAlpha = 1;
+}
 
 /** Draw the card onto a 1200×630 context. Pure: everything it needs arrives in `scene`. */
 export function drawShareCard(ctx: Ctx, scene: ShareCardScene): void {
     const { width: W, height: H } = SHARE_CARD_SIZE;
     const withImage = Boolean(scene.background?.width);
     const ink = withImage ? '#ffffff' : readableOn(scene.color);
+    const voice = VOICES[scene.theme ?? 'plain'];
 
     ctx.save();
     ctx.globalAlpha = 1;
@@ -97,27 +139,23 @@ export function drawShareCard(ctx: Ctx, scene: ShareCardScene): void {
 
     if (withImage && scene.background) {
         ctx.drawImage(scene.background, ...cover(scene.background, W, H), 0, 0, W, H);
-        // Darken toward the text side so white type always reads, whatever the photo.
-        const shade = ctx.createLinearGradient(0, 0, W, 0);
-        shade.addColorStop(0, 'rgba(0,0,0,0.78)');
-        shade.addColorStop(0.65, 'rgba(0,0,0,0.45)');
-        shade.addColorStop(1, 'rgba(0,0,0,0.2)');
+        // Darker toward the foot, where the words are, so white type reads on any photo.
+        const shade = ctx.createLinearGradient(0, 0, 0, H);
+        shade.addColorStop(0, 'rgba(0,0,0,0.5)');
+        shade.addColorStop(0.35, 'rgba(0,0,0,0.38)');
+        shade.addColorStop(1, 'rgba(0,0,0,0.82)');
         ctx.fillStyle = shade;
         ctx.fillRect(0, 0, W, H);
-    } else {
-        // A quiet tint circle so a flat color still feels designed.
-        ctx.globalAlpha = 0.08;
         ctx.fillStyle = ink;
-        ctx.beginPath();
-        ctx.arc(W - 120, 90, 300, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
+    } else {
+        ctx.fillStyle = ink;
+        drawFigure(ctx, scene.theme, W, H);
     }
 
-    // Brand row: logo (or just the name) on the left, the domain on the right.
-    ctx.fillStyle = ink;
+    // Brand row: logo (or just the name) on the left, the domain on the right. Set large: the card
+    // is mostly seen 300 pixels wide.
     let x = PAD;
-    const rowY = 72;
+    const rowY = 60;
     if (scene.logo?.width) {
         const h = 56;
         const w = Math.min((scene.logo.width / scene.logo.height) * h, 280);
@@ -126,51 +164,46 @@ export function drawShareCard(ctx: Ctx, scene: ShareCardScene): void {
     }
     // When the heading already is the site's name (the site's default card), don't say it twice.
     if (scene.heading.trim() !== scene.siteName.trim()) {
-        ctx.font = `600 30px "${scene.fonts.body}", system-ui, sans-serif`;
-        ctx.fillText(scene.siteName, x, rowY + 39);
+        ctx.font = `600 34px "${scene.fonts.body}", system-ui, sans-serif`;
+        ctx.fillText(scene.siteName, x, rowY + 40);
     }
     if (scene.domain) {
-        ctx.globalAlpha = 0.75;
-        ctx.font = `400 26px "${scene.fonts.body}", system-ui, sans-serif`;
+        ctx.font = `500 30px "${scene.fonts.body}", system-ui, sans-serif`;
         ctx.textAlign = 'right';
-        ctx.fillText(scene.domain, W - PAD, rowY + 38);
+        ctx.fillText(scene.domain, W - PAD, rowY + 40);
         ctx.textAlign = 'left';
-        ctx.globalAlpha = 1;
     }
 
-    // Heading: the largest size (76 → 48px) at which it fits in three lines.
+    // Heading: the largest size, down to 48px, at which it fits in three lines and its own height.
     const maxWidth = W - PAD * 2;
-    let size = 76;
+    const sub = scene.subtext?.trim();
+    ctx.font = `500 34px "${scene.fonts.body}", system-ui, sans-serif`;
+    const subLines = sub ? wrapLines(ctx, sub, maxWidth, 2) : [];
+    const subHeight = subLines.length ? 26 + subLines.length * 46 : 0;
+    const room = H - PAD - 168 - subHeight;
+    let size = voice.max;
     let lines: string[] = [];
     for (; size >= 48; size -= 4) {
-        ctx.font = `700 ${size}px "${scene.fonts.heading}", system-ui, sans-serif`;
+        ctx.font = `${voice.cut} ${size}px "${scene.fonts.heading}", system-ui, sans-serif`;
         lines = wrapLines(ctx, scene.heading, maxWidth, 3);
-        if (lines.length <= 3 && !lines.at(-1)?.endsWith('…')) break;
+        const fits = !lines.at(-1)?.endsWith('…') && lines.every((l) => ctx.measureText(l).width <= maxWidth);
+        if (fits && lines.length * size * voice.leading <= room) break;
     }
     size = Math.max(size, 48);
-    const lineHeight = Math.round(size * 1.12);
+    const lineHeight = Math.round(size * voice.leading);
 
-    const sub = scene.subtext?.trim();
-    ctx.font = `400 32px "${scene.fonts.body}", system-ui, sans-serif`;
-    const subLines = sub ? wrapLines(ctx, sub, maxWidth, 2) : [];
-
-    // Sit the text block in the lower part of the card, under a short accent bar.
-    const blockHeight = lines.length * lineHeight + (subLines.length ? 28 + subLines.length * 44 : 0);
-    let y = Math.max(210, H - PAD - blockHeight);
-    ctx.fillRect(PAD, y - 40, 72, 6);
-
-    ctx.font = `700 ${size}px "${scene.fonts.heading}", system-ui, sans-serif`;
+    // The text sits on the foot of the card: the last line of it on the same margin as the sides.
+    let y = H - PAD - subHeight - (lines.length - 1) * lineHeight - (subLines.length ? 0 : Math.round(size * 0.04));
     for (const line of lines) {
+        ctx.fillText(line, PAD - Math.round(size * 0.03), y);
         y += lineHeight;
-        ctx.fillText(line, PAD, y - Math.round(size * 0.22));
     }
     if (subLines.length) {
-        y += 28;
-        ctx.globalAlpha = 0.85;
-        ctx.font = `400 32px "${scene.fonts.body}", system-ui, sans-serif`;
+        y += 26 + 46 - lineHeight;
+        ctx.font = `500 34px "${scene.fonts.body}", system-ui, sans-serif`;
         for (const line of subLines) {
-            y += 44;
-            ctx.fillText(line, PAD, y - 10);
+            ctx.fillText(line, PAD, y);
+            y += 46;
         }
     }
     ctx.restore();

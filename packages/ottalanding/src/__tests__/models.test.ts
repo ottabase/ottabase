@@ -123,7 +123,7 @@ describe('LandingPage', () => {
         const id = page!.get('id') as string;
         const input = { ...page!.toPage(), sections: [{ id: 's1', type: 'hero', data: { title: '' } }] };
         const error = await rejection(LandingPage.updateFor('app-a', id, input));
-        expect(error.fieldErrors['sections.0.data.title']).toEqual(['Required']);
+        expect(error.fieldErrors['sections.0.data.title']).toEqual(['This cannot be empty']);
 
         input.sections[0].data.title = 'Hello';
         const updated = await LandingPage.updateFor('app-a', id, input);

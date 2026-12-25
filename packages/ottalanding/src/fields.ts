@@ -80,7 +80,7 @@ const IMAGE_MESSAGE = 'Upload an image, or use an https:// or /path address';
 function imageToZod(required?: boolean): z.ZodTypeAny {
     const address = z.string().trim().max(2048).regex(IMAGE_OR_EMPTY, IMAGE_MESSAGE);
     const image = z.union([
-        required ? address.min(1, 'Required') : address,
+        required ? address.min(1, 'Choose an image') : address,
         z.custom<StoredFile>(isStoredFile, { message: IMAGE_MESSAGE, fatal: false }),
     ]);
     return required ? image : image.optional();
@@ -99,7 +99,7 @@ function scalarToZod(field: ScalarField): z.ZodTypeAny {
         case 'select':
             return z.enum(field.options.map((o) => o.value) as [string, ...string[]]);
         case 'color':
-            return z.string().trim().regex(COLOR_OR_EMPTY, 'Use a hex color like #2563eb').optional();
+            return z.string().trim().regex(COLOR_OR_EMPTY, 'Use a hex colour like #2563eb').optional();
         case 'image':
             return imageToZod(field.required);
         default: {
@@ -114,7 +114,7 @@ function scalarToZod(field: ScalarField): z.ZodTypeAny {
                     ? s.regex(ABSOLUTE_OR_EMPTY, 'Use a full address starting with https://')
                     : s.regex(HREF_OR_EMPTY, 'Use https://…, /path, #anchor, mailto: or tel:');
             }
-            return field.required ? s.min(1, 'Required') : s.optional();
+            return field.required ? s.min(1, 'This cannot be empty') : s.optional();
         }
     }
 }
@@ -167,7 +167,7 @@ export function parseLenient<S extends Fields>(fields: S, value: unknown, fallba
     return out as Data<S>;
 }
 
-/** Flatten a ZodError into `{ 'items.0.title': ['Required'] }` for form display. */
+/** Flatten a ZodError into `{ 'items.0.title': ['This cannot be empty'] }` for form display. */
 export function fieldErrors(error: z.ZodError): Record<string, string[]> {
     const out: Record<string, string[]> = {};
     for (const issue of error.issues) (out[issue.path.join('.') || '_'] ??= []).push(issue.message);

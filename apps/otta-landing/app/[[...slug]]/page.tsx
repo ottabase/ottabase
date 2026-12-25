@@ -79,7 +79,10 @@ export default async function LandingRoute({ params, searchParams }: Props) {
     }
     return (
         <>
-            <p role="status" className="bg-foreground px-4 py-2 text-center text-sm font-medium text-background">
+            <p
+                role="status"
+                className="text-balance bg-foreground px-5 py-3 text-center text-sm font-medium leading-snug text-background"
+            >
                 Preview: this page isn’t published yet. Only people with this link can see it.
             </p>
             {view}

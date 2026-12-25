@@ -15,7 +15,8 @@ export default async function NotFound() {
                     type: 'hero',
                     data: {
                         title: 'This page doesn’t exist',
-                        subtitle: 'It may have moved, or it hasn’t been published yet.',
+                        subtitle:
+                            'It may have moved, or the address has a letter wrong. Everything else is where it was.',
                         actions: [{ label: 'Go to the home page', href: '/' }],
                     },
                 },

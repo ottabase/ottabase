@@ -12,7 +12,7 @@ import { defineFields, type Data } from './fields';
 export const SHARE_FIELDS = defineFields({
     heading: { kind: 'text', label: 'Heading' },
     subtext: { kind: 'textarea', label: 'Supporting text' },
-    color: { kind: 'color', label: 'Background color', help: 'Defaults to the brand color.' },
+    color: { kind: 'color', label: 'Background colour', help: 'The brand colour, unless you pick one.' },
     background: {
         kind: 'image',
         label: 'Background image',

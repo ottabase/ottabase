@@ -1,7 +1,7 @@
 /**
  * The section catalog: every building block a landing page can be made of.
  *
- * Opinionated on purpose — each section has the fields we think a good landing
+ * Opinionated on purpose: each section has the fields we think a good landing
  * page needs, nothing more. Themes decide how each one looks.
  */
 
@@ -22,30 +22,30 @@ const actions = {
 export const SECTIONS = {
     hero: {
         label: 'Hero',
-        description: 'The headline: what it is, who it is for, and the first call to action.',
+        description: 'What it is, who it is for, and the first thing to do.',
         fields: defineFields({
-            eyebrow: { kind: 'text', label: 'Eyebrow', placeholder: 'New: v2 is out' },
+            eyebrow: { kind: 'text', label: 'Line above it', placeholder: 'Version 2 is out' },
             title: { kind: 'text', label: 'Headline', required: true },
-            subtitle: { kind: 'textarea', label: 'Subheadline' },
+            subtitle: { kind: 'textarea', label: 'Supporting text' },
             actions,
             image: {
                 kind: 'image',
                 label: 'Image',
-                help: 'Optional product shot or illustration.',
+                help: 'A screenshot or a photo. The page works without one.',
                 altKey: 'imageAlt',
             },
             imageAlt: {
                 kind: 'text',
                 label: 'Image description',
-                help: 'What the image shows, for screen readers. Leave empty if it is purely decorative.',
+                help: 'What it shows, for people who cannot see it. Leave empty if it only decorates.',
             },
         }),
     },
     logos: {
         label: 'Logos',
-        description: 'Social proof: companies or communities that use you.',
+        description: 'Who uses it, or what it works with.',
         fields: defineFields({
-            title: { kind: 'text', label: 'Heading', placeholder: 'Trusted by teams at' },
+            title: { kind: 'text', label: 'Heading', placeholder: 'Used by' },
             items: {
                 kind: 'list',
                 label: 'Logos',
@@ -53,14 +53,14 @@ export const SECTIONS = {
                 max: 12,
                 fields: {
                     name: { kind: 'text', label: 'Name', required: true },
-                    logo: { kind: 'image', label: 'Logo', help: 'Leave empty to show the name.' },
+                    logo: { kind: 'image', label: 'Logo', help: 'Without one, the name is set as text.' },
                 },
             },
         }),
     },
     features: {
         label: 'Features',
-        description: 'The benefits, one short title and sentence each.',
+        description: 'What a person gets, a few words and one sentence each.',
         fields: defineFields({
             title: { kind: 'text', label: 'Heading' },
             subtitle: { kind: 'textarea', label: 'Intro' },
@@ -78,7 +78,7 @@ export const SECTIONS = {
     },
     testimonials: {
         label: 'Testimonials',
-        description: 'What customers say, in their words.',
+        description: 'What customers say, word for word.',
         fields: defineFields({
             title: { kind: 'text', label: 'Heading' },
             items: {
@@ -89,7 +89,7 @@ export const SECTIONS = {
                 fields: {
                     quote: { kind: 'textarea', label: 'Quote', required: true },
                     author: { kind: 'text', label: 'Name', required: true },
-                    role: { kind: 'text', label: 'Role / company' },
+                    role: { kind: 'text', label: 'Role or company' },
                     avatar: { kind: 'image', label: 'Photo' },
                 },
             },
@@ -97,7 +97,7 @@ export const SECTIONS = {
     },
     pricing: {
         label: 'Pricing',
-        description: 'Plans side by side; mark one as featured.',
+        description: 'Up to four plans side by side, one of them featured.',
         fields: defineFields({
             title: { kind: 'text', label: 'Heading' },
             subtitle: { kind: 'textarea', label: 'Intro' },
@@ -121,7 +121,7 @@ export const SECTIONS = {
     },
     faq: {
         label: 'FAQ',
-        description: 'Answer the objections before they are asked.',
+        description: 'The questions people ask before they decide.',
         fields: defineFields({
             title: { kind: 'text', label: 'Heading' },
             items: {
@@ -138,7 +138,7 @@ export const SECTIONS = {
     },
     cta: {
         label: 'Call to action',
-        description: 'The closing ask.',
+        description: 'The last thing you ask of a visitor.',
         fields: defineFields({
             title: { kind: 'text', label: 'Heading', required: true },
             subtitle: { kind: 'textarea', label: 'Supporting line' },
@@ -147,7 +147,7 @@ export const SECTIONS = {
     },
     contact: {
         label: 'Contact form',
-        description: 'Name, email and a message. Entries land in the admin inbox.',
+        description: 'Name, email and a message. What people send lands in your inbox here.',
         fields: defineFields({
             title: { kind: 'text', label: 'Heading', placeholder: 'Get in touch' },
             subtitle: { kind: 'textarea', label: 'Intro' },
@@ -155,23 +155,23 @@ export const SECTIONS = {
             successMessage: {
                 kind: 'text',
                 label: 'Thank-you message',
-                placeholder: 'Thanks! We’ll get back to you soon.',
+                placeholder: 'Your message is with us. We answer by email.',
             },
         }),
     },
     signup: {
         label: 'Email signup',
-        description: 'One email field: a waitlist or newsletter. Signups land in the admin inbox.',
+        description: 'One email field, for a waitlist or a newsletter.',
         fields: defineFields({
             title: { kind: 'text', label: 'Heading', placeholder: 'Be first to know' },
             subtitle: { kind: 'textarea', label: 'Intro' },
             buttonLabel: { kind: 'text', label: 'Button label', placeholder: 'Join the waitlist' },
-            successMessage: { kind: 'text', label: 'Thank-you message', placeholder: 'You’re on the list!' },
+            successMessage: { kind: 'text', label: 'Thank-you message', placeholder: 'You are on the list.' },
         }),
     },
     text: {
         label: 'Text',
-        description: 'Plain prose for about, legal or story pages.',
+        description: 'Plain prose, for an about page, a story or the small print.',
         fields: defineFields({
             title: { kind: 'text', label: 'Heading' },
             body: { kind: 'textarea', label: 'Body', required: true, help: 'Separate paragraphs with a blank line.' },

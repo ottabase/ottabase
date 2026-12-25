@@ -3,7 +3,7 @@ import { DEFAULT_SITE } from '../defaults';
 import { parseLenient } from '../fields';
 import { SITE_FIELDS, SiteSettingsSchema } from '../site';
 import { SHARE_CARD_SIZE } from '../share-card';
-import { drawShareCard, wrapLines, type ShareCardScene } from '../share-card-draw';
+import { drawShareCard, shareCardFonts, wrapLines, type ShareCardScene } from '../share-card-draw';
 
 /** A recording 2D context: text is "measured" at half the font size per character. */
 function fakeCtx() {
@@ -77,8 +77,37 @@ describe('drawShareCard', () => {
         expect(texts.join(' ')).toContain('Ship the product, not the plumbing');
         expect(texts.join(' ')).toContain('already wired together.');
         // Heading at the largest size that fits, in the theme's heading font; text stays on the card.
-        expect(calls.find((c) => c.text.startsWith('Ship'))!.font).toBe('700 76px "Outfit", system-ui, sans-serif');
+        expect(calls.find((c) => c.text.startsWith('Ship'))!.font).toBe('700 108px "Outfit", system-ui, sans-serif');
         for (const c of calls) expect(c.y).toBeLessThanOrEqual(SHARE_CARD_SIZE.height - 40);
+    });
+
+    it('speaks in the theme’s own voice, and keeps its figure off the words', () => {
+        const drawn = (theme: ShareCardScene['theme']) => {
+            const { ctx, calls } = fakeCtx();
+            drawShareCard(ctx as never, scene({ theme }));
+            return { heading: calls.find((c) => c.text.startsWith('Ship'))!, calls, shapes: ctx.rects.length - 1 };
+        };
+        expect(drawn('launch').heading.font).toMatch(/^800 /);
+        expect(drawn('editorial').heading.font).toMatch(/^400 /);
+        expect(drawn('bold').heading.font).toMatch(/^900 extra-condensed /);
+        expect(drawn('launch').shapes).toBeGreaterThan(10);
+        expect(drawn('editorial').shapes).toBe(2);
+        expect(drawn('bold').shapes).toBe(0);
+        // Text is always written at full strength, whatever the figure used.
+        for (const theme of ['launch', 'editorial', 'bold'] as const) {
+            for (const c of drawn(theme).calls) expect(c.alpha).toBe(1);
+            for (const c of drawn(theme).calls) expect(c.y).toBeLessThanOrEqual(SHARE_CARD_SIZE.height - 40);
+        }
+    });
+
+    it('names every cut it draws, so each can be loaded before drawing', () => {
+        for (const theme of ['launch', 'editorial', 'bold', undefined] as const) {
+            const { ctx, calls } = fakeCtx();
+            drawShareCard(ctx as never, scene({ theme }));
+            const cutOf = (font: string) => font.replace(/ \d+px.*?"/, ' "').replace(/".*/, '');
+            const loaded = shareCardFonts(scene({ theme })).map(cutOf);
+            for (const call of calls) expect(loaded).toContain(cutOf(call.font));
+        }
     });
 
     it('names the site once: no brand-row name when the heading already is the name', () => {

@@ -128,7 +128,7 @@ describe('pages', () => {
         store.findSite.mockResolvedValue(null);
         store.findPage.mockRejectedValue(new Error('D1_ERROR: no such table: landing_pages'));
         expect(await generateMetadata(params())).toEqual({});
-        expect(html(await LandingRoute(params()))).toContain('has no content yet');
+        expect(html(await LandingRoute(params()))).toContain('is waiting for its first page');
     });
 
     it('reads the site and the page in parallel (one database round trip, not two)', async () => {
@@ -144,7 +144,7 @@ describe('pages', () => {
     it('shows setup steps until the site exists', async () => {
         store.findSite.mockResolvedValue(null);
         const out = html(await LandingRoute(params()));
-        expect(out).toContain('has no content yet');
+        expect(out).toContain('is waiting for its first page');
     });
 
     it('renders stored images as renditions on the public files base, the custom domain when set', async () => {
@@ -312,7 +312,21 @@ describe('sitemap and robots', () => {
 
 describe('the product for machines', () => {
     it('serves the facts from the published home page at /.well-known/otta.json, for any origin', async () => {
-        store.findPage.mockResolvedValue(home);
+        // Plans of its own, one of them without a plain price: the starter page's are free or at cost.
+        const plans = [
+            { name: 'Hobby', price: '$0', period: 'forever' },
+            { name: 'Pro', price: '$29', period: '/month' },
+            { name: 'Team', price: '$99', period: '/month' },
+            { name: 'Enterprise', price: 'Let us talk' },
+        ];
+        const page = home.toPage();
+        const priced = {
+            toPage: () => ({
+                ...page,
+                sections: page.sections.map((s) => (s.type === 'pricing' ? { ...s, data: { plans } } : s)),
+            }),
+        };
+        store.findPage.mockResolvedValue(priced);
         const res = await ottaJson(new Request('https://landing.acme.test/.well-known/otta.json?x=1'));
         expect(res.status).toBe(200);
         expect(res.headers.get('access-control-allow-origin')).toBe('*');
@@ -326,11 +340,11 @@ describe('the product for machines', () => {
         expect(body.product).toMatchObject({
             name: 'Ottabase',
             url: 'https://landing.acme.test/',
-            tagline: 'Ship the product, not the plumbing.',
-            hero: { line: 'Ship the product, not the plumbing.', button: 'Get started' },
+            tagline: DEFAULT_SITE.tagline,
+            hero: { line: 'Ship the product, not the plumbing.', button: 'Get the code' },
             neverClaim: [],
         });
-        expect(body.product.features[0]).toMatch(/^Auth & RBAC: /);
+        expect(body.product.features[0]).toMatch(/^People and permissions: /);
         expect(body.product.pricing).toMatch(/^Hobby free; /);
         expect(body.product.plans.map((p: { name: string; price: unknown }) => [p.name, p.price])).toEqual([
             ['Hobby', 'free'],
@@ -392,7 +406,7 @@ describe('the product for machines', () => {
 describe('layout', () => {
     it('server-renders both palettes, defaulting to the theme scheme, so the first paint is on-brand', async () => {
         const out = html(await RootLayout({ children: null }));
-        expect(out).toMatch(/<html lang="en" data-scheme="light">/);
+        expect(out).toMatch(/<html lang="en" data-scheme="light" /);
         expect(out).toMatch(
             /<style id="landing-theme">:root,:root\[data-scheme="light"\]\{color-scheme:light;[^<]*--primary:/,
         );

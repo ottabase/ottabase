@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_PAGES, DEFAULT_SITE } from '../defaults';
 import { LandingPreview, LandingView, THEME_COMPONENTS } from '../react';
+import { MobileMenu } from '../react/mobile-menu';
 import { parseSections, SECTION_TYPES } from '../sections';
 import { THEMES } from '../themes';
 
@@ -58,6 +59,32 @@ describe.each(THEMES.map((t) => t.id))('theme "%s"', (theme) => {
         ]);
         expect(out).not.toContain('javascript:');
         expect(out).toMatch(/href="https:\/\/x\.dev" target="_blank" rel="noopener noreferrer"/);
+    });
+
+    it('never sends the owner’s notification address to visitors', () => {
+        const out = renderToStaticMarkup(
+            <LandingView
+                site={{ ...DEFAULT_SITE, theme: theme as never, leadEmail: 'owner@acme.dev' }}
+                sections={home}
+            />,
+        );
+        expect(out).not.toContain('owner@acme.dev');
+        // The phone menu is a client component: whatever it is given travels to the browser.
+        const menus: unknown[] = [];
+        const walk = (node: unknown): void => {
+            if (Array.isArray(node)) return node.forEach(walk);
+            if (!node || typeof node !== 'object') return;
+            const { type, props } = node as { type?: unknown; props?: { children?: unknown } };
+            if (type === MobileMenu) menus.push(props);
+            walk(props?.children);
+        };
+        walk(THEME_COMPONENTS[theme].Shell({ site: { ...DEFAULT_SITE, leadEmail: 'owner@acme.dev' }, children: null }));
+        expect(menus).toHaveLength(1);
+        expect(JSON.stringify(menus)).not.toContain('owner@acme.dev');
+    });
+
+    it('marks each section with its id, which the admin’s preview scrolls to', () => {
+        expect([...html.matchAll(/data-section-id="([^"]+)"/g)].map((m) => m[1])).toEqual(home.map((s) => s.id));
     });
 
     it('offers a light/dark switch in the navigation', () => {
@@ -121,7 +148,8 @@ describe.each(THEMES.map((t) => t.id))('theme "%s"', (theme) => {
         expect(first).toContain(
             `srcSet="${BASE}/${STEM}/thumb.webp 160w, ${BASE}/${STEM}/card.webp 640w, ${BASE}/${STEM}/full.webp 1600w"`,
         );
-        expect(first).toMatch(/sizes="\(min-width: \d+rem\) \d+rem, 100vw"/);
+        // Bold sets it across the whole page; the others in their column.
+        expect(first).toMatch(theme === 'bold' ? /sizes="100vw"/ : /sizes="\(min-width: \d+rem\) \d+rem, 100vw"/);
         expect(first).toContain('width="2400" height="1200"');
         expect(first).not.toContain('loading=');
         expect(second).toContain('loading="lazy"');
@@ -145,7 +173,6 @@ describe.each(THEMES.map((t) => t.id))('theme "%s"', (theme) => {
             {
                 id: 't',
                 type: 'testimonials',
-                // Launch shows the first quote large, without a photo; the second one has its photo.
                 data: { items: [1, 2].map((n) => ({ quote: `Q${n}`, author: `A${n}`, avatar: logo })) },
             },
         ]);

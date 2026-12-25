@@ -84,6 +84,13 @@ export function leadsToCsv(leads: LeadData[]): string {
 /** Text safe inside HTML, and inert as email-template syntax (braces escaped too). */
 const escapeHtml = (text: string) => text.replace(/[&<>"'{}]/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** `11 October 2026 at 09:00 UTC`: the mail is read somewhere, but nobody knows where. */
+function sentAt(iso: string): string {
+    const when = new Date(iso);
+    const part = (options: Intl.DateTimeFormatOptions) => when.toLocaleString('en-GB', { ...options, timeZone: 'UTC' });
+    return `${part({ day: 'numeric', month: 'long', year: 'numeric' })} at ${part({ hour: '2-digit', minute: '2-digit' })} UTC`;
+}
+
 /**
  * The notification email for a batch of new entries: a subject, plus an HTML header and body
  * for the mailer's default layout. Everything a visitor typed is escaped; the subject is one line.
@@ -101,18 +108,25 @@ export function leadDigest(
               ? `new signup: ${first.email}`
               : `new message from ${first?.name || first?.email}`;
     const subject = `${siteName}: ${what}`.replace(/[\r\n{}]+/g, ' ').slice(0, 200);
-    const items = leads.map((l) => {
-        const who = l.kind === 'signup' ? 'Signup' : escapeHtml(l.name);
+    const items = leads.map((l, at) => {
         const email = escapeHtml(l.email);
-        const message = l.message ? `<p style="margin:8px 0 0;white-space:pre-wrap">${escapeHtml(l.message)}</p>` : '';
+        const who = l.kind === 'signup' ? 'New signup' : escapeHtml(l.name);
+        // Outlook ignores `white-space`, so the visitor's own line breaks are written as breaks.
+        const message = l.message ? `<p>${escapeHtml(l.message).replace(/\r?\n/g, '<br>')}</p>` : '';
+        const rule = at ? 'margin:24px 0 0;padding:24px 0 0;border-top:1px solid #c9d3ce;' : '';
+        // Quiet by opacity rather than a grey, which a dark mail client would leave unreadable.
         return (
-            `<div style="margin:0 0 16px;padding:16px;border:1px solid #e5e7eb;border-radius:8px">` +
-            `<p style="margin:0"><strong>${who}</strong> · <a href="mailto:${email}">${email}</a></p>` +
-            `<p style="margin:4px 0 0;color:#6b7280;font-size:13px">${escapeHtml(l.pagePath)} · ${escapeHtml(new Date(l.createdAt).toUTCString())}</p>` +
-            `${message}</div>`
+            `<div style="${rule}"><p><strong>${who}</strong><br><a href="mailto:${email}">${email}</a></p>${message}` +
+            `<p style="font-size:13px;line-height:20px;opacity:0.72">Sent from ${escapeHtml(l.pagePath)} on ${escapeHtml(sentAt(l.createdAt))}</p></div>`
         );
     });
+    // A paragraph that is only a link: the mail template draws it as its button.
     const footer = inboxUrl ? `<p><a href="${escapeHtml(inboxUrl)}">Open the inbox</a></p>` : '';
-    const header = `<h2 style="margin:0;font-size:18px">${escapeHtml(siteName)}: ${leads.length === 1 ? 'a new form entry' : `${leads.length} new form entries`}</h2>`;
+    const header =
+        leads.length > 1
+            ? `${leads.length} new entries`
+            : first?.kind === 'signup'
+              ? 'Someone signed up'
+              : `${escapeHtml(first?.name || first?.email || 'Someone')} wrote to you`;
     return { subject, header, body: items.join('') + footer };
 }

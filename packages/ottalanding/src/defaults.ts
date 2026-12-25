@@ -10,7 +10,7 @@ const GITHUB = 'https://github.com/ottabase/ottabase';
 
 export const DEFAULT_SITE: SiteSettings = {
     name: 'Ottabase',
-    tagline: 'Ship the product, not the plumbing.',
+    tagline: 'The groundwork for your next product, on your own Cloudflare account.',
     theme: 'launch',
     nav: [
         { label: 'Features', href: '/#features' },
@@ -18,14 +18,14 @@ export const DEFAULT_SITE: SiteSettings = {
         { label: 'About', href: '/about' },
         { label: 'Contact', href: '/contact' },
     ],
-    navCtaLabel: 'Get started',
+    navCtaLabel: 'Get the code',
     navCtaHref: GITHUB,
     footerLinks: [
         { label: 'About', href: '/about' },
         { label: 'Contact', href: '/contact' },
         { label: 'GitHub', href: GITHUB },
     ],
-    footerNote: 'Built on Cloudflare Workers.',
+    footerNote: 'Runs on Cloudflare Workers.',
 };
 
 const s = <K extends SectionType>(type: K, data: SectionData<K>) => ({ id: type, type, data }) as Section;
@@ -33,22 +33,23 @@ const s = <K extends SectionType>(type: K, data: SectionData<K>) => ({ id: type,
 export const DEFAULT_PAGES: PageInput[] = [
     {
         path: '/',
-        title: 'Ottabase — ship the product, not the plumbing',
-        description: 'Auth, tenancy, an ORM, CMS, uploads and theming — already wired together on Cloudflare Workers.',
+        title: 'Ottabase: ship the product, not the plumbing',
+        description:
+            'Sign-in, tenants, a CMS, uploads, queues and theming, already wired together on Cloudflare Workers.',
         published: true,
         sections: [
             s('hero', {
-                eyebrow: 'Cloudflare-native SaaS foundation',
+                eyebrow: 'Open source, MIT licensed',
                 title: 'Ship the product, not the plumbing.',
                 subtitle:
-                    'Auth, multi-tenancy, an ORM over D1, a CMS, uploads and runtime theming — already wired together. Open the repo and start on the part only you can build.',
+                    'Sign-in, tenants, a CMS, uploads, queues and theming already know about each other. Clone the repo and start on the part only you can build.',
                 actions: [
-                    { label: 'Get started', href: GITHUB },
-                    { label: 'See features', href: '#features' },
+                    { label: 'Get the code', href: GITHUB },
+                    { label: 'See what is in it', href: '#features' },
                 ],
             }),
             s('logos', {
-                title: 'Built for makers shipping on',
+                title: 'Runs on',
                 items: [
                     { name: 'Workers' },
                     { name: 'D1' },
@@ -59,155 +60,160 @@ export const DEFAULT_PAGES: PageInput[] = [
                 ],
             }),
             s('features', {
-                title: 'Everything a real app needs, on day one',
-                subtitle: 'Fifty-plus packages that already know about each other.',
+                title: 'The weeks before the product, already done',
+                subtitle: 'More than sixty packages, one repository, and every line of it yours to change.',
                 items: [
                     {
-                        title: 'Auth & RBAC',
-                        description: 'Sessions, OAuth, magic links, roles and permissions — scoped per tenant.',
+                        title: 'People and permissions',
+                        description:
+                            'Passwords, magic links, OAuth, passkeys and two-factor codes, with roles for every organization.',
                     },
                     {
-                        title: 'OttaORM over D1',
-                        description: 'Fat models, auto-migrations and row-level security at the edge.',
+                        title: 'Data that keeps to itself',
+                        description:
+                            'Models over D1 that migrate themselves. Every query carries its tenant, so one customer never reads another’s rows.',
                     },
                     {
-                        title: 'Content built in',
-                        description: 'Blog/CMS, media library, uploads, comments and forms, ready to theme.',
+                        title: 'Pages you can edit',
+                        description: 'A block editor, a blog, a media library and this landing site, all in the admin.',
                     },
                     {
-                        title: 'Brand Engine',
-                        description: 'Runtime design tokens: switch the entire look without a rebuild.',
+                        title: 'A look you can change live',
+                        description: 'Colours, type and spacing are data. Save a brand kit and the whole app follows.',
                     },
                     {
-                        title: 'Background work',
-                        description: 'Queues, cron and email with retries and dead-letter handling.',
+                        title: 'Work that happens later',
+                        description:
+                            'Queues, scheduled tasks and email, with retries and a screen that shows what failed.',
                     },
                     {
-                        title: 'Edge-fast',
-                        description: 'Everything runs on Cloudflare Workers — no origin server to babysit.',
+                        title: 'Nothing to keep alive',
+                        description:
+                            'It is one Worker, close to whoever is asking. There is no server to patch at night.',
                     },
                 ],
             }),
             s('testimonials', {
-                title: 'Makers ship faster',
+                title: 'The rules it is built by',
+                // Quoted from this repository: a starter page must not make up customers.
                 items: [
                     {
-                        quote: 'I skipped three weeks of auth and tenancy work and went straight to the feature my customers asked for.',
-                        author: 'Solo founder',
-                        role: 'B2B SaaS',
+                        quote: 'The interesting part of a product is never the auth flow, the tenant boundary, or the media library.',
+                        author: 'AGENTS.MD',
+                        role: 'What is Ottabase?',
                     },
                     {
-                        quote: 'Switching the whole site’s look from the admin, live, sold my client in the first meeting.',
-                        author: 'Freelance developer',
-                        role: 'Agency work',
+                        quote: 'Multi-tenant isolation is critical: never mix organization data across tenants.',
+                        author: 'AGENTS.MD',
+                        role: 'Always-on rules',
                     },
                     {
-                        quote: 'Row-level security by default means I stopped worrying about one tenant seeing another’s data.',
-                        author: 'CTO',
-                        role: 'Early-stage startup',
+                        quote: 'If a person will copy it, it is mono. If a license lapses, the page stays.',
+                        author: 'Design system',
+                        role: 'The one rule',
                     },
                 ],
             }),
             s('pricing', {
-                title: 'Simple pricing',
-                subtitle: 'Start free. Upgrade when it pays for itself.',
+                title: 'Free, and yours',
+                subtitle: 'You run it on your own account, so there is nobody in the middle to pay.',
                 plans: [
                     {
-                        name: 'Hobby',
+                        name: 'Ottabase',
                         price: '$0',
-                        period: 'forever',
-                        description: 'For side projects.',
-                        features: ['1 app', 'Community support', 'All core packages'],
-                        ctaLabel: 'Start free',
-                        ctaHref: GITHUB,
-                    },
-                    {
-                        name: 'Pro',
-                        price: '$29',
-                        period: '/month',
-                        description: 'For products with customers.',
-                        features: ['Unlimited apps', 'Premium packages', 'Priority support'],
-                        ctaLabel: 'Go Pro',
+                        period: 'MIT license',
+                        description: 'The whole repository, for any product you like.',
+                        features: ['Every package in the repo', 'Commercial use', 'No seats and no license key'],
+                        ctaLabel: 'Get the code',
                         ctaHref: GITHUB,
                         featured: true,
                     },
                     {
-                        name: 'Team',
-                        price: '$99',
-                        period: '/month',
-                        description: 'For small teams.',
-                        features: ['Everything in Pro', '5 seats', 'Onboarding call'],
-                        ctaLabel: 'Contact us',
-                        ctaHref: '/contact',
+                        name: 'Cloudflare',
+                        price: 'At cost',
+                        period: 'paid to them',
+                        description: 'Hosting is billed to your account, at Cloudflare’s own prices.',
+                        features: [
+                            'Workers, D1, R2 and KV',
+                            'Your data stays in your account',
+                            'Leave whenever you want',
+                        ],
+                        ctaLabel: 'See their prices',
+                        ctaHref: 'https://developers.cloudflare.com/workers/platform/pricing/',
                     },
                 ],
             }),
             s('faq', {
-                title: 'Questions',
+                title: 'Before you clone it',
                 items: [
                     {
                         question: 'Do I need to know Cloudflare?',
-                        answer: 'No. Bindings, migrations and deploys are already configured — you write product code.',
+                        answer: 'No. Bindings, migrations and deploys are configured. A setup page walks you through the first run, and you write product code after that.',
                     },
                     {
-                        question: 'Can I change the design?',
-                        answer: 'Yes. Pick a theme in the admin, or bring your own components on top of the same content.',
+                        question: 'Can I make it look like mine?',
+                        answer: 'Yes. Pick a theme here and set a brand colour, or change every token from the admin. Your own components work on the same content.',
                     },
                     {
-                        question: 'Is my data isolated per customer?',
-                        answer: 'Yes. Every query runs through tenant-aware row-level security.',
+                        question: 'Is each customer’s data kept apart?',
+                        answer: 'Yes. Row-level rules sit under every query, and a request without a verified organization gets nothing.',
+                    },
+                    {
+                        question: 'What happens when Ottabase changes?',
+                        answer: 'You pull the update in when you choose to. Your own changes are recorded, so an update keeps them.',
                     },
                 ],
             }),
             s('signup', {
-                title: 'Get the release notes',
-                subtitle: 'One short email when something worth shipping lands. No spam.',
-                buttonLabel: 'Subscribe',
-                successMessage: 'Thanks! You’ll hear from us when the next release lands.',
+                title: 'One email when there is a release',
+                subtitle: 'What changed, what to do about it, and nothing in between.',
+                buttonLabel: 'Send me releases',
+                successMessage: 'You are on the list. The next release will find you.',
             }),
             s('cta', {
-                title: 'Your weekend project, production-ready.',
-                subtitle: 'Clone it, name it, ship it.',
-                actions: [{ label: 'Get started on GitHub', href: GITHUB }],
+                title: 'Clone it tonight. Have something to show by Sunday.',
+                subtitle: 'The quick start takes about five minutes.',
+                actions: [{ label: 'Get the code', href: GITHUB }],
             }),
         ],
     },
     {
         path: '/about',
-        title: 'About — Ottabase',
-        description: 'Why Ottabase exists.',
+        title: 'About Ottabase',
+        description: 'Why Ottabase exists, and who it is for.',
         published: true,
         sections: [
             s('hero', {
                 eyebrow: 'About',
-                title: 'The boring parts, done once and done well.',
-                subtitle: 'Ottabase exists so the maker can spend their time on the product.',
+                title: 'The boring parts, done once.',
+                subtitle: 'Ottabase is for one person, or a few, with a product in mind and a weekend to start it.',
             }),
             s('text', {
-                title: 'Why we built it',
-                body: 'The interesting part of a product is never the auth flow, the tenant boundary or the media library — yet those are what burn the maker.\n\nOttabase wires all of that together up front, on Cloudflare Workers, so a solo founder or a small team can open the repo and start on the actual product.',
+                title: 'Why it exists',
+                body: 'The interesting part of a product is never the sign-in form, the tenant boundary or the media library. Those are what use up the first weeks, and nobody ever thanked a founder for them.\n\nSo they are done here, once, in the open. The packages already know about each other: a comment knows who wrote it, a file knows which organization it belongs to, an email knows which mail provider may carry it.\n\nYou clone it, it is yours, and you start with the part your customers came for.',
             }),
             s('cta', {
-                title: 'Want to talk?',
-                actions: [{ label: 'Contact us', href: '/contact' }],
+                title: 'Building something with it?',
+                subtitle: 'Say hello, or say what is missing.',
+                actions: [{ label: 'Write to us', href: '/contact' }],
             }),
         ],
     },
     {
         path: '/contact',
-        title: 'Contact — Ottabase',
+        title: 'Contact Ottabase',
         description: 'Questions, bugs and ideas.',
         published: true,
         sections: [
             s('hero', {
                 eyebrow: 'Contact',
-                title: 'Get in touch',
-                subtitle: 'Bugs and feature ideas go through GitHub, where everyone can follow along.',
+                title: 'Tell us what you are building.',
+                subtitle: 'Bugs and ideas do best on GitHub, where the next person can find the answer.',
                 actions: [{ label: 'Open an issue', href: `${GITHUB}/issues` }],
             }),
             s('contact', {
                 title: 'Or write to us',
-                subtitle: 'Questions about using Ottabase for your product? We reply within a couple of days.',
+                subtitle: 'Questions about using it for your product go here. The answer comes by email.',
             }),
         ],
     },

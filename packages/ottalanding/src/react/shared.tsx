@@ -6,7 +6,7 @@ import type { SiteSettings } from '../site';
 /** What a theme must provide: a page shell and one component per section type. */
 export type ShellProps = { site: SiteSettings; currentPath?: string; children: ReactNode };
 /**
- * What every section component receives: its content, plus `lead` — true only for the page's
+ * What every section component receives: its content, plus `lead`, true only for the page's
  * first hero, which owns the page's single <h1>.
  */
 export type SectionProps<T extends SectionType> = SectionData<T> & { lead?: boolean };
@@ -22,7 +22,7 @@ export const LOGO_SIZES = '10rem';
 export const AVATAR_SIZES = '2.5rem';
 
 export const focusRing =
-    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
+    'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring';
 
 const isExternal = (href: string) => /^https?:\/\//i.test(href);
 
@@ -50,53 +50,77 @@ export function isCurrent(href: string, currentPath?: string): boolean {
     return currentPath !== undefined && href === currentPath;
 }
 
-/** Initials for an avatar fallback. */
-export function initials(name: string): string {
-    return name
-        .split(/\s+/)
-        .slice(0, 2)
-        .map((w) => w[0]?.toUpperCase() ?? '')
-        .join('');
+/**
+ * A headline's size by its length: a short one may be huge, a sentence must still fit the screen.
+ * Each theme passes its own four steps, largest first.
+ */
+export function byLength(text: string, [short, medium, long, longest]: [string, string, string, string]): string {
+    if (text.length <= 22) return short;
+    if (text.length <= 44) return medium;
+    return text.length <= 80 ? long : longest;
 }
 
-/** Native, JS-free mobile menu: a <details> disclosure. */
-export function MobileMenu({ site, className = '' }: { site: SiteSettings; className?: string }) {
-    if (!site.nav?.length && !site.navCtaHref) return null;
+/** A tick drawn in the text's own colour. */
+export function Tick({ className = '' }: { className?: string }) {
     return (
-        <details className={`group relative ${className}`}>
-            <summary
-                className={`flex h-10 cursor-pointer list-none items-center rounded-md px-3 text-sm font-medium [&::-webkit-details-marker]:hidden ${focusRing}`}
-                aria-label="Menu"
-            >
-                <span className="group-open:hidden">Menu</span>
-                <span className="hidden group-open:inline">Close</span>
-            </summary>
-            <nav className="absolute right-0 z-50 mt-2 flex w-56 flex-col rounded-lg border border-border bg-background p-2 shadow-lg">
-                {site.nav?.map((l, i) => (
-                    <SiteLink
-                        key={i}
-                        href={l.href}
-                        className={`rounded-md px-3 py-2 text-sm hover:bg-muted ${focusRing}`}
-                    >
-                        {l.label}
-                    </SiteLink>
-                ))}
-                {site.navCtaHref && site.navCtaLabel && (
-                    <SiteLink
-                        href={site.navCtaHref}
-                        className={`mt-1 rounded-md bg-primary px-3 py-2 text-sm font-medium text-primary-foreground ${focusRing}`}
-                    >
-                        {site.navCtaLabel}
-                    </SiteLink>
-                )}
-            </nav>
-        </details>
+        <svg
+            viewBox="0 0 16 16"
+            className={`h-4 w-4 shrink-0 ${className}`}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden
+        >
+            <path d="M2.5 8.5 6 12l7.5-8" pathLength={1} />
+        </svg>
+    );
+}
+
+/** The plus of a closed question. Its upright stroke turns flat when the `group` <details> opens. */
+export function Plus({ className = '' }: { className?: string }) {
+    return (
+        <svg
+            viewBox="0 0 16 16"
+            className={`h-4 w-4 shrink-0 ${className}`}
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+            aria-hidden
+        >
+            <path d="M1 8h14" />
+            <path
+                d="M8 1v14"
+                className="origin-center transition-transform duration-300 group-open:rotate-90 motion-reduce:transition-none"
+            />
+        </svg>
     );
 }
 
 /**
+ * What utility classes cannot say, rendered once by each theme's Shell. An answer (`otl-answer`
+ * on its <details>) opens by growing instead of jumping, where the browser can animate to `auto`;
+ * elsewhere it simply appears. A tick (`otl-draw`) draws itself once.
+ */
+export const SHARED_CSS = `
+[data-landing-theme] { interpolate-size: allow-keywords; }
+[data-landing-theme] details.otl-answer::details-content {
+    height: 0; overflow: clip;
+    transition: height 280ms cubic-bezier(0.2, 0.7, 0.2, 1), content-visibility 280ms allow-discrete;
+}
+[data-landing-theme] details.otl-answer[open]::details-content { height: auto; }
+@keyframes otl-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.otl-draw path { stroke-dasharray: 1; animation: otl-draw 420ms 120ms cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+@media (prefers-reduced-motion: reduce) {
+    [data-landing-theme] details.otl-answer::details-content { transition: none; }
+    .otl-draw path { animation: none; }
+}
+`;
+
+/**
  * The home link's content: the site's logo and/or name. The name is always what the link is
- * called — as the logo's alt text when the logo shows it, as visible text otherwise.
+ * called: as the logo's alt text when the logo shows it, as visible text otherwise.
  */
 export function SiteBrand({ site, logoClassName = 'h-8' }: { site: SiteSettings; logoClassName?: string }) {
     // At most 12rem wide (the class below), so a small rendition is plenty.

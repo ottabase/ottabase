@@ -1,49 +1,75 @@
 import { safeImageProps } from '@ottabase/utils/sanitize';
-// Editorial — long-form magazine. Persistent side navigation, large left-aligned serif,
-// logos written as a sentence, features as a definition list, pricing as a menu of rows,
-// FAQ fully open, drop cap on prose.
+// Editorial: a magazine on rose paper, one serif in every size. The contents run down the side
+// with a line that fills as you read; prices are set like a menu, questions like an interview, the
+// signup is a coupon and the closing ask is the back cover.
 
 import {
+    byLength,
     focusRing,
     isCurrent,
     LOGO_SIZES,
-    MobileMenu,
     paragraphs,
+    SHARED_CSS,
     SiteBrand,
     SiteLink,
     type Action,
     type ThemeComponents,
 } from '../shared';
 import { LeadForm, type LeadFormClasses } from '../lead-form';
+import { MobileMenu, type MobileMenuClasses } from '../mobile-menu';
 import { SchemeToggle } from '../scheme-toggle';
 
-const column = 'w-full max-w-3xl px-6 sm:px-10';
-const link = `underline decoration-primary/40 decoration-2 underline-offset-[6px] transition-colors hover:decoration-primary ${focusRing}`;
+const column = 'mx-auto w-full max-w-[68rem] px-6 @3xl:px-12';
+/** A part of the issue: a rule across the column, the heading beside or above its text. */
+const part = `${column} py-3`;
+const inner = 'border-t border-foreground pt-6 pb-16 @5xl:pb-24';
+const split = 'grid gap-x-14 gap-y-8 @6xl:grid-cols-[minmax(0,17rem)_minmax(0,1fr)]';
+const h2 = 'text-balance font-heading text-[2.25rem] font-normal leading-[1.04] tracking-[-0.025em]';
+const deck = 'text-pretty text-xl italic leading-snug text-muted-foreground';
+/** A link in running type: its line thickens under the pointer. */
+const link = `bg-[linear-gradient(currentColor,currentColor)] bg-[length:100%_1px] bg-[position:0_100%] bg-no-repeat pb-0.5 transition-[background-size] duration-200 hover:bg-[length:100%_3px] ${focusRing}`;
+const btn = `inline-flex min-h-12 items-center justify-center bg-foreground px-7 py-3 text-lg leading-tight text-background transition-colors duration-150 hover:bg-primary hover:text-primary-foreground ${focusRing}`;
+
+const form: LeadFormClasses = {
+    input: 'w-full border-0 border-b border-input bg-transparent px-0 py-2.5 text-xl transition-colors placeholder:text-muted-foreground placeholder:italic hover:border-foreground focus:border-foreground focus:shadow-[0_1px_0_hsl(var(--foreground))] focus:outline-hidden aria-invalid:border-destructive',
+    button: `${btn} justify-self-start disabled:cursor-progress`,
+    label: 'text-lg italic text-muted-foreground',
+    note: 'text-2xl italic leading-snug',
+    error: 'text-base text-destructive',
+    row: 'flex flex-col gap-5 @2xl:flex-row @2xl:flex-wrap @2xl:items-start @2xl:gap-8',
+};
+
+const menu: MobileMenuClasses = {
+    button: 'text-lg italic',
+    panel: 'grid border-y border-foreground bg-background px-6 pb-8 pt-3',
+    link: 'border-b border-border py-4 text-[1.75rem] leading-tight tracking-[-0.02em] aria-[current=page]:italic',
+    cta: `${btn} mt-7`,
+};
+
+/* The rail's line fills with the page's scroll, where the browser can tie the two together. */
+const EDITORIAL_CSS = `
+.otl-read { display: none; }
+@supports (animation-timeline: scroll()) {
+    .otl-read { display: block; transform-origin: top; animation: otl-read linear both; animation-timeline: scroll(root); }
+}
+@keyframes otl-read { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+.otl-cap::first-letter {
+    float: left; margin: 0.06em 0.09em -0.1em 0; font-size: 4.9em; line-height: 0.76; font-weight: 500;
+    color: hsl(var(--primary));
+}
+`;
 
 function Actions({ actions }: { actions?: Action[] }) {
     if (!actions?.length) return null;
     return (
-        <p className="flex flex-wrap gap-x-8 gap-y-3 text-lg font-semibold">
+        <p className="flex flex-wrap items-center gap-x-8 gap-y-4 text-xl">
             {actions.map((a, i) => (
-                <SiteLink key={i} href={a.href} className={i === 0 ? `${link} text-primary` : link}>
+                <SiteLink key={i} href={a.href} className={i === 0 ? btn : link}>
                     {a.label}
                 </SiteLink>
             ))}
         </p>
     );
-}
-
-const form: LeadFormClasses = {
-    input: 'w-full border-0 border-b-2 border-border bg-transparent px-0 py-3 font-heading text-xl placeholder:text-muted-foreground/70 focus:border-foreground focus:outline-hidden',
-    button: `inline-flex items-center justify-center bg-foreground px-7 py-3 font-heading text-lg font-semibold text-background transition-opacity hover:opacity-85 disabled:opacity-60 ${focusRing}`,
-    label: 'text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground',
-    note: 'border-l-4 border-primary py-2 pl-5 font-heading text-2xl italic',
-    error: 'text-sm text-destructive',
-};
-
-function Title({ children }: { children?: string }) {
-    if (!children) return null;
-    return <h2 className="font-heading text-3xl font-semibold leading-tight sm:text-4xl">{children}</h2>;
 }
 
 /** "A, B, C and D" */
@@ -52,57 +78,86 @@ function sentence(names: string[]): string {
     return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
+function Byline({ author, role }: { author: string; role?: string }) {
+    return (
+        <figcaption className="text-lg">
+            {author}
+            {role && <span className="italic text-muted-foreground">, {role}</span>}
+        </figcaption>
+    );
+}
+
 export const editorial: ThemeComponents = {
     Shell({ site, currentPath, children }) {
+        const cta =
+            site.navCtaHref && site.navCtaLabel ? { href: site.navCtaHref, label: site.navCtaLabel } : undefined;
         return (
-            <div className="md:grid md:grid-cols-[15rem_1fr] lg:grid-cols-[17rem_1fr]">
-                <aside className="border-b border-border md:sticky md:top-0 md:h-screen md:border-b-0 md:border-r">
-                    <div className="flex items-center justify-between px-6 py-5 md:h-full md:flex-col md:items-start md:justify-start md:px-8 md:py-10">
-                        <SiteLink href="/" className={`font-heading text-2xl font-semibold leading-none ${focusRing}`}>
-                            <SiteBrand site={site} logoClassName="h-10" />
+            <div className="@4xl:grid @4xl:grid-cols-[15rem_minmax(0,1fr)] @7xl:grid-cols-[18rem_minmax(0,1fr)]">
+                <style>{SHARED_CSS + EDITORIAL_CSS}</style>
+                <aside className="z-40 border-b border-foreground bg-background @max-4xl:sticky @max-4xl:top-0 @4xl:sticky @4xl:top-0 @4xl:h-screen @4xl:self-start @4xl:border-b-0 @4xl:border-r @4xl:border-border">
+                    <span
+                        aria-hidden
+                        className="absolute inset-y-0 -right-px hidden w-px bg-foreground @4xl:block otl-read"
+                    />
+                    <div className="flex h-16 items-center justify-between px-6 @4xl:h-full @4xl:flex-col @4xl:items-start @4xl:justify-start @4xl:overflow-y-auto @4xl:px-9 @4xl:pb-7 @4xl:pt-11">
+                        <SiteLink
+                            href="/"
+                            className={`min-w-0 text-[1.75rem] font-medium leading-none tracking-[-0.03em] @max-4xl:truncate @4xl:text-[2.125rem] ${focusRing}`}
+                        >
+                            <SiteBrand site={site} logoClassName="h-9" />
                         </SiteLink>
                         {site.tagline && (
-                            <p className="mt-3 hidden font-heading text-sm italic leading-snug text-muted-foreground md:block">
+                            <p className="mt-4 hidden text-pretty text-[1.0625rem] italic leading-snug text-muted-foreground @4xl:block">
                                 {site.tagline}
                             </p>
                         )}
-                        <nav className="mt-12 hidden flex-col gap-3 md:flex">
+                        <nav className="mt-14 hidden w-full flex-col @4xl:flex" aria-label="Contents">
                             {site.nav?.map((l, i) => (
                                 <SiteLink
                                     key={i}
                                     href={l.href}
                                     aria-current={isCurrent(l.href, currentPath) ? 'page' : undefined}
-                                    className={`w-fit text-[0.95rem] text-muted-foreground transition-colors hover:text-foreground aria-[current=page]:font-semibold aria-[current=page]:text-foreground ${focusRing}`}
+                                    className={`group/nav flex items-center py-1.5 text-xl leading-tight aria-[current=page]:italic ${focusRing}`}
                                 >
+                                    {/* The line comes out from the margin and moves the word along. */}
+                                    <span
+                                        aria-hidden
+                                        className="mr-0 h-px w-0 bg-current transition-[width,margin] duration-200 group-hover/nav:mr-3 group-hover/nav:w-6 group-aria-[current=page]/nav:mr-3 group-aria-[current=page]/nav:w-6 motion-reduce:transition-none"
+                                    />
                                     {l.label}
                                 </SiteLink>
                             ))}
                         </nav>
-                        {site.navCtaHref && site.navCtaLabel && (
-                            <SiteLink
-                                href={site.navCtaHref}
-                                className={`${link} mt-10 hidden font-semibold text-primary md:inline`}
-                            >
-                                {site.navCtaLabel}
+                        {cta && (
+                            <SiteLink href={cta.href} className={`${link} mt-9 hidden text-xl @4xl:inline`}>
+                                {cta.label}
                             </SiteLink>
                         )}
-                        <div className="flex items-center gap-1 md:mt-auto">
+                        <div className="flex shrink-0 items-center gap-3 @4xl:-ml-2.5 @4xl:mt-auto @4xl:pt-8">
                             <SchemeToggle />
-                            <MobileMenu site={site} className="md:hidden" />
+                            <MobileMenu
+                                links={site.nav}
+                                cta={cta}
+                                currentPath={currentPath}
+                                className="@4xl:hidden"
+                                classes={menu}
+                            />
                         </div>
                     </div>
                 </aside>
                 <div className="min-w-0">
-                    <main className="pb-16">{children}</main>
-                    <footer className={`${column} border-t border-border py-10 text-sm text-muted-foreground`}>
-                        <nav className="flex flex-wrap gap-x-6 gap-y-2">
-                            {site.footerLinks?.map((l, i) => (
-                                <SiteLink key={i} href={l.href} className={`hover:text-foreground ${focusRing}`}>
-                                    {l.label}
-                                </SiteLink>
-                            ))}
-                        </nav>
-                        {site.footerNote && <p className="mt-4">{site.footerNote}</p>}
+                    <main>{children}</main>
+                    <footer className={`${column} pb-14 pt-10`}>
+                        <div className="grid gap-6 border-t border-border pt-7 text-lg @3xl:grid-cols-[minmax(0,1fr)_auto] @3xl:items-baseline">
+                            <nav className="-my-1.5 flex flex-wrap gap-x-7" aria-label="Footer">
+                                {site.footerLinks?.map((l, i) => (
+                                    <SiteLink key={i} href={l.href} className="group/f py-1.5">
+                                        <span className={link}>{l.label}</span>
+                                    </SiteLink>
+                                ))}
+                            </nav>
+                            {site.footerNote && <p className="italic text-muted-foreground">{site.footerNote}</p>}
+                        </div>
                     </footer>
                 </div>
             </div>
@@ -113,22 +168,32 @@ export const editorial: ThemeComponents = {
         hero({ eyebrow, title, subtitle, actions, image, imageAlt, lead }) {
             // The page's first hero carries its one <h1>; any later hero is a section heading.
             const HeroTag = lead === false ? 'h2' : 'h1';
-            // The 48rem text column, less its 2.5rem gutters.
-            const img = safeImageProps(image, '(min-width: 48rem) 43rem, 100vw');
+            // The 68rem column, less its 3rem gutters.
+            const img = safeImageProps(image, '(min-width: 68rem) 62rem, 100vw');
+            const size = byLength(title, [
+                'text-[clamp(3.5rem,10cqi,9rem)]',
+                'text-[clamp(3rem,8cqi,7.5rem)]',
+                'text-[clamp(2.625rem,6cqi,5.5rem)]',
+                'text-[clamp(2.25rem,4.4cqi,4rem)]',
+            ]);
             return (
-                <header className={`${column} pb-14 pt-16 sm:pt-24`}>
-                    {eyebrow && <p className="mb-6 font-heading text-lg italic text-primary">{eyebrow}</p>}
-                    <HeroTag className="font-heading text-5xl font-semibold leading-[1.02] tracking-tight sm:text-6xl lg:text-7xl">
+                <div className={`${column} pb-16 pt-12 @3xl:pt-20 @5xl:pb-24`}>
+                    {eyebrow && <p className="mb-8 text-xl italic text-muted-foreground">{eyebrow}</p>}
+                    <HeroTag
+                        className={`-ml-[0.04em] text-balance font-heading font-normal leading-[0.92] tracking-[-0.045em] ${size}`}
+                    >
                         {title}
                     </HeroTag>
-                    {subtitle && (
-                        <p className="mt-8 max-w-2xl font-heading text-xl leading-relaxed text-muted-foreground sm:text-2xl">
-                            {subtitle}
-                        </p>
+                    {(subtitle || actions?.length) && (
+                        <div className="mt-10 flex flex-wrap items-end justify-between gap-x-14 gap-y-8 @3xl:mt-14">
+                            {subtitle && (
+                                <p className="max-w-[36rem] flex-[1_1_24rem] text-pretty text-[1.375rem] leading-[1.42] @3xl:text-[1.625rem]">
+                                    {subtitle}
+                                </p>
+                            )}
+                            <Actions actions={actions} />
+                        </div>
                     )}
-                    <div className="mt-10">
-                        <Actions actions={actions} />
-                    </div>
                     {img && (
                         <img
                             {...img}
@@ -136,10 +201,10 @@ export const editorial: ThemeComponents = {
                             // The lead hero's image is above the fold: load it at once.
                             loading={lead === false ? 'lazy' : undefined}
                             decoding="async"
-                            className="mt-14 w-full rounded-sm"
+                            className="mt-14 w-full"
                         />
                     )}
-                </header>
+                </div>
             );
         },
 
@@ -150,68 +215,87 @@ export const editorial: ThemeComponents = {
                 return img ? [{ name: l.name, img }] : [];
             });
             return (
-                <div className={`${column} py-8`}>
-                    <p className="border-l-2 border-primary pl-5 font-heading text-xl leading-relaxed">
-                        {title ? `${title} ` : ''}
-                        <span className="font-semibold">{sentence(items.map((l) => l.name))}</span>.
-                    </p>
-                    {withImages.length > 0 && (
-                        <div className="mt-6 flex flex-wrap items-center gap-8 pl-6">
-                            {withImages.map((l, i) => (
-                                <img
-                                    key={i}
-                                    {...l.img}
-                                    alt={l.name}
-                                    loading="lazy"
-                                    decoding="async"
-                                    className="h-6 w-auto opacity-60 grayscale"
-                                />
-                            ))}
-                        </div>
-                    )}
+                <div className={part}>
+                    <div className="border-t border-foreground pb-14 pt-6">
+                        <p className="max-w-[52rem] text-pretty text-[clamp(1.625rem,3.2cqi,2.5rem)] leading-[1.22] tracking-[-0.02em]">
+                            {title ? `${title} ` : ''}
+                            <span className="italic">{sentence(items.map((l) => l.name))}</span>.
+                        </p>
+                        {withImages.length > 0 && (
+                            <div className="mt-9 flex flex-wrap items-center gap-x-10 gap-y-6">
+                                {withImages.map((l, i) => (
+                                    <img
+                                        key={i}
+                                        {...l.img}
+                                        alt={l.name}
+                                        loading="lazy"
+                                        decoding="async"
+                                        className="h-7 w-auto opacity-80 brightness-0 [[data-scheme=dark]_&]:invert"
+                                    />
+                                ))}
+                            </div>
+                        )}
+                    </div>
                 </div>
             );
         },
 
         features({ title, subtitle, items }) {
             return (
-                <div className={`${column} py-14`}>
-                    <Title>{title}</Title>
-                    {subtitle && <p className="mt-4 text-lg leading-relaxed text-muted-foreground">{subtitle}</p>}
-                    <dl className="mt-10 space-y-8">
-                        {items?.map((f, i) => (
-                            <div key={i} className="grid gap-2 sm:grid-cols-[12rem_1fr] sm:gap-8">
-                                <dt className="font-heading text-lg font-semibold">{f.title}</dt>
-                                <dd className="leading-relaxed text-muted-foreground">{f.description}</dd>
-                            </div>
-                        ))}
-                    </dl>
+                <div className={part}>
+                    <div className={`${inner} ${split}`}>
+                        <div className="grid content-start gap-4 @6xl:sticky @6xl:top-10 @6xl:self-start">
+                            {title && <h2 className={h2}>{title}</h2>}
+                            {subtitle && <p className={deck}>{subtitle}</p>}
+                        </div>
+                        <dl className="divide-y divide-border">
+                            {items?.map((f, i) => (
+                                <div
+                                    key={i}
+                                    className="grid gap-x-10 gap-y-2 py-6 first:pt-1 @3xl:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]"
+                                >
+                                    <dt className="min-w-0 hyphens-auto text-balance text-[1.625rem] [overflow-wrap:anywhere] leading-[1.12] tracking-[-0.02em]">
+                                        {f.title}
+                                    </dt>
+                                    <dd className="max-w-[30rem] text-pretty text-lg leading-relaxed text-muted-foreground">
+                                        {f.description}
+                                    </dd>
+                                </div>
+                            ))}
+                        </dl>
+                    </div>
                 </div>
             );
         },
 
         testimonials({ title, items }) {
+            const [first, ...rest] = items ?? [];
+            if (!first) return null;
             return (
-                <div className={`${column} py-14`}>
-                    <Title>{title}</Title>
-                    <div className="mt-10 space-y-14">
-                        {items?.map((t, i) => (
-                            <figure key={i} className="relative pl-10">
-                                <span
-                                    className="absolute -left-1 -top-4 font-heading text-7xl leading-none text-primary/30"
-                                    aria-hidden
-                                >
+                <div className={part}>
+                    <div className={inner}>
+                        {title && <h2 className="text-xl italic text-muted-foreground">{title}</h2>}
+                        <figure className="mt-10 grid gap-7 @3xl:mt-14">
+                            <blockquote className="max-w-[56rem] text-pretty text-[clamp(2.125rem,5cqi,4.25rem)] font-light italic leading-[1.04] tracking-[-0.03em]">
+                                <span aria-hidden className="float-left -ml-[0.4em] w-[0.4em] @max-3xl:ml-0">
                                     “
                                 </span>
-                                <blockquote className="font-heading text-2xl leading-snug sm:text-[1.7rem]">
-                                    {t.quote}
-                                </blockquote>
-                                <figcaption className="mt-4 text-sm text-muted-foreground">
-                                    <span className="font-semibold text-foreground">{t.author}</span>
-                                    {t.role && <span className="italic">, {t.role}</span>}
-                                </figcaption>
-                            </figure>
-                        ))}
+                                {first.quote}”
+                            </blockquote>
+                            <Byline {...first} />
+                        </figure>
+                        {rest.length > 0 && (
+                            <div className="mt-16 grid gap-y-10 @3xl:grid-cols-2 @3xl:gap-x-14">
+                                {rest.map((t, i) => (
+                                    <figure key={i} className="grid content-start gap-4 border-t border-border pt-5">
+                                        <blockquote className="text-pretty text-[1.5rem] leading-[1.3] tracking-[-0.01em]">
+                                            “{t.quote}”
+                                        </blockquote>
+                                        <Byline {...t} />
+                                    </figure>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 </div>
             );
@@ -219,48 +303,60 @@ export const editorial: ThemeComponents = {
 
         pricing({ title, subtitle, plans }) {
             return (
-                <div className={`${column} py-14`}>
-                    <Title>{title}</Title>
-                    {subtitle && <p className="mt-4 text-lg leading-relaxed text-muted-foreground">{subtitle}</p>}
-                    <div className="mt-10 border-t-2 border-foreground">
-                        {plans?.map((p, i) => (
-                            <div
-                                key={i}
-                                className={`grid gap-4 border-b border-border py-8 sm:grid-cols-[1fr_auto] sm:gap-10 ${p.featured ? 'bg-primary/[0.05] px-5 sm:-mx-5' : ''}`}
-                            >
-                                <div>
-                                    <h3 className="font-heading text-2xl font-semibold">
-                                        {p.name}
-                                        {p.featured && (
-                                            <span className="ml-3 align-middle text-sm font-normal italic text-primary">
-                                                our pick
-                                            </span>
-                                        )}
-                                    </h3>
-                                    {p.description && <p className="mt-1 text-muted-foreground">{p.description}</p>}
-                                    {p.features?.length ? (
-                                        <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-                                            {p.features.join(', ')}
+                <div className={part}>
+                    <div className={`${inner} ${split}`}>
+                        <div className="grid content-start gap-4">
+                            {title && <h2 className={h2}>{title}</h2>}
+                            {subtitle && <p className={deck}>{subtitle}</p>}
+                        </div>
+                        <div className="grid gap-12">
+                            {plans?.map((p, i) => (
+                                <div key={i}>
+                                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                                        <h3 className="text-[2rem] leading-none tracking-[-0.025em]">
+                                            {p.name}
+                                            {p.featured && (
+                                                <span className="ml-3 text-xl italic tracking-normal text-muted-foreground">
+                                                    our pick
+                                                </span>
+                                            )}
+                                        </h3>
+                                        {/* The dotted leader of a menu, from the name to its price. */}
+                                        <span
+                                            aria-hidden
+                                            className="min-w-6 flex-1 -translate-y-1 border-b-2 border-dotted border-input"
+                                        />
+                                        <p className="text-[2rem] leading-none tracking-[-0.025em] tabular-nums">
+                                            {p.price}
+                                            {p.period && (
+                                                <span className="ml-2 text-lg italic tracking-normal text-muted-foreground @max-2xl:hidden">
+                                                    {p.period}
+                                                </span>
+                                            )}
                                         </p>
-                                    ) : null}
-                                </div>
-                                <div className="flex items-baseline gap-4 sm:flex-col sm:items-end sm:gap-2">
-                                    <p className="font-heading text-3xl font-semibold">
-                                        {p.price}
+                                    </div>
+                                    <div className="mt-3 grid max-w-[34rem] gap-2 text-lg leading-relaxed">
+                                        {/* On a phone the leader needs the room, so the period joins the text. */}
                                         {p.period && (
-                                            <span className="ml-1 text-base font-normal text-muted-foreground">
-                                                {p.period}
-                                            </span>
+                                            <p className="italic text-muted-foreground @2xl:hidden">{p.period}</p>
                                         )}
-                                    </p>
-                                    {p.ctaHref && p.ctaLabel && (
-                                        <SiteLink href={p.ctaHref} className={`${link} text-sm font-semibold`}>
-                                            {p.ctaLabel}
-                                        </SiteLink>
-                                    )}
+                                        {p.description && <p className="text-pretty">{p.description}</p>}
+                                        {p.features?.length ? (
+                                            <p className="text-pretty italic text-muted-foreground">
+                                                {p.features.map((f) => f.replace(/[.\s]*$/, '.')).join(' ')}
+                                            </p>
+                                        ) : null}
+                                        {p.ctaHref && p.ctaLabel && (
+                                            <p className="mt-1">
+                                                <SiteLink href={p.ctaHref} className={link}>
+                                                    {p.ctaLabel}
+                                                </SiteLink>
+                                            </p>
+                                        )}
+                                    </div>
                                 </div>
-                            </div>
-                        ))}
+                            ))}
+                        </div>
                     </div>
                 </div>
             );
@@ -268,31 +364,53 @@ export const editorial: ThemeComponents = {
 
         faq({ title, items }) {
             return (
-                <div className={`${column} py-14`}>
-                    <Title>{title}</Title>
-                    <dl className="mt-10 space-y-8">
-                        {items?.map((q, i) => (
-                            <div key={i}>
-                                <dt className="font-heading text-xl font-semibold">{q.question}</dt>
-                                <dd className="mt-2 leading-relaxed text-muted-foreground">{q.answer}</dd>
-                            </div>
-                        ))}
-                    </dl>
+                <div className={part}>
+                    <div className={inner}>
+                        {title && <h2 className={h2}>{title}</h2>}
+                        <dl className="mt-10 gap-14 [column-rule:1px_solid_hsl(var(--border))] @5xl:columns-2">
+                            {items?.map((q, i) => (
+                                <div key={i} className="mb-9 break-inside-avoid">
+                                    <dt className="text-balance text-[1.5rem] font-medium italic leading-[1.18] tracking-[-0.015em]">
+                                        {q.question}
+                                    </dt>
+                                    <dd className="mt-2.5 text-pretty text-lg leading-relaxed text-muted-foreground">
+                                        {q.answer}
+                                    </dd>
+                                </div>
+                            ))}
+                        </dl>
+                    </div>
                 </div>
             );
         },
 
         cta({ title, subtitle, actions }) {
             return (
-                <div className={`${column} py-16`}>
-                    <div className="border-y-2 border-foreground py-12">
-                        <h2 className="font-heading text-4xl font-semibold leading-tight sm:text-5xl">{title}</h2>
-                        {subtitle && (
-                            <p className="mt-4 font-heading text-xl italic text-muted-foreground">{subtitle}</p>
+                <div className="bg-primary text-primary-foreground">
+                    <div className={`${column} py-20 @3xl:py-28`}>
+                        <h2 className="-ml-[0.03em] max-w-[56rem] text-balance font-heading text-[clamp(2.75rem,7cqi,6.25rem)] font-light italic leading-[0.96] tracking-[-0.04em]">
+                            {title}
+                        </h2>
+                        {(subtitle || actions?.length) && (
+                            <div className="mt-10 flex flex-wrap items-center gap-x-12 gap-y-7">
+                                {actions?.map((a, i) => (
+                                    <SiteLink
+                                        key={i}
+                                        href={a.href}
+                                        className={
+                                            i === 0
+                                                ? `inline-flex min-h-12 items-center bg-primary-foreground px-7 py-3 text-lg leading-tight text-[hsl(var(--primary))] transition-colors duration-150 hover:bg-background hover:text-foreground ${focusRing} focus-visible:outline-primary-foreground`
+                                                : `${link} text-xl focus-visible:outline-primary-foreground`
+                                        }
+                                    >
+                                        {a.label}
+                                    </SiteLink>
+                                ))}
+                                {subtitle && (
+                                    <p className="max-w-[26rem] text-pretty text-xl leading-snug">{subtitle}</p>
+                                )}
+                            </div>
                         )}
-                        <div className="mt-8">
-                            <Actions actions={actions} />
-                        </div>
                     </div>
                 </div>
             );
@@ -300,32 +418,15 @@ export const editorial: ThemeComponents = {
 
         contact({ title, subtitle, buttonLabel, successMessage }) {
             return (
-                <div className={`${column} py-12`}>
-                    <Title>{title}</Title>
-                    {subtitle && <p className="mt-3 font-heading text-xl italic text-muted-foreground">{subtitle}</p>}
-                    <div className="mt-8">
-                        <LeadForm
-                            kind="contact"
-                            buttonLabel={buttonLabel}
-                            successMessage={successMessage}
-                            classes={form}
-                        />
-                    </div>
-                </div>
-            );
-        },
-
-        signup({ title, subtitle, buttonLabel, successMessage }) {
-            return (
-                <div className={`${column} py-12`}>
-                    <div className="border-y border-border py-10">
-                        <Title>{title}</Title>
-                        {subtitle && (
-                            <p className="mt-3 font-heading text-xl italic text-muted-foreground">{subtitle}</p>
-                        )}
-                        <div className="mt-6">
+                <div className={part}>
+                    <div className={`${inner} ${split}`}>
+                        <div className="grid content-start gap-4">
+                            <h2 className={h2}>{title || 'Write to us'}</h2>
+                            {subtitle && <p className={deck}>{subtitle}</p>}
+                        </div>
+                        <div className="max-w-[36rem]">
                             <LeadForm
-                                kind="signup"
+                                kind="contact"
                                 buttonLabel={buttonLabel}
                                 successMessage={successMessage}
                                 classes={form}
@@ -336,14 +437,39 @@ export const editorial: ThemeComponents = {
             );
         },
 
+        signup({ title, subtitle, buttonLabel, successMessage }) {
+            return (
+                <div className={`${column} py-10 @5xl:pb-24`}>
+                    {/* A coupon: dashed where you would cut it out. */}
+                    <div className="grid gap-9 border-2 border-dashed border-input p-7 @3xl:p-12 @5xl:grid-cols-2 @5xl:items-end @5xl:gap-16">
+                        <div className="grid gap-3">
+                            {title && <h2 className={h2}>{title}</h2>}
+                            {subtitle && <p className={deck}>{subtitle}</p>}
+                        </div>
+                        <LeadForm
+                            kind="signup"
+                            buttonLabel={buttonLabel}
+                            successMessage={successMessage}
+                            classes={form}
+                        />
+                    </div>
+                </div>
+            );
+        },
+
         text({ title, body }) {
             return (
-                <article className={`${column} py-12`}>
-                    <Title>{title}</Title>
-                    <div className="mt-6 space-y-6 font-heading text-lg leading-[1.8] first-letter:float-left first-letter:mr-3 first-letter:font-heading first-letter:text-7xl first-letter:font-semibold first-letter:leading-[0.8] first-letter:text-primary">
-                        {paragraphs(body).map((p, i) => (
-                            <p key={i}>{p}</p>
-                        ))}
+                <article className={part}>
+                    <div className={`${inner} ${split}`}>
+                        {title ? <h2 className={h2}>{title}</h2> : <span className="@max-6xl:hidden" />}
+                        <div className="max-w-[38rem] text-pretty text-[1.3125rem] leading-[1.62]">
+                            {paragraphs(body).map((p, i) => (
+                                // Only a paragraph long enough to hold the capital's three lines gets one.
+                                <p key={i} className={i > 0 ? 'mt-0 indent-7' : p.length > 160 ? 'otl-cap' : undefined}>
+                                    {p}
+                                </p>
+                            ))}
+                        </div>
                     </div>
                 </article>
             );

@@ -1,4 +1,7 @@
 // LandingView: a full page drawn by the site's theme. Server-safe (no hooks).
+//
+// The page is a size container and the themes lay themselves out by ITS width (`@3xl:`, `cqi`),
+// not the window's, so a preview 390 pixels wide in the admin is the phone page itself.
 
 import type { FC } from 'react';
 import type { Section } from '../sections';
@@ -36,7 +39,10 @@ export function LandingView({ site, sections, currentPath, title }: LandingViewP
     const anchored = new Set<string>();
     const leadHero = sections.find((s) => s.type === 'hero')?.id;
     return (
-        <div data-landing-theme={id} className="min-h-screen bg-background font-sans text-foreground antialiased">
+        <div
+            data-landing-theme={id}
+            className="@container min-h-screen overflow-x-clip bg-background [overflow-wrap:break-word] font-sans text-foreground antialiased"
+        >
             <theme.Shell site={site} currentPath={currentPath}>
                 {!leadHero && <h1 className="sr-only">{title || site.name}</h1>}
                 {sections.map((section) => {
@@ -44,7 +50,7 @@ export function LandingView({ site, sections, currentPath, title }: LandingViewP
                     const anchor = anchored.has(section.type) ? undefined : section.type;
                     anchored.add(section.type);
                     return (
-                        <section key={section.id} id={anchor} className="scroll-mt-24">
+                        <section key={section.id} id={anchor} data-section-id={section.id} className="scroll-mt-16">
                             <Component {...section.data} lead={section.id === leadHero} />
                         </section>
                     );

@@ -22,36 +22,44 @@ const links = (label: string, itemLabel: string, max: number) =>
 
 export const SITE_FIELDS = defineFields({
     name: { kind: 'text', label: 'Site name', required: true },
-    tagline: { kind: 'text', label: 'Tagline', help: 'Shown in the footer and as the default description.' },
+    tagline: {
+        kind: 'text',
+        label: 'Tagline',
+        help: 'In the footer, and in search results where a page says nothing of its own.',
+    },
     theme: {
         kind: 'select',
         label: 'Theme',
         options: THEMES.map((t) => ({ value: t.id, label: t.label })),
     },
-    logo: { kind: 'image', label: 'Logo', help: 'Shown in the navigation. A wide PNG or SVG works best.' },
-    favicon: { kind: 'image', label: 'Favicon', help: 'The browser-tab icon. A square PNG, 64×64 or larger.' },
+    logo: { kind: 'image', label: 'Logo', help: 'At the top of every page. A wide PNG or SVG works best.' },
+    favicon: {
+        kind: 'image',
+        label: 'Favicon',
+        help: 'The small picture in the browser tab. A square PNG, 64 × 64 or larger.',
+    },
     logoIncludesName: {
         kind: 'boolean',
         label: 'The logo already shows the site name',
-        help: 'Hides the name next to the logo so it isn’t shown twice.',
+        help: 'Then the name is not written beside it a second time.',
     },
     brandColor: {
         kind: 'color',
-        label: 'Brand color',
-        help: 'Replaces the theme’s accent color on buttons and highlights. Text on it stays readable automatically.',
+        label: 'Brand colour',
+        help: 'Takes the place of the theme’s own on buttons and large areas. Text on it turns light or dark by itself.',
     },
     siteUrl: {
         kind: 'url',
         absolute: true,
         label: 'Public URL',
         placeholder: 'https://example.com',
-        help: 'Where the landing site is deployed. Turns on “View” links in the admin.',
+        help: 'Where the site is served. With it, every page here links to the live one.',
     },
     leadEmail: {
         kind: 'email',
-        label: 'Email new form entries to',
+        label: 'Send new entries to',
         placeholder: 'you@example.com',
-        help: 'A short digest of new messages and signups, within a minute or so. Leave empty to only collect them in the inbox.',
+        help: 'One short email a minute or so after someone writes. Leave it empty to only collect them in the inbox.',
     },
     nav: links('Header links', 'Link', 8),
     navCtaLabel: { kind: 'text', label: 'Button text', placeholder: 'Get started' },
@@ -73,7 +81,7 @@ export const PAGE_CONTENT_BUDGET_BYTES = 512 * 1024;
 
 export const PageInputSchema = z.object({
     path: z.string().trim().max(200).regex(PAGE_PATH, 'Use lowercase words and dashes, starting with / (e.g. /about)'),
-    title: z.string().trim().min(1, 'Required').max(120),
+    title: z.string().trim().min(1, 'This cannot be empty').max(120),
     description: z.string().trim().max(300).optional().default(''),
     published: z.boolean().optional().default(false),
     /** This page's own social image; without one, the site's is used. */

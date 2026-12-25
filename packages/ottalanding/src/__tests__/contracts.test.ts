@@ -189,12 +189,55 @@ describe('themes', () => {
         expect(themeStyles('launch', ':root', 'nope').css).toBe(themeStyles('launch').css);
     });
 
+    it('gives every theme its own faces and its own page color, whatever preset it starts from', () => {
+        const faces = THEMES.map((t) => themeFonts(t.id).heading);
+        expect(new Set(faces).size).toBe(THEMES.length);
+        const pages = THEMES.map((t) => /--background:([^;]+);/.exec(themeStyles(t.id).css)?.[1]);
+        expect(new Set(pages).size).toBe(THEMES.length);
+        // Only the faces a theme draws with are fetched, not the preset's handwriting and mono ones.
+        for (const t of THEMES) expect(themeStyles(t.id).fonts).toEqual(themeFonts(t.id).urls);
+    });
+
+    it('keeps text readable on every ground a theme sets it on, in both schemes', () => {
+        const luminance = (hsl: string) => {
+            const [h, s, l] = hsl.match(/[\d.]+/g)!.map(Number);
+            const a = (s / 100) * Math.min(l / 100, 1 - l / 100);
+            const channel = (n: number) => {
+                const k = (n + h / 30) % 12;
+                const c = l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1));
+                return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+            };
+            return 0.2126 * channel(0) + 0.7152 * channel(8) + 0.0722 * channel(4);
+        };
+        const contrast = (a: string, b: string) => {
+            const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+            return (hi + 0.05) / (lo + 0.05);
+        };
+        for (const theme of THEMES) {
+            for (const rule of themeStyles(theme.id).css.split('}').filter(Boolean)) {
+                const token = (name: string) => new RegExp(`--${name}:([^;]+)`).exec(rule)![1];
+                for (const [ink, ground] of [
+                    ['foreground', 'background'],
+                    ['foreground', 'muted'],
+                    ['muted-foreground', 'background'],
+                    ['muted-foreground', 'muted'],
+                    ['primary-foreground', 'primary'],
+                    ['destructive', 'background'],
+                    ['destructive', 'card'],
+                ]) {
+                    const label = `${theme.id}: ${ink} on ${ground}, ${/color-scheme:\w+/.exec(rule)}`;
+                    expect(contrast(token(ink), token(ground)), label).toBeGreaterThanOrEqual(4.5);
+                }
+            }
+        }
+    });
+
     it('knows each theme’s heading and body fonts, for drawing the social image', () => {
         const fonts = themeFonts('launch');
-        expect(fonts.heading).toBe('Outfit');
-        expect(fonts.body).toBe('Inter');
+        expect(fonts.heading).toBe('Bricolage Grotesque');
+        expect(fonts.body).toBe('Instrument Sans');
         expect(fonts.urls.every((u) => u.startsWith('https://fonts.googleapis.com/'))).toBe(true);
-        expect(themeAccent('launch')).toBe('#3c83f6'); // neo's 217 91% 60%
+        expect(themeAccent('launch')).toBe('#0052f5'); // the look's 220 100% 48%, not the preset's blue
         expect(themeAccent('nope')).toBe(themeAccent('launch'));
         expect(readableOn('#ffffff')).toBe('#111111');
         expect(readableOn('#000000')).toBe('#ffffff');

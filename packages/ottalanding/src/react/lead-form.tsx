@@ -7,6 +7,7 @@ import { api, getErrorMessage, isApiError } from '@ottabase/api';
 import { turnstileSiteKey, useTurnstile } from '@ottabase/ui/turnstile';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { LEAD_ENDPOINT, LEAD_TURNSTILE_ACTION, type LeadKind } from '../leads';
+import { Tick } from './shared';
 
 export type LeadFormClasses = {
     input: string;
@@ -17,10 +18,15 @@ export type LeadFormClasses = {
     note: string;
     /** Field and form errors. */
     error: string;
+    /** How the signup form holds its field and button; side by side from a tablet up by default. */
+    row?: string;
 };
 
 const BUTTON = { contact: 'Send message', signup: 'Join the waitlist' } as const;
-const THANKS = { contact: 'Thanks! We’ll get back to you soon.', signup: 'You’re on the list!' } as const;
+const THANKS = {
+    contact: 'Your message is with us. We answer by email.',
+    signup: 'You are on the list.',
+} as const;
 
 type LeadFormProps = {
     kind: LeadKind;
@@ -51,6 +57,10 @@ export function LeadForm({ kind, buttonLabel, successMessage, classes }: LeadFor
     useEffect(() => {
         if (state === 'sent') thanks.current?.focus();
     }, [state]);
+    // A refused field takes the cursor: on a phone it may be above the screen.
+    useEffect(() => {
+        if (Object.keys(errors).length) form.current?.querySelector<HTMLElement>('[aria-invalid=true]')?.focus();
+    }, [errors]);
 
     const submit = async (e: FormEvent<HTMLFormElement>) => {
         e.preventDefault();
@@ -77,8 +87,14 @@ export function LeadForm({ kind, buttonLabel, successMessage, classes }: LeadFor
 
     if (state === 'sent') {
         return (
-            <p ref={thanks} tabIndex={-1} role="status" className={`${classes.note} outline-hidden`}>
-                {successMessage || THANKS[kind]}
+            <p
+                ref={thanks}
+                tabIndex={-1}
+                role="status"
+                className={`flex items-start gap-3 outline-hidden ${classes.note}`}
+            >
+                <Tick className="otl-draw mt-[0.3em] h-[1em]! w-[1em]!" />
+                <span className="min-w-0">{successMessage || THANKS[kind]}</span>
             </p>
         );
     }
@@ -112,7 +128,12 @@ export function LeadForm({ kind, buttonLabel, successMessage, classes }: LeadFor
         <form
             ref={form}
             onSubmit={submit}
-            className={kind === 'signup' ? 'flex flex-col gap-3 sm:flex-row sm:items-start' : 'grid gap-5'}
+            className={
+                kind === 'signup'
+                    ? (classes.row ?? 'flex flex-col gap-3 @2xl:flex-row @2xl:flex-wrap @2xl:items-start')
+                    : 'grid gap-5'
+            }
+            aria-busy={state === 'sending' || undefined}
         >
             {kind === 'contact' &&
                 field('name', 'Name', (p) => <input {...p} type="text" autoComplete="name" maxLength={120} />)}
@@ -127,12 +148,19 @@ export function LeadForm({ kind, buttonLabel, successMessage, classes }: LeadFor
                     <input type="text" name="website" tabIndex={-1} autoComplete="off" />
                 </label>
             </div>
-            {human.widget}
+            {/* A row of its own: beside the field it would squeeze it. */}
+            {human.widget && <div className="basis-full">{human.widget}</div>}
             <button type="submit" disabled={state === 'sending'} className={`${classes.button} shrink-0`}>
-                {state === 'sending' ? 'Sending…' : buttonLabel || BUTTON[kind]}
+                {/* Both labels keep their room, so the button does not change width while it sends. */}
+                <span className="grid">
+                    <span className={`[grid-area:1/1] ${state === 'sending' ? 'invisible' : ''}`}>
+                        {buttonLabel || BUTTON[kind]}
+                    </span>
+                    <span className={`[grid-area:1/1] ${state === 'sending' ? '' : 'invisible'}`}>Sending…</span>
+                </span>
             </button>
             {failure && (
-                <p role="alert" className={`${classes.error} sm:basis-full`}>
+                <p role="alert" className={`${classes.error} basis-full`}>
                     {failure}
                 </p>
             )}
