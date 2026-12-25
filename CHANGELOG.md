@@ -38,6 +38,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       the four commands that start it. It no longer renders Editor.js blocks.
     - **A way back to the top** (`components/BackToTop`) comes up on long pages. Its ring fills as the page is read, it
       stops above the footer, and on a phone it waits until somebody turns back.
+    - **The demo index runs five packages on the page** and lists the rest by name. The first is a chart worth reading:
+      the length of every day of the year in five cities, worked out from the sun. Demo pages share a `Stage`: the thing
+      itself, its controls, and code written from their state.
     - **The sign-in pages share one frame** (`components/auth/AuthFrame`), and `LoginForm` takes `plain` to render
       without its own card.
     - **The home page's hero is the mark itself**, drawn in SVG: pluck the line, read what each package on it does,
@@ -155,6 +158,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/docs`**: `notFound` on `DocsLayout`. It no longer renders a `<main>`, because the app around it has one.
 - **`@ottabase/legal`**: a value that is still a placeholder counts as missing. Its clause is left out, and one line
   under the title says that the document is a draft and what is not set. `missingFromLegalConfig()` gives the list.
+- **The five demos that need an account show themselves signed out**, on a sample, and only their main button asks for
+  one. The nine Cloudflare demos are in the menu and page into each other.
 - **`ChoiceTiles`** takes `manual`: the arrow keys move, a click or Space chooses. For a theme that goes live at once.
 - **`NumberInput`** takes `fixedDecimals`, so a price reads 2.40 and not 2.4.
 - **`@ottabase/ui`: new pieces**: `Verdict` (the answer a status page is opened for), `SetupSteps` (a feature that is

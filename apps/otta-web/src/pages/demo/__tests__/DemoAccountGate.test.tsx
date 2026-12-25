@@ -29,15 +29,31 @@ vi.mock('@tanstack/react-router', () => ({
     ),
 }));
 
-import { DemoAccountGate } from '../DemoAccountGate';
+import { DemoAccountButton, DemoAccountGate, DemoAccountNote, useDemoGate } from '../DemoAccountGate';
 import { DEMO_ACCOUNT_GATES } from '../demoAccountGates';
 
 const gate = DEMO_ACCOUNT_GATES['/demo/cloudflare/realtime'];
 
+/** A page behind the gate, as the demos write it: the same page for everybody, its one paid button aside. */
+function Page() {
+    const locked = useDemoGate();
+    return (
+        <div>
+            <p>the realtime demo</p>
+            <DemoAccountNote />
+            {locked ? (
+                <DemoAccountButton>Create a free account</DemoAccountButton>
+            ) : (
+                <button type="button">Connect</button>
+            )}
+        </div>
+    );
+}
+
 function renderGate() {
     return render(
         <DemoAccountGate gate={gate}>
-            <p>the realtime demo</p>
+            <Page />
         </DemoAccountGate>,
     );
 }
@@ -50,19 +66,21 @@ describe('DemoAccountGate', () => {
         mocks.signInWithProvider.mockResolvedValue({ success: true });
     });
 
-    it('renders the demo itself for a signed-in visitor', () => {
+    it('asks nothing of a signed-in visitor', () => {
         mocks.session.isAuthenticated = true;
         renderGate();
         expect(screen.getByText('the realtime demo')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Connect' })).toBeInTheDocument();
+        expect(screen.queryByText(/free account/)).toBeNull();
     });
 
-    it('shows an anonymous visitor the teaser instead of the demo', () => {
+    it('shows a visitor without an account the page itself, and says which part needs one', () => {
         renderGate();
 
-        expect(screen.queryByText('the realtime demo')).not.toBeInTheDocument();
-        expect(screen.getByRole('heading', { name: 'Realtime pub/sub needs a free account' })).toBeInTheDocument();
+        expect(screen.getByText('the realtime demo')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Connect' })).toBeNull();
+        expect(screen.getByText(`${gate.because}, so it asks for a free account.`)).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Create a free account' })).toHaveAttribute('href', '/register');
-        expect(screen.getAllByRole('img')[0]).toHaveAttribute('src', '/ottabase-demo/screenshots/realtime.webp');
     });
 
     it('remembers this page before sending the visitor to sign up or sign in', () => {
@@ -87,5 +105,6 @@ describe('DemoAccountGate', () => {
         mocks.session.isInitialized = false;
         renderGate();
         expect(screen.getByText('loading')).toBeInTheDocument();
+        expect(screen.queryByText('the realtime demo')).toBeNull();
     });
 });

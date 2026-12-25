@@ -1,442 +1,227 @@
 import { CodeBlock } from '@ottabase/ui-code-highlight';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
+import { Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Switch } from '@ottabase/ui';
+import { useState } from 'react';
 import { DemoPageHeader } from './DemoPageHeader';
+import { Facts, Stage, StageControl } from './Stage';
 
-export function CodeBlockDemoPage() {
-    // Example code snippets
-    const examples = [
-        {
-            title: 'Basic JavaScript',
-            description: 'Simple code block with JavaScript syntax highlighting',
-            code: `const greeting = "Hello, World!";
-console.log(greeting);
+const SAMPLES = {
+    tsx: {
+        label: 'TSX',
+        filename: 'InviteButton.tsx',
+        code: `import { Button, useToast } from '@ottabase/ui';
+import { useState } from 'react';
 
-function add(a, b) {
-    return a + b;
-}
+export function InviteButton({ email }: { email: string }) {
+    const [sent, setSent] = useState(false);
+    const { toast } = useToast();
 
-const result = add(5, 3);`,
-            language: 'javascript' as const,
-            usage: `<CodeBlock
-  code={\`const greeting = "Hello, World!";
-console.log(greeting);
-
-function add(a, b) {
-    return a + b;
-}\`}
-  language="javascript"
-/>`,
-        },
-        {
-            title: 'TypeScript with Filename',
-            description: 'TypeScript code with a filename header',
-            code: `interface User {
-    id: number;
-    name: string;
-    email: string;
-    role: 'admin' | 'user';
-}
-
-const createUser = async (data: Omit<User, 'id'>): Promise<User> => {
-    const response = await fetch('/api/users', {
-        method: 'POST',
-        body: JSON.stringify(data),
-    });
-    return response.json();
-};`,
-            language: 'typescript' as const,
-            filename: 'user.service.ts',
-            usage: `<CodeBlock
-  code={\`interface User {
-    id: number;
-    name: string;
-    email: string;
-    role: 'admin' | 'user';
-}\`}
-  language="typescript"
-  filename="user.service.ts"
-/>`,
-        },
-        {
-            title: 'React Component with Line Numbers',
-            description: 'React/TSX code with line numbers enabled',
-            code: `import { useState } from 'react';
-import { Button } from '@ottabase/ui';
-
-export function Counter() {
-    const [count, setCount] = useState(0);
+    async function invite() {
+        // One request per person, whatever the button is pressed
+        await api.invitations.create({ email }, { idempotencyKey: \`invite:\${email}\` });
+        setSent(true);
+        toast({ title: 'Invitation sent' });
+    }
 
     return (
-        <div className="flex items-center gap-4">
-            <Button onClick={() => setCount(count - 1)}>
-                -
-            </Button>
-            <span className="text-2xl font-bold">{count}</span>
-            <Button onClick={() => setCount(count + 1)}>
-                +
-            </Button>
-        </div>
+        <Button onClick={invite} disabled={sent}>
+            {sent ? 'Sent' : 'Send the invitation'}
+        </Button>
     );
 }`,
-            language: 'tsx' as const,
-            filename: 'Counter.tsx',
-            showLineNumbers: true,
-            usage: `<CodeBlock
-  code={\`import { useState } from 'react';
+    },
+    sql: {
+        label: 'SQL',
+        filename: 'active-members.sql',
+        code: `-- Who came back this week, by organization
+SELECT o.name, COUNT(DISTINCT s.user_id) AS people
+FROM organizations o
+JOIN memberships m ON m.organization_id = o.id
+JOIN sessions s ON s.user_id = m.user_id
+WHERE s.last_seen_at > unixepoch('now', '-7 days')
+GROUP BY o.id
+HAVING people >= 3
+ORDER BY people DESC
+LIMIT 20;`,
+    },
+    css: {
+        label: 'CSS',
+        filename: 'line.css',
+        code: `/* The rule under a row fills from the left */
+.row::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 0;
+    height: 2px;
+    background: hsl(var(--primary));
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform var(--duration-slow) var(--ease);
+}
 
-export function Counter() {
-    const [count, setCount] = useState(0);
-    // ...
-}\`}
-  language="tsx"
-  filename="Counter.tsx"
-  showLineNumbers={true}
-/>`,
-        },
-        {
-            title: 'JSON Data',
-            description: 'JSON with automatic formatting',
-            code: `{
-  "name": "ottabase",
-  "version": "1.0.0",
-  "dependencies": {
-    "react": "^18.3.1",
-    "@tanstack/react-router": "^1.101.1",
-    "@ottabase/ui-code-highlight": "^1.0.0"
-  },
-  "scripts": {
-    "dev": "vite",
-    "build": "vite build",
-    "preview": "vite preview"
-  }
+.row:hover::after {
+    transform: scaleX(1);
 }`,
-            language: 'json' as const,
-            filename: 'package.json',
-            usage: `<CodeBlock
-  code={\`{
-  "name": "ottabase",
-  "version": "1.0.0"
-}\`}
-  language="json"
-  filename="package.json"
-/>`,
-        },
-        {
-            title: 'CSS Styling',
-            description: 'CSS with proper syntax highlighting',
-            code: `.card {
-    background: var(--background);
-    border: 1px solid var(--border);
-    border-radius: 0.5rem;
-    padding: 1.5rem;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
-}
-
-.card:hover {
-    transform: translateY(-2px);
-    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.15);
-    transition: all 0.2s ease-in-out;
-}
-
-@media (max-width: 768px) {
-    .card {
-        padding: 1rem;
+    },
+    json: {
+        label: 'JSON',
+        filename: 'cloudflare-config.json',
+        code: `{
+    "name": "otta-web",
+    "build": "pnpm build",
+    "verifyPaths": ["/", "/api/health"],
+    "previews": true,
+    "resources": {
+        "d1": ["OBCF_D1"],
+        "kv": ["OBCF_KV"],
+        "queues": [{ "binding": "OBCF_QUEUE", "maxRetries": 3 }]
     }
 }`,
-            language: 'css' as const,
-            filename: 'styles.css',
-            usage: `<CodeBlock
-  code={\`.card {
-    background: var(--background);
-    padding: 1.5rem;
-}\`}
-  language="css"
-  filename="styles.css"
-/>`,
-        },
-        {
-            title: 'Bash/Shell Script',
-            description: 'Shell commands with proper highlighting',
-            code: `#!/bin/bash
-
-# Install dependencies
+    },
+    bash: {
+        label: 'Shell',
+        filename: '',
+        code: `# From a clone to a running app
 pnpm install
+pnpm otta setup
+pnpm dev`,
+    },
+} as const;
 
-# Build all packages
-pnpm build
+type Sample = keyof typeof SAMPLES;
 
-# Run tests
-pnpm test
+const LONG_LINE = `[2026-12-24T09:14:02.118Z] POST /api/webhooks/deliver 202 in 38ms endpoint=ep_8fk2 attempt=1 signature=v1,k0c9a7Jx4Q2mT8uWbVdYfZ next=none
+[2026-12-24T09:14:05.902Z] POST /api/webhooks/deliver 503 in 1204ms endpoint=ep_41xq attempt=1 signature=v1,p7Rs3LhN6eKcGtBvXaQy next=2026-12-24T09:15:05Z`;
 
-# Deploy to production
-if [ "$NODE_ENV" = "production" ]; then
-    echo "Deploying to production..."
-    pnpm deploy
-else
-    echo "Running in development mode"
-    pnpm dev
-fi`,
-            language: 'bash' as const,
-            filename: 'deploy.sh',
-            showLineNumbers: true,
-            usage: `<CodeBlock
-  code={\`#!/bin/bash
+/** Props as they would be written, defaults left out. */
+function toCode(language: string, props: Record<string, string | boolean | undefined>) {
+    const written = Object.entries(props)
+        .filter(([, value]) => value)
+        .map(([name, value]) => (value === true ? `    ${name}` : `    ${name}="${value}"`));
+    return [`<CodeBlock`, '    code={source}', `    language="${language}"`, ...written, '/>'].join('\n');
+}
 
-pnpm install
-pnpm build
-pnpm deploy\`}
-  language="bash"
-  filename="deploy.sh"
-  showLineNumbers={true}
-/>`,
-        },
-        {
-            title: 'SQL Query',
-            description: 'SQL with syntax highlighting',
-            code: `SELECT
-    u.id,
-    u.name,
-    u.email,
-    COUNT(o.id) as order_count,
-    SUM(o.total) as total_spent
-FROM users u
-LEFT JOIN orders o ON u.id = o.user_id
-WHERE u.created_at >= '2024-01-01'
-    AND u.status = 'active'
-GROUP BY u.id, u.name, u.email
-HAVING COUNT(o.id) > 0
-ORDER BY total_spent DESC
-LIMIT 10;`,
-            language: 'sql' as const,
-            usage: `<CodeBlock
-  code={\`SELECT u.id, u.name
-FROM users u
-WHERE u.status = 'active'\`}
-  language="sql"
-/>`,
-        },
-        {
-            title: 'Python Script',
-            description: 'Python with proper indentation highlighting',
-            code: `def fibonacci(n: int) -> list[int]:
-    """Generate Fibonacci sequence up to n terms."""
-    if n <= 0:
-        return []
-    elif n == 1:
-        return [0]
-
-    sequence = [0, 1]
-    while len(sequence) < n:
-        next_num = sequence[-1] + sequence[-2]
-        sequence.append(next_num)
-
-    return sequence
-
-# Generate first 10 Fibonacci numbers
-result = fibonacci(10)
-print(f"Fibonacci sequence: {result}")`,
-            language: 'python' as const,
-            filename: 'fibonacci.py',
-            showLineNumbers: true,
-            usage: `<CodeBlock
-  code={\`def fibonacci(n: int) -> list[int]:
-    if n <= 0:
-        return []
-    # ...\`}
-  language="python"
-  filename="fibonacci.py"
-  showLineNumbers={true}
-/>`,
-        },
-    ];
-
-    const renderExample = (example: (typeof examples)[0], index: number) => (
-        <Card key={index}>
-            <CardHeader>
-                <CardTitle className="text-lg">{example.title}</CardTitle>
-                <CardDescription>{example.description}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                {/* Example Preview */}
-                <div>
-                    <CodeBlock
-                        code={example.code}
-                        language={example.language}
-                        filename={example.filename}
-                        showLineNumbers={example.showLineNumbers}
-                    />
-                </div>
-
-                {/* Code to create this example */}
-                <div className="space-y-2">
-                    <div className="flex items-center justify-between">
-                        <p className="text-sm font-medium text-muted-foreground">Usage:</p>
-                    </div>
-                    <CodeBlock code={example.usage} language="tsx" />
-                </div>
-            </CardContent>
-        </Card>
-    );
+export function CodeBlockDemoPage() {
+    const [sample, setSample] = useState<Sample>('tsx');
+    const [named, setNamed] = useState(true);
+    const [numbers, setNumbers] = useState(true);
+    const [folds, setFolds] = useState(false);
+    const [marked, setMarked] = useState('9-10');
+    const [wraps, setWraps] = useState(true);
+    const { code, filename } = SAMPLES[sample];
+    // Lines are marked by their number, so there have to be numbers
+    const highlightLines = numbers && /\d/.test(marked) ? marked : undefined;
 
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="CodeBlock Component"
-                description="@ottabase/ui-code-highlight - Syntax highlighting with highlight.js"
-            />
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="Code in a terminal of its own: coloured, numbered, folded when it is long, and one press from the clipboard." />
 
-            {/* Features Overview */}
-            <Card>
-                <CardHeader>
-                    <CardTitle>Features</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <div className="grid gap-4 md:grid-cols-2">
-                        <div className="space-y-2">
-                            <h3 className="font-semibold">✨ Highlights</h3>
-                            <ul className="text-sm text-muted-foreground space-y-1">
-                                <li>• GitHub-style syntax highlighting</li>
-                                <li>• Light/dark mode support</li>
-                                <li>• Copy to clipboard button</li>
-                                <li>• Optional filename header</li>
-                                <li>• Optional line numbers</li>
-                            </ul>
-                        </div>
-                        <div className="space-y-2">
-                            <h3 className="font-semibold">📦 Technical Details</h3>
-                            <ul className="text-sm text-muted-foreground space-y-1">
-                                <li>• Powered by highlight.js (76KB core)</li>
-                                <li>• 190+ languages supported</li>
-                                <li>• Zero runtime dependencies</li>
-                                <li>• No provider wrapper needed</li>
-                                <li>• Automatic theme detection</li>
-                            </ul>
-                        </div>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Supported Languages */}
-            <Card>
-                <CardHeader>
-                    <CardTitle>Supported Languages</CardTitle>
-                    <CardDescription>Common languages included in the bundle</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="flex flex-wrap gap-2">
-                        {[
-                            'javascript',
-                            'typescript',
-                            'tsx',
-                            'jsx',
-                            'html',
-                            'css',
-                            'scss',
-                            'json',
-                            'bash',
-                            'shell',
-                            'sql',
-                            'python',
-                            'markdown',
-                            'plaintext',
-                        ].map((lang) => (
-                            <span
-                                key={lang}
-                                className="inline-flex items-center rounded-md bg-muted px-2.5 py-0.5 text-xs font-medium"
+            <Stage
+                title="Set it up"
+                code={toCode(sample, {
+                    filename: named ? filename : undefined,
+                    showLineNumbers: numbers,
+                    highlightLines,
+                    collapsible: folds,
+                })}
+                controls={
+                    <>
+                        <StageControl label="Language" htmlFor="code-language">
+                            <Select
+                                value={sample}
+                                onValueChange={(value) => {
+                                    setSample(value as Sample);
+                                    setMarked('');
+                                }}
                             >
-                                {lang}
-                            </span>
-                        ))}
-                    </div>
-                    <p className="mt-4 text-sm text-muted-foreground">
-                        Need more languages? Import and register them from{' '}
-                        <code className="rounded bg-muted px-1 py-0.5 text-xs">highlight.js/lib/languages/</code>
-                    </p>
-                </CardContent>
-            </Card>
-
-            {/* Installation */}
-            <Card>
-                <CardHeader>
-                    <CardTitle>Installation</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <CodeBlock code="pnpm add @ottabase/ui-code-highlight" language="bash" />
+                                <SelectTrigger id="code-language" className="h-9 w-28">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {Object.entries(SAMPLES).map(([key, { label }]) => (
+                                        <SelectItem key={key} value={key}>
+                                            {label}
+                                        </SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        </StageControl>
+                        <StageControl label="File name" htmlFor="code-name">
+                            <Switch
+                                id="code-name"
+                                checked={named && Boolean(filename)}
+                                disabled={!filename}
+                                onCheckedChange={setNamed}
+                            />
+                        </StageControl>
+                        <StageControl label="Line numbers" htmlFor="code-numbers">
+                            <Switch id="code-numbers" checked={numbers} onCheckedChange={setNumbers} />
+                        </StageControl>
+                        <StageControl label="Marked lines" htmlFor="code-marked">
+                            <Input
+                                id="code-marked"
+                                value={marked}
+                                disabled={!numbers}
+                                placeholder="2, 5-7"
+                                onChange={(event) => setMarked(event.target.value)}
+                                className="h-9 w-24 font-mono"
+                            />
+                        </StageControl>
+                        <StageControl label="Can fold" htmlFor="code-folds">
+                            <Switch id="code-folds" checked={folds} onCheckedChange={setFolds} />
+                        </StageControl>
+                    </>
+                }
+            >
+                <div className="w-full max-w-3xl">
                     <CodeBlock
-                        code={`import { CodeBlock } from '@ottabase/ui-code-highlight';
-
-function MyComponent() {
-    return (
-        <CodeBlock
-            code="const hello = 'world';"
-            language="javascript"
-        />
-    );
-}`}
-                        language="tsx"
+                        key={sample}
+                        code={code}
+                        language={sample}
+                        filename={(named && filename) || undefined}
+                        showLineNumbers={numbers}
+                        highlightLines={highlightLines}
+                        collapsible={folds}
+                        collapsibleThreshold={3}
                     />
-                </CardContent>
-            </Card>
-
-            {/* Examples */}
-            <div className="space-y-6">
-                <div>
-                    <h2 className="text-2xl font-semibold mb-2">Examples</h2>
-                    <p className="text-sm text-muted-foreground">
-                        Each example shows the rendered component and the code to create it
-                    </p>
                 </div>
+            </Stage>
 
-                <div className="space-y-6">{examples.map((example, index) => renderExample(example, index))}</div>
-            </div>
+            <Stage
+                title="Lines that do not fit"
+                description="A log is read, so its lines wrap. Code is copied, so its lines scroll."
+                code={toCode('text', { wrapLongLines: wraps, hideHeader: true })}
+                controls={
+                    <StageControl label="Wrap long lines" htmlFor="code-wraps">
+                        <Switch id="code-wraps" checked={wraps} onCheckedChange={setWraps} />
+                    </StageControl>
+                }
+            >
+                <div className="w-full max-w-3xl">
+                    <CodeBlock code={LONG_LINE} language="text" wrapLongLines={wraps} hideHeader />
+                </div>
+            </Stage>
 
-            {/* Props API */}
-            <Card>
-                <CardHeader>
-                    <CardTitle>Props API</CardTitle>
-                    <CardDescription>Available props for the CodeBlock component</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="overflow-x-auto">
-                        <table className="w-full text-sm">
-                            <thead>
-                                <tr className="border-b">
-                                    <th className="text-left p-2 font-semibold">Prop</th>
-                                    <th className="text-left p-2 font-semibold">Type</th>
-                                    <th className="text-left p-2 font-semibold">Default</th>
-                                    <th className="text-left p-2 font-semibold">Description</th>
-                                </tr>
-                            </thead>
-                            <tbody className="text-muted-foreground">
-                                <tr className="border-b">
-                                    <td className="p-2 font-mono">code</td>
-                                    <td className="p-2">string</td>
-                                    <td className="p-2">-</td>
-                                    <td className="p-2">The code to highlight (required)</td>
-                                </tr>
-                                <tr className="border-b">
-                                    <td className="p-2 font-mono">language</td>
-                                    <td className="p-2">string</td>
-                                    <td className="p-2">-</td>
-                                    <td className="p-2">Language for syntax highlighting (required)</td>
-                                </tr>
-                                <tr className="border-b">
-                                    <td className="p-2 font-mono">filename</td>
-                                    <td className="p-2">string</td>
-                                    <td className="p-2">undefined</td>
-                                    <td className="p-2">Optional filename to display in header</td>
-                                </tr>
-                                <tr className="border-b">
-                                    <td className="p-2 font-mono">showLineNumbers</td>
-                                    <td className="p-2">boolean</td>
-                                    <td className="p-2">false</td>
-                                    <td className="p-2">Show line numbers on the left</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </CardContent>
-            </Card>
+            <Facts
+                items={[
+                    {
+                        title: 'One palette',
+                        text: 'A code block is dark in both themes, so its colours are chosen once and read the same everywhere.',
+                    },
+                    {
+                        title: 'Fifteen or so languages',
+                        text: 'TypeScript, JSX, CSS, SQL, JSON, Shell, Python, Markdown, TOML and their relatives. Anything else is shown plain.',
+                    },
+                    {
+                        title: 'Your own colours',
+                        text: (
+                            <>
+                                Set <code>--syntax-keyword</code>, <code>--syntax-string</code> and their siblings in
+                                your theme.
+                            </>
+                        ),
+                    },
+                ]}
+            />
         </div>
     );
 }

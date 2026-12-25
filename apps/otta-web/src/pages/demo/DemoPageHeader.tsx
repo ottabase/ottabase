@@ -1,63 +1,63 @@
-import { Button } from '@ottabase/ui';
-import { Link } from '@tanstack/react-router';
-import { ArrowLeft } from 'lucide-react';
+import { SEOHead } from '@/components/SEOHead';
+import { CopyButton } from '@ottabase/ui';
+import { Link, useLocation } from '@tanstack/react-router';
+import { BookOpen } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { demoAt } from './demoItems';
 
 export interface DemoPageHeaderProps {
-    /** Page title (rendered as the H1) */
-    title: ReactNode;
-    /** Optional supporting description shown under the title */
-    description?: ReactNode;
-    /**
-     * Optional right-aligned slot for controls, badges, or status shown beside the
-     * title block on wider screens (stacks below on narrow viewports).
-     */
+    /** Only for a page with no entry of its own in `demoItems`. Every other one goes by its name there. */
+    title?: string;
+    /** One or two sentences: what it does for the app, in plain words. */
+    description?: string;
+    /** Controls or a status beside the title on wider screens. */
     actions?: ReactNode;
-    /** Back-link target (defaults to the demo gallery) */
-    backTo?: string;
-    /** Back-link label (defaults to "Back to Demos") */
-    backLabel?: string;
 }
 
 /**
- * Shared header for every /demo/* page.
+ * The head of every /demo/* page: the name, what it is for, and the package it comes from as something you can copy. The
+ * name, the package and its docs link come from the page's entry in `demoItems`, so the rail, the page and the browser's
+ * tab say the same.
  *
- * Gives all demo pages ONE consistent header: a ghost "← Back to Demos" link, an
- * H1 at a single size, and a muted description — replacing the mix of back-link
- * styles, heading sizes, and spacing that had drifted across pages.
- *
- * Wrap page content in a `space-y-8` container and place this at the top:
- *
- * ```tsx
- * <div className="space-y-8">
- *     <DemoPageHeader title="Image Cropper" description="…" />
- *     … sections …
- * </div>
- * ```
+ * Put it first in a `flex flex-col gap-12` page, then lead with a `Stage`: the thing itself, working. Facts and options
+ * come after it.
  */
-export function DemoPageHeader({
-    title,
-    description,
-    actions,
-    backTo = '/demo',
-    backLabel = 'Back to Demos',
-}: DemoPageHeaderProps) {
+export function DemoPageHeader({ title, description, actions }: DemoPageHeaderProps) {
+    const { pathname } = useLocation();
+    const item = demoAt(pathname);
+    const pkg = item?.pkg;
+    const name = title ?? item?.label;
     return (
-        <div className="space-y-4">
-            <Button asChild variant="ghost" size="sm" className="-ml-2 w-fit gap-1.5 text-muted-foreground">
-                <Link to={backTo}>
-                    <ArrowLeft className="h-4 w-4" />
-                    {backLabel}
-                </Link>
-            </Button>
-
-            <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                <div className="space-y-1.5">
-                    <h1 className="text-3xl font-bold tracking-tight">{title}</h1>
-                    {description ? <p className="max-w-3xl text-muted-foreground">{description}</p> : null}
-                </div>
-                {actions ? <div className="shrink-0">{actions}</div> : null}
+        <header className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+            <SEOHead title={name} description={description} />
+            <div className="flex min-w-0 flex-col gap-3">
+                <h1 className="text-balance text-4xl font-semibold leading-[1.08] tracking-[-0.045em] sm:text-5xl">
+                    {name}
+                </h1>
+                {description ? (
+                    <p className="max-w-[62ch] text-pretty text-[1.0625rem] leading-relaxed text-muted-foreground">
+                        {description}
+                    </p>
+                ) : null}
+                {pkg && (
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-sm">
+                        <span className="inline-flex h-7.5 items-center gap-0.5 rounded-md border bg-background pl-2.5 font-mono text-[0.8125rem]">
+                            @ottabase/{pkg}
+                            <CopyButton value={`@ottabase/${pkg}`} label="package name" className="size-7" />
+                        </span>
+                        <Link
+                            to={'/docs/$' as never}
+                            params={{ _splat: `packages/${pkg}` } as never}
+                            className="inline-flex items-center gap-1.5 font-medium text-muted-foreground hover:text-foreground"
+                        >
+                            <BookOpen className="draw-line size-4" />
+                            <span className="link-line">Read the docs</span>
+                        </Link>
+                    </div>
+                )}
             </div>
-        </div>
+            {/* As high as the package's row, so a chip here is level with it */}
+            {actions ? <div className="flex min-h-7.5 shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
+        </header>
     );
 }
