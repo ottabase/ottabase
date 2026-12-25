@@ -26,10 +26,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       `navigation: 'topbar'` with a footer, the default route mapping is `/**` alone, and `containerPadding: 'none'`
       means no padding above and below either. Layouts saved in a database are not changed; the built-in presets always
       come from code.
+    - **The home page follows one order through the app.** A ball sits on the line: pull it, or press a moment, and it
+      rolls round every loop to the sign-in, the order, the receipt, the shop's numbers and the record, each drawn with
+      the real components in the paint you picked. Two buttons step through it and a swipe does on a phone.
+    - **The home page below the hero is new**: a model class wired to the small app it makes, every package in the repo
+      with one line through whatever it builds on (read from the `package.json` files by `vite.package-index.ts`), and
+      the four commands that start it. It no longer renders Editor.js blocks.
     - **A way back to the top** (`components/BackToTop`) comes up on long pages. Its ring fills as the page is read, it
       stops above the footer, and on a phone it waits until somebody turns back.
     - **The sign-in pages share one frame** (`components/auth/AuthFrame`), and `LoginForm` takes `plain` to render
       without its own card.
+    - **The home page's hero is the mark itself**, drawn in SVG: pluck the line, read what each package on it does,
+      repaint the page. It replaces the Three.js scene, so `three` is no longer used by the app.
     - **A page that crashes says so inside its own frame.** The router had no error page, so a crash showed its raw
       fallback; it now shows "This page broke" with a way to try again (`components/BrokenPage`), and an unknown address
       keeps the area it is in. Pages about one record put its name at the end of the trail (`hooks/usePageName`).

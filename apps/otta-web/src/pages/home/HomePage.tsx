@@ -1,429 +1,163 @@
 // otta:begin demo
-// The Ottabase pitch, rendered from EditorJS blocks: the landing page is the demo. `otta strip demo`
-// (and every `otta new --preset`) replaces it with the starter page at the foot of this file.
-import { APP_META } from '@/ottabase/config';
-import { MediaLightboxProvider } from '@ottabase/medialibrary/react';
-import { OttaRenderer } from '@ottabase/ottarenderer';
-import '@ottabase/ottarenderer/styles';
-import { useMemo } from 'react';
-import { OttabaseHero } from './OttabaseHero';
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button, cn, CopyButton } from '@ottabase/ui';
+import { Link } from '@tanstack/react-router';
+import { useState, type ReactNode } from 'react';
+import { OneClass } from './OneClass';
+import { OneOrder } from './OneOrder';
+import { OttabaseHero, type Paint } from './OttabaseHero';
+import { PACKAGES, PackageLine } from './PackageLine';
 
-const HOME_HERO_BLOCK_IDS = new Set(['home-title', 'thesis-quote', 'home-lead', 'home-hero-ctas']);
+const COMMANDS = [
+    ['git clone https://github.com/ottabase/ottabase.git && cd ottabase', 'The code is yours. Change any of it.'],
+    ['pnpm install && pnpm build:pkg', 'Installs everything and builds the packages, once.'],
+    ['pnpm env:secrets', 'Writes the local secrets. It never overwrites one you set.'],
+    ['pnpm dev', 'Starts the site and its Worker, and opens it in your browser.'],
+];
 
-/** EditorJS blocks for the home page. */
-function createHomeLandingEditorData(appName: string) {
-    return {
-        time: Date.now(),
-        version: '2.28.0',
-        blocks: [
-            // ── Hero title + lead ────────────────────────────────────────────
-            {
-                id: 'home-title',
-                type: 'header',
-                data: { text: appName, level: 1 },
-            },
-            // ── Thesis ───────────────────────────────────────────────────────
-            {
-                id: 'thesis-quote',
-                type: 'quote',
-                data: {
-                    text: 'No boilerplate. No assembly of infrastructure. Just ship the product.',
-                    caption: '',
-                    alignment: 'left',
-                },
-            },
-            // ── Desc ───────────────────────────────────────────────────────
-            {
-                id: 'home-lead',
-                type: 'paragraph',
-                data: {
-                    text: 'Production-grade Apps/SaaS/Sites on <strong>Cloudflare Workers</strong>. Multi-tenant isolation, fat models, runtime theming, and 60+ batteries-included packages, all wired together and ready to ship. <strong>Fast. For the Solo Founder.</strong>',
-                },
-            },
-            // Hero CTAs
-            {
-                id: 'home-hero-ctas',
-                type: 'layout',
-                data: {
-                    preset: '1-1',
-                    columns: [
-                        {
-                            content: {
-                                blocks: [
-                                    {
-                                        id: 'cta-start',
-                                        type: 'cta',
-                                        data: {
-                                            text: 'Get started',
-                                            url: '/docs',
-                                            style: 'primary',
-                                            alignment: 'right',
-                                        },
-                                    },
-                                ],
-                            },
-                        },
-                        {
-                            content: {
-                                blocks: [
-                                    {
-                                        id: 'cta-demos',
-                                        type: 'cta',
-                                        data: {
-                                            text: 'Explore demos',
-                                            url: '/demo',
-                                            style: 'outline',
-                                            alignment: 'left',
-                                        },
-                                    },
-                                ],
-                            },
-                        },
-                    ],
-                },
-            },
-
-            // ── Three pillars ────────────────────────────────────────────────
-            {
-                id: 'pillars',
-                type: 'layout',
-                data: {
-                    preset: '1-1-1',
-                    columns: [
-                        {
-                            content: {
-                                blocks: [
-                                    { id: 'p1h', type: 'header', data: { text: 'Edge-native', level: 3 } },
-                                    {
-                                        id: 'p1p',
-                                        type: 'paragraph',
-                                        data: {
-                                            text: 'Runs on Cloudflare Workers globally. No cold starts, no servers. Your backend <em>is</em> the CDN.',
-                                        },
-                                    },
-                                ],
-                            },
-                        },
-                        {
-                            content: {
-                                blocks: [
-                                    { id: 'p2h', type: 'header', data: { text: 'Multi-tenant', level: 3 } },
-                                    {
-                                        id: 'p2p',
-                                        type: 'paragraph',
-                                        data: {
-                                            text: 'RLS enforced at the ORM layer. Organizations never leak data. Add tenants without touching a query.',
-                                        },
-                                    },
-                                ],
-                            },
-                        },
-                        {
-                            content: {
-                                blocks: [
-                                    { id: 'p3h', type: 'header', data: { text: 'Fat models', level: 3 } },
-                                    {
-                                        id: 'p3p',
-                                        type: 'paragraph',
-                                        data: {
-                                            text: 'Business logic lives in models, not controllers. One TypeScript class owns schema, casts, RLS, and hooks.',
-                                        },
-                                    },
-                                ],
-                            },
-                        },
-                    ],
-                },
-            },
-
-            // ── Checklist ────────────────────────────────────────────────────
-            { id: 'batteries-h', type: 'header', data: { text: 'Batteries included', level: 2 } },
-            {
-                id: 'batteries-lead',
-                type: 'paragraph',
-                data: {
-                    text: 'Sixty-plus packages, <mark class="cdx-marker"><strong>one</strong> pnpm install</mark>. Everything below ships wired together: auth talks to the ORM, the ORM enforces tenancy, and the theme engine skins all of it at runtime.',
-                },
-            },
-            {
-                id: 'batteries-cols',
-                type: 'layout',
-                data: {
-                    preset: '1-1',
-                    columns: [
-                        {
-                            content: {
-                                blocks: [
-                                    {
-                                        id: 'checklist-a',
-                                        type: 'checklist',
-                                        data: {
-                                            items: [
-                                                {
-                                                    text: '<strong>OttaORM</strong>: fat models, RLS, hooks',
-                                                    checked: true,
-                                                },
-                                                {
-                                                    text: '<strong>Brand Engine</strong>: runtime theming, per route',
-                                                    checked: true,
-                                                },
-                                                {
-                                                    text: '<strong>Ottabase Auth</strong>: OAuth + signed sessions',
-                                                    checked: true,
-                                                },
-                                                {
-                                                    text: '<strong>RBAC</strong>: per-org roles + guards',
-                                                    checked: true,
-                                                },
-                                                {
-                                                    text: '<strong>Ottablog</strong>: CMS, WYSIWYG, tags, SEO',
-                                                    checked: true,
-                                                },
-                                                {
-                                                    text: '<strong>OttaRenderer</strong>: blocks + dark mode',
-                                                    checked: true,
-                                                },
-                                            ],
-                                        },
-                                    },
-                                ],
-                            },
-                        },
-                        {
-                            content: {
-                                blocks: [
-                                    {
-                                        id: 'checklist-b',
-                                        type: 'checklist',
-                                        data: {
-                                            items: [
-                                                {
-                                                    text: '<strong>Media Library</strong>: R2 uploads + lightbox',
-                                                    checked: true,
-                                                },
-                                                {
-                                                    text: '<strong>Queue</strong>: jobs, chaining, retry',
-                                                    checked: true,
-                                                },
-                                                { text: '<strong>Realtime</strong>: WebSocket pub/sub', checked: true },
-                                                {
-                                                    text: '<strong>Shortlinks</strong>: URLs + edge analytics',
-                                                    checked: true,
-                                                },
-                                                {
-                                                    text: '<strong>Auto-migrations</strong>: one click, done',
-                                                    checked: true,
-                                                },
-                                                { text: '<strong>Turborepo</strong>: pnpm workspaces', checked: true },
-                                            ],
-                                        },
-                                    },
-                                ],
-                            },
-                        },
-                    ],
-                },
-            },
-
-            // ── Build vs buy table ───────────────────────────────────────────
-            { id: 'compare-h', type: 'header', data: { text: 'The weeks you get back', level: 2 } },
-            {
-                id: 'compare-table',
-                type: 'table',
-                data: {
-                    withHeadings: true,
-                    content: [
-                        ['Capability', 'DIY on Workers', 'With Ottabase'],
-                        ['Auth + sessions', 'Weeks of OAuth plumbing', 'Built in: OAuth, signed cookies'],
-                        ['Multi-tenancy', 'Hand-rolled WHERE clauses', 'RLS enforced by the ORM'],
-                        ['Theming', 'Hardcoded CSS per client', 'Brand Kits swapped at runtime'],
-                        ['Background jobs', 'Glue code around Queues', 'Chained jobs with retries'],
-                        ['Content', 'Bring your own CMS', 'Block editor + blog included'],
-                    ],
-                },
-            },
-
-            // ── Code block ─────────────────────────────────────────────────
-            { id: 'code-h', type: 'header', data: { text: 'Fat models in practice', level: 2 } },
-            {
-                id: 'code-block',
-                type: 'code',
-                data: {
-                    language: 'typescript',
-                    showLineNumbers: true,
-                    code: `// One class. Schema + RLS + hooks. Pseudo-code, see docs for exact API.
-export class Post extends BaseModel {
-    static entity = 'posts';
-    static table  = postsTable;
-    static rls = { tenant: { field: 'organizationId' } };
-    static casts = { publishedAt: 'date' as const };
-
-    async publish() {
-        this.set('status', 'published');
-        this.set('publishedAt', new Date().toISOString());
-        return this.save();
-    }
-}
-
-// TanStack Query hooks, zero boilerplate
-export const { useList, useCreate, useUpdate, useDelete } =
-    createModelHooks<PostType>({ entityName: 'posts' });`,
-                },
-            },
-
-            // ── Getting started ──────────────────────────────────────────────
-            { id: 'steps-h', type: 'header', data: { text: 'From zero to deployed', level: 2 } },
-            {
-                id: 'steps',
-                type: 'steps',
-                data: {
-                    items: [
-                        {
-                            title: 'Clone & install',
-                            content:
-                                '<code class="inline-code">git clone</code> → <code class="inline-code">pnpm install</code> → <code class="inline-code">pnpm build:pkg</code> → <code class="inline-code">pnpm dev</code>',
-                        },
-                        {
-                            title: 'Configure',
-                            content:
-                                '<code class="inline-code">.env.example → .env.local</code> with D1 binding, R2 bucket, OAuth.',
-                        },
-                        {
-                            title: 'Bootstrap & ship',
-                            content:
-                                'GUI Bootstrapping, create platform owner, configure Cloudflare API, <code class="inline-code">wrangler deploy</code>. Github CI/CD included.',
-                        },
-                    ],
-                },
-            },
-
-            // ── Zero-infrastructure callout ──────────────────────────────────
-            {
-                id: 'infra-callout',
-                type: 'warning',
-                data: {
-                    title: 'One account. No servers.',
-                    message:
-                        'Everything here runs on a single Cloudflare account: Workers, D1, R2, KV, Queues, Durable Objects. Wrangler emulates the whole stack locally, so dev needs no Docker and prod needs no pager.',
-                },
-            },
-
-            // ── The reveal ───────────────────────────────────────────────────
-            {
-                id: 'meta-spoiler',
-                type: 'spoiler',
-                data: {
-                    text: 'Every section on this page is an EditorJS block authored in OttaEditor and rendered by OttaRenderer: the steps, the table, the FAQ, even this spoiler. The landing page is the demo.',
-                },
-            },
-
-            // ── FAQ ──────────────────────────────────────────────────────────
-            { id: 'faq-h', type: 'header', data: { text: 'Common questions', level: 2 } },
-            {
-                id: 'faq',
-                type: 'faq',
-                data: {
-                    style: 'accordion',
-                    items: [
-                        {
-                            question: 'Is multi-tenancy production-ready?',
-                            answer: 'Yes. RLS rules are declared on the model and enforced on every query automatically.',
-                        },
-                        {
-                            question: 'How does per-tenant theming work?',
-                            answer: 'Brand Engine stores tokens in the DB and injects CSS custom vars at request time. Cached on edge via KV.',
-                        },
-                        {
-                            question: 'What db is supported?',
-                            answer: 'Cloudflare D1 (SQLite at the edge) via Drizzle ORM. Migrations via a single API call (or via admin UI).',
-                        },
-                        {
-                            question: 'Can I white-label it for clients?',
-                            answer: 'That is what Brand Engine is for: logos, colors, typography, motion and even custom cursors, stored as Brand Kits and applied per app or per route at runtime.',
-                        },
-                    ],
-                },
-            },
-
-            // ── Dig deeper ───────────────────────────────────────────────────
-            { id: 'refs-h', type: 'header', data: { text: 'Dig deeper', level: 2 } },
-            {
-                id: 'refs',
-                type: 'references',
-                data: {
-                    style: 'numbered',
-                    items: [
-                        { url: '/docs', title: 'Documentation', note: 'Setup, architecture, and package guides' },
-                        { url: '/demo', title: 'Demo gallery', note: 'Every package, running live in this app' },
-                        { url: '/blog', title: 'Blog', note: 'Published with Ottablog, the CMS in the box' },
-                        { url: 'https://ottabase.com', title: 'ottabase.com', note: 'Project home' },
-                    ],
-                },
-            },
-
-            // ── Final CTAs ───────────────────────────────────────────────────
-            {
-                id: 'final-ctas',
-                type: 'layout',
-                data: {
-                    preset: '1-1',
-                    columns: [
-                        {
-                            content: {
-                                blocks: [
-                                    {
-                                        id: 'cta-demos-2',
-                                        type: 'cta',
-                                        data: {
-                                            text: 'Explore demos',
-                                            url: '/demo',
-                                            style: 'primary',
-                                            alignment: 'right',
-                                        },
-                                    },
-                                ],
-                            },
-                        },
-                        {
-                            content: {
-                                blocks: [
-                                    {
-                                        id: 'cta-docs-2',
-                                        type: 'cta',
-                                        data: {
-                                            text: 'Read the docs',
-                                            url: '/docs/',
-                                            style: 'outline',
-                                            alignment: 'left',
-                                        },
-                                    },
-                                ],
-                            },
-                        },
-                    ],
-                },
-            },
-        ].filter(({ id }) => !HOME_HERO_BLOCK_IDS.has(id)),
-    };
-}
+const QUESTIONS = [
+    [
+        'What does it run on?',
+        'One Cloudflare account: Workers for code, D1 for data, R2 for files, KV for the cache, Queues for jobs. On your own machine Wrangler stands in for all of it, so there is no Docker and no account needed to start.',
+    ],
+    [
+        'How are customers kept apart?',
+        'A policy on each model says which rows an organization can reach. The app’s API applies it to every read and write, and a request with no known organization gets nothing back. In a route you write yourself, you name the organization.',
+    ],
+    [
+        'Can each customer have their own look?',
+        'Yes. A brand kit holds colours, type, logo and motion in the database, and applies to an app or a single route while it runs. The five paints at the top of this page are the small version.',
+    ],
+    [
+        'What if I only need half of it?',
+        'Take a package out with one command: its routes, pages, tasks and menu entries leave with it. Its tables stay until you drop them.',
+    ],
+];
 
 export function HomePage() {
-    const editorData = useMemo(() => createHomeLandingEditorData('Ottabase'), []);
+    // Picked in the hero; everything inside follows, because a paint is a set of token values (home.css)
+    const [paint, setPaint] = useState<Paint>('leaf');
 
     return (
-        <>
-            <div className="mx-auto w-full max-w-6xl px-4 pt-6 sm:px-6 md:px-10 md:pt-10 lg:px-12 animate-in fade-in slide-in-from-bottom-2 duration-500">
-                <OttabaseHero appName={APP_META.appName} />
-            </div>
+        <div data-paint={paint} className="flex flex-col gap-24 pb-10 md:gap-36">
+            <OttabaseHero paint={paint} onPaint={setPaint} />
 
-            <div className="mx-auto w-full max-w-5xl px-4 py-12 sm:px-6 md:px-10 md:py-16 lg:px-12">
-                <div className="text-left">
-                    <MediaLightboxProvider variant="immersive">
-                        <OttaRenderer data={editorData} />
-                    </MediaLightboxProvider>
+            <HomeSection
+                title={'One order, all\u00a0the\u00a0way\u00a0through.'}
+                lead="Isaac Newton buys apple turnovers. Step through, or pull the ball along the line, and see what the app does about it. All of it is there on the first day."
+                wide
+            >
+                <OneOrder />
+            </HomeSection>
+
+            <HomeSection
+                title="Write the class. The app follows."
+                lead="An order is a table, a form, a rule and something you do to it. In Ottabase they live together. Touch either side to find its other half."
+            >
+                <OneClass />
+            </HomeSection>
+
+            <HomeSection
+                title={`${PACKAGES.length} packages, already introduced.`}
+                lead="Most of a product is joining things up. Pick any package and follow the line to everything it already works with."
+            >
+                <PackageLine />
+            </HomeSection>
+
+            <HomeSection
+                title="Running in four commands."
+                lead="You need Node 24 and pnpm. The app starts on localhost:3003 and asks you to make the first account."
+            >
+                <ol
+                    data-brand-scope="terminal"
+                    className="divide-y overflow-hidden rounded-xl border bg-background text-foreground"
+                >
+                    {COMMANDS.map(([command, what]) => (
+                        <li
+                            key={command}
+                            className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 px-5 py-4 transition duration-fast ease-theme hover:bg-muted sm:px-7 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto]"
+                        >
+                            <code className="overflow-x-auto whitespace-nowrap font-mono text-sm [font-variant-ligatures:none] sm:text-[0.9375rem]">
+                                {command}
+                            </code>
+                            <span className="col-start-1 row-start-2 text-sm text-muted-foreground lg:col-start-2 lg:row-start-1">
+                                {what}
+                            </span>
+                            <CopyButton
+                                value={command}
+                                className="col-start-2 row-span-2 row-start-1 lg:col-start-3 lg:row-span-1"
+                            />
+                        </li>
+                    ))}
+                </ol>
+            </HomeSection>
+
+            <section className="grid gap-x-16 gap-y-8 px-1 sm:px-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] lg:px-14">
+                <div className="flex flex-col items-start gap-6">
+                    <h2 className="text-balance text-3xl font-semibold leading-[1.05] tracking-[-0.045em] sm:text-4xl">
+                        Before you start
+                    </h2>
+                    <p className="max-w-[40ch] leading-relaxed text-muted-foreground">
+                        The docs live in the app too, one page for each package, next to a demo you can break.
+                    </p>
+                    <div className="flex flex-wrap gap-3">
+                        <Button asChild size="lg">
+                            <Link to="/docs/$" params={{ _splat: '' }}>
+                                Read the docs
+                            </Link>
+                        </Button>
+                        <Button asChild size="lg" variant="outline">
+                            <Link to="/demo">Open the demos</Link>
+                        </Button>
+                    </div>
                 </div>
+                <Accordion type="single" collapsible defaultValue={QUESTIONS[0][0]}>
+                    {QUESTIONS.map(([question, answer]) => (
+                        <AccordionItem key={question} value={question}>
+                            <AccordionTrigger className="text-base">{question}</AccordionTrigger>
+                            <AccordionContent className="max-w-[60ch] text-[0.9375rem] leading-relaxed text-muted-foreground">
+                                {answer}
+                            </AccordionContent>
+                        </AccordionItem>
+                    ))}
+                </Accordion>
+            </section>
+        </div>
+    );
+}
+
+/**
+ * Starts on the hero's own text edge, so the page keeps one left line from top to bottom; the words about it stand at the
+ * other end. `wide` lets what it holds run as far as the hero does.
+ */
+function HomeSection({
+    title,
+    lead,
+    wide = false,
+    children,
+}: {
+    title: string;
+    lead: string;
+    wide?: boolean;
+    children: ReactNode;
+}) {
+    const inset = 'px-1 sm:px-10 lg:px-14';
+    return (
+        <section className={cn('flex flex-col gap-10', !wide && inset)}>
+            <div
+                className={cn(
+                    'flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between lg:gap-16',
+                    wide && inset,
+                )}
+            >
+                <h2 className="max-w-[18ch] text-balance text-[clamp(2rem,4.6vw,3.5rem)] font-semibold leading-[1.02] tracking-[-0.05em]">
+                    {title}
+                </h2>
+                <p className="max-w-[58ch] text-lg leading-relaxed text-muted-foreground lg:max-w-[27rem] lg:pb-1">
+                    {lead}
+                </p>
             </div>
-        </>
+            {children}
+        </section>
     );
 }
 // otta:end demo
@@ -436,9 +170,9 @@ import { Link } from '@tanstack/react-router';
 // (A block comment cannot nest here: this whole starter sits inside the unless-demo comment until stripped.)
 export function HomePage() {
     return (
-        <div className="mx-auto w-full max-w-3xl px-4 py-16 sm:px-6 animate-in fade-in slide-in-from-bottom-2 duration-500">
-            <h1 className="text-3xl font-semibold tracking-tight">{APP_META.appName}</h1>
-            <p className="mt-3 text-muted-foreground">{APP_META.tagline}</p>
+        <div className="mx-auto flex min-h-[60vh] w-full max-w-3xl flex-col justify-center px-4 py-16 sm:px-6">
+            <h1 className="text-5xl font-semibold tracking-[-0.045em] sm:text-6xl">{APP_META.appName}</h1>
+            <p className="mt-4 text-lg text-muted-foreground">{APP_META.tagline}</p>
             <div className="mt-8 flex gap-3">
                 <Button asChild>
                     <Link to="/login">Sign in</Link>

@@ -1,0 +1,228 @@
+/*
+ * The home page's stage and its paints. A paint is only token values, the same ones a brand kit sets, so everything
+ * under [data-paint] follows: buttons, links, focus rings, the blocks below. `leaf` is the app's own brand and sets
+ * nothing but its stage. Every pair here was checked for contrast (4.5:1 for text, 3:1 for the focus ring).
+ */
+[data-paint='leaf'] {
+    --stage: 158 78% 14%;
+    --stage-lift: 157 68% 21%;
+    --stage-line: 150 60% 78%;
+}
+[data-paint='oxide'] {
+    --stage: 8 62% 20%;
+    --stage-lift: 9 60% 28%;
+    --stage-line: 14 84% 82%;
+    --primary: 8 62% 36%;
+    --primary-hover: 8 64% 30%;
+    --primary-active: 8 66% 25%;
+    --accent: 12 62% 94%;
+    --accent-foreground: 8 64% 29%;
+    --accent-line: 12 52% 82%;
+    --ring: 8 60% 46%;
+}
+.dark [data-paint='oxide'] {
+    --primary: 12 78% 68%;
+    --primary-foreground: 8 60% 9%;
+    --primary-hover: 12 82% 75%;
+    --primary-active: 10 66% 58%;
+    --accent: 8 34% 15%;
+    --accent-foreground: 12 78% 76%;
+    --accent-line: 8 34% 29%;
+    --ring: 12 78% 68%;
+}
+[data-paint='monsoon'] {
+    --stage: 214 72% 18%;
+    --stage-lift: 212 68% 27%;
+    --stage-line: 205 88% 82%;
+    --primary: 214 78% 40%;
+    --primary-hover: 214 80% 34%;
+    --primary-active: 214 82% 28%;
+    --accent: 212 70% 94%;
+    --accent-foreground: 214 78% 32%;
+    --accent-line: 212 60% 82%;
+    --ring: 212 78% 48%;
+}
+.dark [data-paint='monsoon'] {
+    --primary: 208 88% 68%;
+    --primary-foreground: 214 70% 9%;
+    --primary-hover: 208 90% 76%;
+    --primary-active: 208 74% 58%;
+    --accent: 214 44% 16%;
+    --accent-foreground: 206 88% 77%;
+    --accent-line: 214 44% 31%;
+    --ring: 208 88% 68%;
+}
+[data-paint='kasavu'] {
+    --stage: 40 78% 14%;
+    --stage-lift: 40 74% 21%;
+    --stage-line: 44 88% 74%;
+    --primary: 40 84% 27%;
+    --primary-hover: 40 86% 22%;
+    --primary-active: 40 88% 18%;
+    --accent: 44 70% 90%;
+    --accent-foreground: 40 84% 22%;
+    --accent-line: 43 58% 74%;
+    --ring: 41 84% 34%;
+}
+.dark [data-paint='kasavu'] {
+    --primary: 44 78% 60%;
+    --primary-foreground: 40 70% 8%;
+    --primary-hover: 44 82% 68%;
+    --primary-active: 42 68% 52%;
+    --accent: 42 40% 13%;
+    --accent-foreground: 44 80% 68%;
+    --accent-line: 42 42% 27%;
+    --ring: 44 78% 60%;
+}
+[data-paint='plum'] {
+    --stage: 318 52% 18%;
+    --stage-lift: 318 48% 27%;
+    --stage-line: 322 80% 85%;
+    --primary: 318 56% 36%;
+    --primary-hover: 318 58% 30%;
+    --primary-active: 318 60% 25%;
+    --accent: 320 54% 95%;
+    --accent-foreground: 318 58% 29%;
+    --accent-line: 320 44% 84%;
+    --ring: 318 52% 46%;
+}
+.dark [data-paint='plum'] {
+    --primary: 322 68% 74%;
+    --primary-foreground: 318 50% 10%;
+    --primary-hover: 322 72% 81%;
+    --primary-active: 320 56% 64%;
+    --accent: 318 28% 16%;
+    --accent-foreground: 322 70% 81%;
+    --accent-line: 318 28% 31%;
+    --ring: 322 68% 74%;
+}
+
+/* The first line of a chart is in the shop's colour. The app's own brand has one of its own for it. */
+[data-paint]:not([data-paint='leaf']) {
+    --chart-1: var(--primary);
+}
+
+/* A dark room in the paint's own colour, in both themes: the tokens are bound again inside it, so the ordinary Button
+   and text utilities dress themselves. */
+.home-stage {
+    --stage-page: var(--stage);
+    --foreground: 0 0% 100%;
+    --subtle-foreground: var(--stage-line);
+    --muted-foreground: 0 0% 100% / 0.8;
+    --border: 0 0% 100% / 0.16;
+    --input: 0 0% 100% / 0.34;
+    --card: 0 0% 100% / 0.08;
+    --muted: 0 0% 100% / 0.16;
+    --primary: 0 0% 100%;
+    --primary-foreground: var(--stage);
+    --primary-hover: var(--stage-line);
+    --primary-active: var(--stage-line);
+    --ring: 0 0% 100%;
+    --line: var(--stage-line);
+    --line-shadow: 0 0% 0%;
+    background-color: hsl(var(--stage));
+    box-shadow: 0 36px 48px -36px hsl(var(--stage) / 0.55);
+}
+/* Light behind the line. A masked colour, not a gradient of two, because a colour can ease when the paint changes. */
+.home-stage::before {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-color: hsl(var(--stage-lift));
+    content: '';
+    mask-image: radial-gradient(80% 110% at 76% 42%, #000 0%, transparent 72%);
+}
+
+/* The stops arrive as the line reaches them (each sets its own delay) */
+@media (prefers-reduced-motion: no-preference) {
+    .home-stop {
+        animation: home-stop 480ms var(--ease-spring, ease-out) both;
+    }
+}
+@keyframes home-stop {
+    from {
+        opacity: 0;
+        transform: scale(0.4);
+    }
+}
+
+/* The line that ties a thing to what it does: drawn from its start, once each time it finds a new place */
+.home-thread {
+    fill: none;
+    stroke: hsl(var(--primary));
+    stroke-width: 2.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+@media (prefers-reduced-motion: no-preference) {
+    .home-thread {
+        stroke-dasharray: 1 1;
+        animation: home-thread 700ms var(--ease, ease-out) both;
+    }
+    .home-tick {
+        stroke-dasharray: 19;
+        animation: home-tick 300ms var(--ease, ease-out) both;
+    }
+    .home-row {
+        animation: home-row var(--duration-slow, 320ms) var(--ease, ease-out) both;
+    }
+}
+@keyframes home-thread {
+    from {
+        stroke-dashoffset: 1;
+    }
+    to {
+        stroke-dashoffset: 0;
+    }
+}
+@keyframes home-tick {
+    from {
+        stroke-dashoffset: 19;
+    }
+}
+@keyframes home-row {
+    from {
+        opacity: 0;
+        transform: translateX(-0.5rem);
+    }
+}
+/* The picked package: a bead the line is threaded through. It pops on, a size larger than the words it holds together,
+   and stays inside the gap to its neighbours. */
+.home-bead {
+    isolation: isolate;
+    transform: scale(1.03);
+}
+.home-bead::before {
+    position: absolute;
+    inset: -0.12em -0.32em -0.18em;
+    z-index: -1;
+    border-radius: 0.5em;
+    background: hsl(var(--primary));
+    box-shadow:
+        0 0 0 2px hsl(var(--background)),
+        0 10px 20px -8px hsl(var(--primary) / 0.6);
+    content: '';
+}
+@media (prefers-reduced-motion: no-preference) {
+    .home-bead {
+        animation: home-bead 420ms var(--ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
+    }
+}
+@keyframes home-bead {
+    from {
+        transform: scale(0.94);
+    }
+}
+/* Words over the line keep a halo of the page, as a label does on a map: the line passes behind, never through */
+.home-over-line {
+    --halo: hsl(var(--background));
+    text-shadow:
+        3px 0 var(--halo),
+        -3px 0 var(--halo),
+        0 3px var(--halo),
+        0 -3px var(--halo),
+        2px 2px var(--halo),
+        -2px 2px var(--halo),
+        2px -2px var(--halo),
+        -2px -2px var(--halo);
+}

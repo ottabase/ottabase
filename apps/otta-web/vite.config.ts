@@ -3,13 +3,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, Plugin } from 'vite';
 import tsconfigPaths from 'vite-tsconfig-paths';
+import { packageIndex } from './vite.package-index'; // otta:only demo
 import { turnstileDev } from './vite.turnstile-dev';
 
 // Resolve __dirname in ESM
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // `/.well-known` carries the OAuth discovery documents (@ottabase/oauth-server) that MCP clients read.
-const BYPASS_PATHS = ['/api', '/s/', '/__bootstrap__', '/.well-known'];
+const BYPASS_PATHS = ['/api', '/s/', '/r/', '/__bootstrap__', '/.well-known'];
 
 /**
  * SPA fallback plugin – ensures that any non‑API request that expects HTML
@@ -52,6 +53,7 @@ export default defineConfig(({ command }) => ({
         }),
         spaFallback(),
         turnstileDev(__dirname),
+        packageIndex(__dirname), // otta:only demo
     ],
     resolve: {
         alias: {
