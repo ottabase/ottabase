@@ -132,7 +132,7 @@ flowchart LR
     Router --> Auth[Auth handlers]
     Router --> CRUD["Generic OttaORM CRUD<br/>/api/ottaorm/:entity"]
     Router --> PackageRoutes["Package route handlers<br/>blog, referrals, shortlinks, etc"]
-    Router --> CustomRoutes["Custom routes<br/>ottabase/config.routes.ts"]
+    Router --> CustomRoutes["Custom routes<br/>ottabase/packages/app.ts"]
 
     Worker --> Queue["Cloudflare Queues<br/>queueHandler"]
     Worker --> DO["Durable Objects<br/>RealtimeActor"]
@@ -540,17 +540,20 @@ primitives. No Node.js-only APIs in app/package code.
 lock-in to Cloudflare (acknowledged in README). D1 is SQLite-based, so some Postgres features (e.g., JSONB operators,
 full-text search) are unavailable.
 
-### ADR-5: Row-Level Security at the ORM layer
+### ADR-5: Row-level security on the model API
 
 **Context:** Multi-tenant apps must prevent cross-tenant data leaks. Manual `WHERE organizationId = ?` filtering in
 every query is error-prone and easy to forget.
 
-**Decision:** Implement RLS as an OttaORM middleware that automatically injects tenant/user/app filters into all queries
-based on a `SecurityContext`. Policies are registered per model via `registerPolicy()` and activated by `initRLS()`.
+**Decision:** A policy per model says which rows a `SecurityContext` (person, organization, app, permissions) can reach.
+Policies are registered with `registerPolicy()` and activated by `initRLS()`. The secure CRUD layer
+(`packages/ottaorm/src/rls/secure-crud.ts`) puts the policy into every read and write that arrives from outside: the
+`/api/ottaorm` route, and what is built on it.
 
-**Consequences:** Data isolation is enforced by default — developers cannot accidentally query across tenants.
-Violations are blocked and logged. Trade-off: every query incurs a small overhead for policy evaluation. Custom queries
-that bypass OttaORM (raw SQL) are not protected by RLS.
+**Consequences:** A page, an API key or an agent cannot reach another organization's rows, whatever it asks for, and a
+model without a policy is refused. A model call in your own server code (`Order.where(…)`) runs with the full rights of
+the server: it carries no context, so it is not filtered. There you name the organization yourself, or go through the
+secure layer.
 
 ### ADR-6: Packages talk through events, not imports
 

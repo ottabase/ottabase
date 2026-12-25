@@ -1,19 +1,30 @@
 # Releases
 
-## Versioning
+How a new version of Ottabase is made, for the people who maintain this repository. If you build an app on Ottabase, you
+do not release anything here: see [Build your app on Ottabase](./BUILDING_ON_OTTABASE.md) for taking a new version in.
 
-- This repository follows [Semantic Versioning](https://semver.org/).
-- User-facing changes are tracked in [`CHANGELOG.md`](./CHANGELOG.md).
+## Versions
 
-## Release Flow
+Ottabase follows [Semantic Versioning](https://semver.org/). [The changelog](../CHANGELOG.md) lists every change a user
+can notice. Changes that are merged but not released are under `Unreleased`, at the top.
 
-1. Merge reviewed changes to `main`.
-2. Ensure CI (`lint`, `type-check`, `test`, `build`) is green.
-3. Update `CHANGELOG.md` (move relevant `Unreleased` entries into a version section).
-4. Create and push a git tag (for example: `v1.0.1`).
-5. Publish release notes on GitHub based on the changelog section.
+The packages are not published to npm. A release is a tag in this repository.
 
-## Hotfixes
+## Make a release
 
-- Use the same flow as above with a patch version bump.
-- Include a clear root-cause summary in release notes when applicable.
+1. Merge the reviewed changes into `main`, and wait until CI is green: lint, types, tests and build.
+2. In `CHANGELOG.md`, move the entries from `Unreleased` into a section with the new version and the date.
+3. Merge that, then tag the commit and push the tag:
+
+```bash
+git tag v1.1.0
+git push origin v1.1.0
+```
+
+4. Publish the release on GitHub, with that section of the changelog as its text.
+
+Say what someone has to do after they take the version in, such as running the migrations. Put it first.
+
+## Fix something urgent
+
+Do the same, and raise the last number. In the release text, say what was wrong, who was affected and since when.

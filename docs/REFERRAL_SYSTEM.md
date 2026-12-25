@@ -1,411 +1,142 @@
-# Referral system
+# Referrals
 
-Documentation for inbound referral tracking, first-touch attribution, and signup conversion in the Ottabase monorepo.
+Every signed-in person gets a link to share, and the app remembers who brought each new account. Read this to switch
+referrals on or off, to change how they work, or to build a reward on them.
 
-## Table of contents
+It counts sign-ups. It does not pay or reward anyone: that part is yours to build.
 
-1. [Overview](#overview)
-2. [Architecture](#architecture)
-3. [Repository layout](#repository-layout)
-4. [Database schema](#database-schema)
-5. [API endpoints](#api-endpoints)
-6. [Configuration](#configuration)
-7. [Client implementation](#client-implementation)
-8. [Server implementation](#server-implementation)
-9. [Signup integration](#signup-integration)
-10. [Validation rules](#validation-rules)
-11. [Browser storage](#browser-storage)
-12. [Behavior](#behavior)
-13. [Testing checklist](#testing-checklist)
-14. [Production considerations](#production-considerations)
-15. [Deployment](#deployment)
-16. [Troubleshooting](#troubleshooting)
-17. [Future enhancements](#future-enhancements)
+## Try it
 
----
+1. Sign in and open `/referrals`. The app gives you a name, such as `ada`, and a link with it.
+2. In a private window, open `http://localhost:3003/?ref=ada`. The name disappears from the address.
+3. Register there with an email address and a password. The form says who referred you.
+4. Go back to `/referrals`. The sign-up is on the list.
 
-## Overview
+The link itself is `http://localhost:3003/r/ada`. It opens the same page as in step 2.
 
-The referral system is framework-agnostic at the package level: it tracks referral links, stores the first valid
-referrer for a visitor, records clicks (optional), and attributes new accounts to referrers. It exposes REST handlers,
-an OttaORM model, and template-app UI (tracker, dashboard, registration).
+## How it works
 
-**Capabilities**
+```text
+/r/ada ──► /?ref=ada ──► the browser remembers "ada" for 90 days
+                    └──► a click is counted
 
-- First-touch attribution (first valid referral code wins for the configured window)
-- Configurable expiry for stored referral codes (default: 90 days)
-- Click tracking with request metadata (IP, user agent, UTM, referer) when enabled
-- Conversion path from pending tracking to completed on signup
-- User-managed referral usernames
-- Dashboard with stats and activity
-- REST API for tracking, stats, username updates, and listing records
-
----
-
-## Architecture
-
-End-to-end flow:
-
-```mermaid
-flowchart TD
-    A["Visitor opens site with ?ref=username"] --> B["ReferralTracker (client)"]
-    B --> C["Validate code / optional POST /api/referrals/track"]
-    C --> D["Store code + timestamp in localStorage"]
-    D --> E["Strip ref from URL"]
-    E --> F["User registers"]
-    F --> G["POST credentials + referralCode from storage"]
-    G --> H["worker/routes/auth.ts"]
-    H --> I["processReferralAttribution"]
-    I --> J[Update user referredById and mark tracking completed]
-
+register ──► the account gets referredById, and a row is written
 ```
 
-**Storage model**
+- **The first link wins.** While a name is remembered, a later link changes nothing.
+- **The name leaves the address.** `?ref=ada` is removed after it is read, so people do not share it by accident.
+- **Only the server decides.** At sign-up the browser sends the name, and the server looks the person up.
+- **You cannot refer yourself.** Such a sign-up is not counted.
 
-- **D1**: users (referral fields), `referral_tracking` rows for clicks and conversions
-- **localStorage**: short-lived referral code and timestamp (no KV required for the default template)
+## Settings
 
----
-
-## Repository layout
-
-| Area                                | Path                                                                                              |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Package (schema, model, validation) | `packages/referrals/`                                                                             |
-| Worker API                          | `apps/otta-web/worker/routes/referrals.ts`                                                        |
-| Router wiring                       | `apps/otta-web/worker/routes/router.ts`                                                           |
-| Signup attribution                  | `apps/otta-web/worker/routes/auth.ts` (calls `processReferralAttribution`)                        |
-| Attribution helper                  | `apps/otta-web/ottabase/helpers/referral-attribution.ts`                                          |
-| Client utilities                    | `apps/otta-web/src/lib/referrals.ts`                                                              |
-| Tracker component                   | `apps/otta-web/src/components/ReferralTracker.tsx`                                                |
-| Layout mount                        | `ConfigurableLayout` (renders `ReferralTracker` when `PACKAGES_ENABLED.referrals`)                |
-| Dashboard page                      | `apps/otta-web/src/pages/referrals/ReferralsPage.tsx`                                             |
-| Route and account-menu link         | the `referrals` entry in `apps/otta-web/src/ottabase/config/packages.ts` (signed-in `/referrals`) |
-| Dashboard UI                        | `apps/otta-web/src/components/ReferralDashboard.tsx`                                              |
-| App config                          | `apps/otta-web/ottabase/ottabase.config.ts` (`features.referrals`, `packages.referrals`)          |
-| Resolved client config              | `apps/otta-web/ottabase/config.loader.ts` (`REFERRALS_CONFIG`)                                    |
-| Model registration                  | `apps/otta-web/worker/lib/db-utils.ts` (includes `ReferralTracking` when package enabled)         |
-
----
-
-## Database schema
-
-### `User` (OttaORM core)
-
-Referral-related columns (see `packages/ottaorm` user model):
-
-- `referralUsername` — unique public handle used in links
-- `referredById` — optional FK-style id of the referring user
-
-Typical helpers: find by referral username, load referrer / referred users (see model API in-repo).
-
-### `referral_tracking`
-
-Defined in `packages/referrals/src/schema.ts` and used by the `ReferralTracking` model from `@ottabase/referrals`.
-
-Conceptual fields:
-
-| Field                               | Role                                       |
-| ----------------------------------- | ------------------------------------------ |
-| `id`                                | Primary key                                |
-| `userId`                            | Referrer (owner of the code at click time) |
-| `referralCode`                      | Username / code at time of click           |
-| `referredUserId`                    | Set when conversion completes              |
-| `status`                            | `pending`, `completed`, or `invalid`       |
-| `ipAddress`, `userAgent`, `referer` | Request context                            |
-| `meta`                              | JSON (e.g. UTM payload)                    |
-| `createdAt`                         | Click time                                 |
-| `conversionAt`                      | Set on successful signup attribution       |
-
-Indexes should support lookups by `userId`, `referralCode`, `status`, and `referredUserId` (see package schema for exact
-definitions).
-
----
-
-## API endpoints
-
-Handlers live under the template app worker; paths below are relative to the worker origin.
-
-### `POST /api/referrals/track`
-
-Records a click when click tracking is enabled.
-
-**Request body (JSON)**
-
-```json
-{
-    "referralCode": "johndoe",
-    "referer": "https://twitter.com/...",
-    "meta": {
-        "utm": {
-            "source": "twitter",
-            "campaign": "launch"
-        }
-    }
-}
-```
-
-**Responses**
-
-- `200` — tracking row created
-- `404` — unknown referral username (no row created)
-
-Server enriches IP and user agent from the incoming request where applicable.
-
-### `GET /api/referrals/stats?userId={userId}`
-
-Returns aggregate counts (e.g. total / completed / pending) for the referrer.
-
-### `GET /api/referrals/user?userId={userId}`
-
-Returns user profile slice, stats, and tracking rows for the dashboard.
-
-### `PUT /api/referrals/username`
-
-Updates the caller’s referral username with validation (length, charset, uniqueness).
-
-### `GET /api/referrals/tracking?userId={userId}&status=&page=&perPage=`
-
-Paginated list of tracking rows with optional `status` filter.
-
-### Registration and attribution
-
-Credential registration is handled in `worker/routes/auth.ts`. The client sends `referralCode` when present; the worker
-runs `processReferralAttribution` after the user is created. Response may include an `referralAttribution` summary (see
-route implementation for the exact shape).
-
----
-
-## Configuration
-
-Referral behavior is controlled in **`apps/otta-web/ottabase/ottabase.config.ts`**.
-
-1. **Package gate** — `packages.referrals: true | false` controls whether referral routes and the `ReferralTracking`
-   model are registered.
-2. **Feature flags** — `features.referrals`:
+In `apps/otta-web/ottabase/ottabase.config.ts`:
 
 ```typescript
 features: {
     referrals: {
-        enabled: true,          // Master switch (tracker + client storage behavior)
-        trackClicks: true,      // POST /api/referrals/track on visit
-        expiryDays: 90,         // localStorage validity window
-        referralParam: 'ref',   // URL query-param key for inbound links (?ref=johndoe)
+        enabled: true,
+        trackClicks: true,
+        expiryDays: 90,
+        referralParam: 'ref',
     },
 },
 ```
 
-| Option          | Type      | Default | Purpose                                                                             |
-| --------------- | --------- | ------- | ----------------------------------------------------------------------------------- |
-| `enabled`       | `boolean` | `true`  | Disables tracker and storage when `false`                                           |
-| `trackClicks`   | `boolean` | `true`  | When `false`, skips click API calls; code may still be stored for attribution       |
-| `expiryDays`    | `number`  | `90`    | Expired codes are cleared client-side                                               |
-| `referralParam` | `string`  | `'ref'` | Query-param key carrying an inbound referral code; rebrand share links (`?invite=`) |
+| Setting         | In the template | What it does                                          |
+| --------------- | --------------- | ----------------------------------------------------- |
+| `enabled`       | `true`          | Off: no name is remembered, and no sign-up is counted |
+| `trackClicks`   | `true`          | Off: clicks are not counted. Sign-ups still are       |
+| `expiryDays`    | `90`            | How long the browser remembers a name                 |
+| `referralParam` | `'ref'`         | The word in the address. Letters, digits, `_` and `-` |
 
-The client reads **`REFERRALS_CONFIG`** from `ottabase/config.loader.ts` (derived from the same file).
+If you leave the block out, referrals are off and `expiryDays` is 30.
 
-### Changing the referral param key
+Change these in the file. The Worker also reads `REFERRALS_ENABLED`, `REFERRALS_TRACK_CLICKS`, `REFERRALS_EXPIRY_DAYS`
+and `REFERRAL_PARAM` from its environment, but the browser cannot see those, and it does most of the work here.
 
-`referralParam` is the query-param key that carries an inbound referral code — `ref` in
-`https://app.example.com/?ref=johndoe`. Set it once and the tracker (reads `?<key>=`), the URL cleanup, and the
-dashboard share-link builder all follow it; no other code changes are needed. Keys are restricted to letters, digits,
-underscore, and hyphen — any other value falls back to `ref`.
+Choose `referralParam` before you launch. Links with the old word stop counting when you change it. Links with `/r/`
+keep working.
 
-- **Owner / config file** — edit `features.referrals.referralParam` in `ottabase/ottabase.config.ts`. This is the value
-  the browser client uses (client has no access to Cloudflare env), so it is the source of truth for share links and
-  inbound tracking.
-- **Per-deploy env override** — `REFERRAL_PARAM` overrides the value wherever the worker resolves config via
-  `getOttabaseConfig(env)`. As with the other referral flags (`enabled`, `trackClicks`, `expiryDays`), set the config
-  file for anything the client relies on.
+To remove referrals altogether, take `referralsPackage` out of `ottabase/packages.ts` and the `referrals` entry out of
+`src/ottabase/config/packages.ts`.
 
-Changing the key does not migrate existing shared links: old `?ref=` links stop being tracked once the key changes.
-Prefer setting it before launch, or keep supporting the previous key downstream if you rotate it.
+## The name in the link
 
----
+The first visit to `/referrals` picks one from the person's name or email address. They can change it there: 3 to 20
+letters, digits or underscores, and not taken.
 
-## Client implementation
+After a change, links with the old name stop working. Rows that exist stay.
 
-### Automatic tracking
+`@ottabase/referrals` exports the check as `validateReferralUsername`.
 
-`ReferralTracker` is mounted from **`ConfigurableLayout`** when `PACKAGES_ENABLED.referrals` is true. It:
+## What is stored
 
-1. Respects `features.referrals.enabled`
-2. Reads the configured referral param from the URL (default `?ref=`, see `features.referrals.referralParam`)
-3. Applies first-touch rules and expiry
-4. Optionally calls `/api/referrals/track` when `trackClicks` is true
-5. Normalizes the URL (removes the referral param)
+| Where                      | What                                                                   |
+| -------------------------- | ---------------------------------------------------------------------- |
+| `referral_tracking`, in D1 | One row for each sign-up: who referred whom, when, IP address, browser |
+| `users`                    | `referralUsername`, and `referredById` on the new account              |
+| `OBCF_ANALYTICS_REFERRALS` | Clicks: name, country, browser, and the page the visitor came from     |
+| The visitor's browser      | The name and the time, under `ottabase.referral`                       |
 
-You normally do **not** add the tracker to `router.tsx` manually unless you use a custom layout.
+An IP address is personal data. Say in your privacy notice that you keep it, or stop writing it in
+`ottabase/helpers/referral-attribution.ts`.
 
-### Dashboard
+## The API
 
-Protected UI: `ReferralDashboard` on `ReferralsPage` (`/referrals`). Shows stats, username editor, share link, and
-recent activity.
+| Request                        | Who                     | What it does                                                 |
+| ------------------------------ | ----------------------- | ------------------------------------------------------------ |
+| `GET /r/:username`             | Anyone                  | Redirects to the home page with the name, and keeps UTM tags |
+| `POST /api/referrals/track`    | Anyone                  | Counts a click. 404 for a name nobody has                    |
+| `GET /api/referrals/user`      | The person              | Their name and totals                                        |
+| `GET /api/referrals/stats`     | The person              | Totals only                                                  |
+| `GET /api/referrals/tracking`  | The person              | Their sign-ups, in [pages](./API_PAGINATION.md)              |
+| `PUT /api/referrals/username`  | The person              | Changes their name                                           |
+| `GET /api/referrals/analytics` | Platform administrators | Clicks by country, name or day                               |
 
-### Utilities (`src/lib/referrals.ts`)
+The person is always the one who is signed in. A `userId` in the address is ignored.
 
-- `getStoredReferralCode()` / `storeReferralCode` / `clearStoredReferralCode`
-- `trackReferralClick`, `extractUtmParams`, `cleanReferralFromUrl`
-- `getReferralExpiryInfo()` for UI countdowns
+A sign-up in the list holds the name in the link, the state and the two dates. Who signed up, and from which address and
+browser, is in the row and is never sent to the referrer.
 
----
+Clicks show in the admin under **Growth**, **Analytics**, once
+[analytics can be read](./CLOUDFLARE_CONFIGURATION_GUIDE.md#read-the-analytics).
 
-## Server implementation
+## Reward a referral
 
-### `processReferralAttribution`
-
-Import from `ottabase/helpers/referral-attribution.ts`. The template wires it from **`worker/routes/auth.ts`** after
-registration.
-
-Typical inputs: `newUserId`, `referralCode`, `ipAddress`, `userAgent`, `referer`, `meta`.
-
-Responsibilities:
-
-1. Ignore empty or invalid codes
-2. Resolve referrer by `referralUsername`
-3. Set `referredById` on the new user
-4. Create or update `ReferralTracking` as **completed** with full context
-5. Reject self-referral
-
-### `ReferralTracking` model (`@ottabase/referrals`)
-
-Use package methods for queries and stats (`forUser`, `getStats`, `findPendingByCode`, `recentConversions`, instance
-helpers such as `markCompleted` / `markInvalid`, etc.). See package source and tests for signatures.
-
----
-
-## Signup integration
-
-`RegisterPage` loads the stored code, shows referrer messaging and expiry, and posts `referralCode` with the
-registration payload. Server-side attribution is already integrated in the template’s auth route; for other auth flows,
-call `processReferralAttribution` in the same way with data from the client or session.
-
----
-
-## Validation rules
-
-Usernames are validated in `@ottabase/referrals` (see `validation.ts`):
-
-- Length: 3–20 characters
-- Charset: letters, digits, underscore (`a-z`, `A-Z`, `0-9`, `_`)
-- Uniqueness enforced at update time
+Add your own step after `processReferralAttribution` in `apps/otta-web/worker/routes/auth.ts`. Its result says whether
+the sign-up counted, and who referred it:
 
 ```typescript
-import { validateReferralUsername } from '@ottabase/referrals';
-
-const result = validateReferralUsername('john_doe123');
-if (!result.valid) {
-    console.error(result.error);
+if (attributionResult.attributed && attributionResult.referrerId) {
+    await dispatch(env.OBCF_QUEUE, 'reward-referral', {
+        referrerId: attributionResult.referrerId,
+        newUserId,
+    });
 }
 ```
 
----
+Reward something that costs the new person effort, such as a first payment. A sign-up alone is easy to fake.
 
-## Browser storage
+## What it does not do
 
-Keys used by the template client (`src/lib/referrals.ts`):
+- **Sign-ups with Google, GitHub or a mailed link do not count.** Only the form with a password sends the name. To add
+  them, call `processReferralAttribution` where such an account is made.
+- **A wrong name can still take the place.** The browser forgets a name nobody has, but it learns that from the click
+  route. With `trackClicks` off, or when that call fails, `?ref=nobody` stays until it expires.
+- **Clicks are a hint, not a count.** `POST /api/referrals/track` is open to anyone and limited by IP address only.
+- **There is one level.** Nobody earns from the referrals of the people they referred.
 
-| Key                 | Purpose                                                                     |
-| ------------------- | --------------------------------------------------------------------------- |
-| `ottabase.referral` | JSON `{ code, storedAt }`: the first-touch code and its write time (expiry) |
+## When a sign-up is not counted
 
-Values honor `features.referrals.expiryDays`. Clearing or private browsing behaves like any other `localStorage`
-feature.
+- The person registered in another browser, or with a provider
+- The name was remembered more than `expiryDays` ago
+- `enabled` is `false`
+- The referrer changed their name after sharing the link
 
----
+## Where it is
 
-## Behavior
-
-### First-touch
-
-After a valid code is stored, later `?ref=` values are ignored until expiry or manual clear.
-
-### Expiry
-
-Expired entries are removed client-side and are not returned from `getStoredReferralCode()`.
-
-### Invalid `?ref=`
-
-Invalid codes do not persist; the track endpoint returns an error and nothing is written to storage.
-
-### Username changes
-
-Old links stop resolving to the user; pending rows tied to the old code may not convert. Completed rows keep historical
-data. The dashboard should warn when changing username.
-
----
-
-## Testing checklist
-
-**Core flow**
-
-- [ ] Visit with `?ref=` valid username → code stored, URL cleaned
-- [ ] Second visit with different `?ref=` → first code still wins
-- [ ] Confirm localStorage keys and timestamps
-- [ ] With `trackClicks: true`, pending row in D1
-- [ ] Register → `referredById` set, tracking row completed
-- [ ] Dashboard stats and list match expectations
-- [ ] Username update validates and persists
-- [ ] Invalid code → no storage / API error as designed
-- [ ] Expired timestamp path clears storage
-
-**Configuration**
-
-- [ ] `enabled: false` → tracker inert
-- [ ] `trackClicks: false` → no track POST; signup attribution still works if code present
-- [ ] Custom `expiryDays` honored in UI and storage
-
----
-
-## Production considerations
-
-1. **Rate limiting** on `/api/referrals/track` to reduce abuse
-2. **Auth hardening** — keep attribution server-side; never trust client-only flags
-3. **Fraud** — optional IP / device heuristics beyond the template
-4. **Observability** — log attribution failures with safe metadata
-5. **Multi-tenant** — ensure RLS / `organizationId` rules include referral tables if you extend tenancy
-6. **Indexes** — confirm hot queries are covered (package migrations + D1)
-
----
-
-## Deployment
-
-1. Enable `packages.referrals` and `features.referrals` in `ottabase/ottabase.config.ts`.
-2. Apply database schema (template: Drizzle push or your migration pipeline), e.g. from the app directory:
-
-    ```bash
-    pnpm db:push
-    ```
-
-    Or use the Ottabase migration/init flow your project standardizes on (`POST /api/ottaorm/init` where applicable).
-
-3. Deploy the worker so `worker/routes/referrals.ts` routes are live.
-4. Smoke-test: `/referrals` logged-in, set username, hit `?ref=`, register a test user, verify D1 rows.
-
----
-
-## Troubleshooting
-
-| Symptom           | Things to check                                                                                                       |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Code never stored | `features.referrals.enabled`, package flag, `ReferralTracker` mounted, browser storage blocked                        |
-| Track API 404     | Username does not exist on a user; worker package gate                                                                |
-| No attribution    | Registration payload includes `referralCode`; `processReferralAttribution` path in `auth.ts`; RLS / DB errors in logs |
-| Validation errors | Length and charset rules; uniqueness                                                                                  |
-
----
-
-## Future enhancements
-
-- Email notifications on conversion
-- Reward tiers
-- Admin analytics / leaderboard
-- Pretty paths (e.g. `/r/{username}`)
-- Multi-level referrals
-- Export and webhooks
-
----
-
-## License
-
-Part of the Ottabase monorepo; see the repository root `LICENSE`.
+- `packages/referrals`: the table, the model and the rules for names
+- `apps/otta-web/worker/routes/referrals.ts`: the API
+- `apps/otta-web/src/components/ReferralTracker.tsx`: reads the address. The layout renders it, so do not add it again
+- `apps/otta-web/src/components/ReferralDashboard.tsx`: the page

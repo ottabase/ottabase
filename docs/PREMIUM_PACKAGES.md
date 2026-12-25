@@ -1,235 +1,220 @@
-# Premium Packages
+# Premium packages
 
-How to install, build, license and operate commercial add-ons in an Ottabase app.
+How to add a paid package to an Ottabase app, and how to build one and sell it with license keys. Every package in this
+repository is free, so you need this only when you buy an add-on or make one.
 
-The framework is [`@ottabase/premium`](../packages/premium/README.md). Every package in this repository is free; the
-framework is here for the add-ons you sell yourself.
+A premium package is an ordinary package with a license in front of it.
+[`@ottabase/premium`](../packages/premium/README.md) does the licensing and lists every function. With no premium
+package installed it does nothing.
 
-**An app with no Premium Packages is unaffected.** List none and nothing mounts: no routes, no KV reads, no nav entries,
-no tables. Everything below is opt-in.
+## Ottabase Pro
 
-A Premium Package is an ordinary package manifest (`@ottabase/kernel`) plus a commercial layer: a license, entitlements,
-a license-aware lifecycle and route mounting behind the license gate. Read `packages/kernel/README.md` first.
+Ottabase Pro is the paid bundle from the makers of Ottabase: billing, a support inbox, campaigns, error tracking and
+more. It does not use license keys. You get access to a private repository, copy it into yours, and own the code.
 
----
-
-## 1. Installing one (the whole job)
-
-```typescript
-// apps/otta-web/ottabase/packages.ts — the same list every free package is in
-import { createReportsPackage } from '@vendor/reports';
-
-definePackageList(() => [corePackage, appPackage, /* … */ createReportsPackage({ resolveCaller })]);
-```
-
-Then:
+[ottabase.com/pro](https://ottabase.com/pro) lists the packages and prices. Pro lives at `packages/pro` as a git
+subtree. Once it is there:
 
 ```bash
-curl -X POST http://localhost:3004/api/ottaorm/init   # creates the package's tables
+pnpm otta add pro
 ```
 
-…and paste the license at **Admin → Growth → Premium packages** (or set `PREMIUM_LICENSE_<KEY>`).
+Later releases come in with `pnpm otta pro update`.
 
-The kernel registry collects its tables, migrations, models and RLS policies like any other package's. The premium
-registry (`worker/lib/premium.ts`, built from `packages.packages.filter(isPremiumPackage)`) owns its license state and
-mounts its routes behind the license gate (`mountPremiumPackages(apiRouter, premium, { packages })`).
+## Install a premium package
 
-### Client descriptor
+1. Add the package to the app, then list its manifest in `apps/otta-web/ottabase/packages.ts`, next to the free ones:
 
-The manifest remains server-only. For a package that renders pages, add a client descriptor (`definePackageClient` from
-`@ottabase/kernel/client`) to `src/ottabase/config/packages.ts`: admin pages with their path, nav group, icon and lazy
-loader, other pages under `routes` (with a `menu` entry to link one from the account menu), and re-export its tables
-from `ottabase/db/schema.ts` for drizzle-kit. `otta-web` scans every `packages/premium*/src` directory for Tailwind, so
-premium package styles need no separate configuration. The app's packages-registration test asserts that the server
-list, the client list and the Drizzle schema exports stay in sync.
+```typescript
+import { createReportsPackage } from '@acme/reports';
+import { resolvePackageCaller } from './packages/caller';
 
-### Uninstalling
+const reportsPackage = createReportsPackage({
+    resolveCaller: resolvePackageCaller,
+});
+```
 
-Delete the entry from both lists. Routes, nav and menu links disappear on the next deploy. **Tables are left alone** —
-dropping customer data as a side effect of removing an import is not recoverable. Drop them deliberately, with a
-migration that says so.
+2. Add its key to `src/ottabase/config/packages.ts`, with its pages if it has any. If it has tables, export them from
+   `ottabase/db/schema.ts`. A test fails when the lists do not match.
+3. Create its tables:
 
----
+```bash
+curl -X POST http://localhost:3004/api/ottaorm/init
+```
 
-## 2. What a manifest can contribute
+4. Paste the license under **Admin**, **Growth**, **Premium packages**.
 
-| Field                       | Effect                                                                       |
-| --------------------------- | ---------------------------------------------------------------------------- |
-| `tables` / `migrations`     | Merged into `getEnabledPackageTables()`, so `/api/ottaorm/init` creates them |
-| `models`                    | Registered with the ORM at boot (generic CRUD still default-denies them)     |
-| `routes`                    | Mounted at `basePath` behind the package's gate                              |
-| `nav`                       | Admin navigation entries                                                     |
-| `features` / `freeFeatures` | Feature-flag gates, and which of them are free                               |
-| `freeLimits`                | Numeric ceilings that apply without a license                                |
-| `lifecycle`                 | `onInstall`, `onUpgrade`, `onActivate`, `onDeactivate`, `onUninstall`        |
-| `licensePublicKey`          | Vendor key licenses are verified against. **Omit ⇒ the package is free**     |
+Its routes, menu entries and scheduled tasks come from the manifest, as with any package.
 
----
+### Styles
 
-## 3. Licensing
+A package inside `packages/` gets its styles without any work. For one installed from npm, add its source to
+`apps/otta-web/src/styles/globals.css` with `@source`.
 
-A license is a signed, offline-verifiable token — `otta_premium_v1.<claims>.<signature>`, ECDSA P-256 over Web Crypto.
-It is checked in microseconds, works air-gapped, and cannot be forged without the vendor's private key.
+### Remove it
 
-**It also cannot be revoked before it expires.** Revocation is what expiry is for: subscription vendors mint short-dated
-tokens and re-issue on renewal.
+Delete it from both lists. Its pages and routes are gone with the next deploy. Its tables stay, because removing an
+import should never delete a customer's data. Drop them with a migration if you mean to.
 
-### Where a customer puts the key
+## Where the license goes
 
-| Source                  | Precedence | Notes                                                          |
-| ----------------------- | ---------- | -------------------------------------------------------------- |
-| `PREMIUM_LICENSE_<KEY>` | 1          | Per package, key upper-snake-cased                             |
-| `PREMIUM_LICENSES`      | 2          | JSON map `{"reports":"otta_premium_v1…"}` for several packages |
-| Admin UI (stored in KV) | 3          | Ignored when an env key exists for that package                |
+| Place                     | For                                       | Order  |
+| ------------------------- | ----------------------------------------- | ------ |
+| `PREMIUM_LICENSE_REPORTS` | One package, named in capitals            | First  |
+| `PREMIUM_LICENSES`        | Several: `{"reports":"otta_premium_v1…"}` | Second |
+| The admin page            | Pasting a key without a deploy            | Last   |
 
-Env wins deliberately: the key in your infrastructure config must be the key actually in force.
+The environment wins on purpose, so that a key you deploy is the one in use. A key that does not work is refused when
+you paste it, and the one before it stays.
 
-Pasting a malformed, mismatched, expired, or otherwise non-serving key returns a validation error and leaves any
-currently working stored key untouched.
+`PREMIUM_PKG_REPORTS=false` switches a package off, with or without a license.
 
-`PREMIUM_PKG_<KEY>=false` switches a package off entirely — the kill switch, independent of licensing.
+A license covers the whole app. It is not a plan for one of your customers: for that, use
+[`@ottabase/flags`](../packages/flags/README.md).
 
-### Scope
+## What a license can be
 
-Premium licenses are deployment-wide, not per-organisation subscriptions. A SaaS that sells different organisation plans
-must use a separate tenant-scoped billing and entitlement system; a package license must not be used as its substitute.
+| State        | Works  | Meaning                                         |
+| ------------ | ------ | ----------------------------------------------- |
+| `active`     | Yes    | Everything the license includes                 |
+| `grace`      | Yes    | Expired, but still inside the grace period      |
+| `expired`    | Partly | The free part works, the paid part is closed    |
+| `unlicensed` | Partly | No key. The free part works, if there is one    |
+| `invalid`    | Partly | Wrong signature, package or app. As with no key |
+| `disabled`   | No     | Switched off                                    |
 
-### States
+The check runs in the app, without a call to the vendor. The answer is kept for 60 seconds, so a new key can take a
+minute to count everywhere. **Re-check licenses** on the admin page asks again.
 
-| State        | Serving | What the app does                                           |
-| ------------ | ------- | ----------------------------------------------------------- |
-| `active`     | yes     | Everything the plan includes                                |
-| `grace`      | yes     | Expired, inside `graceDays` — serving, badged as a deadline |
-| `expired`    | no      | Paid surface closed; **free tier still works**              |
-| `invalid`    | no      | Bad signature, wrong package, or wrong `appId`              |
-| `unlicensed` | no      | Registered, no key supplied — free tier applies             |
-| `disabled`   | no      | Switched off by config or env                               |
+## Build one
 
----
+Start from a normal package: [Make a package](./PACKAGE_CREATION_GUIDE.md). Then use `definePremiumPackage` in its
+manifest:
 
-## 4. Two ways to gate routes
+```typescript
+import { definePremiumPackage, premiumRegistryOf } from '@ottabase/premium';
+import { createReportsRouter } from './routes';
+import { reportsTable } from './schema';
+import { Report } from './ottaorm-models/Report';
 
-Set on the manifest's `routes.gate`:
+export const reportsPackage = definePremiumPackage({
+    key: 'reports',
+    name: 'Scheduled reports',
+    version: '1.0.0',
+    purchaseUrl: 'https://acme.example/pricing',
+    licensePublicKey: 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE…',
+    graceDays: 14,
 
-**`'license'` (default)** — the whole namespace requires a serving license. One gate, no way to forget one. Right for a
-package with no free tier.
+    features: ['reports.export'],
+    freeFeatures: ['reports.view'],
+    freeLimits: { reports: 1 },
 
-**`'entitlements'`** — routes mount whenever the package is not disabled, and the package guards its own paid paths.
-This is what makes a free tier reachable (`1 endpoint free, 25 on Pro`); under `'license'` an unlicensed caller gets 402
-for the whole namespace and never reaches the free path. The cost is real: every paid route must call a guard itself,
-and a missed call is an unguarded paid route.
+    tables: { reportsTable },
+    models: [Report],
+    routes: {
+        basePath: '/api/reports',
+        gate: 'entitlements',
+        build: (host) => createReportsRouter(premiumRegistryOf(host)),
+    },
+});
+```
+
+It takes everything a free manifest takes: policies, migrations, menu entries, scheduled tasks, health checks.
+[`@ottabase/kernel`](../packages/kernel/README.md) lists the fields. Without `licensePublicKey` the package is free.
+
+### Choose the gate
+
+- `gate: 'license'`, the default, closes every route of the package until there is a license. You cannot forget one.
+- `gate: 'entitlements'` leaves the routes open, and each paid one checks for itself. Use it when there is a free part.
 
 ```typescript
 import { requirePremiumFeature, requirePremiumLimit } from '@ottabase/premium/server';
 
-// `registry` is `premiumRegistryOf(host)`, where `host` is what the manifest's `routes.build(host)` received.
 const denied = await requirePremiumFeature(registry, env, 'reports', 'reports.export');
-if (denied) return denied; // 402 { code: 'PREMIUM_REQUIRED', metadata: { package, reason, purchaseUrl } }
+if (denied) return denied;
 
-// `current` MUST be measured server-side — a client-supplied count raises its own ceiling.
-const overLimit = await requirePremiumLimit(registry, env, 'reports', 'reports', await Report.count());
-if (overLimit) return overLimit;
+const used = await Report.count();
+const full = await requirePremiumLimit(registry, env, 'reports', 'reports', used);
+if (full) return full;
 ```
 
----
+A refusal is a `402 PREMIUM_REQUIRED` with the address of your price page. Count the usage on the server. A number from
+the browser lets the caller choose their own limit. A limit you never declare is unlimited.
 
-## 5. Gating the UI
+A scheduled task has no route in front of it. Keep the registry from `routes.build(host)` in a variable and let the task
+ask it too.
+
+### Show it in the interface
 
 ```tsx
-import { PremiumGate, PremiumProvider, usePremiumFeature } from '@ottabase/premium/react';
+import { PremiumGate, PremiumProvider } from '@ottabase/premium/react';
 import { premiumRequest } from '@/lib/premium';
+import type { ReactNode } from 'react';
 
-<PremiumProvider basePath="/api/premium" request={premiumRequest}>
-    <PremiumGate packageKey="reports" feature="reports.export">
-        <ExportButton />
-    </PremiumGate>
-</PremiumProvider>;
+export function PaidExport({ children }: { children: ReactNode }) {
+    return (
+        <PremiumProvider basePath="/api/premium" request={premiumRequest}>
+            <PremiumGate packageKey="reports" feature="reports.export">
+                {children}
+            </PremiumGate>
+        </PremiumProvider>
+    );
+}
 ```
 
-Rules that matter:
+- The gate shows an offer instead of the button. The server still decides.
+- Keep the page's address when the license ends, and show the offer there. A page that vanishes looks like a bug.
+- The bundle may hold one copy of `@ottabase/premium/react`. With two, every gate stays closed. `vite.config.ts` in the
+  template has the alias that prevents it, and `premium-single-instance.test.ts` checks it.
 
-- **Client gates fail closed** while loading, on error, and outside the provider. They are a UX affordance; the server
-  guard is the boundary.
-- **Register a paid page's route unconditionally on INSTALL, never on LICENSE.** A route that disappears when a license
-  lapses gives a bookmarked link a 404 and no explanation; render the upsell instead.
-- **Pass the app's API client** to `request`. It attaches `X-Org-Id` and `X-App-Id`, which select the tenant the server
-  resolves against.
-- **One copy of `@ottabase/premium/react` in the bundle.** The provider and every hook must share one React context. In
-  a Vite host whose tsconfig `paths` send the package to source, also alias the specifier for every importer (see
-  `apps/otta-web/vite.config.ts`): a Premium Package compiled from its own source sits outside the app's tsconfig and
-  would resolve it through `exports` to `dist`, a second context. Its gates then stay closed under a mounted provider
-  and its pages render their empty state with no error. `apps/otta-web/src/__tests__/premium-single-instance.test.ts` is
-  the check to copy.
-- `otta-web` already scans `packages/premium*/src` for Tailwind classes. Other hosts should adopt the same glob rather
-  than adding each Premium Package one at a time.
+### Make licenses
 
----
-
-## 6. Operating
-
-`/api/premium/*` (platform-admin for writes, either-scope admin for reads):
-
-| Method   | Path                     | Purpose                 |
-| -------- | ------------------------ | ----------------------- |
-| `GET`    | `/packages`              | Every package + state   |
-| `GET`    | `/packages/:key`         | One package             |
-| `POST`   | `/packages/:key/license` | Activate a pasted key   |
-| `DELETE` | `/packages/:key/license` | Remove the stored key   |
-| `POST`   | `/refresh`               | Drop cached resolutions |
-
-License keys are **never returned** by any of these.
-
-Resolution is cached per isolate for 60s, so activating a key can take up to a minute to reach every isolate. The admin
-UI busts its own isolate immediately, and "Re-check licenses" busts the rest on demand.
-
----
-
-## 7. Building one to sell
+Once, on your own machine:
 
 ```typescript
 import { generateLicenseKeypair, issueLicense } from '@ottabase/premium/license-tools';
 
-const { publicKey, privateKey } = await generateLicenseKeypair(); // publicKey → your manifest
+const { publicKey, privateKey } = await generateLicenseKeypair();
+
+const token = await issueLicense(
+    {
+        pkg: 'reports',
+        plan: 'pro',
+        licensee: 'Customer Inc',
+        features: ['reports.export'],
+        limits: { reports: 50 },
+    },
+    privateKey,
+    { expiresInDays: 365 },
+);
 ```
 
-Keep the private key where release signing material lives — **never in the repo, never in the app, never in an env var
-the app can read**. Anyone holding it can mint licenses for your package forever.
+The public key goes into the manifest. Add `appId` to the claims to tie a license to one app.
 
-Ship your package as a normal workspace/npm package with a `definePremiumPackage()` manifest. The package README's
-`reports` example is the whole shape: tables, models, routes behind the gate, a free tier, a feature and a limit.
+> [!WARNING]
+>
+> Whoever has the private key can make licenses for your package forever. Keep it out of the repository, out of the app
+> and out of any environment the app can read.
 
-**Gating a cron contribution.** A cron handler never sees the host, so keep the registry `routes.build(host)` receives
-in a closure and let the handler and the health probe ask it; until the routes are mounted the schedule stays off.
+### Know what a license can do
 
-**Where the paywall actually is.** A license on a package whose source the customer can read is a courtesy, not a gate:
-anyone can swap in their own public key. Anything meant to earn lives in a private repository and is sold as repository
-access, with the license token deciding tiers inside it. `packages/fleet` shows the cut: Fleet (`GET /api/fleet/report`)
-is a free package here, because a cockpit needs every app on the board to carry it; the cockpit that watches all your
-apps is a private Premium Package.
+- **You cannot take it back.** It is valid until it expires. For subscriptions, make short ones and send a new one with
+  each payment.
+- **It does not stop someone who can read the source.** They can put their own public key in. If the code itself is what
+  you sell, sell access to a private repository. That is what Ottabase Pro does.
+- **Let the free part live.** When a license ends, people should keep their data and the basic features.
+- **Lifecycle hooks may fail and may run twice.** An error in `onInstall` or `onUpgrade` is logged and ignored. Put work
+  that must succeed in a migration.
 
-That private repository is **Ottabase Pro** (`github.com/ottabase/pro`): Tower, PayPort, Blackbox, Beacon, Workbench,
-Helpdesk, Privacy, OG Studio, SSO, Campaigns and Lifecycle, installed with `git subtree add --prefix=packages/pro …` and
-`otta add pro`, with no license token at all because repository access is the license. It is sold as three yearly
-licenses split by how many people commit (Solo, Team, Company); a lapsed subscription loses repository access and
-nothing else. See [ottabase.com/pro](https://ottabase.com/pro).
+## The API
 
-### Design notes worth copying
+All of it is under `/api/premium`, and none of it ever returns a key. Who holds a license, where it is kept and until
+when is for platform administrators only:
 
-- **Free tier that survives expiry.** A lapsed license collapses to `freeFeatures`/`freeLimits`, not to nothing. The
-  customer keeps their data and their basic path; only the paid surface closes.
-- **Undeclared limits are unlimited**, not zero — a package that never declares a ceiling is saying it does not cap.
-- **Lifecycle hooks are best-effort and must be idempotent.** A throwing hook is logged and swallowed, because a paid
-  add-on's bookkeeping must never take the host app down. Anything that _must_ succeed belongs in a migration.
-- **Do not stamp tenancy from request input.** Take `organizationId`/`appId` from the resolved caller; that value is the
-  only thing separating two customers' rows.
-- **Exact null scopes.** A personal scope is `organizationId: null` plus `userId`; never drop either field from a query.
-  Every premium model with tenant data should contribute a fail-closed RLS policy as defense in depth.
-
----
-
-## See also
-
-- [`packages/premium/README.md`](../packages/premium/README.md) — full API
-- [`packages/kernel/README.md`](../packages/kernel/README.md) — the package contract every manifest shares
-- [`docs/PACKAGE_CREATION_GUIDE.md`](./PACKAGE_CREATION_GUIDE.md) — free packages, for comparison
-- [ottabase.com/pro](https://ottabase.com/pro) — Ottabase Pro, the commercial bundle
+| Request                         | Who                     | What it does                |
+| ------------------------------- | ----------------------- | --------------------------- |
+| `GET /packages`                 | Anyone signed in        | Every package and its state |
+| `GET /packages/:key`            | Anyone signed in        | One package                 |
+| `POST /packages/:key/license`   | Platform administrators | Saves a key                 |
+| `DELETE /packages/:key/license` | Platform administrators | Removes the saved key       |
+| `POST /refresh`                 | Platform administrators | Checks every license again  |

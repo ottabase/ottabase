@@ -1,575 +1,238 @@
-# Cloudflare Configuration Guide for Ottabase
+# Set up Cloudflare
 
-Complete guide for configuring your Ottabase application to work 100% with Cloudflare Workers using **OBCF\_\*** binding
-names.
+What an Ottabase app needs from Cloudflare, and where each name, id and secret goes. Read it when you add a binding,
+turn on a feature that needs a key, or set up an environment by hand.
 
-**OBCF = Ottabase Cloudflare** - A unique naming convention to avoid conflicts with other libraries and frameworks.
+You need none of it to start. Local development runs without a Cloudflare account, and `pnpm otta deploy` creates what a
+first deploy needs. To put an app online, go to [Deploy to Workers](./CLOUDFLARE_DEPLOY.md).
 
-## 📋 Table of Contents
+## One file describes the app
 
-1. [Quick Start](#quick-start)
-2. [Required Cloudflare Resources](#required-cloudflare-resources)
-3. [Environment Variables](#environment-variables)
-4. [Configuration Files](#configuration-files)
-5. [Database Setup](#database-setup)
-6. [Authentication Setup](#authentication-setup-optional)
-7. [Verification Checklist](#verification-checklist)
+`apps/otta-web/wrangler.jsonc` lists everything the Worker can reach. Its top level is your own machine. Each block
+under `env` is a place you deploy to:
 
----
+| Block        | For                                           |
+| ------------ | --------------------------------------------- |
+| Top level    | Local development                             |
+| `production` | Your real app                                 |
+| `preview`    | Copies made for pull requests                 |
+| `staging`    | A second app to try a release on, if you want |
+| `demo`       | A public demo, if you want one                |
 
-## 🚀 Quick Start
+> [!IMPORTANT]
+>
+> A block under `env` does not inherit bindings or `vars` from the top level. When you add one, add it to every block
+> you deploy.
 
-> **📖 For deployment instructions, see [CLOUDFLARE_DEPLOY.md](CLOUDFLARE_DEPLOY.md)**
+Never deploy without an environment. The top level says `ENVIRONMENT: development`, which turns several protections off.
+`pnpm otta deploy` always names one, `production` unless you say otherwise.
 
-This guide covers Cloudflare resource configuration, bindings, environment variables, and code usage.
+### Ids are placeholders
 
----
-
-## 🔧 Required Cloudflare Resources
-
-The following Cloudflare resources must be created and configured:
-
-| Resource Type        | Binding Name                                                                   | Purpose                        | Created By                  |
-| -------------------- | ------------------------------------------------------------------------------ | ------------------------------ | --------------------------- |
-| **D1 Database**      | `OBCF_D1`                                                                      | Primary SQLite database        | `cf:setup` script           |
-| **KV Namespace**     | `OBCF_KV`                                                                      | Key-value storage              | `cf:setup` script           |
-| **R2 Bucket**        | `OBCF_R2`                                                                      | Object storage                 | `cf:setup` script           |
-| **Queue**            | `OBCF_QUEUE`                                                                   | Async message processing       | `cf:setup` script           |
-| **Durable Object**   | `OBCF_REALTIME`                                                                | WebSocket realtime connections | Auto-configured             |
-| **Rate Limiter**     | `OBCF_RATE_LIMITER`                                                            | Request throttling             | Auto-configured             |
-| **Analytics Engine** | `OBCF_ANALYTICS_CORE`, `OBCF_ANALYTICS_SHORTLINKS`, `OBCF_ANALYTICS_REFERRALS` | Event tracking                 | Auto-created on first write |
-
-**Note:** Run `pnpm cf:login` before `pnpm cf:setup` if not authenticated. cf:setup outputs resource IDs for GitHub
-Secrets; it does not modify wrangler.jsonc.
-
-### Optional Resources
-
-| Resource Type     | Binding Name      | Purpose                        | Setup Command                                                                           |
-| ----------------- | ----------------- | ------------------------------ | --------------------------------------------------------------------------------------- |
-| **Hyperdrive**    | `OBCF_HYPERDRIVE` | External database pooling      | `wrangler hyperdrive create <name> --connection-string="..."`                           |
-| **Email Service** | `OBCF_EMAIL`      | Transactional mail, no API key | Onboard the domain under Email Sending, then uncomment `send_email` in `wrangler.jsonc` |
-
-**For mail through Cloudflare Email Service:** the `send_email` binding ships commented out in `wrangler.jsonc`, so a
-first deploy never depends on it. Onboard your sending domain under **Email Sending** in the dashboard (it must use
-Cloudflare DNS; sending to anyone but your verified addresses needs Workers Paid), uncomment the binding at the top
-level and in each `env.*` you deploy, run `pnpm cf-typegen`, and set `EMAIL_FROM` to an address on that domain. Sign-in
-links, resets, invites and receipts then need no other provider. Cloudflare accepts **transactional mail only**:
-campaigns, newsletters and lifecycle sequences are the bulk stream, which never uses it and needs SES, Resend or SMTP
-(`apps/otta-web/README.md` "Email", `packages/email/README.md`). For bounces and complaints, create a Queues event
-subscription from the `email.sending` source to the app queue (`packages/postmaster/README.md`).
-
-**For the analytics page:** The `/admin/growth/analytics` dashboard requires `CLOUDFLARE_ACCOUNT_ID` (set as a `var` in
-`wrangler.jsonc`) and `CLOUDFLARE_ANALYTICS_API_TOKEN` (set as a Worker secret).
-
-**Creating `CLOUDFLARE_ANALYTICS_API_TOKEN`:**
-
-1. Go to **Cloudflare Dashboard → My Profile → [API Tokens](https://dash.cloudflare.com/profile/api-tokens)**
-2. Click **Create Token → Create Custom Token**
-3. Add permission: **Account | Account Analytics | Read**
-4. (Optional) Restrict to your account under **Account Resources**
-5. Copy the token value
-
-**Registering the token:**
-
-```bash
-# Production — store as a Worker secret
-pnpm wrangler secret put CLOUDFLARE_ANALYTICS_API_TOKEN
-
-# Local dev — add to apps/<your-app>/.env.local (gitignored)
-CLOUDFLARE_ANALYTICS_API_TOKEN=your-token-here
-# PS: Analytics will NOT work locally.
-```
-
-Without this token, the `/admin/growth/analytics` page returns `503`. Analytics datasets are auto-created on first
-write.
-
----
-
-## 🔐 Environment Variables
-
-### Local Development (`.env.local`)
-
-Create `apps/otta-web/.env.local` with the following (if using .env for local auth/R2):
-
-```bash
-
-
-# ============================================================
-# AUTHENTICATION (Optional)
-# ============================================================
-# Generate with: openssl rand -base64 32
-AUTH_SECRET=your-32-character-secret-here
-AUTH_URL=http://localhost:3003
-
-# OAuth providers auto-enable when both the client id and secret are present.
-# GitHub OAuth
-GITHUB_CLIENT_ID=your-github-oauth-client-id
-GITHUB_CLIENT_SECRET=your-github-oauth-client-secret
-
-# Google OAuth
-GOOGLE_CLIENT_ID=your-google-oauth-client-id
-GOOGLE_CLIENT_SECRET=your-google-oauth-client-secret
-
-# ============================================================
-# CLOUDFLARE ACCOUNT (runtime features that call the Cloudflare API)
-# ============================================================
-# Read by the worker for the analytics dashboard, Workers AI and Cloudflare Images.
-# R2, KV, D1 and Queues are reached through Worker bindings and need no credentials.
-CLOUDFLARE_ACCOUNT_ID=your-cloudflare-account-id
-```
-
-The Wrangler CLI (`wrangler deploy`, `pnpm cf:setup`) reads `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from your
-shell or `wrangler login`. In CI, Workers Builds brings its own token; GitHub's workflows pass the repository secrets of
-those names.
-
-### Production Secrets (Cloudflare Dashboard)
-
-Set these via Cloudflare Dashboard or `wrangler secret put`:
-
-```bash
-# Authentication
-wrangler secret put AUTH_SECRET
-
-# OAuth Providers (if enabled)
-wrangler secret put GITHUB_CLIENT_ID
-wrangler secret put GITHUB_CLIENT_SECRET
-wrangler secret put GOOGLE_CLIENT_ID
-wrangler secret put GOOGLE_CLIENT_SECRET
-
-# Schema migrations outside development (POST /api/ottaorm/init)
-wrangler secret put MIGRATION_SECRET
-
-# Analytics dashboard (optional, see above)
-wrangler secret put CLOUDFLARE_ANALYTICS_API_TOKEN
-```
-
-`CLOUDFLARE_ACCOUNT_ID` is not a secret: in `env.production` / `env.preview` it is a `vars` placeholder that
-`otta deploy` fills (from `wrangler whoami` in a terminal; in CI from the build variable or secret of the same name).
-
----
-
-## 📁 Configuration Files
-
-### 1. `apps/otta-web/wrangler.jsonc`
-
-**Status:** ✅ Template (do not modify programmatically)
-
-`wrangler.jsonc` is a shared template. cf:setup does **not** modify it. `ALL_CAPS_SNAKE_CASE` placeholder values in
-`env.production` and `env.preview` are **auto-detected** by `otta deploy` at deploy time and filled from the values it
-is given (Workers Builds' build variables, GitHub Secrets, `--set`), generating `wrangler.production.jsonc` or
-`wrangler.preview.jsonc`. The source file is never modified. For local dev, `YOUR_*` top-level values are ignored
-(miniflare uses local simulators). For multi-app: same placeholder name = shared resource; different names = isolated
-(prefixing is a convention). Every app's template sets `"preview_urls": false` at the top level (inherited by each env
-block): Version URLs (formerly Preview URLs) follow workers.dev when it is unset, and every uploaded version would
-answer publicly at `<version>-<name>.<subdomain>.workers.dev` (Cloudflare makes none for a Worker with Durable Objects).
-Set it `true` in an env block to have them there.
-
-**Key Bindings:**
+The file is committed, so it holds no real ids:
 
 ```jsonc
-{
-    "d1_databases": [
-        {
-            "binding": "OBCF_D1",
-            "database_name": "ottabase-db",
-            "database_id": "YOUR_D1_DATABASE_ID", // Top-level: local dev only (simulators ignore this)
-        },
-    ],
-    "kv_namespaces": [
-        {
-            "binding": "OBCF_KV",
-            "id": "YOUR_KV_NAMESPACE_ID", // Top-level: local dev only (simulators ignore this)
-        },
-    ],
-    "r2_buckets": [
-        {
-            "binding": "OBCF_R2",
-            "bucket_name": "ottabase-bucket",
-        },
-    ],
-    // The producer fills the queue; the consumer is what runs the Worker's queue() handler on it.
-    // Without `consumers`, jobs (queued events, Beacon incident mail) are never processed. A batch is one
-    // invocation, so `max_batch_size: 1` gives every job (each `cron:run` task) its own D1/CPU budget.
-    "queues": {
-        "producers": [
-            {
-                "binding": "OBCF_QUEUE",
-                "queue": "ottabase-queue",
-            },
-        ],
-        "consumers": [
-            {
-                "queue": "ottabase-queue",
-                "max_batch_size": 1,
-                "max_batch_timeout": 2,
-            },
-        ],
+"d1_databases": [
+    {
+        "binding": "OBCF_D1",
+        "database_name": "ottabase-db",
+        "database_id": "D1_DATABASE_ID",
     },
-    "durable_objects": {
-        "bindings": [
-            {
-                "name": "OBCF_REALTIME",
-                "class_name": "RealtimeActor",
-            },
-        ],
-    },
-    "unsafe": {
-        "bindings": [
-            {
-                "name": "OBCF_RATE_LIMITER",
-                "type": "ratelimit",
-                "namespace_id": "1001", // any integer locally; use a distinct one per app/env
-            },
-        ],
-    },
-}
+],
 ```
 
-### 2. `apps/otta-web/cloudflare-env.d.ts`
+- **In an `env` block**, a value in capitals with underscores is a placeholder. `otta deploy` finds the real id and
+  writes the finished config to `wrangler.production.jsonc`, which git ignores. It never changes `wrangler.jsonc`.
+- **At the top level**, values that start with `YOUR_` stay as they are. Local development does not use them.
 
-**Status:** ✅ Generated — regenerate with `pnpm --filter @ottabase/otta-web cf-typegen` after changing a binding
+From a terminal the ids come from your Cloudflare account. In CI you give each placeholder a value of the same name:
+[Values, placeholders and secrets](../.github/DEPLOYMENT.md#values-placeholders-and-secrets).
 
-`wrangler types` writes the `CloudflareEnv` interface from `wrangler.jsonc`, so the two cannot drift (`cf-typegen:check`
-verifies it). Excerpt:
+Two apps with the same placeholder name share the resource. `otta new` gives a new app names of its own.
 
-```typescript
-interface CloudflareEnv {
-    OBCF_KV: KVNamespace;
-    OBCF_R2: R2Bucket;
-    OBCF_D1: D1Database;
-    OBCF_QUEUE: Queue;
-    OBCF_REALTIME: DurableObjectNamespace<import('./cloudflare-worker').RealtimeActor>;
-    OBCF_RATE_LIMITER: RateLimit;
-    // ...analytics datasets, OBCF_ASSETS, optional OBCF_AI / OBCF_BROWSER, and vars
-}
-```
+## The bindings
 
-### 3. `apps/otta-web/cloudflare-worker.ts`
+All of them start with `OBCF_`, so they cannot collide with a binding another library expects.
 
-**Status:** ✅ Already configured
+| Binding               | What it is       | What the app keeps there                                 |
+| --------------------- | ---------------- | -------------------------------------------------------- |
+| `OBCF_D1`             | D1 database      | Every table                                              |
+| `OBCF_KV`             | KV namespace     | Sessions, caches, setup state                            |
+| `OBCF_R2`             | R2 bucket        | Public files: avatars, media, brand assets               |
+| `OBCF_R2_PRIVATE`     | R2 bucket        | Files for members and owners. Never served by their key  |
+| `OBCF_R2_VAULT`       | R2 bucket        | Backups. No route serves them                            |
+| `OBCF_QUEUE`          | Queue            | Background jobs and scheduled tasks                      |
+| `OBCF_REALTIME`       | Durable Object   | WebSocket rooms                                          |
+| `OBCF_ANALYTICS_*`    | Analytics Engine | Events, short link clicks, referral clicks               |
+| `OBCF_RATE_LIMITER`   | Rate limiter     | Sign-in and other public routes: 10 a minute             |
+| `OBCF_RATE_LIMITER_*` | Rate limiters    | Uploads 60, API keys 120, assistant 3 a minute           |
+| `OBCF_IMAGES`         | Images           | Smaller versions of uploaded pictures                    |
+| `OBCF_AI`             | Workers AI       | Models that run at Cloudflare                            |
+| `OBCF_BROWSER`        | Browser Run      | Screenshots and PDFs                                     |
+| `OBCF_VERSION`        | Version metadata | Which build is running                                   |
+| `OBCF_ASSETS`         | Static assets    | The built pages                                          |
+| `OBCF_EMAIL`          | Email Service    | Sign-in and other single mails. Off until you turn it on |
 
-**Exports Durable Objects** (every class named in `durable_objects` must be exported from the Wrangler `main` entry):
+You create four kinds of these: the database, the KV namespace, the three buckets and the queue. The others exist as
+soon as the Worker is deployed, and an analytics dataset appears with its first event.
 
-```typescript
-import { RealtimeActor } from '@ottabase/cf-realtime/server';
+The buckets are separate because a bucket is public or private as a whole. Never give a public address to
+`OBCF_R2_PRIVATE` or `OBCF_R2_VAULT`.
 
-export { RealtimeActor };
-```
+In production, uploads, API keys and the assistant refuse requests when their rate limiter is missing.
 
----
+## Create the resources
 
-## 🗄️ Database Setup
-
-### Using Drizzle with D1
-
-The app uses `@ottabase/db` package with Drizzle adapter for D1. OttaORM models read the connection registered as
-`'default'`; otta-web registers it once per isolate in `ensureDbConnection(env)` (`worker/lib/db-utils.ts`), which the
-worker entry calls before routing. The underlying calls are:
-
-```typescript
-import { createD1Driver } from '@ottabase/db/drizzle-d1';
-import { User, registerConnection } from '@ottabase/ottaorm';
-
-export default {
-    async fetch(request: Request, env: CloudflareEnv) {
-        // Register the D1 driver every model uses by default
-        registerConnection('default', createD1Driver(env.OBCF_D1));
-
-        // Prefer models over raw Drizzle (see AGENTS.MD "OttaORM First")
-        const user = await User.findByEmail('admin@example.com');
-
-        return Response.json(user?.toJson() ?? null);
-    },
-};
-```
-
----
-
-## 🔐 Authentication Setup (Optional)
-
-The `@ottabase/auth` package provides a lightweight, dependency-free auth implementation with D1.
-
-### 1. Enable Auth Feature
-
-Ensure `@ottabase/auth` is installed and configured in your application.
-
-### 2. Configure Auth
-
-```typescript
-// worker/routes/auth.ts
-import { handleAuthRequest } from '@ottabase/auth/backend';
-
-// Route every /api/auth/* request through the auth handler. Providers are auto-configured
-// from environment variables (see below) — no config-object builder is required.
-export function handleAuth(request: Request, env: CloudflareEnv) {
-    return handleAuthRequest(request, env);
-}
-```
-
-### 3. Set Environment Variables
-
-Add to `.env.local` (Google OAuth is enabled automatically when both vars are present):
+`pnpm otta deploy` does this for you. To do it without deploying:
 
 ```bash
-AUTH_SECRET=your-secret-here
-GOOGLE_CLIENT_ID=your-google-client-id
-GOOGLE_CLIENT_SECRET=your-google-client-secret
+pnpm cf:login
+pnpm cf:setup
 ```
 
----
+Choose what to create, or add `--force` for everything. Running it twice is safe: it finds what exists. It creates the
+production and preview resources of the default app and prints their ids. For another app, add `--app=my-app`.
 
-## ✅ Verification Checklist
+`pnpm cf:validate` checks that they exist.
 
-### Pre-Deployment Checklist
+### By hand
 
-- [ ] **Cloudflare Resources Created**
-    - [ ] D1 Database exists: `wrangler d1 list`
-    - [ ] KV Namespace exists: `wrangler kv namespace list`
-    - [ ] R2 Bucket exists: `wrangler r2 bucket list`
-    - [ ] Queue exists: `wrangler queues list`
-
-- [ ] **Configuration Files Updated**
-    - [ ] The app's `cloudflare-config.json` says how it builds and ships (`.github/DEPLOYMENT.md`)
-    - [ ] CI values for production: `D1_DATABASE_ID`, `KV_NAMESPACE_ID` (Workers Builds build variables, or GitHub
-          secrets for `deploy.yml`)
-    - [ ] CI values for PR previews: `D1_PREVIEW_DATABASE_ID`, `KV_PREVIEW_NAMESPACE_ID` (GitHub secrets)
-    - [ ] `cloudflare-env.d.ts` includes all OBCF\_\* bindings
-
-- [ ] **Environment Variables Set**
-    - [ ] `.env.local` created for local development
-    - [ ] Production secrets set via `wrangler secret put`
-
-- [ ] **Database Schema Generated**
-    - [ ] Migrations applied via OttaORM: `curl -X POST http://localhost:3004/api/ottaorm/init`
-
-- [ ] **Build & Deploy**
-    - [ ] Local build works: `pnpm build`
-    - [ ] Worker build works: `pnpm build` (TanStack) or `pnpm build:worker` (Next.js)
-    - [ ] Preview works: `pnpm preview`
-    - [ ] Deploy successful: `pnpm otta deploy otta-web`
-
-### Post-Deployment Verification
-
-Test each binding in production:
+The same with Wrangler, from `apps/otta-web`. Use the names from the `env` block you want to fill:
 
 ```bash
-# Test the worker + D1 (a JSON response — even an auth error — proves the worker is serving the API)
-curl https://your-app.workers.dev/api/ottaorm/users
+pnpm wrangler d1 create ottabase-db
+pnpm wrangler kv namespace create OBCF_KV
+pnpm wrangler r2 bucket create ottabase-bucket
+pnpm wrangler r2 bucket create ottabase-files-private
+pnpm wrangler r2 bucket create ottabase-vault
+pnpm wrangler queues create ottabase-queue
 ```
 
-The `/api/cloudflare/*` demo routes (KV, R2, D1 todos, queues) are exercised from the demo pages under
-`src/pages/demo/cloudflare/`; sign in and use those pages rather than raw `curl`.
+The first two print an id. Those are the values of `D1_DATABASE_ID` and `KV_NAMESPACE_ID`. Buckets and queues have no id
+to fill in.
 
----
+## Settings and secrets
 
-## 🔍 Accessing Cloudflare Bindings in Code
+There are two kinds, and they live in different places:
 
-### Cloudflare Worker (Fetch Handler)
-
-```typescript
-// cloudflare-worker.ts
-export default {
-    async fetch(request: Request, env: CloudflareEnv) {
-        // Access bindings with OBCF_* names
-        const db = env.OBCF_D1; // D1 Database
-        const kv = env.OBCF_KV; // KV Namespace
-        const r2 = env.OBCF_R2; // R2 Bucket
-        const queue = env.OBCF_QUEUE; // Queue
-        const realtime = env.OBCF_REALTIME; // Durable Object
-
-        // D1 via OttaORM (preferred) — see "Database Setup" above:
-        // registerConnection('default', createD1Driver(db));
-        const kvClient = createKVClient({ namespace: kv });
-        const r2Client = createR2Client({ bucket: r2 });
-    },
-};
-```
-
-### Package Usage
-
-All bindings are accessed via `@ottabase/cf` package:
-
-```typescript
-import { createD1Driver } from '@ottabase/db/drizzle-d1';
-import { createKVClient } from '@ottabase/cf/kv';
-import { createR2Client } from '@ottabase/cf/r2';
-import { createQueuesClient } from '@ottabase/cf/queues';
-import { createRateLimitingClient } from '@ottabase/cf/rate-limiting';
-```
-
----
-
-## 🛠 Manual Configuration (Advanced)
-
-If you prefer manual setup instead of `cf:setup`:
-
-### 1. Login First
+- **A setting** can be public. It goes in `vars`, in each `env` block of `wrangler.jsonc`.
+- **A secret** goes to Cloudflare, once for each environment, and never into a file you commit:
 
 ```bash
-pnpm cf:login   # or wrangler login
+cd apps/otta-web
+pnpm wrangler secret put FILES_SIGNING_SECRET --env production
 ```
 
-### 2. Create D1 Database
+On your machine both come from `apps/otta-web/.env.local`, which git ignores. The [quickstart](../QUICKSTART.md) shows
+how to make it.
+
+`apps/otta-web/.env.example` lists every setting and secret with a comment. **Admin**, **System readiness** shows which
+ones your running app has. These are the ones most apps need:
+
+| Name                             | Kind    | What it does                                                       |
+| -------------------------------- | ------- | ------------------------------------------------------------------ |
+| `AUTH_SECRET`                    | Secret  | Signs sessions. The first deploy makes it                          |
+| `MIGRATION_SECRET`               | Secret  | Allows schema changes. The first deploy makes it                   |
+| `BOOTSTRAP_OWNER_SECRET`         | Secret  | Opens the setup wizard. The first deploy makes it                  |
+| `CRON_SECRET`                    | Secret  | Lets a scheduler of yours publish posts. The first deploy makes it |
+| `AI_CREDENTIAL_SECRET`           | Secret  | Encrypts the AI keys people save. Set it before you allow that     |
+| `AUTH_URL`                       | Secret  | The app's public address. The first deploy sets it                 |
+| `EMAIL_FROM`                     | Setting | The sender of your mail                                            |
+| `FILES_SIGNING_SECRET`           | Secret  | Signs links to private files. Without it there are none            |
+| `R2_PUBLIC_URL`                  | Setting | The address of the public bucket                                   |
+| `TURNSTILE_SITE_KEY`             | Setting | The bot check, in the page                                         |
+| `TURNSTILE_SECRET_KEY`           | Secret  | The bot check, on the server                                       |
+| `CLOUDFLARE_ANALYTICS_API_TOKEN` | Secret  | Lets the analytics pages read their data                           |
+| `CORS_ALLOWED_ORIGINS`           | Setting | Other sites whose pages may call your API, with commas             |
+
+Make a random secret with Node, which you have already:
 
 ```bash
-wrangler d1 create ottabase-db
-# Copy database_id → the CI value D1_DATABASE_ID (build variable or GitHub secret); local dev needs none
+node -p "crypto.randomBytes(32).toString('base64')"
 ```
 
-### 3. Create KV Namespace
+### Sign in with Google, GitHub and others
+
+A provider turns itself on when both its id and its secret are set. There is nothing to configure in code:
 
 ```bash
-wrangler kv namespace create OBCF_KV
-wrangler kv namespace create OBCF_KV --preview
-# Copy IDs → the CI value KV_NAMESPACE_ID (build variable or GitHub secret); local dev needs none
+pnpm wrangler secret put GOOGLE_CLIENT_ID --env production
+pnpm wrangler secret put GOOGLE_CLIENT_SECRET --env production
 ```
 
-### 4. Create R2 Bucket
+`GITHUB_`, `DISCORD_`, `AZURE_AD_` and `AUTH0_` work the same way. Azure also needs `AZURE_AD_TENANT_ID`, and Auth0
+needs `AUTH0_ISSUER`.
+
+At the provider, register `https://app.example.com/api/auth/callback/google` as the redirect address, with your own
+domain and the provider's name at the end. More in [`@ottabase/auth`](../packages/auth/README.md).
+
+## Send mail through Cloudflare
+
+On your machine the app keeps its mail in `/admin/infrastructure/dev-mail`. In production it sends nothing until it has
+a provider. Cloudflare Email Service needs no key:
+
+1. In the Cloudflare dashboard, add your domain under **Email Sending**.
+2. In `wrangler.jsonc`, remove the comment marks around `send_email`, at the top level and in each `env` block you
+   deploy.
+3. Set `EMAIL_FROM` to an address on that domain.
+4. Run `pnpm --filter @ottabase/otta-web cf-typegen` and deploy.
+
+On the Workers Free plan it only delivers to addresses you have verified. Anyone else needs
+[Workers Paid](https://developers.cloudflare.com/email-service/platform/pricing/).
+
+It carries only single mails such as sign-in links and receipts. Newsletters and campaigns need Amazon SES, Resend or
+SMTP: see [`@ottabase/email`](../packages/email/README.md). To record bounces, see
+[`@ottabase/postmaster`](../packages/postmaster/README.md).
+
+**Admin**, **Infrastructure**, **Email** shows which provider is in use and sends a test.
+
+## Read the analytics
+
+The app writes events without any setup. To read them on the analytics pages, it needs two values, and answers
+`503 ANALYTICS_NOT_CONFIGURED` until it has them:
+
+1. `CLOUDFLARE_ACCOUNT_ID`, a setting. `otta deploy` fills it in for `production`, `preview` and `demo`.
+2. `CLOUDFLARE_ANALYTICS_API_TOKEN`, a secret. Create a custom token under
+   [API tokens](https://dash.cloudflare.com/profile/api-tokens) with the permission **Account**, **Account Analytics**,
+   **Read**.
+
+Events from your own machine are not stored. The pages are for platform administrators, because an event carries no
+organization.
+
+## Add a binding
+
+1. Add it to the top level of `wrangler.jsonc` and to every `env` block you deploy. Start its name with `OBCF_`.
+2. If it has an id, use a new placeholder in capitals, and give CI a value of that name.
+3. Run `pnpm --filter @ottabase/otta-web cf-typegen`. It writes the type into `cloudflare-env.d.ts`, so do not edit that
+   file.
+4. Use it as `env.OBCF_…` in the Worker. [Cloudflare features](./cloudflare-features.md) has the helpers.
+
+A Durable Object also needs its class exported from `cloudflare-worker.ts`, and an entry under `migrations`.
+
+## When something fails
+
+### A binding is not found
+
+The code asks for a name the config does not have, or the `env` block you deployed does not list it. Compare the block
+with the top level, then run `cf-typegen`: the type check points at the wrong name.
+
+### Migration not applied
+
+Tables or columns are missing. A deploy does not change the database, so apply the schema after it:
 
 ```bash
-wrangler r2 bucket create ottabase-bucket
-wrangler r2 bucket create ottabase-bucket-preview
+curl -X POST https://app.example.com/api/ottaorm/init \
+  -H "Authorization: Bearer $MIGRATION_SECRET"
 ```
 
-### 5. Create Queue
+On your machine, use `http://localhost:3004` and leave the header out. A database that was never set up needs the wizard
+at `/__bootstrap__` instead.
 
-```bash
-wrangler queues create ottabase-queue
-wrangler queues create ottabase-queue-preview
-```
+### No value for a placeholder
 
-### 6. Create Preview Resources (for PR deploys)
+`otta deploy` names each value it could not find. In CI, add it to the build variables or secrets. From a terminal,
+check that you are signed in with `pnpm cf:login`, or pass it with `--set NAME=value`.
 
-```bash
-wrangler d1 create ottabase-db-preview
-wrangler r2 bucket create ottabase-bucket-preview
-```
+### Types are out of date
 
-### 7. Give CI the values
-
-Steps 2 to 6 are what `pnpm otta deploy <app>` does by itself from a terminal (it creates what is missing and fills the
-ids in). For CI, each placeholder of the env block needs a value of the same name: Workers Builds build variables for
-the production deploy, GitHub secrets for `deploy.yml` and the PR previews (`.github/DEPLOYMENT.md`).
-
-**Production** (placeholders in env.production, found on their own):
-
-- `CLOUDFLARE_ACCOUNT_ID`, `D1_DATABASE_ID`, `KV_NAMESPACE_ID`
-
-**Preview** (PR previews, placeholders in env.preview):
-
-- `CLOUDFLARE_ACCOUNT_ID`, `D1_PREVIEW_DATABASE_ID`, `KV_PREVIEW_NAMESPACE_ID`
-
-Local dev does not need these — `wrangler dev` uses local simulators regardless of placeholder values. To add a
-resource: set the placeholder in `wrangler.jsonc` and give CI a value of that name; `otta deploy` finds the rest.
-
----
-
-## 📚 Additional Resources
-
-- **Packages Documentation:**
-    - `@ottabase/db` - [packages/db/README.md](../packages/db/README.md)
-    - `@ottabase/cf` - [packages/cf/README.md](../packages/cf/README.md)
-    - `@ottabase/auth` - [packages/auth/README.md](../packages/auth/README.md)
-
-- **Cloudflare Documentation:**
-    - [D1 Database](https://developers.cloudflare.com/d1/)
-    - [KV Storage](https://developers.cloudflare.com/kv/)
-    - [R2 Storage](https://developers.cloudflare.com/r2/)
-    - [Queues](https://developers.cloudflare.com/queues/)
-    - [Durable Objects](https://developers.cloudflare.com/durable-objects/)
-
-- **Project Documentation:**
-    - [CLOUDFLARE_DEPLOY.md](CLOUDFLARE_DEPLOY.md) - Complete deployment guide with CI/CD setup
-    - [AGENTS.MD](../AGENTS.MD) - Monorepo architecture
-
----
-
-## 🐛 Troubleshooting
-
-### "OBCF_D1 binding not found"
-
-**Cause:** D1 binding not configured or incorrect binding name.
-
-**Solution:**
-
-1. Check `wrangler.jsonc` has `d1_databases` with binding `"OBCF_D1"`
-2. Verify `database_id` is not a placeholder
-3. Run `wrangler d1 list` to verify database exists
-
-### "Migration not applied"
-
-**Cause:** D1 database doesn't have schema.
-
-**Solution:** Ottabase uses OttaORM auto-init, not wrangler migrations:
-
-```bash
-# Local (with dev server running on port 3004)
-curl -X POST http://localhost:3004/api/ottaorm/init
-
-# Production (requires MIGRATION_SECRET)
-curl -X POST https://your-app.workers.dev/api/ottaorm/init \
-  -H "Authorization: Bearer ${MIGRATION_SECRET}"
-```
-
-### "Type errors with CloudflareEnv"
-
-**Cause:** TypeScript definitions not up to date.
-
-**Solution:**
-
-```bash
-pnpm --filter @ottabase/otta-web cf-typegen
-```
-
-### "Wrong binding name in code"
-
-**Cause:** Code reads a binding name that `wrangler.jsonc` does not define (e.g. `env.DB`).
-
-**Solution:** Every binding uses the `OBCF_*` prefix — `env.OBCF_D1`, `env.OBCF_KV`, `env.OBCF_R2`, `env.OBCF_QUEUE`,
-`env.OBCF_REALTIME`. Regenerate `cloudflare-env.d.ts` and let the type-checker find the stragglers.
-
----
-
-## 📝 Summary
-
-### Required Configuration Files
-
-- ✅ `wrangler.jsonc` - Cloudflare bindings (OBCF\_\* names); `ALL_CAPS` placeholder values are auto-detected and filled
-  by `otta deploy` from the CI's variables or secrets
-- ✅ `cloudflare-config.json` - the app's deploy manifest: build, `verifyPaths`, env, health path, previews
-  (`.github/DEPLOYMENT.md`)
-- ✅ `cloudflare-env.d.ts` - TypeScript definitions, generated from `wrangler.jsonc` by `cf-typegen`
-- ✅ `cloudflare-worker.ts` - Durable Object exports
-- ✅ `.env.local` - Local environment variables (optional)
-
-### Key Binding Names (OBCF\_\*)
-
-| Binding             | Type                                         | Access                  |
-| ------------------- | -------------------------------------------- | ----------------------- |
-| `OBCF_D1`           | D1 Database                                  | `env.OBCF_D1`           |
-| `OBCF_KV`           | KV Namespace                                 | `env.OBCF_KV`           |
-| `OBCF_R2`           | R2 Bucket                                    | `env.OBCF_R2`           |
-| `OBCF_R2_PRIVATE`   | R2 Bucket                                    | `env.OBCF_R2_PRIVATE`   |
-| `OBCF_R2_VAULT`     | R2 Bucket                                    | `env.OBCF_R2_VAULT`     |
-| `OBCF_QUEUE`        | Queue                                        | `env.OBCF_QUEUE`        |
-| `OBCF_REALTIME`     | Durable Object                               | `env.OBCF_REALTIME`     |
-| `OBCF_RATE_LIMITER` | Rate Limiter                                 | `env.OBCF_RATE_LIMITER` |
-| `OBCF_HYPERDRIVE`   | Hyperdrive                                   | `env.OBCF_HYPERDRIVE`   |
-| `OBCF_EMAIL`        | Email Service (optional, transactional mail) | `resolveAppMailer(env)` |
-
-### Key Environment Variables
-
-| Variable                         | Required      | Purpose                                                 |
-| -------------------------------- | ------------- | ------------------------------------------------------- |
-| `D1_DATABASE_ID`                 | Yes (deploy)  | D1 database UUID (wrangler placeholder)                 |
-| `CLOUDFLARE_API_TOKEN`           | Yes (deploy)  | Wrangler CLI / GitHub deploys (Workers Builds: its own) |
-| `CLOUDFLARE_ACCOUNT_ID`          | Yes (deploy)  | Wrangler CLI / CI; worker var for analytics & AI        |
-| `AUTH_SECRET`                    | If using auth | Session signing secret                                  |
-| `MIGRATION_SECRET`               | Recommended   | Authorizes `/api/ottaorm/init` outside dev              |
-| `CLOUDFLARE_ANALYTICS_API_TOKEN` | Optional      | Analytics dashboard                                     |
-
----
-
-**Need help?** Check the troubleshooting section or review package READMEs for detailed API documentation.
-
-**OBCF\_\* Naming Convention** ensures your Ottabase Cloudflare bindings are unique and conflict-free! 🚀
+After a change to `wrangler.jsonc` or `.env.example`, run `cf-typegen`. CI fails when the two differ.

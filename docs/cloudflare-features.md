@@ -1,644 +1,322 @@
-# Cloudflare Features Guide
+# Cloudflare features
 
-Complete guide for using Cloudflare bindings with `@ottabase/cf` and Next.js.
+How to use D1, KV, R2, queues and the rest of Cloudflare from the code of an Ottabase app. For most of them a package
+does the careful part, so start with the first table.
 
-## Overview
+To create a resource or add a binding, see [Set up Cloudflare](./CLOUDFLARE_CONFIGURATION_GUIDE.md).
 
-This guide covers setup and usage of all Cloudflare Worker bindings:
+## Which package to use
 
-- **D1**: SQLite database
-- **KV**: Key-value storage
-- **R2**: Object storage
-- **Images**: Image transformation
-- **Hyperdrive**: Database connection pooling
-- **Queues**: Message queues
-- **Secrets**: Environment variables
-- **Rate Limiting**: Request throttling
+| You want to                       | Use                                                                                                            | Cloudflare calls it |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------- | ------------------- |
+| Store records                     | [`@ottabase/ottaorm`](../packages/ottaorm/README.md)                                                           | D1                  |
+| Store a file someone uploads      | [`@ottabase/ottaupload`](../packages/ottaupload/README.md)                                                     | R2, Images          |
+| Cache a value                     | `withCache` from `@ottabase/cf/kv-cache`                                                                       | KV                  |
+| Do work after the response        | [`@ottabase/queue`](../packages/queue/README.md)                                                               | Queues              |
+| Run something every hour or night | [`@ottabase/cron`](../packages/cron/README.md)                                                                 | Cron Triggers       |
+| Call a language model             | [`@ottabase/ottaai`](../packages/ottaai/README.md)                                                             | AI Gateway          |
+| Push messages to open pages       | [`@ottabase/cf-realtime`](../packages/cf-realtime/README.md)                                                   | Durable Objects     |
+| Count events                      | [`@ottabase/analytics`](../packages/analytics/README.md)                                                       | Analytics Engine    |
+| Make a PDF or a screenshot        | [`@ottabase/cf-pdf`](../packages/cf-pdf/README.md), [`@ottabase/screenshot`](../packages/screenshot/README.md) | Browser Run         |
+| Send mail                         | [`@ottabase/email`](../packages/email/README.md)                                                               | Email Service       |
 
-## Setup
+For anything else, [`@ottabase/cf`](../packages/cf/README.md) wraps the binding itself.
 
-### 1. Install Dependencies
+## How the helpers answer
 
-The `@ottabase/cf` package and required dependencies are already configured in `apps/otta-web/package.json`.
-
-```bash
-pnpm install
-```
-
-### 2. Configure Bindings
-
-**Recommended:** Run `pnpm cf:login` then `pnpm cf:setup` to create all resources. cf:setup outputs IDs for GitHub
-Secrets; it does not modify wrangler.jsonc (which stays as a template).
-
-**Manual setup:** Edit `apps/otta-web/wrangler.jsonc` and create resources below.
-
-#### Create D1 Database
-
-```bash
-cd apps/otta-web
-pnpm wrangler d1 create ottabase-db
-```
-
-Copy the returned `database_id` and update `wrangler.jsonc`:
-
-```jsonc
-"d1_databases": [{
-  "binding": "OBCF_D1",
-  "database_name": "ottabase-db",
-  "database_id": "YOUR_D1_DATABASE_ID"
-}]
-```
-
-#### Create KV Namespace
-
-```bash
-pnpm wrangler kv namespace create OBCF_KV
-pnpm wrangler kv namespace create OBCF_KV --preview
-```
-
-Update `wrangler.jsonc` with the returned IDs:
-
-```jsonc
-"kv_namespaces": [{
-  "binding": "OBCF_KV",
-  "id": "YOUR_KV_NAMESPACE_ID",
-  "preview_id": "YOUR_KV_PREVIEW_ID"
-}]
-```
-
-#### Create the R2 Buckets
-
-Three buckets, one per kind of data: public files, private files, backups.
-
-```bash
-pnpm wrangler r2 bucket create ottabase-bucket
-pnpm wrangler r2 bucket create ottabase-files-private
-pnpm wrangler r2 bucket create ottabase-vault
-# + the same names with -preview
-```
-
-Update `wrangler.jsonc`:
-
-```jsonc
-"r2_buckets": [
-  { "binding": "OBCF_R2", "bucket_name": "ottabase-bucket", "preview_bucket_name": "ottabase-bucket-preview" },
-  { "binding": "OBCF_R2_PRIVATE", "bucket_name": "ottabase-files-private", "preview_bucket_name": "ottabase-files-private-preview" },
-  { "binding": "OBCF_R2_VAULT", "bucket_name": "ottabase-vault", "preview_bucket_name": "ottabase-vault-preview" }
-]
-```
-
-Production setup of the public bucket (custom domain, safe headers, CSAM scanning) is in
-[CLOUDFLARE_DEPLOY.md](CLOUDFLARE_DEPLOY.md#files-the-buckets-a-domain-for-user-content-the-safe-headers).
-
-#### Create Queue
-
-```bash
-pnpm wrangler queues create ottabase-queue
-```
-
-Update `wrangler.jsonc`:
-
-```jsonc
-"queues": {
-  "producers": [{
-    "binding": "OBCF_QUEUE",
-    "queue": "ottabase-queue"
-  }]
-}
-```
-
-#### Create Hyperdrive Configuration
-
-Hyperdrive is not available for local development. Skip this for local testing or use `--remote` flag.
-
-```bash
-# PostgreSQL example
-pnpm wrangler hyperdrive create my-postgres \
-  --connection-string="postgres://user:password@host.example.com:5432/database"
-
-# MySQL example
-pnpm wrangler hyperdrive create my-mysql \
-  --connection-string="mysql://user:password@host.example.com:3306/database"
-```
-
-Update `wrangler.jsonc` with the returned Hyperdrive ID:
-
-```jsonc
-"hyperdrive": [{
-  "binding": "HYPERDRIVE",
-  "id": "YOUR_HYPERDRIVE_ID"
-}]
-```
-
-**Note**: Works with any PostgreSQL or MySQL database including AWS RDS, Google Cloud SQL, Neon, Supabase, PlanetScale,
-and others.
-
-### 3. Set Secrets (Optional)
-
-Signed links to private files (`?t=` tokens) need a secret; without it none are made or accepted:
-
-```bash
-pnpm wrangler secret put FILES_SIGNING_SECRET   # 32+ random characters
-```
-
-## Development Workflow
-
-### Local Development (with HMR)
-
-```bash
-cd apps/otta-web
-pnpm dev
-```
-
-- Uses Next.js dev server with HMR
-- Bindings use local state (`.wrangler/state/v3/`)
-- No Cloudflare account required
-- Database, KV, R2 stored locally
-
-### Preview (with workerd)
-
-```bash
-pnpm preview
-```
-
-- Uses Cloudflare Workers runtime (workerd)
-- Can use local or remote bindings
-- Test before production deployment
-
-### Production Deploy
-
-```bash
-pnpm otta deploy otta-web
-```
-
-- Deploys to Cloudflare Workers
-- Uses real Cloudflare resources
-- Configured bindings from `wrangler.jsonc`, the env block's placeholders filled with their ids
-- How it builds and ships: the app's `cloudflare-config.json` ([.github/DEPLOYMENT.md](../.github/DEPLOYMENT.md))
-
-## Usage
-
-### D1 Database
+You reach a binding through `env`, which every route receives. A helper from `@ottabase/cf` takes the binding and
+returns a result instead of throwing:
 
 ```typescript
-import { getCloudflareContext } from '@opennextjs/cloudflare';
-import { createD1Client } from '@ottabase/cf/d1';
-
-export const runtime = 'edge';
-
-export async function GET() {
-    const { env } = await getCloudflareContext();
-    const db = createD1Client({ database: env.OBCF_D1 });
-
-    // Query
-    const result = await db.query<User>('SELECT * FROM users WHERE id = ?', [userId]);
-
-    // Execute
-    await db.execute('INSERT INTO users (name, email) VALUES (?, ?)', ['John', 'john@example.com']);
-
-    // Batch
-    await db.batch([
-        { sql: 'INSERT INTO users (name) VALUES (?)', params: ['Alice'] },
-        { sql: 'INSERT INTO users (name) VALUES (?)', params: ['Bob'] },
-    ]);
-
-    return Response.json(result.data);
-}
-```
-
-### KV Storage
-
-```typescript
-import { getCloudflareContext } from '@opennextjs/cloudflare';
 import { createKVClient } from '@ottabase/cf/kv';
+import { globalKey } from '@ottabase/cf/cache-keys';
 
-export const runtime = 'edge';
+const kv = createKVClient({ namespace: env.OBCF_KV });
+const saved = await kv.getJSON<{ rate: number }>(globalKey('app', 'rate'));
 
-export async function GET() {
-    const { env } = await getCloudflareContext();
-    const kv = createKVClient({ namespace: env.OBCF_KV });
-
-    // Set with TTL
-    await kv.putJSON('session:abc', sessionData, {
-        expirationTtl: 3600, // 1 hour
-    });
-
-    // Get
-    const result = await kv.getJSON<Session>('session:abc');
-
-    // Delete
-    await kv.delete('session:abc');
-
-    return Response.json(result.data);
+if (saved.success) {
+    console.log(saved.data?.rate);
+} else {
+    console.error(saved.error.message);
 }
 ```
 
-### R2 Storage: files
+`kv-cache`, `turnstile` and the cache keys do not follow this. They return the value itself.
 
-User files never go to an R2 binding directly: the app's files service (`ottabase/files.ts`) owns them, so every file is
-sniffed, allow-listed, stripped of metadata and put in the bucket its audience says. A route that stores a file:
+## D1: records
+
+Use models. They know about organizations, dates and migrations, and SQL you write yourself does not:
+
+```typescript
+import { Todo } from '../../ottabase/models/Todo';
+
+const open = await Todo.where({ userId, completed: false });
+```
+
+`count`, `sums`, `search` and `paginate` cover most screens. For a query of your own, add a method to the model and use
+Drizzle inside it:
+
+```typescript
+// apps/otta-web/ottabase/models/Todo.ts
+import { BaseModel } from '@ottabase/ottaorm';
+import { count, eq } from 'drizzle-orm';
+import { todosTable } from './Todo.schema';
+
+export class Todo extends BaseModel {
+    static async totals(userId: string) {
+        const db = this.getDriver().getDb();
+        return db
+            .select({ completed: todosTable.completed, total: count() })
+            .from(todosTable)
+            .where(eq(todosTable.userId, userId))
+            .groupBy(todosTable.completed);
+    }
+}
+```
+
+A query like this gets no filter from row-level security, so put the person or the organization in its `where` yourself.
+
+Lint refuses `env.OBCF_D1` in the app's own code, because SQL sent straight to it skips all of this. `createD1Client`
+from `@ottabase/cf/d1` is for a Worker that has no models.
+
+## KV: values you can lose
+
+KV is quick to read and slow to agree: another location can see the old value for a minute or more after a write. Use it
+for caches and flags, not for counters or money.
+
+```typescript
+import { withCache } from '@ottabase/cf/kv-cache';
+import { orgKey } from '@ottabase/cf/cache-keys';
+
+const key = orgKey('app', organizationId, 'dashboard');
+const stats = await withCache(env.OBCF_KV, key, 300, () => loadStats());
+```
+
+Always build the key with a helper, so that two organizations can never share one. [Cache keys](./CACHE_KEYS.md) has the
+rules.
+
+## R2: files
+
+Do not write what people upload to a bucket yourself. The files service checks the real type, removes metadata such as a
+photo's location, applies the size limit and puts the file in the right bucket:
 
 ```typescript
 import { files } from '../../ottabase/files';
 
-// owner comes from the verified session, never from the request
-const view = await files.put(env, { purpose: 'attachment', owner, file });
-return jsonResponse({ file: view }, 201); // view.url: /api/files/<id> for private files
+const view = await files.put(env, {
+    purpose: 'attachment',
+    owner,
+    file,
+});
 ```
 
-Raw R2 (`createR2Client` from `@ottabase/cf/r2`) is for system data only, in `OBCF_R2_PRIVATE`. See
-`packages/ottaupload/README.md`.
+`owner` comes from the verified caller, never from the request. `view.url` is the address to show. The
+[package's README](../packages/ottaupload/README.md) explains purposes and who can read a file.
 
-### Images
+For something your app makes, such as a report, `createR2Client` from `@ottabase/cf/r2` writes to `OBCF_R2_PRIVATE`.
 
-The Images binding (`OBCF_IMAGES`) renders the fixed-width WebP variants (thumb 160, card 640, full 1600) of uploaded
-images when a purpose asks for them, each only when narrower than the original, and optimizes `@ottabase/screenshot`
-captures. The variants are stored in R2 next to the original and served from there; pages pick one through `srcset`
-(`imageSources` in `@ottabase/utils/media`). It is bound in every env block of `wrangler.jsonc`; without it, uploads
-keep only their original.
+## Images
 
-### Hyperdrive
+Uploaded pictures get smaller WebP versions, 160, 640 and 1600 pixels wide, when their purpose asks for them and the
+original is wider. They are made once, at upload. Without the `OBCF_IMAGES` binding, the app keeps the original only and
+refuses `.avif` files.
 
-Hyperdrive accelerates access to your existing PostgreSQL and MySQL databases by maintaining connection pools and
-caching queries at the edge.
-
-#### Setup
-
-```bash
-# Create Hyperdrive configuration
-pnpm wrangler hyperdrive create my-postgres \
-  --connection-string="postgres://user:password@host:5432/database"
-```
-
-Update `wrangler.jsonc`:
-
-```jsonc
-"hyperdrive": [{
-  "binding": "HYPERDRIVE",
-  "id": "YOUR_HYPERDRIVE_ID"  // Returned from create command
-}]
-```
-
-#### Usage with Prisma
+## Queues: work for later
 
 ```typescript
-import { PrismaClient } from '@prisma/client';
-import { createHyperdriveClient } from '@ottabase/cf/hyperdrive';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { dispatch } from '@ottabase/queue';
 
-export const runtime = 'edge';
-
-export async function GET() {
-    const { env } = await getCloudflareContext();
-
-    const hyperdrive = createHyperdriveClient({
-        hyperdrive: env.HYPERDRIVE,
-    });
-
-    const prisma = new PrismaClient({
-        datasourceUrl: hyperdrive.getConnectionString(),
-    });
-
-    const users = await prisma.user.findMany();
-
-    return Response.json({ users });
-}
+await dispatch(env.OBCF_QUEUE, 'send-email', {
+    to: 'ada@example.com',
+    subject: 'Your report is ready',
+    body: '<p>Open the app to read it.</p>',
+});
 ```
 
-#### Usage with pg Driver
+Name the handler for your own job type in a package manifest, under `queue`. A job can run twice, so write handlers that
+do no harm when they do. **Admin**, **Infrastructure**, **Queues** shows what failed for good, and can send it again.
+
+## Rate limiting
+
+In a route of the app:
 
 ```typescript
-import { Client } from 'pg';
-import { createHyperdriveClient } from '@ottabase/cf/hyperdrive';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { enforceRateLimit } from '../lib/rate-limiting';
 
-export const runtime = 'edge';
-
-export async function GET() {
-    const { env } = await getCloudflareContext();
-
-    const hyperdrive = createHyperdriveClient({
-        hyperdrive: env.HYPERDRIVE,
-    });
-
-    const client = new Client({
-        connectionString: hyperdrive.getConnectionString(),
-    });
-
-    await client.connect();
-    const result = await client.query('SELECT * FROM users LIMIT 10');
-    await client.end();
-
-    return Response.json({ users: result.rows });
-}
+const limited = await enforceRateLimit(request, env, `export:${userId}`);
+if (limited) return limited;
 ```
 
-#### Usage with Drizzle ORM
+That allows 10 requests a minute for each key. For another limit, add a rate limiter binding of its own. Cloudflare
+counts in each of its locations separately, so treat the number as a brake and not as a quota. For a quota people pay
+for, use [`@ottabase/meter`](../packages/meter/README.md).
+
+## Turnstile: is it a person
+
+A form a stranger can send needs a check on both sides. The page shows the widget with `useTurnstile` from
+`@ottabase/ui/turnstile`. The route asks once, and gets the rate limit with it:
 
 ```typescript
-import { drizzle } from 'drizzle-orm/postgres-js';
-import postgres from 'postgres';
-import { createHyperdriveClient } from '@ottabase/cf/hyperdrive';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
+import { guardPublicForm } from '../lib/turnstile';
 
-export const runtime = 'edge';
-
-export async function GET() {
-    const { env } = await getCloudflareContext();
-
-    const hyperdrive = createHyperdriveClient({
-        hyperdrive: env.HYPERDRIVE,
-    });
-
-    const client = postgres(hyperdrive.getConnectionString());
-    const db = drizzle(client);
-
-    const users = await db.select().from(usersTable);
-
-    return Response.json({ users });
-}
+const refused = await guardPublicForm(request, env, {
+    action: 'contact',
+    key: `contact:${ip}`,
+    unreachable: 'refuse',
+});
+if (refused) return refused;
 ```
 
-#### Benefits
+The page and the route have to use the same `action`. The check runs once
+[both keys are set](./CLOUDFLARE_DEPLOY.md#turn-on-the-bot-check).
 
-- **Connection Pooling**: Reuses connections across requests, eliminating setup overhead
-- **Query Caching**: Caches frequently-read queries at the edge for sub-millisecond response times
-- **Geographic Optimization**: Smart routing through Cloudflare locations closest to your database
-- **Reduced Database Load**: Lower connection count and query load on your database
-
-#### Important Notes
-
-- Hyperdrive is **not available in local development** (`wrangler dev`)
-- Use `wrangler dev --remote` to test with real Hyperdrive configuration
-- Best for read-heavy workloads with frequently-accessed data
-- Compatible with PostgreSQL and MySQL databases (including managed services like AWS RDS, Google Cloud SQL, Neon,
-  Supabase, PlanetScale)
-
-### Queues
+## Analytics Engine: count things
 
 ```typescript
-import { getCloudflareContext } from '@opennextjs/cloudflare';
-import { createQueuesClient } from '@ottabase/cf/queues';
+import { trackCoreEvent } from '@ottabase/analytics';
 
-export const runtime = 'edge';
-
-export async function POST(request: Request) {
-    const { env } = await getCloudflareContext();
-    const queue = createQueuesClient({ queue: env.OBCF_QUEUE });
-
-    // Send message
-    await queue.send({
-        userId: 123,
-        action: 'send-email',
-        data: { to: 'user@example.com' },
-    });
-
-    return Response.json({ success: true });
-}
+trackCoreEvent({
+    dataset: env.OBCF_ANALYTICS_CORE,
+    event: 'report_exported',
+    appId,
+    userId,
+});
 ```
 
-### Rate Limiting
+It returns at once and never fails the request. An event has no column for the organization, so do not build a
+customer's statistics on it.
 
-```typescript
-import { getCloudflareContext } from '@opennextjs/cloudflare';
-import { createRateLimitingClient } from '@ottabase/cf/rate-limiting';
+## Workers AI
 
-export const runtime = 'edge';
-
-export async function GET(request: Request) {
-    const { env } = await getCloudflareContext();
-    const limiter = createRateLimitingClient({
-        rateLimiter: env.OBCF_RATE_LIMITER,
-    });
-
-    const ip = request.headers.get('cf-connecting-ip') || 'unknown';
-    const result = await limiter.limit({ key: `ip:${ip}` });
-
-    if (!result.data.success) {
-        return new Response('Too many requests', {
-            status: 429,
-            headers: {
-                'X-RateLimit-Limit': result.data.limit.toString(),
-                'X-RateLimit-Remaining': '0',
-                'X-RateLimit-Reset': result.data.resetAfter.toString(),
-            },
-        });
-    }
-
-    return Response.json({ success: true });
-}
-```
-
-### Turnstile
-
-Cloudflare's bot check on a form a stranger can submit: the page renders `useTurnstile(action)` from
-`@ottabase/ui/turnstile`, the route checks the token it sends. Off until `TURNSTILE_SITE_KEY` (a var) and
-`TURNSTILE_SECRET_KEY` (a secret) are both set; see `docs/CLOUDFLARE_DEPLOY.md` ("Turnstile").
-
-```typescript
-import { requireHuman } from '@ottabase/cf/turnstile';
-
-export async function POST(request: Request) {
-    const { env } = await getCloudflareContext();
-    // After the rate limit above, so a flood never reaches Cloudflare's siteverify.
-    const denied = await requireHuman(request, {
-        secret: env.TURNSTILE_SECRET_KEY,
-        action: 'contact',
-        unreachable: 'refuse',
-    });
-    if (denied) return denied;
-    return Response.json({ success: true });
-}
-```
-
-### Vectorize
-
-```typescript
-import { createVectorizeClient } from '@ottabase/cf/vectorize';
-
-// One index, every tenant: the namespace is stamped on writes and queries.
-const vectors = createVectorizeClient({ index: env.OBCF_VECTORIZE, namespace: organizationId });
-await vectors.upsert([{ id: 'doc_1', values: embedding, metadata: { title: 'Pricing' } }]);
-const hits = await vectors.query(queryEmbedding, { topK: 5, returnMetadata: 'all' });
-```
-
-### Workers AI
+For a feature people use, call [`@ottabase/ottaai`](../packages/ottaai/README.md): it handles providers, customers' own
+keys and spending. For a model that runs at Cloudflare, without any of that:
 
 ```typescript
 import { createAiClient } from '@ottabase/cf/ai';
 
-const ai = createAiClient({ ai: env.OBCF_AI, gateway: { id: 'my-gateway' } });
-const embeddings = await ai.embed(['first chunk', 'second chunk']); // number[][] in input order
-const answer = await ai.generateText('Summarise this ticket', { system: 'Be brief.' });
+const ai = createAiClient({ ai: env.OBCF_AI });
+const vectors = await ai.embed(['first text', 'second text']);
+const answer = await ai.generateText('Summarise this ticket: …', {
+    system: 'Be brief.',
+});
 ```
 
-Provider routing, customer-supplied keys and spend tracking live in `@ottabase/ottaai`; this is the raw binding.
+There is no local version. `pnpm dev` keeps every binding on your machine, so a call fails there. Try it on a deployed
+app, such as `staging`.
 
-### Browser Rendering (quick actions)
+## Browser Run: pages, PDFs, text
 
 ```typescript
 import { createBrowserClient } from '@ottabase/cf/browser';
 
 const browser = createBrowserClient({ browser: env.OBCF_BROWSER });
 const pdf = await browser.pdf({ html: invoiceHtml }, { pdfOptions: { format: 'a4', printBackground: true } });
-const markdown = await browser.markdown({ url: 'https://example.com/docs' });
+const text = await browser.markdown({ url: 'https://example.com/docs' });
 ```
 
-For safe PDF downloads with metadata use `@ottabase/cf-pdf`; for scripted sessions use `@cloudflare/puppeteer`.
+Never open an address a stranger gave you without checking it first.
+
+## Bindings the app does not have yet
+
+The helpers for these are ready. Add the binding first, as described under
+[Add a binding](./CLOUDFLARE_CONFIGURATION_GUIDE.md#add-a-binding).
+
+### Vectorize
+
+Search by meaning. One index serves every organization, and the namespace keeps them apart:
+
+```typescript
+import { createVectorizeClient } from '@ottabase/cf/vectorize';
+
+const vectors = createVectorizeClient({
+    index: env.OBCF_VECTORIZE,
+    namespace: organizationId,
+});
+await vectors.upsert([{ id: 'doc_1', values: embedding }]);
+const hits = await vectors.query(question, { topK: 5 });
+```
+
+`createAiSearchClient`, from `@ottabase/cf/ai-search`, goes further: it splits, indexes and answers from documents you
+upload. See [`@ottabase/cf`](../packages/cf/README.md#ai-search).
 
 ### Workflows
+
+Steps that can take days and survive a restart. The id makes a second start harmless:
 
 ```typescript
 import { createWorkflowsClient } from '@ottabase/cf/workflows';
 
-const onboarding = createWorkflowsClient<{ userId: string }>({ workflow: env.ONBOARDING });
-await onboarding.start({ userId }, { id: `onboarding-${userId}` }); // the id makes the start idempotent
-await onboarding.sendEvent(id, 'email.verified');
+const onboarding = createWorkflowsClient<{ userId: string }>({
+    workflow: env.OBCF_ONBOARDING,
+});
+await onboarding.start({ userId }, { id: `onboarding-${userId}` });
 ```
 
-### Durable Object alarms
+### Alarms in a Durable Object
+
+A Durable Object has one alarm. `AlarmQueue` turns it into as many as you need:
 
 ```typescript
+import { DurableObject } from 'cloudflare:workers';
 import { AlarmQueue } from '@ottabase/cf/durable-alarms';
 
-class Ticket extends DurableObject {
-    private alarms = new AlarmQueue<{ kind: 'sla' | 'reminder' }>(this.ctx.storage);
+export class Ticket extends DurableObject {
+    private alarms = new AlarmQueue<{ kind: string }>(this.ctx.storage);
+
     async open() {
-        await this.alarms.schedule('sla', Date.now() + 4 * 3_600_000, { kind: 'sla' });
+        const inFourHours = Date.now() + 4 * 3_600_000;
+        await this.alarms.schedule('sla', inFourHours, { kind: 'sla' });
     }
+
     async alarm() {
-        for (const due of await this.alarms.due()) await this.handle(due); // re-armed for the rest
+        for (const due of await this.alarms.due()) {
+            console.log('due', due.id);
+        }
     }
 }
 ```
 
-## Next.js-Specific Notes
+### Hyperdrive
 
-### Server Components
+For a PostgreSQL or MySQL database you already have. Hyperdrive keeps connections open near it:
 
-Access bindings in Server Components:
+```bash
+pnpm wrangler hyperdrive create my-postgres --connection-string="postgres://…"
+```
+
+```typescript
+import { Client } from 'pg';
+import { createHyperdriveClient } from '@ottabase/cf/hyperdrive';
+
+const hyperdrive = createHyperdriveClient({ hyperdrive: env.OBCF_HYPERDRIVE });
+const client = new Client({
+    connectionString: hyperdrive.getConnectionString(),
+});
+await client.connect();
+```
+
+Models do not use it: OttaORM stores its tables in D1. `pg` is not part of the app, so add it. To run it on your
+machine, give Wrangler a
+[local connection string](https://developers.cloudflare.com/hyperdrive/configuration/local-development/).
+
+## In a Next.js app
+
+`apps/otta-landing` runs on Next.js through OpenNext. There is no `env` argument there. Ask for it instead:
 
 ```typescript
 import { getCloudflareContext } from '@opennextjs/cloudflare';
 
-export default async function Page() {
-    const { env } = await getCloudflareContext();
-    // Use env.OBCF_D1, env.OBCF_KV, env.OBCF_R2, etc.
-}
+const { env } = await getCloudflareContext({ async: true });
 ```
 
-### Route Handlers
+Everything above then works the same way. `apps/otta-landing/lib/content.ts` shows it with models.
 
-All route handlers must use edge runtime:
+## On your machine
 
-```typescript
-export const runtime = 'edge';
-```
+`pnpm dev` runs D1, KV, R2, queues and Durable Objects locally and keeps their data in `.wrangler/state/v3`. No account
+is needed. Workers AI does not answer there, and analytics events are dropped.
 
-### Middleware
+## See them work
 
-Access bindings in middleware:
-
-```typescript
-import { getCloudflareContext } from '@opennextjs/cloudflare';
-
-export async function middleware(request: NextRequest) {
-    const { env } = await getCloudflareContext();
-    // Use bindings for rate limiting, authentication, etc.
-}
-```
-
-## Best Practices
-
-### Error Handling
-
-All wrapper methods return `Result<T, Error>` type:
-
-```typescript
-const result = await db.query('SELECT * FROM users');
-
-if (result.success) {
-    console.log(result.data); // T
-} else {
-    console.error(result.error); // Error
-}
-```
-
-### Type Safety
-
-Define your environment types:
-
-```typescript
-// types/cloudflare.d.ts
-export interface CloudflareEnv {
-    OBCF_D1: D1Database;
-    OBCF_KV: KVNamespace;
-    OBCF_R2: R2Bucket;
-    OBCF_QUEUE: Queue;
-    OBCF_RATE_LIMITER: RateLimiter;
-    // ... other bindings
-}
-```
-
-### Local Development
-
-- All bindings work locally with wrangler
-- Data stored in `.wrangler/state/v3/`
-- No Cloudflare account needed for development
-- Commit `.wrangler` to `.gitignore`
-
-### Performance
-
-- Use KV for frequently accessed data
-- Use D1 for relational data queries
-- Use R2 for large files/media
-- Cache aggressively with TTL
-
-## Troubleshooting
-
-### Binding not found
-
-Check `wrangler.jsonc` configuration and ensure bindings are created:
-
-```bash
-pnpm wrangler d1 list
-pnpm wrangler kv namespace list
-pnpm wrangler r2 bucket list
-```
-
-### Type errors
-
-Run type generation:
-
-```bash
-pnpm cf-typegen
-```
-
-### Local development not working
-
-Delete `.wrangler` directory and restart:
-
-```bash
-rm -rf .wrangler
-pnpm dev
-```
-
-## Demo Pages
-
-Working examples available at:
-
-- `/demo/cloudflare/d1` - D1 Database with CRUD
-- `/demo/cloudflare/kv` - KV Storage
-- `/demo/cloudflare/r2` - R2 Object Storage
-- `/demo/cloudflare/images` - Image Upload
-- `/demo/cloudflare/queues` - Message Queues
-- `/demo/cloudflare/rate-limiting` - Rate Limiting
-- `/demo/cloudflare/turnstile` - Turnstile, with Cloudflare's test keys
-
-## Resources
-
-- [Cloudflare D1 Docs](https://developers.cloudflare.com/d1/)
-- [Cloudflare KV Docs](https://developers.cloudflare.com/kv/)
-- [Cloudflare R2 Docs](https://developers.cloudflare.com/r2/)
-- [OpenNext Cloudflare](https://opennext.js.org/cloudflare/)
-- [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/)
+`/demo/cloudflare` has a page for each of these, with the code in `apps/otta-web/src/pages/demo/cloudflare`. Limits and
+prices are Cloudflare's: see [its documentation](https://developers.cloudflare.com/workers/platform/limits/).

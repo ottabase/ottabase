@@ -1367,6 +1367,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ottaupload`**: a file that uploads on the second try is reported through `onUploadComplete`.
 - **A kit's light or dark default is no longer stored as the visitor's own choice**, so a change of the kit reaches
   people who never picked one. `<html lang>` follows the chosen language, and the language button has a name.
+- **The home page, README and Quickstart promised too much**: "every query is scoped by the ORM". The policies apply to
+  the model API; a query in your own route is not filtered. All four places now say which is which.
 - **The blog’s set-up no longer runs on every page of otta-web.** The renderer, about 100 KB of styles and one request
   load with the first page that draws a post. The built-in "content was injected" note is gone.
 - **`@ottabase/ottablog`**: a plugin with two callbacks on one hook left the first one running after it was switched

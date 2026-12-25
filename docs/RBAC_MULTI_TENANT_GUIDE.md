@@ -1,1225 +1,490 @@
-# Multi-Tenant RBAC System - Complete Guide
+# Roles and tenants
 
-**Last Updated:** 2026-10-02 **Status:** Production Ready ✅ **Architecture:** Tenant > App > User (RBAC)
+Who may do what, in which organization, and how one customer's rows stay apart from another's. Read this before you
+write a route, a policy or a screen that not everyone may use.
 
----
+[A SaaS on your own](./SOLO_FOUNDER_SAAS_GUIDE.md) shows the same rules at work in one feature.
 
-## 🎯 Overview
+## The model
 
-Ottabase includes a complete multi-tenant RBAC (Role-Based Access Control) system with:
+A person can belong to an organization, and can hold roles there. These are two separate facts:
 
-- **Database-level tenant isolation** - Automatic cross-tenant data leak prevention
-- **Flexible hierarchy** - Supports multi-tenant SaaS OR single-founder multi-app
-- **Organization management** - Full CRUD for tenants and members
-- **Role management** - System roles + custom org-scoped roles
-- **Permission matrix** - Visual permission management across hierarchy
-- **Audit logging** - Complete compliance and security tracking
-- **Per-org caching** - O(1) cache invalidation, no cross-tenant pollution
-- **UI components** - Ready-to-use admin interfaces (Vite app)
-
----
-
-## 📐 Architecture
-
-### Hierarchy
-
-```
-System Roles (Global)
-    ├─ platform_owner - Bootstrapped app owner (system-scoped, *:* → holds platform:admin)
-    ├─ owner          - Organization owner (org-scoped bundle incl. org:admin — no *:*)
-    ├─ admin          - Organization administrator (same org-scoped bundle — no *:*)
-    └─ member         - Basic access
-
-Organization (Tenant)           organizationId OR null
-    ├─ Custom Roles (Org-scoped)
-    ├─ Members with Roles
-    └─ Apps (Optional)          appId: "web", "admin", "api"
-        └─ Users + Permissions
+```text
+person ── membership ──► organization    who is on the team, and who runs it
+person ── role grant ──► organization    what they may do in it
+person ── role grant ──► system          what they may do in the whole app
 ```
 
-### Authorization is permission + scope, never role NAME
+- An **organization** is one customer. Every account gets one of its own when it is made.
+- A **membership** is a row in `organization_members`. Its role is `owner`, `admin` or `member`, and its status is
+  `active`, `invited` or `suspended`. It decides whose rows a person can reach, and who may manage the members.
+- A **role** is a named set of permissions, such as `editor`. The whole app shares one list of roles.
+- A **grant** gives a person a role in one organization, or in `system`, which stands for the app itself.
+- A **permission** is `resource:action`, such as `posts:publish`.
 
-A role is a **bundle of permissions**; its NAME is a label, never an authorization token. Every gate asks "does a grant
-**at the required scope** carry the required permission":
+> [!IMPORTANT]
+>
+> A membership is not a grant. An invited member with the role `admin` is on the team but holds no permission until you
+> [give them a role](#give-someone-a-role). Only the person's own organization comes with a grant.
 
-- **Platform admin** (SaaS control plane): a **system-scoped** (`organization_id = 'system'`) grant carrying
-  `platform:admin` (or `*:*`). Only `platform_owner` gets this, via the bootstrap. Checked by
-  `assertAdmin(..., { scope: 'system' })`, `ProtectedRoute requirePlatformAdmin`, and RLS `requirePlatformAdmin` — all
-  reading the scope-aware `platformAdmin`/`systemPermissions`, never a name.
-- **Org admin** (own tenant: blog, media, members, settings): an **org-scoped** grant carrying `org:admin`. Held by
-  `owner`/`admin`. A platform owner also passes (their `*:*` matches `org:admin`).
+A role's name decides nothing. Checks ask for a permission and for where the grant was made. Somebody who names a role
+`admin`, or owns their own organization, does not reach the parts that run the app: those need `platform:admin` from a
+grant in `system`.
 
-This is why a self-registered user — who receives the RBAC role _named_ `owner` in their personal org — can administer
-their own workspace but can NEVER reach the control plane: `org:admin` is not `platform:admin`, and their grant is not
-system-scoped. Renaming a role, or a tenant creating a role named `admin`, changes nothing about what it can do.
+## Built-in roles
 
-**Reconciling system roles:** `Role.ensureDefaultRoles({ heal: true })` reconciles existing `isSystem` role rows to the
-canonical permission sets in place — e.g. after a framework update changes a system role's permissions — without a
-manual re-seed or DB wipe. The reconcile runs on the deliberate seed path (`/__bootstrap__/seed`); the
-signup/provisioning hot path only creates missing roles and never rewrites existing ones. Customize by creating NEW
-roles, never by editing system ones (the admin API rejects edits to `isSystem` roles).
+Setup creates seven roles. Their definitions are in `packages/ottaorm/src/models/Role.ts`.
 
-### Two Modes
+| Role               | Permissions                                                            |
+| ------------------ | ---------------------------------------------------------------------- |
+| `platform_owner`   | `*:*`, granted in `system`                                             |
+| `owner`, `admin`   | Everything in the organization, including `org:admin`                  |
+| `editor`           | `*:read`, `*:create`, `*:update`, `posts:publish`, `posts:manage`      |
+| `author`           | `*:read`, `posts:create`, `posts:update`, `media:create`, `media:read` |
+| `viewer`, `member` | `*:read`                                                               |
 
-**Multi-Tenant SaaS:**
+`owner` and `admin` hold the same set: the four actions on everything, `org:admin`, `media:*`, `comments:moderate`,
+`audit:read`, `posts:publish`, `posts:manage` and `ai:manage`.
+
+You cannot edit or delete these seven. Make a role of your own instead. When an update of Ottabase changes one of them,
+open `/__bootstrap__/seed` to bring your database up to it.
+
+New accounts become `owner` of their own organization. Set `features.authBehavior.signupRole` to `'member'` in
+`ottabase.config.ts` to keep them out of the admin.
+
+## Permissions
+
+A permission has exactly two parts. In a role, either part may be `*`:
+
+- `posts:update` allows one action on one thing.
+- `posts:*` allows every action on posts.
+- `*:read` allows reading everything.
+- `*:*` allows all of it. Only `platform_owner` should hold it.
+
+A single `*` means nothing, and a permission with three parts matches only itself.
+
+You do not register a permission. Check for `projects:update` in your code, give it to a role, and it exists. The
+wildcards of the built-in roles cover it at once: `editor` can already update projects.
+
+Two permissions open the admin:
+
+- `org:admin` runs one organization: its members, content and settings.
+- `platform:admin` runs the app: every user, the infrastructure, the brand. It counts only from a grant in `system`.
+
+## Check a permission
+
+### In your own route
+
+`getRequestContext` turns a request into a verified caller: who they are, which organization they are working in, and
+what they hold there, together with what they hold in `system`.
 
 ```typescript
-// Each organization is isolated
-organizationId: 'org-acme'; // Acme Corp
-organizationId: 'org-startup'; // Startup Inc
-```
-
-**Single Founder:**
-
-```typescript
-// No organization required
-organizationId: null; // Run multiple apps without tenants
-allowNullTenant: true; // Enable in config
-```
-
----
-
-## 🚀 Quick Start
-
-### 1. Database Setup
-
-```bash
-# Migrations are auto-applied, or run manually:
-curl -X POST http://localhost:3004/api/ottaorm/init
-```
-
-**Tables Created:**
-
-- `organizations` - Tenant entities
-- `organization_members` - User memberships with roles
-- `roles` - System + custom roles
-- `permissions` - Permission definitions
-- `user_roles` - User-role assignments (org-scoped)
-- `audit_logs` - Audit trail (org-scoped)
-
-### 2. Seed Data
-
-Default system roles are seeded automatically via `Role.ensureDefaultRoles()` when the platform owner is created during
-bootstrap. To reconcile them to the canonical definitions after a framework upgrade, run the secret-gated seed step —
-open `/__bootstrap__/seed` or `POST /__bootstrap__/api/seed`.
-
-Creates default system roles: `platform_owner` (bootstrapped app owner), `owner`, `admin`, `editor`, `author`, `viewer`,
-`member`
-
-### 3. Enable Row-Level Security in Worker
-
-Isolation is enforced automatically by the RLS engine. Call `initRLS()` once at startup, then route CRUD through
-`rlsMiddleware` with an explicit `getContext` that derives the `SecurityContext` from a **verified session/JWT** — never
-from raw client headers.
-
-```typescript
-// apps/your-worker/src/index.ts
-import { initRLS, rlsMiddleware } from '@ottabase/ottaorm';
-
-initRLS(); // Register all pre-configured model policies once
-
-export default {
-    async fetch(request: Request, env: Env): Promise<Response> {
-        const url = new URL(request.url);
-
-        // RLS-enforced CRUD endpoints
-        if (url.pathname.startsWith('/api/ottaorm/')) {
-            return rlsMiddleware(request, env, async (req) => {
-                const session = await getSession(req, env); // your verified auth
-                return {
-                    userId: session?.user?.id,
-                    organizationId: session?.user?.organizationId ?? null, // null = single-founder mode
-                    appId: 'web',
-                    roles: session?.user?.roles,
-                    permissions: session?.user?.permissions,
-                };
-            });
-        }
-
-        // ... other routes
-    },
-};
-```
-
-> Already parsed the request elsewhere? Call `executeSecureCrudRequest(crudRequest, context)` directly instead of
-> `rlsMiddleware`. RLS is fail-closed and covers every registered model — there is no per-model allowlist to maintain.
-
-**What this does:**
-
-- ✅ Automatically injects `organizationId` into all queries
-- ✅ Prevents cross-tenant data access (403 Forbidden)
-- ✅ Logs security violations
-- ✅ Validates ownership on updates/deletes
-
-### 4. Access Admin UI
-
-```
-# Core Admin Pages
-http://localhost:3003/admin                                      # Admin Dashboard
-http://localhost:3003/admin/access/users                         # User Management
-http://localhost:3003/admin/access/users/:userId/rbac            # User RBAC Assignment
-
-# RBAC Management
-http://localhost:3003/admin/access/rbac                          # RBAC Admin Dashboard
-http://localhost:3003/admin/access/rbac/roles                    # Roles Management
-http://localhost:3003/admin/access/rbac/permissions              # Permissions Matrix
-
-# Organization Management
-http://localhost:3003/admin/access/organizations                 # Organizations List
-http://localhost:3003/admin/access/organizations/new             # Create Organization
-http://localhost:3003/admin/access/organizations/:id/settings    # Organization Settings
-http://localhost:3003/admin/access/organizations/:id/members     # Organization Members
-
-# User Profile
-http://localhost:3003/profile                                    # User Profile Page
-
-# Audit & Security
-http://localhost:3003/admin/security/audit                       # Audit Log Viewer
-http://localhost:3003/admin/security/rls                         # RLS Demo Page
-```
-
----
-
-## 💡 Core Concepts
-
-### Organizations (Tenants)
-
-Create and manage tenant entities:
-
-```typescript
-import { Organization } from '@ottabase/ottaorm/models';
-
-// Create organization
-const org = await Organization.create({
-    name: 'Acme Corp',
-    slug: 'acme-corp',
-    ownerId: user.id,
-    plan: 'pro', // 'free' | 'pro' | 'enterprise'
-    status: 'active', // 'active' | 'suspended' | 'cancelled'
-    settings: {
-        maxMembers: 50,
-        features: ['rbac', 'audit', 'api'],
-    },
-});
-```
-
-### Organization Members
-
-Manage user memberships:
-
-```typescript
-import { OrganizationMember } from '@ottabase/ottaorm/models';
-
-// Invite member
-const member = await OrganizationMember.create({
-    userId: invitee.id,
-    organizationId: org.id,
-    role: 'admin', // 'owner' | 'admin' | 'member'
-    status: 'invited', // 'invited' | 'active' | 'suspended'
-    invitedBy: currentUser.id,
-    invitedAt: Date.now(),
-});
-
-// Update role
-await OrganizationMember.update(member.id, { role: 'member' });
-
-// List org members
-const members = await OrganizationMember.where({
-    organizationId: org.id,
-    status: 'active',
-});
-```
-
-### Roles & Permissions
-
-```typescript
-import { Role, User } from '@ottabase/ottaorm/models';
-
-// System roles (pre-seeded)
-const adminRole = await Role.findByName('admin');
-
-// Custom role. A role is a platform-wide permission bundle (`name` is unique across the
-// platform); the org scope lives on the GRANT (`user_roles.organization_id`), not on the role.
-const reviewerRole = await Role.create({
-    name: 'content-reviewer',
-    description: 'Can review and edit content',
-    permissions: ['posts:*', 'tags:read'],
-});
-
-// Assign role to user — organizationId is required (the tenant this grant applies in)
-await user.assignRole(reviewerRole.id, currentUser.id, org.id);
-
-// Check permission (org-scoped)
-const canEdit = await user.hasPermission('posts:edit', {
-    organizationId: org.id,
-});
-
-// Check role
-const hasRole = await user.hasRole('content-reviewer', org.id);
-
-// Get all roles in org
-const roles = await user.roles({
-    organizationId: org.id,
-});
-```
-
-### Permissions Format
-
-```typescript
-// Format: resource:action
-'users:read'; // Read users
-'users:write'; // Create/update users
-'users:delete'; // Delete users
-'users:*'; // All user operations
-
-// Wildcards
-'*:read'; // Read all resources
-'*:*'; // Full access (admin)
-```
-
-### Audit Logging
-
-```typescript
-import { logCreate, logUpdate, logDelete } from '@ottabase/audit';
-
-// Log creation
-await logCreate('organization', org.id, org, {
-    userId: currentUser.id,
-    userEmail: currentUser.email,
-    organizationId: org.id,
-    appId: 'web',
-    ipAddress: request.headers.get('cf-connecting-ip'),
-    userAgent: request.headers.get('user-agent'),
-});
-
-// Log update
-await logUpdate(
-    'member',
-    member.id,
-    {
-        role: { from: 'admin', to: 'member' },
-    },
-    context,
-);
-
-// Log delete
-await logDelete('organization', org.id, context);
-
-// Query audit logs (org-scoped)
-import { AuditLog } from '@ottabase/ottaorm/models';
-
-const logs = await AuditLog.where(
-    {
-        organizationId: org.id,
-        action: 'delete',
-    },
-    { orderBy: 'createdAt', orderDirection: 'desc', limit: 100 },
-);
-```
-
-**Retention.** `audit_logs` is append-only, so otta-web seeds a daily scheduled task (`Prune audit logs`, handler
-`audit:prune`, 03:17 UTC) that calls `AuditLog.pruneOlderThan(days, appId)`. The window is the task payload
-(`{"olderThanDays": 90}` by default) — change or pause it in the Cron admin, not in code. A prune removes the app's own
-rows plus unowned (`app_id IS NULL`) rows; another app sharing the database keeps its trail under its own window, and
-unowned rows — pruned by every app — live only as long as the shortest window any app sets. The task is created by
-`/api/ottaorm/init` and the bootstrap seed step, so every initialised app has a retention policy.
-
-### RBAC Cache
-
-```typescript
-import { initRBACCache } from '@ottabase/rbac';
-import { createKVClient } from '@ottabase/cf';
-
-// Initialize cache (in worker)
-const cache = initRBACCache({
-    kv: createKVClient({ namespace: env.OBCF_KV }),
-    ttl: 300, // 5 minutes
-});
-
-// Cache keys are automatically org-scoped and versioned:
-// rbac:org:org-123:v1:usr:user-456:perms
-
-// Check permissions with cache
-const canEdit = await user.hasPermission('posts:edit', {
-    cache,
-    organizationId: org.id,
-});
-
-// Invalidate org cache (O(1))
-await cache.invalidateOrganization(org.id);
-```
-
-### Membership Cache (Security Context)
-
-The otta-web template also caches the **security-context membership lookups** (org + group memberships resolved by
-`getSecurityContext` on every authenticated request) behind a 5-minute KV read-through cache
-(`auth:usr:{userId}:member-orgs`, `auth:usr:{userId}:member-groups:{orgId|none}`) — same TTL as the RBAC cache.
-
-- **Invalidation is eager** on every in-app membership mutation: sign-in invite activation, admin member
-  invite/update/remove, organization creation, and generic CRUD on `user_groups`/`user_group_members` — via
-  `invalidateMembershipCache(kv, userId)` in `worker/lib/auth-utils.ts`. Call it from any custom route that mutates
-  memberships. (`organization_members` is blocked from generic CRUD entirely — the admin routes are the only path.)
-- **Fail-safe:** a KV failure falls back to the direct D1 query — caching can never weaken membership enforcement.
-- **Propagation bound:** only for mutations made outside the instrumented paths (custom code, direct D1 edits): the 300s
-  TTL plus KV eventual consistency (~6 minutes worst case cross-colo).
-
----
-
-## 🔒 Security Features
-
-### Automatic Tenant Isolation
-
-`rlsMiddleware` / `executeSecureCrudRequest` prevent cross-tenant data leaks. RLS is **fail-closed**: a model with no
-policy is denied, and if a policy's filter field isn't a real column on the model the request is rejected outright
-(rather than silently running an unscoped query).
-
-```typescript
-// ❌ Caller in org-acme tries to read another org's record
-GET / api / ottaorm / organization_members / member - 123; // member-123 belongs to org-beta
-
-// ✅ Not visible under the caller's RLS filter → 404 Not Found
-// ❌ Cross-tenant WRITE (body sets a different organizationId) → 403 Forbidden
-// ✅ Either way, a security violation is logged to audit_logs
-```
-
-### Scoped Models
-
-Policies live in `packages/ottaorm/src/rls/registry.ts`; the hard blocks live in otta-web
-`worker/routes/ottaorm-crud.ts`.
-
-**Tenant/membership-scoped (automatic filtering):**
-
-- organizations, organization_members (membership-scoped)
-- user_groups, user_group_members (group-membership-scoped)
-- audit_logs (org-scoped, platform-admin gated). In the viewer an admin sees the rows of the organizations they are an
-  active member of. A platform admin (a system-scoped grant, whatever organization they are acting in) also sees the
-  platform's own rows, those with organization `system` or none, and still no other tenant's rows.
-
-**User-scoped:** users (self only), accounts, sessions
-
-**Blocked from generic `/api/ottaorm` CRUD** (dedicated routes instead):
-
-- `users` → `/api/users/me`
-- `organization_members` → `/api/admin/organizations/:id/members` (last-owner guardrails, cache invalidation). Open to a
-  caller who passes the admin guard and is an owner or admin on that organization's roster: a platform admin who is not
-  on it is refused. Only an owner may invite an owner, grant owner, or change or remove an owner. The roster role is not
-  itself a permission grant: the guard checks `org:admin` in the organization the caller is acting in, which for most
-  people is their own workspace.
-- `roles`, `permissions`, `user_roles` → `/api/admin/roles` and the member / promote-owner endpoints. Roles have no
-  `organizationId` column; the RLS policies on these three are platform-admin gated as defence in depth.
-- `verification_tokens` (consumed only by the auth flows; RLS also denies reads)
-
-### Organization Selection
-
-The active organization comes from the **verified session** (`session.user.organizationId`). A client may _request_ a
-different one (e.g. an `X-Org-Id` header from the organization switcher), but that is a request, not an answer:
-`getSecurityContext` (otta-web `worker/lib/auth-utils.ts`) uses it only if it is in the user's active memberships and
-otherwise drops it to `null`. If memberships cannot be resolved the request fails closed with
-`503 SECURITY_CONTEXT_UNAVAILABLE`. Never feed a header, query parameter or subdomain into RLS without that check (see
-AGENTS.MD "Security Context: what may be trusted").
-
----
-
-## 📱 UI Components
-
-### Organizations Page
-
-**Route:** `/admin/access/organizations` **File:**
-`apps/otta-web/src/pages/admin/access/organizations/OrganizationsPage.tsx`
-
-Features:
-
-- List all user's organizations
-- Create new organization
-- Edit organization details
-- Delete organization
-- Pagination (15/25/50/100 per page)
-- Search and filtering
-- Error handling with retry
-
-### Organization Members
-
-**Route:** `/admin/access/organizations/:orgId/members` **File:**
-`apps/otta-web/src/pages/admin/access/organizations/OrganizationMembersPage.tsx`
-
-Features:
-
-- List org members with roles
-- Invite new members
-- **Quick role assignment** - Click role badge to change
-- Remove members
-- Pagination and filtering
-- Real-time updates
-
-### RBAC Admin
-
-**Route:** `/admin/access/rbac` **File:** `apps/otta-web/src/pages/admin/access/rbac/RBACAdminPage.tsx`
-
-Dashboard with links to:
-
-- Roles Management
-- Permissions Matrix
-- Audit Logs
-
-### Roles Management
-
-**Route:** `/admin/access/rbac/roles` **File:** `apps/otta-web/src/pages/admin/access/rbac/RBACRolesPage.tsx`
-
-Features:
-
-- Create custom roles
-- Edit role permissions
-- Delete roles (except system roles)
-- View role hierarchy (System/Org/App)
-
-### Permissions Matrix
-
-**Route:** `/admin/access/rbac/permissions` **File:**
-`apps/otta-web/src/pages/admin/access/rbac/PermissionsMatrixPage.tsx`
-
-Features:
-
-- Visual matrix: Roles × Permissions
-- Tab filtering: All / System / Org / App
-- Click checkboxes to grant/revoke permissions
-- Color-coded badges for role types
-- Groups permissions by category
-
-### Audit Log Viewer
-
-**Route:** `/admin/security/audit` **File:** `apps/otta-web/src/pages/admin/security/audit/AuditLogViewerPage.tsx`
-
-Features:
-
-- Advanced filtering (action, entity, user, org)
-- Search functionality
-- Pagination (10/25/50/100 per page)
-- Export for compliance
-- Real-time updates
-
-### Organization Registration (NEW)
-
-**Route:** `/admin/access/organizations/new` **File:**
-`apps/otta-web/src/pages/admin/access/organizations/OrganizationRegistrationPage.tsx`
-
-Features:
-
-- First-time organization creation flow
-- Form validation (name, slug, plan)
-- Auto-slug generation from name
-- Plan selection (free/pro/enterprise)
-- Centered card layout for onboarding
-- Navigates to members page on success
-
-### Organization Settings (NEW)
-
-**Route:** `/admin/access/organizations/:id/settings` **File:**
-`apps/otta-web/src/pages/admin/access/organizations/OrganizationSettingsPage.tsx`
-
-Features:
-
-- Full organization CRUD interface
-- Copy organization ID to clipboard
-- Edit name, slug, plan, status
-- Organization metadata display
-- **Danger Zone** section for deletion
-- Confirmation dialog for destructive actions
-- Real-time updates with optimistic UI
-
-### User Profile (NEW)
-
-**Route:** `/profile` **File:** `apps/otta-web/src/pages/user/UserProfilePage.tsx`
-
-Features:
-
-- Current user account management
-- Avatar with initials fallback
-- Edit name and email
-- Copyable user ID
-- Email verification badge
-- Member since date display
-- Security section (password, 2FA placeholders)
-- Dark mode support
-
-### User Management (NEW)
-
-**Route:** `/admin/access/users` **File:** `apps/otta-web/src/pages/admin/access/users/UserManagementPage.tsx`
-
-Features:
-
-- Admin-level system-wide user management
-- Statistics cards (total users, admins, verified, new this month)
-- Search functionality
-- User table with avatars, roles, status
-- Links to individual user RBAC page
-- GitHub-like minimal design
-
-### User RBAC Assignment (NEW)
-
-**Route:** `/admin/access/users/:userId/rbac` **File:** `apps/otta-web/src/pages/admin/access/users/UserRBACPage.tsx`
-
-Features:
-
-- Assign users to organizations with roles
-- View user's current organization memberships
-- Add to organization dialog
-- Quick role change dropdown with color-coded badges
-- Remove from organization
-- User profile display with avatar
-- Real-time updates with optimistic UI
-
-### Organization Switcher Component (NEW)
-
-**File:** `apps/otta-web/src/components/OrganizationSwitcher.tsx`
-
-A reusable dropdown component for switching between organizations:
-
-```typescript
-import { OrganizationSwitcher } from '@/components/OrganizationSwitcher';
-
-<OrganizationSwitcher
-  currentOrgId={currentOrgId}
-  onOrgChange={(orgId) => {
-    setCurrentOrgId(orgId);
-    localStorage.setItem('currentOrgId', orgId);
-  }}
-/>
-```
-
-Features:
-
-- Dropdown menu with all user's organizations
-- Current organization indicator (checkmark)
-- "Create Organization" option
-- Integrated in main application header
-- Persists selection to localStorage
-- GitHub-like minimal styling
-
----
-
-## ⚡ TanStack Query Hooks (Optimized)
-
-**File:** `apps/otta-web/src/hooks/useRBAC.ts`
-
-All RBAC operations go through the framework cache (`createModelHooks`, `useApiQuery`, and `useMutation` for the
-optimistic ones):
-
-- ✅ **Caching** - shared TanStack Query cache, scoped per org by `OttaQueryProvider`
-- ✅ **Optimistic updates** - organization update/delete, role update, permission toggle
-- ✅ **Explicit invalidation** - every mutation invalidates the query families it affects
-- ✅ **Error handling** - optimistic writes roll back on failure
-
-### Organizations Hooks
-
-```typescript
-import {
-    useOrganizations,
-    useOrganization,
-    useCreateOrganization,
-    useUpdateOrganization,
-    useDeleteOrganization,
-} from '@/hooks/useRBAC';
-
-// List organizations
-const { data: orgs, isLoading, error, refetch } = useOrganizations();
-
-// Single organization
-const { data: org } = useOrganization(orgId);
-
-// Create with optimistic update
-const createMutation = useCreateOrganization();
-createMutation.mutate({ name: 'New Org', slug: 'new-org' });
-
-// Update with optimistic update
-const updateMutation = useUpdateOrganization();
-updateMutation.mutate({
-    id: orgId,
-    data: { name: 'Updated Name' },
-});
-
-// Delete with optimistic update
-const deleteMutation = useDeleteOrganization();
-deleteMutation.mutate(orgId);
-```
-
-### Members Hooks
-
-```typescript
-import { useOrganizationMembers, useInviteMember, useUpdateMemberRole, useRemoveMember } from '@/hooks/useRBAC';
-
-// List members (paginated: page, perPage)
-const { data: members } = useOrganizationMembers(orgId);
-
-// Invite member
-const inviteMutation = useInviteMember();
-inviteMutation.mutate({
-    organizationId: orgId,
-    userId: 'resolved-from-admin-user-search',
-    role: 'member',
-    status: 'invited',
-});
-
-// In the admin invite dialog, the user picker searches by name, email, or user ID
-// and submits the resolved users.id value to a dedicated admin invite endpoint.
-
-// Quick role change with optimistic update
-const updateRoleMutation = useUpdateMemberRole();
-updateRoleMutation.mutate({
-    memberId: 'member-123',
-    role: 'admin',
-    organizationId: orgId,
-});
-
-// Remove member
-const removeMutation = useRemoveMember();
-removeMutation.mutate({
-    memberId: 'member-123',
-    organizationId: orgId,
-});
-```
-
-### Roles & Permissions Hooks
-
-```typescript
-import { useRoles, useCreateRole, useUpdateRole, useDeleteRole, useTogglePermission } from '@/hooks/useRBAC';
-
-// List roles (GET /api/admin/roles)
-const { data: roles } = useRoles();
-
-// Create role (POST /api/admin/roles — platform-admin only; roles are platform-wide bundles)
-const createMutation = useCreateRole();
-createMutation.mutate({
-    name: 'content-reviewer',
-    description: 'Reviews and edits posts',
-    permissions: ['posts:write', 'posts:read'],
-});
-
-// Toggle permission with optimistic update
-const toggleMutation = useTogglePermission();
-toggleMutation.mutate({
-    roleId: 'role-123',
-    permissionId: 'posts:write',
-    hasPermission: true, // current state
-});
-```
-
-### Audit Logs Hook
-
-```typescript
-import { useAuditLogs } from '@/hooks/useRBAC';
-
-// Fetch with filters (1 min staleTime)
-const { data: response } = useAuditLogs({
-    page: '1',
-    per_page: '25',
-    action: 'create',
-    entityType: 'organization',
-    organizationId: orgId,
-});
-
-const { data: logs, pagination } = response || {};
-```
-
-### Utility Hooks
-
-```typescript
-import {
-    usePrefetchOrganizations,
-    useInvalidateRBAC,
-} from '@/hooks/useRBAC';
-
-// Prefetch for faster navigation
-const prefetch = usePrefetchOrganizations();
-<Link onMouseEnter={prefetch} to="/admin/access/organizations">
-    Organizations
-</Link>
-
-// Invalidate all RBAC caches
-const invalidateAll = useInvalidateRBAC();
-invalidateAll(); // After major changes
-```
-
-### Cache Strategies
-
-- Organizations and roles use the `createModelHooks` keys for their entity; members use
-  `['organization_members', 'admin-organization-members', orgId, page, perPage]` (`useApiQuery` puts the entity first),
-  and the member mutations refresh every page of that organization's list.
-- Audit logs: 1 min `staleTime`; everything else uses the provider defaults.
-- `useInvalidateRBAC()` invalidates all of the above after a bulk change.
-
-### Optimistic Updates
-
-Organization update/delete, role update and permission toggle are optimistic; member mutations invalidate and refetch:
-
-```typescript
-// Example: Role assignment with instant UI feedback
-const updateRoleMutation = useUpdateMemberRole();
-
-updateRoleMutation.mutate(
-    { memberId, role: 'admin', organizationId },
-    {
-        // UI updates immediately (before server responds)
-        onSuccess: () => toast.rbac.memberUpdated(),
-        // If server fails, UI rolls back automatically
-        onError: (err) => toast.error('Failed', err.message),
-    },
-);
-```
-
-**Benefits:**
-
-- Users see changes instantly
-- Automatic rollback on errors
-- Network failures don't break UI
-- Reduced perceived latency
-
----
-
-## 🔐 Authentication Integration (@ottabase/auth)
-
-The RBAC system seamlessly integrates with the `@ottabase/auth` module (a lightweight, dependency-free custom auth
-implementation) to automatically enforce security policies based on the authenticated user's session.
-
-### How It Works
-
-1. **User Authentication** - User signs in via OAuth, Magic Link, or Credentials
-2. **Session Creation** - A signed session (JWT + KV registry record) is created with user data
-3. **Security Context Extraction** - Worker extracts userId, organizationId, roles, permissions from session
-4. **RLS Enforcement** - All CRUD operations automatically filtered by security context
-5. **Automatic Isolation** - Cross-tenant data access is impossible by design
-
-### Worker Integration
-
-otta-web wires auth into RLS in `worker/lib/auth-utils.ts` (`getSecurityContext`) and `worker/routes/ottaorm-crud.ts`.
-The shape of it:
-
-```typescript
-import { getSession } from '@ottabase/auth/backend';
-import { executeSecureCrudRequest, initRLS, type SecurityContext } from '@ottabase/ottaorm';
+import { hasPermission } from '@ottabase/rbac/admin-guard';
+import { getRequestContext } from '@ottabase/rbac/request-context';
 import { errorResponse } from '@ottabase/utils/http-errors';
-import { jsonResponse } from '@ottabase/utils/http-response';
+import { getOttabaseConfig } from '../../ottabase/config.loader';
+import type { WorkerCtx } from '../lib/api-context';
+import { getAuthOptions } from '../lib/auth-utils';
 
-// 1. Initialize RLS once (initDbConnection in worker/lib/db-utils.ts)
-initRLS();
+export async function requireReportReader(c: WorkerCtx) {
+    const { appId } = getOttabaseConfig(c.env);
+    const options = { getAuthOptions, appId };
+    const caller = await getRequestContext(c.req, c.env, options);
 
-// 2. Derive the security context from the VERIFIED session only
-async function getSecurityContext(request: Request, env: CloudflareEnv): Promise<SecurityContext> {
-    const session = await getSession(request, env);
-    const userId = session?.user?.id;
-
-    // Active memberships come from D1 (KV-cached); if they cannot be resolved, fail closed (503)
-    const memberOrganizationIds = userId ? await loadActiveMembershipOrgIds(env, userId) : [];
-
-    // X-Org-Id is a REQUEST to switch org. Honour it only if the user is a member of that org.
-    const requestedOrgId = request.headers.get('x-org-id');
-    const organizationId =
-        requestedOrgId && memberOrganizationIds.includes(requestedOrgId)
-            ? requestedOrgId
-            : (session?.user?.organizationId ?? null);
-
-    return {
-        userId,
-        organizationId,
-        memberOrganizationIds,
-        appId: getOttabaseConfig(env).appId, // server config — never an x-app-id header
-        roles: session?.user?.roles,
-        permissions: session?.user?.permissions,
-    };
-}
-
-// 3. Generic CRUD runs through RLS with that context
-const result = await executeSecureCrudRequest(crudRequest, await getSecurityContext(request, env));
-return result.success
-    ? jsonResponse(result.data, result.status)
-    : errorResponse(result.error ?? 'Request failed', result.status);
-```
-
-(`loadActiveMembershipOrgIds` stands in for the membership lookup in `auth-utils.ts`.)
-
-### Auth Routes
-
-Every `/api/auth/*` sub-route the package owns is handled automatically:
-
-```typescript
-// Handles: /api/auth/csrf, /api/auth/session, /api/auth/callback/credentials,
-// /api/auth/signin/:provider, /api/auth/callback/:provider, /api/auth/signin/email,
-// /api/auth/callback/email, /api/auth/signout
-if (url.pathname.startsWith('/api/auth/')) {
-    return handleAuthRequest(request, env);
-}
-```
-
-Routes the app implements itself (registration, email verification, password reset/change) stay outside this package --
-see `packages/auth/README.md` for the full route table.
-
-### Organization ID Sources
-
-1. **Session** — `session.user.organizationId`, resolved server-side at sign-in (the default).
-2. **`X-Org-Id` header** — sent by the API client when the user picks an org in the switcher. It is only a request: the
-   server uses it if it is in the user's active memberships and ignores it otherwise.
-
-Never derive the organization from an unvalidated header, query parameter or subdomain — RLS trusts whatever
-`organizationId` it is given. See AGENTS.MD "Security Context: what may be trusted".
-
-### Frontend Integration
-
-Use the `useSession` hook from `@/lib/auth.ts` to access the current user:
-
-```typescript
-import { useSession } from '@/lib/auth';
-
-function MyComponent() {
-    const { isAuthenticated, user } = useSession();
-
-    if (!isAuthenticated) {
-        return <LoginPage />;
+    if (!caller.isAuthenticated) return errorResponse('Unauthorized', 401);
+    if (!caller.organizationId) return errorResponse('Forbidden', 403);
+    if (!hasPermission(caller, 'reports:read')) {
+        return errorResponse('Forbidden', 403);
     }
+    return caller;
+}
+```
 
+It reads roles from the database on every call, so a change counts from the next request. Keep the refusal short: do not
+say which permission was missing.
+
+### In an admin route
+
+`requireAdminAccess` from `worker/lib/admin-guard.ts` returns the caller, or a finished 401 or 403:
+
+```typescript
+import { requireAdminAccess } from '../lib/admin-guard';
+import type { ApiRouteContext } from './router';
+
+export async function handleReports(context: ApiRouteContext) {
+    const auth = await requireAdminAccess(context, { scope: 'organization' });
+    if (auth instanceof Response) return auth;
+    // auth.userId, auth.organizationId, auth.appId
+}
+```
+
+| `scope`           | Lets in                                                         |
+| ----------------- | --------------------------------------------------------------- |
+| `system`, default | People with `platform:admin` from a grant in `system`           |
+| `organization`    | People with `org:admin` in the organization they are working in |
+| `either`          | Both                                                            |
+
+`requiredPermissions` adds permissions on top.
+
+### On a user you already have
+
+Every role method on `User` needs an organization, and throws without one:
+
+```typescript
+const user = await User.find(userId);
+const canPublish = await user?.hasPermission('posts:publish', {
+    organizationId,
+});
+```
+
+Pass `'system'` to ask about the app itself.
+
+### In the browser
+
+The browser decides only what to show. The server refuses in any case.
+
+```tsx
+import { ProtectedRoute } from '@/components/ProtectedRoute';
+import { isOrgAdmin, useSession } from '@/lib/auth';
+
+export function ReportsPage() {
+    const { user } = useSession();
     return (
-        <div>
-            <p>Welcome, {user.name}</p>
-            <p>Organization: {user.organizationId}</p>
-        </div>
+        <ProtectedRoute requiredPermissions={['reports:read']}>
+            <h1>Reports</h1>
+            {isOrgAdmin(user) && <a href="/admin">Settings</a>}
+        </ProtectedRoute>
     );
 }
 ```
 
-### Client-Side Organization Switching
+`user.permissions` and `user.roles` are the session's copy. `isPlatformAdmin(user)` is the matching check for the app.
 
-`OrganizationSwitcher` (`apps/otta-web/src/components/OrganizationSwitcher.tsx`) writes the chosen org to the global
-`organizationIdAtom` (`@/ottabase/state/appState`). The one API client built in `src/lib/api.ts` reads that atom and
-adds `X-Org-Id` to every request, and `OttaQueryProvider` keys its cache by the org, so switching orgs drops the
-previous org's cached rows. Do not build a second client or call `fetch()` directly (see AGENTS.MD "Client Data Layer").
+## Which organization a request is for
 
-### Session Customization
+A person works in one organization at a time. The server picks it like this:
 
-Organization ID, roles, and permissions are embedded in the session automatically -- `@ottabase/auth` resolves the
-user's active organization membership and RBAC roles/permissions once, at session-creation time, and stores them in the
-signed session JWT (see `session.user.organizationId/roles/permissions`). No callback wiring is required.
+1. The session's active organization. This is what the switcher in the header sets.
+2. If the session has none: the `X-Org-Id` header, then `?organizationId=`, then the subdomain.
 
-Note this embedded snapshot only drives optimistic client-side UI gating (e.g. `ProtectedRoute`). Real authorization
-decisions are re-derived live on every request by `getRequestContext()` above, which loads the user's current
-roles/permissions from the database -- so a role change takes effect immediately server-side even though the client's
-cached session copy only refreshes on next sign-in.
+Whatever it finds must be on the person's list of active memberships. If it is not, the request has no organization, and
+tenant data stays out of reach. If the list cannot be read, the answer is `503 SECURITY_CONTEXT_UNAVAILABLE`.
 
-### Benefits of Auth + RLS Integration
+`appId` always comes from the server's config, never from a header.
 
-✅ **Zero-trust security** - Every request authenticated AND authorized ✅ **Automatic tenant isolation** - No manual
-filtering required ✅ **Session-aware** - Security context derived from real user session ✅ **Multi-source
-flexibility** - Support subdomain, header, JWT-based org selection ✅ **Frontend integration** - OrganizationSwitcher
-works seamlessly ✅ **Audit-ready** - All violations logged with full user context
+To switch from your own code, save the choice and read the session again:
 
----
+```typescript
+import { api } from '@/lib/api';
 
-## 🛡️ Row-Level Security (RLS)
-
-**NEW:** Automatic database-level tenant isolation that makes data leaks **impossible**.
-
-### What is RLS?
-
-Row-Level Security (RLS) automatically enforces data isolation at the database level. Every query is filtered based on
-your security context (user, organization, app) **without any manual filtering required**.
-
-**Where it applies:** RLS runs on the **secure CRUD path** — `executeSecureCrudRequest` / `rlsMiddleware`, which
-otta-web's generic `/api/ottaorm/{model}` route uses. Direct model calls in server code (`Post.where(...)`) are trusted
-code and are **not** filtered: when a custom route reads tenant data, pass the tenant filter yourself (from the verified
-security context) or route the request through `executeSecureCrudRequest`.
-
-```http
-# Caller's verified context: organizationId = org-123
-GET /api/ottaorm/posts
-→ only rows with organizationId = 'org-123'
-
-POST /api/ottaorm/posts   { "title": "x", "organizationId": "org-456" }
-→ 403 (cross-tenant write), logged to audit_logs
+export async function workIn(organizationId: string, refreshSession: () => Promise<unknown>) {
+    await api('/api/users/me', {
+        method: 'PATCH',
+        body: { activeOrganizationId: organizationId },
+    });
+    await refreshSession();
+}
 ```
 
-### Core Concepts
+`refreshSession` comes from `useSession()`. The browser's cache is kept per organization, so the old one's rows are gone
+after the switch. Platform administrators can also choose **Platform**, which means rows that belong to no organization.
 
-#### Security Levels
+## Row-level security
+
+A policy says which rows a caller can reach. The ORM adds it to every query and checks every write.
+
+> [!WARNING]
+>
+> Policies guard the CRUD route, `/api/ottaorm/*`, and what goes through `executeSecureCrudRequest`. They do not guard
+> models you call yourself. In your own route, put `organizationId` in the query.
+
+On the CRUD route this means:
+
+- Reading lists only rows of the caller's organization. One row of another organization is a 404.
+- Creating fills in the organization. A body that names another one is a 403.
+- Updating and deleting work only on rows the caller can read.
+- A model without a policy is refused for everyone, and so is one whose policy filters on a column it does not have.
+- Each refusal by a policy is written to the audit log.
+
+### Choose a policy
+
+Name it in your package's manifest, where the model is listed. See
+[step 3 of the SaaS guide](./SOLO_FOUNDER_SAAS_GUIDE.md#3-put-it-in-the-app).
+
+| Policy                             | A caller reaches                                 |
+| ---------------------------------- | ------------------------------------------------ |
+| `RLSPolicies.TenantScoped()`       | Rows of their organization                       |
+| `RLSPolicies.UserScoped()`         | Rows with their own `userId`                     |
+| `RLSPolicies.OwnerOnly('ownerId')` | Rows where the named column is their id          |
+| `RLSPolicies.Hierarchical()`       | Their own rows in their organization             |
+| `RLSPolicies.AppScoped()`          | Every row of this app, whoever they are          |
+| `RLSPolicies.PublicReadOnly()`     | Every row, and may change none                   |
+| `RLSPolicies.AdminOnly()`          | Everything, if they are a platform administrator |
+| `RLSPolicies.PermissionBased([…])` | Everything, if they hold all the permissions     |
+
+`TenantScoped(true)` also accepts a caller without an organization. `AppScoped()` does not ask who is calling, so add a
+permission to it when the rows are not for everyone. Any policy takes `readOnly`, `requiredPermissions` and
+`requirePlatformAdmin`:
 
 ```typescript
 import { RLSPolicies } from '@ottabase/ottaorm';
 
-// Tenant-scoped: Filters by organizationId
-RLSPolicies.TenantScoped(allowNull);
-
-// User-scoped: Filters by userId
-RLSPolicies.UserScoped();
-
-// App-scoped: Filters by appId
-RLSPolicies.AppScoped();
-
-// Public read-only: No filtering, but no writes
-RLSPolicies.PublicReadOnly();
-
-// Platform-admin-only: requires a system-scoped platform admin (scope-aware `platformAdmin`
-// flag, NOT role names). Use for app-global / control-plane tables with no tenant column.
-RLSPolicies.AdminOnly();
-
-// Permission-based: Requires specific permissions
-RLSPolicies.PermissionBased(['posts:write']);
-
-// Owner-only: User must own the record
-RLSPolicies.OwnerOnly('userId');
-
-// Hierarchical: Tenant + User scoped
-RLSPolicies.Hierarchical(allowNullTenant);
-```
-
-#### Model Registration
-
-```typescript
-import { registerPolicy, RLSPolicies } from '@ottabase/ottaorm';
-
-// Register your models with RLS policies
-registerPolicy({
-    model: 'posts',
-    policy: RLSPolicies.TenantScoped(false), // Must have org
-    auditEnabled: true,
-});
-
-registerPolicy({
-    model: 'comments',
-    policy: RLSPolicies.Hierarchical(false), // Tenant + User
-    auditEnabled: true,
-});
-
-registerPolicy({
-    model: 'system_config',
-    policy: RLSPolicies.AdminOnly(), // Admin access only
-    auditEnabled: true,
-});
-```
-
-### Worker Integration
-
-See [Quick Start → Enable Row-Level Security](#3-enable-row-level-security-in-worker) and
-[Authentication Integration → Worker Integration](#worker-integration). `rlsMiddleware` has no default context builder
-on purpose: deriving the context from raw headers would be spoofable, so `getContext` is required.
-
-### Pre-Configured Models
-
-`initRLS()` registers these (`packages/ottaorm/src/rls/registry.ts`, abridged):
-
-| Model                               | Policy                                                         |
-| ----------------------------------- | -------------------------------------------------------------- |
-| `organizations`                     | Membership-scoped (`memberOrganizationIds`; unresolved ⇒ deny) |
-| `organization_members`              | Membership-scoped                                              |
-| `user_groups`, `user_group_members` | Group-membership-scoped                                        |
-| `roles`, `permissions`              | Platform admin only (and blocked from generic CRUD)            |
-| `user_roles`                        | Tenant-scoped + platform admin (and blocked from generic CRUD) |
-| `audit_logs`                        | Tenant-scoped + platform admin                                 |
-| `users`                             | Owner-only (`id`)                                              |
-| `accounts`                          | User-scoped (`userId`)                                         |
-| `verification_tokens`               | Deny all reads, read-only                                      |
-| `posts`                             | Tenant + app scoped; authors limited to their own posts        |
-
-A model with no registered policy is denied.
-
-### Security Context
-
-The security context determines what data a user can access:
-
-```typescript
-interface SecurityContext {
-    userId?: string; // Current user ID (from the verified session)
-    organizationId?: string | null; // Active org — membership-validated (null for single-founder)
-    appId?: string; // From server config (getOttabaseConfig), never a request header
-    roles?: string[]; // User roles in the active org
-    permissions?: string[]; // User permissions in the active org
-    platformAdmin?: boolean; // System-scoped platform:admin grant — never inferred from a role name
-    memberOrganizationIds?: string[]; // Active memberships — REQUIRED with organizationId; unresolved or empty ⇒ denied
-    memberGroupIds?: string[]; // Accessible user groups
-}
-```
-
-### Security Violations
-
-A blocked write or a policy denial on the secure CRUD path is logged to `audit_logs` (for models with
-`auditEnabled: true`) and answered with a generic 403 (401 when unauthenticated); the response never echoes the policy
-or the attempted data.
-
-### Custom Policies
-
-Create custom policies for app-specific needs:
-
-```typescript
-// Complex multi-condition policy
-registerPolicy({
-    model: 'documents',
+export const invoicePolicy = {
+    model: 'invoices',
     policy: {
-        level: 'custom',
-        filter: (context) => {
-            // Return null to deny. Otherwise: the caller's org's documents OR public ones.
-            if (!context.organizationId) return null;
-            return {
-                $or: [{ organizationId: context.organizationId }, { isPublic: true }],
-            };
-        },
+        ...RLSPolicies.TenantScoped(),
+        requiredPermissions: ['invoices:read'],
     },
-    auditEnabled: true,
-});
-```
-
-### Benefits
-
-✅ **Automatic on the CRUD path** - generic CRUD cannot skip the filter ✅ **Single source of truth** - All policies in
-one registry ✅ **Compliance ready** - Violations logged ✅ **Fail-closed** - No model accessible without an explicit
-policy ✅ **Performance** - Filters compile into the SQL WHERE clause
-
-### Demo Page
-
-Visit `/admin/security/rls` to see RLS in action:
-
-- Live security tests
-- Model policy overview
-- Interactive examples
-- Security violation logs
-
----
-
-## 🛠️ Package Reference
-
-### @ottabase/rbac
-
-```typescript
-import {
-    initRBACCache,
-    buildAppContext,
-    hasPermission,
-    hasAnyRole,
-    hasAllRoles,
-    requireAdminAccess,
-    getRequestContext,
-} from '@ottabase/rbac';
-```
-
-### @ottabase/audit
-
-```typescript
-import {
-    logCreate,
-    logUpdate,
-    logDelete,
-    logRead,
-    logAuth,
-    logRoleAssign,
-    logRoleRemove,
-    logFailure,
-    extractRequestContext,
-} from '@ottabase/audit';
-```
-
-### @ottabase/ottaorm
-
-```typescript
-import { Organization, OrganizationMember, User, Role, Permission, UserRole, AuditLog } from '@ottabase/ottaorm/models';
-
-import { rlsMiddleware, executeSecureCrudRequest, initRLS, registerPolicy, RLSPolicies } from '@ottabase/ottaorm';
-```
-
----
-
-## 📚 Additional Documentation
-
-- **AGENTS.MD → "Security Context: what may be trusted"** - provenance rules for the RLS context
-- **packages/rbac/README.md** - RBAC package API reference
-- **packages/audit/README.md** - Audit package API reference
-- **packages/ottaorm/README.md** - ORM models and multi-tenant patterns
-
----
-
-## 🎯 Common Patterns
-
-### Organization Switcher
-
-```typescript
-// Get user's organizations
-const orgs = await OrganizationMember.where({
-    userId: user.id,
-    status: 'active',
-});
-
-// Switch context
-const switchOrg = (orgId: string) => {
-    // Update session or context
-    // Reload permissions for new org
 };
 ```
 
-### Permission Guards
+Do not use `requiredRoles`. It compares names, and anyone can own an organization.
+
+### Write your own
+
+Return the conditions a row must meet, or `null` to refuse:
 
 ```typescript
-import { getSession } from '@ottabase/auth/backend';
-import { User } from '@ottabase/ottaorm';
-import { errorResponse } from '@ottabase/utils/http-errors';
+import type { ModelRLSConfig } from '@ottabase/ottaorm';
 
-// Worker route: permission + scope, never a role name
-export async function handleCreatePost(request: Request, env: CloudflareEnv): Promise<Response> {
-    const session = await getSession(request, env);
-    const organizationId = session?.user?.organizationId;
-    if (!session || !organizationId) return errorResponse('Unauthorized', 401);
+export const documentPolicy: ModelRLSConfig = {
+    model: 'documents',
+    policy: {
+        level: 'custom',
+        filter: (caller) => {
+            if (!caller.organizationId) return null;
+            const own = { organizationId: caller.organizationId };
+            return { $or: [own, { isPublic: true }] };
+        },
+    },
+    contextFields: ['organizationId'],
+};
+```
 
-    const user = await User.find(session.user.id);
-    if (!(await user?.hasPermission('posts:create', { organizationId }))) {
-        return errorResponse('Forbidden', 403); // generic — never name the missing permission
-    }
-    // ... create post
+`contextFields` are filled in when a row is created and must match on every write. `enforceOnWrite` does the same for a
+column with another name, such as `{ ownerId: 'userId' }`. Without either, a custom policy only checks that an
+`organizationId` in the body is one of the caller's.
+
+### Policies that ship
+
+From `packages/ottaorm/src/rls/registry.ts`:
+
+| Models                                                                   | Who reaches the rows                               |
+| ------------------------------------------------------------------------ | -------------------------------------------------- |
+| `organizations`                                                          | Active members. Platform administrators reach all  |
+| `organization_members`                                                   | The organization                                   |
+| `user_groups`, `user_group_members`                                      | Members of the group                               |
+| `roles`, `permissions`, `user_roles`, `system_config`, `scheduled_tasks` | Platform administrators                            |
+| `audit_logs`                                                             | The organization, reading only                     |
+| `users`, `accounts`, `todos`, `referral_tracking`                        | The person they belong to                          |
+| `verification_tokens`, `authenticators`                                  | Nobody                                             |
+| `posts`                                                                  | The organization. An author reaches only their own |
+| `post_versions`                                                          | The organization                                   |
+| `series`, `categories`, `tags`, `post_tags`, blog themes and plugins     | The app                                            |
+| `post_tag_links`, `post_category_links`                                  | Everyone: links between the rows above             |
+| `brand_kits`, `layout_templates`, `layout_route_mappings`                | The app                                            |
+| `menus`, `menu_items`, `menu_slot_assignments`                           | People with `brand:edit`                           |
+| `shortlinks`                                                             | Platform administrators                            |
+
+Packages add policies for their own tables in their manifests. When the blog runs with one blog for each organization
+(`features.ottablog.mode: 'org'`), its shared tables become tenant scoped as well.
+
+**Admin**, **Security**, **Row-level security** lists the policies and lets you ask them questions with sample people
+and rows.
+
+### What the CRUD route serves
+
+A policy alone does not open a model. `GENERIC_CRUD_ALLOWLIST` in `apps/otta-web/worker/routes/ottaorm-crud.ts` does. As
+shipped it holds the blog's models, `media` (reading only), `comments`, `organizations` and `todos`. These have routes
+of their own instead:
+
+| Model                  | Use                                                                 |
+| ---------------------- | ------------------------------------------------------------------- |
+| `users`                | `/api/users/me`, and `/api/admin/users` for platform administrators |
+| `organization_members` | `/api/admin/organizations/:id/members`                              |
+| `roles`, `user_roles`  | `/api/admin/roles`                                                  |
+| `menus`, `menu_items`  | `/api/brand/menus`                                                  |
+| `shortlinks`           | `/api/shortlinks`                                                   |
+| `scheduled_tasks`      | `/api/admin/cron`                                                   |
+| `media`, for writing   | `/api/files`                                                        |
+
+## Members and invitations
+
+In the admin: **Access**, **Organizations**, then the organization. Over the API:
+
+```text
+GET    /api/admin/organizations/:id/members
+POST   /api/admin/organizations/:id/members/invite
+PATCH  /api/admin/organizations/:id/members/:memberId
+DELETE /api/admin/organizations/:id/members/:memberId
+```
+
+An invitation takes an `email` or a `userId`, and a `role` of `owner`, `admin` or `member`. With an address nobody has
+signed up with yet, it waits as `invited` and becomes active when that person first signs in. Somebody with an account
+is added at once.
+
+The rules behind it:
+
+- The caller must be an owner or admin on that organization's list. A platform administrator who is not on it is
+  refused.
+- Only an owner can invite, change or remove an owner.
+- The last active owner cannot be removed, demoted or suspended.
+- Lowering someone's membership role takes away every role they were granted in that organization.
+
+## Give someone a role
+
+The admin creates roles and shows who holds what, but has no screen for granting a role to a member. Do it in your own
+code, for example in a route behind `org:admin`:
+
+```typescript
+import { Role, User } from '@ottabase/ottaorm/models';
+import { bumpProfileVersion } from '../lib/auth-utils';
+
+export async function grantRole(
+    env: CloudflareEnv,
+    grant: { userId: string; role: string; organizationId: string; by: string },
+) {
+    const user = await User.find(grant.userId);
+    const role = await Role.findByName(grant.role);
+    if (!user || !role) throw new Error('No such person or role');
+
+    const roleId = role.get('id') as string;
+    await user.assignRole(roleId, grant.by, grant.organizationId);
+    await bumpProfileVersion(env, grant.userId);
 }
 ```
 
-For admin surfaces use `requireAdminAccess(context, { scope: 'system' })` (or `scope: 'organization'`) from
-`@ottabase/rbac`.
+Check two things before you call it: that the person is a member of the organization, and that the role is one an owner
+may give. Never let a request choose `'system'` as the organization.
 
-### Audit Trail Query
+`user.removeRole(roleId, organizationId)` takes it back.
+
+### Make a role
+
+**Admin**, **Access**, **Roles and permissions**. Only platform administrators can, because the list of roles is shared
+by every organization. The matrix on the second tab changes several roles at once.
+
+### Add a platform owner
+
+Open `/__bootstrap__/promote-owner` and give `BOOTSTRAP_OWNER_SECRET` with the person's address. They must have signed
+up already. This is also the way back in when nobody can.
+
+## After you change someone's access
+
+Two copies have to learn about it. The admin's own routes take care of both. In your code:
+
+- **The session.** It holds the person's roles and permissions for the browser, and for the checks of the CRUD route.
+  Call `bumpProfileVersion(env, userId)` from `worker/lib/auth-utils.ts` and it is read again on their next request.
+  Without it the old copy lasts until they sign in again.
+- **The list of memberships.** It is cached in KV for five minutes. Call
+  `invalidateMembershipCache(env.OBCF_KV, userId)` after you add or remove a member.
+
+In the browser, call `refreshSession()` when the person changed their own access.
+
+`@ottabase/rbac` can also cache roles in KV: create it with `initRBACCache` and pass it as `cache` to
+`getRequestContext`. The template does not, so its routes always see the current roles. A cache that fails is ignored
+and never changes an answer.
+
+## The audit log
+
+**Admin**, **Security**, **Audit log** shows who did what, and when. It fills itself: sign-ins and refused ones,
+organizations, members, invitations, roles, API keys, webhooks, alert channels, backups, scheduled tasks, brand kits,
+files, CrudHub changes and what agents did. `apps/otta-web/worker/lib/audit-trail.ts` names the requests. A row keeps
+the person, the organization, the address, the browser and a few safe fields, never the whole body.
+
+Who sees which rows:
+
+- Owners and admins of an organization see all of its rows.
+- Other members see their own.
+- Platform administrators also see rows that belong to no organization. They do not see another customer's.
+
+To record an action of your own:
 
 ```typescript
-// Get recent changes for compliance
-const auditTrail = await AuditLog.where(
-    {
-        organizationId: org.id,
-        resourceType: 'member',
-        action: 'update',
-    },
-    {
-        orderBy: 'createdAt',
-        orderDirection: 'desc',
-        limit: 50,
-    },
-);
+import { recordAudit } from '../lib/audit-record';
 
-// Export for compliance
-const exportData = auditTrail.map((log) => ({
-    timestamp: log.get('createdAt'),
-    user: log.get('userEmail'),
-    action: log.get('action'),
-    resource: `${log.get('resourceType')}:${log.get('resourceId')}`,
-    changes: log.get('changes'),
-}));
+await recordAudit(env, request, {
+    userId,
+    organizationId,
+    action: 'export',
+    resourceType: 'report',
+    resourceId: reportId,
+});
 ```
 
----
+It never fails the request. For a plain route, one line in the table in `audit-trail.ts` does the same.
+[`@ottabase/audit`](../packages/audit/README.md) has helpers that store what changed, before and after.
 
-## ✅ Production Checklist
+Rows are kept for 90 days. The task **Prune audit logs** deletes older ones every night, and its `olderThanDays` is
+under **Admin**, **Infrastructure**, **Scheduled tasks**.
 
-- [ ] Run database migrations
-- [ ] Seed system roles
-- [ ] Enable `rlsMiddleware` in worker (with an explicit, trusted `getContext`)
-- [ ] Configure KV namespace for caching
-- [ ] Confirm the active org is session-derived and any requested org is membership-validated
-- [ ] Test cross-tenant access prevention
-- [ ] Configure audit log retention policy
-- [ ] Set up monitoring for security violations
-- [ ] Document custom roles and permissions
-- [ ] Train admins on RBAC UI
+## The screens
 
----
+| Page                  | Address                                   | For                         |
+| --------------------- | ----------------------------------------- | --------------------------- |
+| Users                 | `/admin/access/users`                     | Platform administrators     |
+| One person's access   | `/admin/access/users/:id/rbac`            | Platform administrators     |
+| Organizations         | `/admin/access/organizations`             | Organization administrators |
+| Members               | `/admin/access/organizations/:id/members` | Organization administrators |
+| Roles and permissions | `/admin/access/rbac`                      | Platform administrators     |
+| Audit log             | `/admin/security/audit`                   | Organization administrators |
+| Row-level security    | `/admin/security/rls`                     | Platform administrators     |
 
-## 🤝 Support
+Platform administrators can open all of them. To build screens of your own, use the hooks in
+`apps/otta-web/src/hooks/useRBAC.ts`:
 
-For issues or questions:
+```tsx
+import { useInviteMember, useOrganizationMembers } from '@/hooks/useRBAC';
+import { Button } from '@ottabase/ui';
 
-1. Check package READMEs in `packages/rbac/` and `packages/audit/`
-2. Review AGENTS.MD "Security Context: what may be trusted"
-3. Examine example implementations in `apps/otta-web/`
+export function Team({ organizationId }: { organizationId: string }) {
+    const { data } = useOrganizationMembers(organizationId);
+    const invite = useInviteMember();
+    const email = 'ada@example.com';
+
+    return (
+        <Button loading={invite.isPending} onClick={() => invite.mutate({ organizationId, email, role: 'member' })}>
+            Invite {email} ({data?.pagination.total ?? 0} members)
+        </Button>
+    );
+}
+```
+
+The same file has hooks for organizations, roles, permissions and audit rows. They refresh what they changed.
+
+## If your app has no customers to keep apart
+
+You can ignore organizations, but they stay: every account still gets one. Choose policies that fit. Use `UserScoped()`
+for what belongs to a person and `AppScoped()` with `requiredPermissions` for what everyone shares. With
+`TenantScoped()` two people would not see each other's rows, because each works in an organization of their own.
+
+For an app that only its owner runs, two environment variables go further. `MULTI_TENANT_ENABLED=false` gives the first
+owner no organization. `ALLOW_NULL_TENANT=true` lets people with a role in `system`, and no organization, work there.
+
+## Two apps on one database
+
+You can bind the same database to a second app. Each app has an `appId` in `ottabase.config.ts`, and it divides only
+some of the rows:
+
+- **Kept apart:** brand kits, layouts, menus, short links, uploaded files, scheduled tasks, and the blog's categories,
+  tags and series. Their policies or queries compare the `appId`.
+- **Shared:** people, organizations, memberships and roles. Somebody who signs up in one app has the same account and
+  the same rights in the other.
+
+Your own tables are shared too, until you give them an `appId` column and use `AppScoped()`, or add `appId` to
+`contextFields`. For two unrelated products, use two databases.
+
+## Before you go live
+
+- [ ] Two accounts in two organizations cannot read, change or guess each other's rows
+- [ ] Every route of your own puts `organizationId` in its queries, and takes it from the caller's context
+- [ ] Every new model has a policy, and `AppScoped()` ones have a permission where they need it
+- [ ] Nobody holds `platform_owner` who does not need it
+- [ ] The people who run an organization can open what they should, and get a 403 for the rest
+
+## Reference
+
+- [`@ottabase/rbac`](../packages/rbac/README.md): the guards, the context and the cache
+- [`@ottabase/ottaorm`](../packages/ottaorm/README.md): models and the policy engine
+- [`@ottabase/auth`](../packages/auth/README.md): sessions, sign-in methods and two-factor
+- `AGENTS.MD`, "Security Context: what may be trusted": the rules in short
