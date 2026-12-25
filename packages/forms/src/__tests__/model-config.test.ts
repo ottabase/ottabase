@@ -80,23 +80,6 @@ describe('createModelConfig', () => {
         expect(config.displayName).toBe('User'); // singularized and capitalized
     });
 
-    it('should extract searchable fields', () => {
-        const config = createModelConfig(mockModel);
-
-        expect(config.searchFields).toContain('name');
-        expect(config.searchFields).toContain('email');
-        expect(config.searchFields).not.toContain('id');
-        expect(config.searchFields).not.toContain('createdAt');
-    });
-
-    it('should use provided searchFields override', () => {
-        const config = createModelConfig(mockModel, {
-            searchFields: ['name'],
-        });
-
-        expect(config.searchFields).toEqual(['name']);
-    });
-
     it('should use model getFields when getModelConfig is not available', () => {
         delete mockModel.getModelConfig;
 
@@ -288,27 +271,6 @@ describe('defineModelConfig', () => {
         expect(config.primaryKey).toBe('id');
     });
 
-    it('should extract searchable fields automatically', () => {
-        const config = defineModelConfig({
-            entity: 'articles',
-            fields: mockFields,
-        });
-
-        expect(config.searchFields).toContain('title');
-        expect(config.searchFields).not.toContain('id');
-        expect(config.searchFields).not.toContain('description');
-    });
-
-    it('should allow custom searchFields', () => {
-        const config = defineModelConfig({
-            entity: 'articles',
-            fields: mockFields,
-            searchFields: ['title', 'description'],
-        });
-
-        expect(config.searchFields).toEqual(['title', 'description']);
-    });
-
     it('should accept all ModelConfig properties', () => {
         const mockSchema = { parse: vi.fn() };
 
@@ -436,53 +398,5 @@ describe('helper functions - capitalize', () => {
         });
         // The displayName should have first letter capitalized
         expect(config.displayName[0]).toBe('M');
-    });
-});
-
-describe('searchable fields extraction', () => {
-    it('should extract only searchable fields', () => {
-        const fields: ModelFields = {
-            id: { type: 'id', primaryKey: true },
-            name: { type: 'string', searchable: true },
-            email: { type: 'string', searchable: true },
-            password: { type: 'string', searchable: false },
-            createdAt: { type: 'date' },
-        };
-
-        const config = defineModelConfig({
-            entity: 'users',
-            fields,
-        });
-
-        expect(config.searchFields).toEqual(['name', 'email']);
-    });
-
-    it('should return empty array when no fields are searchable', () => {
-        const fields: ModelFields = {
-            id: { type: 'id', primaryKey: true },
-            secret: { type: 'string' },
-        };
-
-        const config = defineModelConfig({
-            entity: 'secrets',
-            fields,
-        });
-
-        expect(config.searchFields).toEqual([]);
-    });
-
-    it('should handle fields with undefined searchable property', () => {
-        const fields: ModelFields = {
-            id: { type: 'id', primaryKey: true },
-            name: { type: 'string', searchable: true },
-            bio: { type: 'text' }, // no searchable property
-        };
-
-        const config = defineModelConfig({
-            entity: 'profiles',
-            fields,
-        });
-
-        expect(config.searchFields).toEqual(['name']);
     });
 });

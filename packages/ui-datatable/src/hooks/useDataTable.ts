@@ -18,7 +18,7 @@ import {
     getSortedRowModel,
     useReactTable,
 } from '@tanstack/react-table';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { UseDataTableOptions, UseDataTableReturn } from '../types';
 
 /**
@@ -62,7 +62,6 @@ export function useDataTable<TData extends Record<string, unknown>>(
         initialColumnVisibility = {},
         initialPageSize = 10,
         enablePagination = true,
-        pageSizeOptions: _pageSizeOptions,
     } = options;
 
     // ── Internal state ───────────────────────────────────────
@@ -79,6 +78,15 @@ export function useDataTable<TData extends Record<string, unknown>>(
         return { ...hidden, ...initialColumnVisibility };
     });
     const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
+    const [clientPagination, setClientPagination] = useState<PaginationState>({
+        pageIndex: 0,
+        pageSize: initialPageSize,
+    });
+    // A new order or filter starts at its first page. Same object back when nothing moved, so it never re-renders.
+    const toFirstPage = useCallback(
+        () => setClientPagination((page) => (page.pageIndex === 0 ? page : { ...page, pageIndex: 0 })),
+        [],
+    );
 
     // ── Sorting bridge ───────────────────────────────────────
     // Convert between our DataTableSortingState and TanStack's SortingState
@@ -105,9 +113,10 @@ export function useDataTable<TData extends Record<string, unknown>>(
                 }
             } else {
                 setClientSorting(newSorting);
+                toFirstPage();
             }
         },
-        [manualSorting, onServerSortingChange, sorting],
+        [manualSorting, onServerSortingChange, sorting, toFirstPage],
     );
 
     // ── Pagination bridge ────────────────────────────────────
@@ -119,19 +128,22 @@ export function useDataTable<TData extends Record<string, unknown>>(
                 pageSize: serverPagination.perPage,
             };
         }
-        return { pageIndex: 0, pageSize: initialPageSize };
-    }, [manualPagination, serverPagination, initialPageSize]);
+        return clientPagination;
+    }, [manualPagination, serverPagination, clientPagination]);
 
     const handlePaginationChange = useCallback(
         (updater: PaginationState | ((old: PaginationState) => PaginationState)) => {
             const newPagination = typeof updater === 'function' ? updater(paginationState) : updater;
 
-            if (manualPagination && onServerPaginationChange && serverPagination) {
-                onServerPaginationChange({
+            if (manualPagination) {
+                if (!serverPagination) return;
+                onServerPaginationChange?.({
                     page: newPagination.pageIndex + 1, // Convert back to 1-indexed
                     perPage: newPagination.pageSize,
                     total: serverPagination.total,
                 });
+            } else {
+                setClientPagination(newPagination);
             }
         },
         [manualPagination, onServerPaginationChange, serverPagination, paginationState],
@@ -158,7 +170,10 @@ export function useDataTable<TData extends Record<string, unknown>>(
         ...(manualSorting ? {} : { getSortedRowModel: getSortedRowModel() }),
 
         // Filtering
-        onColumnFiltersChange: setColumnFilters,
+        onColumnFiltersChange: (updater) => {
+            setColumnFilters(updater);
+            toFirstPage();
+        },
         manualFiltering,
         ...(manualFiltering ? {} : { getFilteredRowModel: getFilteredRowModel() }),
 
@@ -167,6 +182,8 @@ export function useDataTable<TData extends Record<string, unknown>>(
             ? {
                   onPaginationChange: handlePaginationChange as never,
                   manualPagination,
+                  // Deleting a row must not throw a person back to page one: the clamp below is enough
+                  autoResetPageIndex: false,
                   ...(manualPagination ? {} : { getPaginationRowModel: getPaginationRowModel() }),
                   ...(manualPagination && rowCount ? { rowCount } : {}),
               }
@@ -185,6 +202,12 @@ export function useDataTable<TData extends Record<string, unknown>>(
         getCoreRowModel: getCoreRowModel(),
     });
 
+    // The rows shrank under the page being looked at (a delete, a search): step back to the last one that exists
+    const lastPage = manualPagination || !enablePagination ? Infinity : Math.max(0, table.getPageCount() - 1);
+    useEffect(() => {
+        setClientPagination((page) => (page.pageIndex > lastPage ? { ...page, pageIndex: lastPage } : page));
+    }, [lastPage]);
+
     // ── Selection helpers ────────────────────────────────────
 
     const getSelectedRows = useCallback(() => {
@@ -195,8 +218,10 @@ export function useDataTable<TData extends Record<string, unknown>>(
         setRowSelection({});
     }, []);
 
-    const hasSelection = Object.keys(rowSelection).length > 0;
-    const selectedCount = Object.keys(rowSelection).length;
+    // Counted from the rows that are here, the same ones getSelectedRows returns: with server paging, a pick left
+    // behind on another page is not something an action could reach.
+    const selectedCount = table.getSelectedRowModel().rows.length;
+    const hasSelection = selectedCount > 0;
 
     return {
         table,

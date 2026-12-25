@@ -209,8 +209,8 @@ describe('actionsColumn', () => {
         const trigger = screen.getByLabelText('Row actions');
         expect(trigger).toBeDefined();
 
-        // Click to open dropdown
-        fireEvent.click(trigger);
+        // The kit's menu opens on pointer down
+        fireEvent.pointerDown(trigger, { button: 0, pointerType: 'mouse' });
 
         // All 3 actions should be visible in the dropdown
         expect(screen.getByText('Edit')).toBeDefined();
@@ -477,12 +477,182 @@ describe('DataTable component', () => {
         expect(onRowClick).not.toHaveBeenCalled();
     });
 
-    it('renders pagination controls', () => {
-        render(<TestTable />);
+    it('has a pager only when there is something to page through', () => {
+        const { unmount } = render(<TestTable />);
+        expect(screen.queryByLabelText('Next page')).toBeNull();
+        unmount();
 
-        expect(screen.getByLabelText('First page')).toBeDefined();
+        render(<People />);
+
         expect(screen.getByLabelText('Previous page')).toBeDefined();
         expect(screen.getByLabelText('Next page')).toBeDefined();
-        expect(screen.getByLabelText('Last page')).toBeDefined();
+        expect(screen.getByLabelText('Rows per page')).toBeDefined();
+    });
+});
+
+// ── Paging, picking and the keyboard ─────────────────────────
+
+const PEOPLE = Array.from({ length: 12 }, (_, i) => ({
+    id: String(i + 1),
+    name: `Person ${String(i + 1).padStart(2, '0')}`,
+    email: `p${i + 1}@example.com`,
+    active: true,
+    createdAt: '2026-01-15T00:00:00Z',
+}));
+const NAMES = createColumns<TestItem>([{ key: 'name', header: 'Name', sortable: true }]);
+const PICKABLE = [selectColumn<TestItem>(), ...NAMES];
+
+function People({
+    onBulk,
+    onRowClick,
+    data = PEOPLE,
+}: {
+    onBulk?: (rows: TestItem[]) => void;
+    onRowClick?: (row: TestItem) => void;
+    data?: TestItem[];
+}) {
+    const { table } = useDataTable<TestItem>({ data, columns: PICKABLE, enableRowSelection: true, initialPageSize: 5 });
+    return (
+        <DataTable
+            table={table}
+            onRowClick={onRowClick}
+            bulkActions={onBulk ? [{ label: 'Archive', onClick: onBulk }] : undefined}
+        />
+    );
+}
+const goTo = (page: string) => {
+    const field = screen.getByRole('textbox', { name: 'Go to page' });
+    fireEvent.change(field, { target: { value: page } });
+    fireEvent.keyDown(field, { key: 'Enter' });
+};
+const shownNames = () => screen.getAllByText(/^Person \d+$/).map((el) => el.textContent);
+const row = (name: string) => screen.getByText(name).closest('tr')!;
+
+describe('client-side paging', () => {
+    it('moves between pages and stops at the last one', () => {
+        render(<People />);
+        expect(shownNames()[0]).toBe('Person 01');
+        fireEvent.click(screen.getByLabelText('Next page'));
+        expect(shownNames()[0]).toBe('Person 06');
+        fireEvent.click(screen.getByLabelText('Next page'));
+        expect(shownNames()).toEqual(['Person 11', 'Person 12']);
+        expect(screen.getByLabelText('Next page')).toBeDisabled();
+    });
+
+    it('says where you are, and goes to any page by its number', () => {
+        render(<People />);
+        expect(screen.getByText('Page 1 of 3, 12 rows')).toBeDefined();
+        goTo('3');
+        expect(shownNames()).toEqual(['Person 11', 'Person 12']);
+        // Past the end is the last page, and nothing typed is where you are
+        goTo('40');
+        expect(screen.getByText('Page 3 of 3, 12 rows')).toBeDefined();
+        goTo('');
+        expect(screen.getByRole('textbox', { name: 'Go to page' })).toHaveValue('3');
+    });
+
+    it('steps back when the page being looked at is gone', () => {
+        const { rerender } = render(<People />);
+        goTo('3');
+        rerender(<People data={PEOPLE.slice(0, 10)} />);
+        expect(shownNames()).toEqual(['Person 06', 'Person 07', 'Person 08', 'Person 09', 'Person 10']);
+    });
+
+    it('a search starts at its first page', () => {
+        render(<People />);
+        fireEvent.click(screen.getByLabelText('Next page'));
+        fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), { target: { value: 'Person 0' } });
+        expect(shownNames()[0]).toBe('Person 01');
+    });
+});
+
+describe('picking rows', () => {
+    it('renders the select-all box in the header, and it picks the page', () => {
+        render(<People onBulk={vi.fn()} />);
+        fireEvent.click(screen.getByRole('checkbox', { name: 'Select all' }));
+        expect(screen.getByRole('group', { name: 'Actions for the picked rows' })).toHaveTextContent('5 selected');
+    });
+
+    it('shows a dash when only some rows are picked', () => {
+        render(<People />);
+        fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select row' })[1]);
+        expect(screen.getByRole('checkbox', { name: 'Select all' })).toHaveAttribute('data-state', 'indeterminate');
+    });
+
+    it('shift-click picks everything between two boxes', () => {
+        const onBulk = vi.fn();
+        render(<People onBulk={onBulk} />);
+        const boxes = screen.getAllByRole('checkbox', { name: 'Select row' });
+        fireEvent.click(boxes[0]);
+        fireEvent.click(boxes[3], { shiftKey: true });
+        fireEvent.click(screen.getByRole('button', { name: 'Archive' }));
+        expect(onBulk.mock.calls[0][0].map((r: TestItem) => r.id)).toEqual(['1', '2', '3', '4']);
+    });
+
+    it('the bar takes the place of the search field, and Escape brings it back', () => {
+        render(<People onBulk={vi.fn()} />);
+        fireEvent.click(screen.getAllByRole('checkbox', { name: 'Select row' })[0]);
+        expect(screen.queryByRole('textbox', { name: 'Search' })).toBeNull();
+        fireEvent.keyDown(row('Person 01'), { key: 'Escape' });
+        expect(screen.getByRole('textbox', { name: 'Search' })).toBeInTheDocument();
+    });
+
+    it('counts only rows an action would get: a pick left on another server page is not one of them', () => {
+        const { result, rerender } = renderHook(
+            ({ page }: { page: number }) =>
+                useDataTable<TestItem>({
+                    data: PEOPLE.slice((page - 1) * 5, page * 5),
+                    columns: PICKABLE,
+                    enableRowSelection: true,
+                    manualPagination: true,
+                    pagination: { page, perPage: 5, total: 12 },
+                }),
+            { initialProps: { page: 1 } },
+        );
+        act(() => result.current.table.getRowModel().rows[0].toggleSelected(true));
+        expect(result.current.selectedCount).toBe(1);
+        rerender({ page: 2 });
+        expect(result.current.selectedCount).toBe(result.current.getSelectedRows().length);
+        expect(result.current.hasSelection).toBe(false);
+    });
+});
+
+describe('keyboard and sort state', () => {
+    it('one tab stop for the rows, arrows between them, Enter opens and Space picks', () => {
+        const onRowClick = vi.fn();
+        render(<People onRowClick={onRowClick} />);
+        expect(row('Person 01').tabIndex).toBe(0);
+        expect(row('Person 02').tabIndex).toBe(-1);
+
+        act(() => row('Person 01').focus());
+        fireEvent.keyDown(row('Person 01'), { key: 'ArrowDown' });
+        expect(document.activeElement).toBe(row('Person 02'));
+        expect(row('Person 02').tabIndex).toBe(0);
+
+        fireEvent.keyDown(row('Person 02'), { key: 'Enter' });
+        expect(onRowClick).toHaveBeenCalledWith(expect.objectContaining({ id: '2' }));
+        fireEvent.keyDown(row('Person 02'), { key: ' ' });
+        expect(row('Person 02')).toHaveAttribute('data-state', 'selected');
+    });
+
+    it('keeps the keys of a control inside the row for that control', () => {
+        const onRowClick = vi.fn();
+        render(<People onRowClick={onRowClick} />);
+        fireEvent.keyDown(screen.getAllByRole('checkbox', { name: 'Select row' })[0], { key: 'Enter' });
+        expect(onRowClick).not.toHaveBeenCalled();
+    });
+
+    it('says the sort on the header cell', () => {
+        function Sorted() {
+            const { table } = useDataTable<TestItem>({
+                data: PEOPLE,
+                columns: NAMES,
+                initialSorting: [{ id: 'name', desc: true }],
+            });
+            return <DataTable table={table} />;
+        }
+        render(<Sorted />);
+        expect(screen.getByRole('columnheader', { name: 'Name' })).toHaveAttribute('aria-sort', 'descending');
+        expect(shownNames()[0]).toBe('Person 12');
     });
 });

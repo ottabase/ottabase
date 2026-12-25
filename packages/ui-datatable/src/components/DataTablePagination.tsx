@@ -1,12 +1,12 @@
 // ============================================================
 // @ottabase/ui-datatable - DataTablePagination
 // ============================================================
-// Pagination controls with page size selector
+// The kit's Pager, with rows per page and a way to jump
 // ============================================================
 
+import { Input, Pager, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Skeleton } from '@ottabase/ui';
 import type { Table } from '@tanstack/react-table';
-import { clsx } from 'clsx';
-import { ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import type { DataTablePaginationState } from '../types';
 
 interface DataTablePaginationProps<TData> {
@@ -19,13 +19,45 @@ interface DataTablePaginationProps<TData> {
     pageSizeOptions?: number[];
     /** Selected row count (for display) */
     selectedCount?: number;
+    /** No rows yet: the controls keep their place, the numbers wait */
+    isLoading?: boolean;
 }
 
 const DEFAULT_PAGE_SIZE_OPTIONS = [10, 20, 30, 50, 100];
 
+/** Any page by its number, the last one included: Previous and Next are a slow way through forty. */
+function GoTo({ page, totalPages, onPage }: { page: number; totalPages: number; onPage: (page: number) => void }) {
+    const [typed, setTyped] = useState(String(page));
+    useEffect(() => setTyped(String(page)), [page]);
+    const go = () => {
+        const wanted = Math.min(totalPages, Math.max(1, parseInt(typed, 10) || page));
+        setTyped(String(wanted));
+        if (wanted !== page) onPage(wanted);
+    };
+    return (
+        <label className="hidden items-center gap-2 whitespace-nowrap sm:flex">
+            Go to
+            <Input
+                aria-label="Go to page"
+                inputMode="numeric"
+                value={typed}
+                onChange={(event) => setTyped(event.target.value.replace(/\D/g, ''))}
+                onFocus={(event) => event.target.select()}
+                onBlur={go}
+                onKeyDown={(event) => {
+                    if (event.key !== 'Enter') return;
+                    event.preventDefault();
+                    go();
+                }}
+                className="h-8 w-12 px-0 text-center tabular-nums text-foreground"
+            />
+        </label>
+    );
+}
+
 /**
- * Pagination controls — shows current page, page size selector, and
- * first/prev/next/last navigation buttons.
+ * Where you are in the rows and the way on: the page, how many rows there are, rows per page, a page to jump to, and the
+ * arrows. A list shorter than the smallest page size needs none of it, so it has no footer until rows are picked.
  *
  * Works with both client-side (table state) and server-side pagination.
  */
@@ -35,6 +67,7 @@ export function DataTablePagination<TData>({
     onPaginationChange,
     pageSizeOptions = DEFAULT_PAGE_SIZE_OPTIONS,
     selectedCount = 0,
+    isLoading = false,
 }: DataTablePaginationProps<TData>) {
     // ── Determine pagination source ──────────────────────────
     const isServerSide = !!pagination;
@@ -43,9 +76,6 @@ export function DataTablePagination<TData>({
     const pageSize = isServerSide ? pagination.perPage : table.getState().pagination.pageSize;
     const totalRows = isServerSide ? pagination.total : table.getFilteredRowModel().rows.length;
     const totalPages = isServerSide ? Math.ceil(pagination.total / pagination.perPage) : table.getPageCount();
-
-    const canPreviousPage = isServerSide ? currentPage > 1 : table.getCanPreviousPage();
-    const canNextPage = isServerSide ? currentPage < totalPages : table.getCanNextPage();
 
     // ── Handlers ─────────────────────────────────────────────
 
@@ -61,101 +91,63 @@ export function DataTablePagination<TData>({
         if (isServerSide && onPaginationChange) {
             onPaginationChange({ ...pagination!, perPage: size, page: 1 });
         } else {
-            table.setPageSize(size);
+            table.setPagination({ pageIndex: 0, pageSize: size });
         }
     };
 
-    // Range display
-    const startRow = (currentPage - 1) * pageSize + 1;
-    const endRow = Math.min(currentPage * pageSize, totalRows);
+    if (isLoading) {
+        return (
+            <div data-slot="data-table-pagination" className="flex h-8 items-center">
+                <Skeleton className="h-3 w-40" />
+            </div>
+        );
+    }
+    // An empty list has no pages; the empty state above says all there is to say
+    if (totalRows === 0 && currentPage === 1) return null;
 
-    const btnBase = clsx(
-        'inline-flex h-9 w-9 items-center justify-center rounded-md text-muted-foreground transition-colors duration-normal',
-        'hover:bg-muted/70 hover:text-foreground',
-        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-        'disabled:pointer-events-none disabled:opacity-50',
-    );
+    const sizes = pageSizeOptions.includes(pageSize)
+        ? pageSizeOptions
+        : [...pageSizeOptions, pageSize].sort((a, b) => a - b);
+    const onePage = totalPages <= 1 && currentPage === 1;
+    const oneSize = onePage && totalRows <= sizes[0];
 
     return (
-        <div className="flex items-center justify-between gap-4 px-1 py-2">
-            {/* Left: row count + selection info */}
-            <div className="flex items-center gap-4 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                {selectedCount > 0 && (
-                    <span>
-                        {selectedCount} of {totalRows} row(s) selected
-                    </span>
+        <div data-slot="data-table-pagination">
+            <Pager
+                page={currentPage}
+                totalPages={totalPages}
+                total={totalRows}
+                noun={totalRows === 1 ? 'row' : 'rows'}
+                onPage={goToPage}
+            >
+                {/* Undefined, not an empty fragment: with nothing beside the count a single page needs no pager at all */}
+                {oneSize && !selectedCount ? undefined : (
+                    <>
+                        {!oneSize && (
+                            <label className="flex items-center gap-2">
+                                <span className="hidden whitespace-nowrap sm:inline">Rows</span>
+                                <Select value={String(pageSize)} onValueChange={(size) => setPageSize(Number(size))}>
+                                    <SelectTrigger
+                                        aria-label="Rows per page"
+                                        className="h-8 w-auto gap-1.5 px-2.5 text-foreground"
+                                    >
+                                        <SelectValue />
+                                    </SelectTrigger>
+                                    <SelectContent align="start" className="min-w-0">
+                                        {sizes.map((size) => (
+                                            <SelectItem key={size} value={String(size)}>
+                                                {size}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </label>
+                        )}
+                        {totalPages > 2 && <GoTo page={currentPage} totalPages={totalPages} onPage={goToPage} />}
+                        {selectedCount > 0 && <span className="whitespace-nowrap">{selectedCount} selected</span>}
+                    </>
                 )}
-                {selectedCount === 0 && totalRows > 0 && (
-                    <span>
-                        {startRow}–{endRow} of {totalRows}
-                    </span>
-                )}
-            </div>
-
-            {/* Right: page size + navigation */}
-            <div className="flex items-center gap-4">
-                {/* Page size selector */}
-                <div className="flex items-center gap-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                    <span className="whitespace-nowrap">Rows</span>
-                    <div className="relative flex items-center">
-                        <select
-                            aria-label="Rows per page"
-                            value={pageSize}
-                            onChange={(e) => setPageSize(Number(e.target.value))}
-                            className="h-9 appearance-none rounded-md bg-background py-0 pl-2.5 pr-7 text-sm text-foreground ring-1 ring-border transition-colors duration-normal focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                            {pageSizeOptions.map((size) => (
-                                <option key={size} value={size}>
-                                    {size}
-                                </option>
-                            ))}
-                        </select>
-                        <ChevronDown className="pointer-events-none absolute right-1.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-                    </div>
-                </div>
-
-                {/* Page indicator */}
-                <span className="whitespace-nowrap text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                    Page {currentPage} of {totalPages || 1}
-                </span>
-
-                {/* Navigation buttons */}
-                <div className="flex items-center gap-1">
-                    {/* First/last hide on small screens; prev/next always stay reachable */}
-                    <button
-                        className={clsx(btnBase, 'hidden sm:inline-flex')}
-                        onClick={() => goToPage(1)}
-                        disabled={!canPreviousPage}
-                        aria-label="First page"
-                    >
-                        <ChevronsLeft className="h-4 w-4" />
-                    </button>
-                    <button
-                        className={btnBase}
-                        onClick={() => goToPage(currentPage - 1)}
-                        disabled={!canPreviousPage}
-                        aria-label="Previous page"
-                    >
-                        <ChevronLeft className="h-4 w-4" />
-                    </button>
-                    <button
-                        className={btnBase}
-                        onClick={() => goToPage(currentPage + 1)}
-                        disabled={!canNextPage}
-                        aria-label="Next page"
-                    >
-                        <ChevronRight className="h-4 w-4" />
-                    </button>
-                    <button
-                        className={clsx(btnBase, 'hidden sm:inline-flex')}
-                        onClick={() => goToPage(totalPages)}
-                        disabled={!canNextPage}
-                        aria-label="Last page"
-                    >
-                        <ChevronsRight className="h-4 w-4" />
-                    </button>
-                </div>
-            </div>
+            </Pager>
         </div>
     );
 }

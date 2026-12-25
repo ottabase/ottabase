@@ -3,13 +3,13 @@
 // ============================================================
 // Server-paged table over /api/admin/crudhub/{model}: search on the
 // model's search field, column menu, row actions (model actions,
-// View, Edit, Copy ID, Delete), stale rows under an overlay while
-// fetching, 5..100 rows per page, remembered preferences per model.
+// View, Edit, Copy ID, Delete), the rows on screen stay while the next
+// ones load, 5..100 rows per page, remembered preferences per model.
 // ============================================================
 
 import type { CrudHubModelDescriptor } from '@ottabase/ottaorm';
 import { getStableQuerySignal } from '@ottabase/ottaorm/client';
-import { ConfirmDialog, toast, useClipboard } from '@ottabase/ui';
+import { Button, cn, ConfirmDialog, toast, useClipboard } from '@ottabase/ui';
 import type {
     DataTableAction,
     DataTableBulkAction,
@@ -19,10 +19,12 @@ import type {
 import { useDataTable } from '@ottabase/ui-datatable';
 import { actionsColumn, createColumns, DataTable, selectColumn } from '@ottabase/ui-datatable/react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { clsx } from 'clsx';
-import { Copy, Edit2, Eye, Play, Plus, Trash2, X } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Copy, Eye, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useFlashIds } from '../../hooks/useFlashIds';
 import { useFormRequest } from '../../hooks/useFormRequest';
+import { fieldLabel, isSystemField } from '../../utils/fieldLayout';
+import { LoadFailed } from '../parts';
 import {
     CRUDHUB_API,
     CRUDHUB_PATH,
@@ -54,6 +56,8 @@ export interface CrudHubListProps {
     onNavigate: CrudHubNavigate;
     /** Server-side write permission, as the directory reported it. */
     canWrite?: boolean;
+    /** `false` when the host shows its own way to make a record, in its page head for one. Default true. */
+    newButton?: boolean;
     basePath?: string;
     apiBasePath?: string;
     className?: string;
@@ -99,25 +103,25 @@ interface ListResponse {
     pagination: { page: number; perPage: number; total: number; totalPages: number };
 }
 
-function useRowFlash() {
-    const [ids, setIds] = useState<ReadonlySet<string>>(new Set());
-    const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
-    const flash = useCallback((id: string) => {
-        setIds((prev) => new Set(prev).add(id));
-        clearTimeout(timers.current.get(id));
-        timers.current.set(
-            id,
-            setTimeout(() => {
-                setIds((prev) => {
-                    const next = new Set(prev);
-                    next.delete(id);
-                    return next;
-                });
-            }, 2000),
-        );
-    }, []);
-    useEffect(() => () => timers.current.forEach((t) => clearTimeout(t)), []);
-    return { flashIds: ids, flash };
+/**
+ * The columns a list has, in order. The model's `listFields` when it names them; otherwise what a row is called comes
+ * first and its id last, and who and where it belongs to starts hidden (the View menu brings it back).
+ */
+export function listColumns(
+    model: Pick<CrudHubModelDescriptor, 'listFields' | 'fields' | 'titleField' | 'searchField' | 'primaryKey'>,
+): Array<{ key: string; hidden: boolean }> {
+    if (model.listFields) return model.listFields.map((key) => ({ key, hidden: false }));
+    const lead = model.titleField ?? model.searchField;
+    const rank = (key: string) => (key === lead ? 0 : key === model.primaryKey ? 2 : 1);
+    return Object.entries(model.fields)
+        .filter(([, field]) => field.tableConfig?.visible !== false)
+        .sort(
+            ([a, fa], [b, fb]) => rank(a) - rank(b) || (fa.tableConfig?.order ?? 999) - (fb.tableConfig?.order ?? 999),
+        )
+        .map(([key, field]) => ({
+            key,
+            hidden: isSystemField(key, field) && key !== model.primaryKey && key !== 'createdAt',
+        }));
 }
 
 export function CrudHubList({
@@ -126,6 +130,7 @@ export function CrudHubList({
     onStateChange,
     onNavigate,
     canWrite = true,
+    newButton = true,
     basePath = CRUDHUB_PATH,
     apiBasePath = CRUDHUB_API,
     className,
@@ -150,7 +155,7 @@ export function CrudHubList({
         return () => clearTimeout(t);
     }, [searchInput, state.search, onStateChange]);
 
-    const { flashIds, flash } = useRowFlash();
+    const { flashIds, flash } = useFlashIds();
     const { copy } = useClipboard();
     const [deleteTarget, setDeleteTarget] = useState<Row | null>(null);
     const [actionTarget, setActionTarget] = useState<{ key: string; rows: Row[] } | null>(null);
@@ -169,6 +174,7 @@ export function CrudHubList({
             return request<ListResponse>(`${apiPath}?${params}`, { signal: await getStableQuerySignal(context) });
         },
         placeholderData: keepPreviousData,
+        meta: { errorPresentation: 'local' },
     });
     const rows = list.data?.data ?? [];
     const total = list.data?.pagination.total ?? 0;
@@ -182,7 +188,7 @@ export function CrudHubList({
             toast.success(`${model.displayName} deleted`);
             invalidate();
         },
-        onError: (error: Error) => toast.error(error.message || 'Delete failed'),
+        onError: (error: Error) => toast.error(error.message || 'It was not deleted'),
     });
 
     const runAction = useMutation({
@@ -202,8 +208,8 @@ export function CrudHubList({
         onSuccess: ({ done, failed, targets }, { key }) => {
             const title = model.actions.find((a) => a.key === key)?.title ?? key;
             if (targets.length === 1) {
-                if (failed) toast.error(`${title} failed`);
-                else toast.success(title);
+                if (failed) toast.error(`${title}: it did not work`);
+                else toast.success(`${title}: done`);
             } else {
                 toast[failed ? 'warning' : 'success'](`${title}: ${done} done${failed ? `, ${failed} failed` : ''}`);
             }
@@ -239,20 +245,18 @@ export function CrudHubList({
 
     // ── Columns ─────────────────────────────────────────────
     const columns = useMemo(() => {
-        const keys =
-            model.listFields ??
-            Object.entries(model.fields)
-                .filter(([, f]) => f.tableConfig?.visible !== false)
-                .sort(([, a], [, b]) => (a.tableConfig?.order ?? 999) - (b.tableConfig?.order ?? 999))
-                .map(([k]) => k);
-        const defs: DataTableColumnDef<Row>[] = keys.map((key) => {
+        // A model with no title field still has one column worth opening the record from
+        const lead = model.titleField ?? model.searchField;
+        const defs: DataTableColumnDef<Row>[] = listColumns(model).map(({ key, hidden }) => {
             const field = model.fields[key];
+            const number = ['number', 'integer', 'float'].includes(field?.type ?? '');
             return {
                 key,
-                header: field?.uiConfig?.label ?? key.charAt(0).toUpperCase() + key.slice(1),
+                header: fieldLabel(key, field),
                 sortable: field?.sortable ?? false,
                 width: field?.tableConfig?.colWidth,
-                visible: remembered.columns?.[key],
+                align: number ? 'right' : undefined,
+                visible: remembered.columns?.[key] ?? !hidden,
                 cell: ({ row, value }) => (
                     <CrudHubCell
                         entity={model.entity}
@@ -260,8 +264,8 @@ export function CrudHubList({
                         field={field}
                         value={value}
                         row={row}
-                        titleHref={key === model.titleField ? paths.view(String(row[pk])) : undefined}
-                        editHref={key === model.titleField && can.edit ? editPath(row) : undefined}
+                        titleHref={key === lead ? paths.view(String(row[pk])) : undefined}
+                        editHref={key === lead && can.edit ? editPath(row) : undefined}
                         onNavigate={onNavigate}
                         onCopy={() => copyId(row)}
                     />
@@ -279,12 +283,12 @@ export function CrudHubList({
                 onClick: (row: Row) => startAction(action.key, [row]),
             })),
             {
-                label: 'View',
+                label: model.routes?.view ? 'Open its page' : 'View',
                 icon: Eye,
                 separator: model.actions.length > 0,
                 onClick: (row) => onNavigate(viewPath(row)),
             },
-            { label: 'Edit', icon: Edit2, hidden: () => !can.edit, onClick: (row) => onNavigate(editPath(row)) },
+            { label: 'Edit', icon: Pencil, hidden: () => !can.edit, onClick: (row) => onNavigate(editPath(row)) },
             { label: 'Copy ID', icon: Copy, separator: true, onClick: (row) => void copyId(row) },
             {
                 label: 'Delete',
@@ -310,7 +314,7 @@ export function CrudHubList({
         [state.page, perPage, total],
     );
 
-    const { table, getSelectedRows, clearSelection } = useDataTable<Row>({
+    const { table, clearSelection } = useDataTable<Row>({
         data: rows,
         columns,
         getRowId: (row) => String(row[pk] ?? ''),
@@ -350,55 +354,56 @@ export function CrudHubList({
         }));
 
     const searchable = Boolean(model.searchField);
-    const emptyMessage = state.search
-        ? `No results for “${state.search}”`
-        : `No ${model.displayNamePlural.toLowerCase()} yet`;
+    const plural = model.displayNamePlural.toLowerCase();
+    const singular = model.displayName.toLowerCase();
+    const newRecord = can.create ? (
+        <Button onClick={() => onNavigate(paths.create)}>
+            <Plus className="draw-line" />
+            New {singular}
+        </Button>
+    ) : undefined;
+
+    if (list.isError && !list.data) {
+        return (
+            <LoadFailed
+                what={`The ${model.displayNamePlural.toLowerCase()}`}
+                error={list.error}
+                onRetry={() => void list.refetch()}
+            />
+        );
+    }
 
     return (
-        <div className={clsx('space-y-3', className)}>
+        <div className={cn('flex min-w-0 flex-col gap-4', className)}>
+            {list.isError && (
+                <LoadFailed
+                    what="The latest rows"
+                    error={list.error}
+                    retrying={list.isFetching}
+                    onRetry={() => void list.refetch()}
+                />
+            )}
             <DataTable
                 table={table}
                 isLoading={list.isPending}
                 isFetching={list.isFetching && !list.isPending}
                 flashRowIds={flashIds}
-                emptyMessage={emptyMessage}
-                onRowClick={(row) => onNavigate(viewPath(row))}
-                toolbarLeft={
-                    <div className="flex items-center gap-2">
-                        <input
-                            type="search"
-                            value={searchInput}
-                            disabled={!searchable}
-                            title={searchable ? undefined : 'This model has no searchable field'}
-                            onChange={(e) => setSearchInput(e.target.value)}
-                            placeholder={
-                                searchable ? `Search ${model.displayNamePlural.toLowerCase()}…` : 'No searchable field'
-                            }
-                            aria-label="Search"
-                            className="h-9 w-64 rounded-md bg-background px-3 text-sm ring-1 ring-border placeholder:text-muted-foreground focus:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60"
-                        />
-                        {state.search && (
-                            <button
-                                type="button"
-                                onClick={() => onStateChange({ search: '', page: 1 })}
-                                className="inline-flex h-9 items-center gap-1 rounded-md px-2 text-sm text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                            >
-                                <X className="h-3.5 w-3.5" /> Reset
-                            </button>
-                        )}
-                    </div>
+                emptyMessage={state.search ? `No ${plural} match “${state.search}”` : `No ${plural} yet`}
+                emptyDescription={state.search || !can.create ? undefined : `Add the first one and it shows up here.`}
+                emptyAction={state.search ? undefined : newRecord}
+                // The row and its name lead to the same place; a model's own page is in the row's menu
+                onRowClick={(row) => onNavigate(paths.view(String(row[pk])))}
+                showSearch={searchable}
+                searchValue={searchable ? searchInput : undefined}
+                onSearchChange={searchable ? setSearchInput : undefined}
+                searchPlaceholder={
+                    model.searchField
+                        ? `Search by ${fieldLabel(model.searchField, model.fields[model.searchField]).toLowerCase()}`
+                        : undefined
                 }
-                toolbarRight={
-                    can.create ? (
-                        <button
-                            type="button"
-                            onClick={() => onNavigate(paths.create)}
-                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-3 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                        >
-                            <Plus className="h-4 w-4" /> New
-                        </button>
-                    ) : undefined
-                }
+                toolbarRight={newButton ? newRecord : undefined}
+                compact={remembered.compact}
+                onCompactChange={(compact) => writeRemembered(model.entity, { compact })}
                 bulkActions={bulkActions.length ? bulkActions : undefined}
                 pagination={pagination}
                 onPaginationChange={(next) => {
@@ -409,25 +414,12 @@ export function CrudHubList({
                 showPagination
             />
 
-            {list.isError && (
-                <div
-                    role="alert"
-                    className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
-                >
-                    {(list.error as Error).message || 'Could not load rows'}
-                </div>
-            )}
-
             <ConfirmDialog
                 open={deleteTarget !== null}
                 onOpenChange={(open) => !open && setDeleteTarget(null)}
                 tone="destructive"
-                title={`Delete ${model.displayName.toLowerCase()}?`}
-                description={
-                    deleteTarget
-                        ? `“${rowTitle(model, deleteTarget)}” will be deleted. This action cannot be undone.`
-                        : undefined
-                }
+                title={`Delete this ${singular}?`}
+                description={deleteTarget ? `“${rowTitle(model, deleteTarget)}” will be gone for good.` : undefined}
                 confirmLabel="Delete"
                 onConfirm={() => {
                     if (deleteTarget) remove.mutate(String(deleteTarget[pk]));
@@ -442,15 +434,14 @@ export function CrudHubList({
                 title={model.actions.find((a) => a.key === actionTarget?.key)?.title}
                 description={
                     model.actions.find((a) => a.key === actionTarget?.key)?.confirm ??
-                    `Run this on ${actionTarget?.rows.length ?? 0} row(s)?`
+                    `This runs on ${actionTarget?.rows.length === 1 ? `one ${singular}` : `${actionTarget?.rows.length ?? 0} ${plural}`}.`
                 }
-                confirmLabel="Run"
+                confirmLabel={model.actions.find((a) => a.key === actionTarget?.key)?.title ?? 'Run'}
                 onConfirm={() => {
                     if (actionTarget) runAction.mutate(actionTarget);
                     setActionTarget(null);
                 }}
             />
-            {getSelectedRows().length > 0 && <span className="sr-only">{getSelectedRows().length} selected</span>}
         </div>
     );
 }

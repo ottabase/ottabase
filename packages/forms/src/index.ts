@@ -18,6 +18,7 @@ export type { OttaModelClass } from './utils/modelConfig';
 export type {
     FormFieldType,
     FormFieldProps,
+    FieldGroupConfig,
     ModelConfig,
     CrudViewMode,
     ModelCrudProps,

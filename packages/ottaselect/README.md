@@ -1,378 +1,172 @@
 # @ottabase/ottaselect
 
-A select component that accepts **any object format** and always returns a standardized output. Perfect for React
-applications with dynamic data sources and CrudHub integration.
-
-## Key Features
-
-- **Flexible Input** - Accepts any object with `id` and `name`/`label`/`title` properties
-- **Standardized Output** - Always returns normalized `{ id, name, ...originalProps }` format
-- **Single and Multi-select modes** - Choose between selecting one item or multiple items
-- **Custom Renderers** - Customize how items and selected values are displayed (flags, avatars, badges)
-- **Chip Display** - Multi-select shows chips with overflow: "Apple, Banana +2 more"
-- **Size Variants** - `xs`, `sm`, `md`, and `lg`; whitespace follows theme vars (`--spacing-element`, `--radius`) at
-  damped strength while type stays fixed per size
-- **Pagination Support** - Selected items persist even when not in current API response
-- **Real-time search** - Debounced search with client-side or server-side filtering
-- **CrudHub Integration** - Built-in async collection fetching support
-- **Loading & Error states** - Beautiful loading indicators and error handling
-- **Keyboard navigation** - Full keyboard support (Arrow keys, Enter, Escape)
-- **Create options** - `onCreate` adds a "Create" row for search text that matches nothing, in either mode
-- **Tags input** - `OttaTagsInput`: a Design System field of tags, picked from suggestions or typed in
-- **Dark mode** - Full dark mode support with Tailwind CSS
-
-## Installation
-
-```bash
-pnpm add @ottabase/ottaselect
-```
-
-## Quick Start
+This package is a select you can search, for one choice or several, and a field for tags. Use it when the list is long,
+comes from the server, or may grow while people type. For a short fixed list, `Select` from
+[`@ottabase/ui`](../ui/README.md) is lighter.
 
 ```tsx
 import { OttaSelect, type OttaSelectItem } from '@ottabase/ottaselect';
 import { useState } from 'react';
 
 const products = [
-    { id: '1', name: 'Apple', category: 'Fruit', price: 2.99 },
-    { id: '2', name: 'Banana', category: 'Fruit', price: 1.99 },
+    { id: 1, name: 'Apple', price: 2.99 },
+    { id: 2, name: 'Banana', price: 1.99 },
 ];
 
-function MyComponent() {
-    const [value, setValue] = useState<OttaSelectItem | null>(null);
-
+export function ProductPicker() {
+    const [product, setProduct] = useState<OttaSelectItem | null>(null);
     return (
         <OttaSelect
-            mode="single"
-            size="md"
+            aria-label="Product"
             items={products}
-            value={value}
-            onChange={setValue}
-            placeholder="Select a product"
+            value={product}
+            onChange={(picked) => setProduct(picked as OttaSelectItem | null)}
         />
     );
 }
 ```
 
-## Sizing
+Items are any objects with an `id` and a `name`, `label` or `title`. You always get back your whole object, with `id`
+and `name` as strings. The demo at `/demo/ottaselect` shows every kind.
 
-`OttaSelect` supports four sizes: `xs`, `sm`, `md`, and `lg`.
+To install it, add `"@ottabase/ottaselect": "workspace:*"` to your app. Tailwind must scan `packages/ottaselect/src`,
+which the web app already does for all packages.
 
-- `xs` is useful for compact toolbars and dense filter rows.
-- `md` is the default and matches the existing control size.
-- Whitespace (paddings, min-height) follows the brand's `--spacing-element` at half strength, and corner rounding
-  follows `--radius`, so controls breathe with the active theme. Font and icon sizes are fixed per variant and never
-  scale with spacing — a spacious theme widens a control's padding, not its text.
+## Let people pick several
 
 ```tsx
-<OttaSelect size="xs" items={items} placeholder="Ultra compact" />
-<OttaSelect size="sm" items={items} placeholder="Compact" />
-<OttaSelect size="md" items={items} placeholder="Default" />
-<OttaSelect size="lg" items={items} placeholder="Comfortable" />
+<OttaSelect
+    mode="multiple"
+    items={products}
+    value={picked}
+    onChange={(next) => setPicked(next as OttaSelectItem[] | null)}
+/>
 ```
 
-## Custom Renderers
+The picked items show as chips, with "+2 more" when they do not fit. Set `showChips={false}` for "3 items selected"
+instead. When nothing is left, `onChange` may give you `null` or an empty list, so treat both as empty.
 
-### Custom Item Display (flags, avatars, badges)
+## Load the options from the server
 
 ```tsx
-import { OttaSelect, type ItemRendererProps } from '@ottabase/ottaselect';
+import { useApiClient } from '@ottabase/ottaorm/client';
+import { useCallback } from 'react';
 
-const countries = [
-    { id: 'us', name: 'United States', flag: '🇺🇸', code: 'US' },
-    { id: 'uk', name: 'United Kingdom', flag: '🇬🇧', code: 'GB' },
-    { id: 'jp', name: 'Japan', flag: '🇯🇵', code: 'JP' },
-];
-
-// Custom renderer for dropdown items
-const CountryRenderer = ({ item }: ItemRendererProps) => (
-    <div className="flex items-center gap-2 flex-1">
-        <span className="text-lg">{item.flag}</span>
-        <span>{item.name}</span>
-        <span className="text-xs text-gray-500 ml-auto">{item.code}</span>
-    </div>
-);
-
-function CountrySelect() {
-    const [country, setCountry] = useState(null);
+export function AuthorPicker({ author, onPick }: Props) {
+    const api = useApiClient();
+    const search = useCallback(
+        async (text: string) => {
+            const query = new URLSearchParams({ perPage: '20', ...(text && { search: text }) });
+            const answer = await api<{ data: OttaSelectItem[] }>(`/api/ottaorm/authors?${query}`);
+            return answer.data;
+        },
+        [api],
+    );
 
     return (
         <OttaSelect
-            mode="single"
-            items={countries}
-            value={country}
-            onChange={setCountry}
-            renderItem={CountryRenderer}
-            renderValue={(item) => (
-                <span>
-                    {item.flag} {item.name}
-                </span>
-            )}
+            aria-label="Author"
+            fetchCollection={search}
+            value={author}
+            onChange={(picked) => onPick(picked as OttaSelectItem | null)}
         />
     );
 }
 ```
 
-### User Select with Avatar
+- Keep `fetchCollection` the same between renders, with `useCallback` or outside the component. A new function loads the
+  list again while the menu is open.
+- It is called when the menu opens and 300 ms after the last key. Change that with `searchDebounceMs`. A slow older
+  answer never replaces a newer one.
+- What is picked stays in the menu, also when the answer does not contain it. It comes first unless you set
+  `showSelectedFirst={false}`.
+- When your function throws an `Error`, people see its message. `errorMessage` is for anything else that is thrown.
 
-```tsx
-const users = [
-    { id: 'u1', name: 'John Doe', avatar: '👨‍💼', role: 'Admin' },
-    { id: 'u2', name: 'Jane Smith', avatar: '👩‍💻', role: 'Editor' },
-];
+## Let people add an option
 
-const UserRenderer = ({ item }: ItemRendererProps) => (
-    <div className="flex items-center gap-2 flex-1">
-        <span>{item.avatar}</span>
-        <span className="truncate">{item.name}</span>
-        <span className="text-xs bg-blue-100 px-1.5 rounded">{item.role}</span>
-    </div>
-);
-
-<OttaSelect
-    items={users}
-    renderItem={UserRenderer}
-    renderValue={(item) => (
-        <span>
-            {item.avatar} {item.name}
-        </span>
-    )}
-/>;
-```
-
-## Multi-Select with Chip Display
-
-Multi-select automatically shows selected items as chips with overflow handling:
-
-```
-┌─────────────────────────────────────────────────┐
-│ [🍎 Apple ✕] [🍌 Banana ✕] +3 more              ▼ │
-└─────────────────────────────────────────────────┘
-```
-
-```tsx
-const [fruits, setFruits] = useState<OttaSelectItem[] | null>(null);
-
-<OttaSelect
-    mode="multiple"
-    items={fruitsAndVegetables}
-    value={fruits}
-    onChange={setFruits}
-    showChips={true} // Default: true
-/>;
-```
-
-### Disable Chips (use "N items selected")
+With `onCreate`, text that matches no option exactly gets a "Create" row. Return the new item to pick it, or `null` to
+refuse. A promise works too.
 
 ```tsx
 <OttaSelect
-    mode="multiple"
-    showChips={false} // Shows "3 items selected" instead
-/>
-```
-
-## Pagination Support
-
-Selected items persist even when not in the current API response - perfect for paginated APIs:
-
-```tsx
-// API only returns first 10 items, but selected items stay visible
-const [selected, setSelected] = useState([
-    { id: '100', name: 'India', flag: '🇮🇳' }, // Not in API response
-    { id: '200', name: 'Brazil', flag: '🇧🇷' }, // Not in API response
-]);
-
-<OttaSelect
-    mode="multiple"
-    fetchCollection={async (search) => {
-        // Returns only first 10 matches
-        const res = await fetch(`/api/countries?search=${search}&limit=10`);
-        return res.json();
-    }}
-    value={selected}
-    onChange={setSelected}
-    showSelectedFirst={true} // Selected items appear at top
-/>;
-```
-
-**Result**: India and Brazil stay visible at the top of the dropdown even though the API doesn't return them!
-
-## Async Fetch (API/CrudHub)
-
-```tsx
-async function fetchUsers(searchQuery: string) {
-    const response = await fetch(`/api/users?search=${searchQuery}`);
-    return response.json();
-}
-
-<OttaSelect
-    mode="single"
-    fetchCollection={fetchUsers}
-    value={selectedUser}
-    onChange={setSelectedUser}
-    searchDebounceMs={300}
-    loadingMessage="Loading users..."
-    errorMessage="Failed to load users"
-/>;
-```
-
-## Creating Options
-
-With `onCreate`, a search that names no option exactly (case and surrounding spaces ignored) offers a "Create" row after
-the matches; Enter on a search with no matches creates too. Return the new item and it is selected (added, in multiple
-mode); return `null` to refuse; a promise works, for a POST. `createLabel` changes the row's text.
-
-```tsx
-<OttaSelect
-    mode="multiple"
     items={topics}
-    value={value}
-    onChange={setValue}
-    onCreate={async (label) => {
-        const topic = await api.topics.create({ name: label });
-        setTopics((current) => [...current, topic]);
-        return topic;
-    }}
+    value={topic}
+    onChange={(next) => setTopic(next as OttaSelectItem | null)}
+    onCreate={async (name) => saveTopic(name)}
 />
 ```
 
-## Tags Input
+`createLabel(text)` changes the words. It needs the search field, so it does nothing with `searchable={false}`.
 
-`OttaTagsInput` is a field of tags: pick from suggestions or type something new. It looks like an `@ottabase/ui` `Input`
-(36px, the strong edge, the field focus halo from `@ottabase/ui/styles.css`, which it gets through its `data-slot`s) and
-each tag is a Design System Tag chip.
+## Change how things look
+
+| Prop                                          | What it draws                                                                  |
+| --------------------------------------------- | ------------------------------------------------------------------------------ |
+| `renderItem({ item, isSelected, isFocused })` | The content of a row. The check and the highlight stay                         |
+| `renderValue(item)`                           | The picked item in the field                                                   |
+| `renderChip(item)`                            | The text of a chip                                                             |
+| `groupBy(item)`                               | The heading an item stands under. Groups come in the order of their first item |
+| `header`, `footer`                            | Something of yours above or below the list                                     |
+
+These are functions, not components, so do not call hooks in them. For CSS, the parts carry `data-slot`: `otta-select`,
+`select-trigger`, `chip`, `otta-select-menu`, `otta-select-option` and `otta-select-create`.
+
+## Collect tags
+
+`OttaTagsInput` is a field of tags, picked from suggestions or typed.
 
 ```tsx
 import { OttaTagsInput, type OttaSelectItem } from '@ottabase/ottaselect';
+import { useState } from 'react';
 
-const [tags, setTags] = useState<OttaSelectItem[]>([]);
-
-<label htmlFor="topics">Topics</label>
-<OttaTagsInput id="topics" items={topics} value={tags} onChange={setTags} maxTags={6} />
-```
-
-- **Typing** filters the suggestions, exact and prefix matches first, "Create" last. Enter takes the highlighted row,
-  which starts on the best match, so a prefix picks the existing tag rather than minting a near duplicate.
-- **A comma** (`delimiters`) commits the text exactly as typed; **a paste** with commas or line breaks adds each part.
-- **Backspace** on an empty field highlights the last tag, and a second press removes it. Left and Right walk the tags,
-  Delete removes the highlighted one, and each tag has a remove button.
-- **`onCreate`** turns typed text into a tag (await a POST, or return `null` to refuse; refused text stays in the
-  field). Without it a new tag is `{ id: text, name: text }`. `creatable={false}` allows only suggestions.
-- **`fetchCollection`** loads suggestions from an API, debounced (`searchDebounceMs`).
-- `maxTags` (the field shows `n/max`), `name` (each tag id is submitted under it), `disabled`, `aria-invalid`,
-  `renderTag`, `renderItem`, `placeholder` and the messages are props. `value`/`onChange` control it, or use
-  `defaultValue` and let it hold the tags.
-- The input is an ARIA combobox over a listbox, and every add and remove is announced in a polite live region.
-
-## Props Reference
-
-```typescript
-interface OttaSelectProps {
-    // Mode
-    mode?: 'single' | 'multiple'; // Default: 'single'
-
-    // Value
-    value?: OttaSelectItem | OttaSelectItem[] | null;
-    onChange?: (value: OttaSelectItem | OttaSelectItem[] | null) => void;
-
-    // Data source
-    items?: OttaSelectInputItem[];
-    fetchCollection?: (searchQuery: string) => Promise<OttaSelectInputItem[]>;
-
-    // Creating options (needs searchable)
-    onCreate?: (label: string) => OttaSelectInputItem | null | Promise<OttaSelectInputItem | null>;
-    createLabel?: (label: string) => React.ReactNode; // Default: Create "label"
-
-    // Search
-    searchable?: boolean; // Default: true
-    searchDebounceMs?: number; // Default: 300
-    searchPlaceholder?: string; // Default: 'Search...'
-
-    // UI
-    size?: 'xs' | 'sm' | 'md' | 'lg'; // Default: 'md'
-    placeholder?: string; // Default: 'Select an option'
-    disabled?: boolean; // Default: false
-    clearable?: boolean; // Default: true
-    header?: React.ReactNode;
-    footer?: React.ReactNode;
-
-    // Custom Rendering
-    renderItem?: (props: ItemRendererProps) => React.ReactNode;
-    renderValue?: (item: OttaSelectItem) => React.ReactNode;
-    renderChip?: (item: OttaSelectItem) => React.ReactNode;
-
-    // Display
-    showChips?: boolean; // Default: true (multi-select chip display)
-    showSelectedFirst?: boolean; // Default: true (selected items at top)
-    maxDisplayItems?: number; // Default: 100
-
-    // Messages
-    emptyMessage?: string; // Default: 'No options found'
-    loadingMessage?: string; // Default: 'Loading...'
-    errorMessage?: string; // Default: 'Error loading options'
-
-    // Styling
-    className?: string;
-    dropdownClassName?: string;
+export function Topics({ known }: { known: OttaSelectItem[] }) {
+    const [tags, setTags] = useState<OttaSelectItem[]>([]);
+    return (
+        <>
+            <label htmlFor="topics">Topics</label>
+            <OttaTagsInput id="topics" items={known} value={tags} onChange={setTags} maxTags={6} />
+        </>
+    );
 }
 ```
 
-## TypeScript Types
+- Enter takes the highlighted suggestion, which starts on the best match. A comma keeps the text exactly as typed, and a
+  pasted list becomes one tag for each part.
+- Backspace in an empty field marks the last tag, and a second press removes it.
+- A new tag is `{ id: text, name: text }`, unless `onCreate` returns something else. `creatable={false}` allows only the
+  suggestions.
+- With `name`, the ids are submitted with an ordinary form.
 
-```typescript
-// Output item - original object with normalized id and name
-interface OttaSelectItem extends Record<string, any> {
-    id: string; // Normalized to string
-    name: string; // Normalized from name/label/title
-}
+## Reference
 
-// Custom renderer props
-interface ItemRendererProps {
-    item: OttaSelectItem;
-    isSelected: boolean;
-    isFocused: boolean;
-}
-```
+`OttaSelect`:
 
-## Flexible Input Formats
+| Prop                               | Default    | What it does                                            |
+| ---------------------------------- | ---------- | ------------------------------------------------------- |
+| `mode`                             | `single`   | `single` or `multiple`                                  |
+| `value`, `onChange`                |            | What is picked. Without `onChange` it cannot be changed |
+| `size`                             | `md`       | `xs`, `sm`, `md` or `lg`: 28, 32, 36 or 44 pixels high  |
+| `searchable`, `clearable`          | `true`     | The search field, and the button to empty it            |
+| `placeholder`, `searchPlaceholder` | In English | The words in the empty fields                           |
+| `maxDisplayItems`                  | 100        | How many rows are drawn. The menu says how many remain  |
+| `className`, `dropdownClassName`   |            | Classes for the field and the menu                      |
 
-The component accepts any object with `id` and one of `name`/`label`/`title`:
+`emptyMessage`, `loadingMessage` and `errorMessage` change what the menu says. `disabled`, `id` and the `aria-`
+attributes for a label, a description and an error go to the field.
 
-```typescript
-// All of these work:
-const items1 = [{ id: 1, name: 'Item' }];
-const items2 = [{ id: 'abc', label: 'Item' }];
-const items3 = [{ id: '123', title: 'Item' }];
+`OttaTagsInput`:
 
-// Complex objects are preserved:
-const items4 = [
-    {
-        id: 'prod-1',
-        name: 'Product',
-        price: 99.99,
-        metadata: { color: 'blue' },
-        tags: ['new', 'featured'],
-    },
-];
-```
+| Prop                                  | Default | What it does                                         |
+| ------------------------------------- | ------- | ---------------------------------------------------- |
+| `value` or `defaultValue`, `onChange` |         | The tags, held by you or by the field                |
+| `items` or `fetchCollection`          |         | Suggestions                                          |
+| `creatable`                           | `true`  | Whether typed text can become a tag                  |
+| `maxTags`                             |         | The most it takes. The field shows how many are used |
+| `maxSuggestions`                      | 50      | The most it suggests                                 |
+| `delimiters`                          | `[',']` | Keys that end a tag, besides Enter                   |
+| `renderTag(item)`, `renderItem(item)` |         | Your own content                                     |
 
-## Keyboard Navigation
+## Keyboard
 
-- **Arrow Down/Up**: Navigate through items
-- **Enter**: Select focused item
-- **Escape**: Close dropdown
-- **Space/Enter** (on trigger): Open dropdown
-
-## Dark Mode
-
-The component fully supports dark mode via Tailwind's `dark:` variant:
-
-```css
-/* globals.css: class-based dark mode comes with @ottabase/ui-tailwind; name the package to scan */
-@import '@ottabase/ui-tailwind/styles/tailwind.base.css';
-@source '../../packages/ottaselect/src';
-```
-
-## License
-
-MIT
+Space, Enter or an arrow opens the menu. Arrows move, typing searches, and Enter picks. Escape closes only the menu, so
+a dialog around it stays open. After one choice the menu closes. With several it stays open.

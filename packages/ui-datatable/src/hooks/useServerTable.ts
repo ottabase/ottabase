@@ -4,8 +4,8 @@
 // Server-side data table integrating with OttaORM CRUD API
 // ============================================================
 
-import { useQuery } from '@tanstack/react-query';
-import { useCallback, useMemo, useState } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
     DataTablePaginationState,
     DataTableSortingState,
@@ -14,33 +14,40 @@ import type {
 } from '../types';
 import { useDataTable } from './useDataTable';
 
-interface PaginatedResponse<T> {
+/** A page of `GET /api/ottaorm/:entity` */
+interface PageResponse<T> {
     data: T[];
-    total: number;
-    page: number;
-    perPage: number;
-    totalPages: number;
-    hasNextPage: boolean;
-    hasPrevPage: boolean;
+    pagination: { total: number };
 }
 
 /**
  * Server-side data table hook that integrates with OttaORM's paginated API.
  *
  * Handles fetching, pagination, sorting, and search against the standard
- * `/api/ottaorm/{entity}` endpoints.
+ * `/api/ottaorm/{entity}` endpoints. Every request goes through `fetcher`, so the app's
+ * own client keeps its sign-in, its organization and its errors.
  *
  * @example
  * ```tsx
- * const { table, isLoading, pagination, setSearchQuery } = useServerTable<TodoType>({
+ * const { table, isLoading, isFetching, pagination, searchQuery, setSearchQuery } = useServerTable<TodoType>({
  *     entityName: 'todos',
  *     columns,
+ *     fetcher: useApiClient(), // '@ottabase/ottaorm/client'
  *     perPage: 20,
  *     defaultSort: 'createdAt',
  *     defaultSortDirection: 'desc',
  * });
  *
- * return <DataTable table={table} isLoading={isLoading} pagination={pagination} />;
+ * return (
+ *     <DataTable
+ *         table={table}
+ *         isLoading={isLoading}
+ *         isFetching={isFetching}
+ *         pagination={pagination}
+ *         searchValue={searchQuery}
+ *         onSearchChange={setSearchQuery}
+ *     />
+ * );
  * ```
  */
 export function useServerTable<TData extends Record<string, unknown>>(
@@ -49,18 +56,15 @@ export function useServerTable<TData extends Record<string, unknown>>(
     const {
         entityName,
         columns,
+        fetcher,
         perPage = 10,
         defaultSort,
         defaultSortDirection = 'asc',
         enableRowSelection = false,
         initialColumnVisibility = {},
         getRowId,
-        apiPath,
-        fetchFn = fetch,
-        pageSizeOptions,
+        apiPath = `/api/ottaorm/${entityName}`,
     } = options;
-
-    const basePath = apiPath ?? `/api/ottaorm/${entityName}`;
 
     // ── Server state ─────────────────────────────────────────
 
@@ -76,53 +80,56 @@ export function useServerTable<TData extends Record<string, unknown>>(
 
     const [searchQuery, setSearchQueryState] = useState('');
 
-    // ── Build query params ───────────────────────────────────
+    // ── Build the question ───────────────────────────────────
 
-    const queryParams = useMemo(() => {
-        const params: Record<string, string> = {
-            limit: String(pagination.perPage),
-            offset: String((pagination.page - 1) * pagination.perPage),
-        };
+    const url = useMemo(() => {
+        // Not limit/offset: the route counts the whole list only for a page
+        const params = new URLSearchParams({ page: String(pagination.page), perPage: String(pagination.perPage) });
 
         if (serverSorting) {
-            params.orderBy = serverSorting.column;
-            params.orderDirection = serverSorting.direction;
+            params.set('orderBy', serverSorting.column);
+            params.set('orderDirection', serverSorting.direction);
         }
 
         if (searchQuery) {
-            params.search = searchQuery;
+            params.set('search', searchQuery);
         }
 
-        return params;
-    }, [pagination.page, pagination.perPage, serverSorting, searchQuery]);
+        return `${apiPath}?${params}`;
+    }, [apiPath, pagination.page, pagination.perPage, serverSorting, searchQuery]);
 
     // ── Data fetching ────────────────────────────────────────
-
-    const queryKey = useMemo(() => ['ottaorm', entityName, 'list', queryParams], [entityName, queryParams]);
 
     const {
         data: response,
         isLoading,
+        isFetching,
+        isPlaceholderData,
         error,
         refetch,
-    } = useQuery<PaginatedResponse<TData>>({
-        queryKey,
-        queryFn: async () => {
-            const url = new URL(basePath, window.location.origin);
-            (Object.entries(queryParams) as [string, string][]).forEach(([k, v]) => url.searchParams.set(k, v));
-
-            const res = await fetchFn(url.toString());
-            if (!res.ok) {
-                throw new Error(`Failed to fetch ${entityName}: ${res.statusText}`);
-            }
-            return res.json();
+    } = useQuery({
+        // Under the entity's name, so what the model hooks invalidate after a write is asked again here too
+        queryKey: [entityName, 'list', 'table', url],
+        queryFn: async (context) => {
+            // Read the signal a moment later: StrictMode's trial mount is over by then and cancels nothing
+            await Promise.resolve();
+            return fetcher(url, { signal: context.signal }) as Promise<PageResponse<TData>>;
         },
+        // The next page replaces the rows and the total when it arrives, not before
+        placeholderData: keepPreviousData,
     });
 
     // ── Derived data ─────────────────────────────────────────
 
     const data = useMemo(() => response?.data ?? [], [response]);
-    const total = response?.total ?? 0;
+    const total = response?.pagination.total ?? 0;
+
+    // The rows of the last page can go away (deleted, or by someone else): step back to the page that is last now
+    const answered = response !== undefined && !isPlaceholderData;
+    const lastPage = Math.max(1, Math.ceil(total / pagination.perPage));
+    useEffect(() => {
+        if (answered && pagination.page > lastPage) setPagination((prev) => ({ ...prev, page: lastPage }));
+    }, [answered, pagination.page, lastPage]);
 
     // Keep total synced with server response
     const currentPagination = useMemo(() => ({ ...pagination, total }), [pagination, total]);
@@ -133,11 +140,16 @@ export function useServerTable<TData extends Record<string, unknown>>(
         setPagination(newPagination);
     }, []);
 
-    // ── Search handler ───────────────────────────────────────
+    // ── Search and sort handlers ─────────────────────────────
+    // Another answer starts at its first page
 
     const setSearchQuery = useCallback((query: string) => {
         setSearchQueryState(query);
-        // Reset to first page on search
+        setPagination((prev) => ({ ...prev, page: 1 }));
+    }, []);
+
+    const handleSortingChange = useCallback((sorting: DataTableSortingState | null) => {
+        setServerSorting(sorting);
         setPagination((prev) => ({ ...prev, page: 1 }));
     }, []);
 
@@ -154,16 +166,16 @@ export function useServerTable<TData extends Record<string, unknown>>(
         manualPagination: true,
         manualFiltering: true,
         sorting: serverSorting,
-        onSortingChange: setServerSorting,
+        onSortingChange: handleSortingChange,
         pagination: currentPagination,
         onPaginationChange: handlePaginationChange,
         rowCount: total,
-        pageSizeOptions,
     });
 
     return {
         ...tableResult,
         isLoading,
+        isFetching,
         error: error as Error | null,
         refetch,
         searchQuery,

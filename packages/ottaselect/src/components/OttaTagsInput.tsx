@@ -1,7 +1,8 @@
-import { Highlight, useDebouncedValue } from '@ottabase/ui';
-import { clsx } from 'clsx';
-import { Loader2, Plus, X } from 'lucide-react';
+import { cn, GlideMarker, Highlight, Spinner, useDebouncedValue, useGlide } from '@ottabase/ui';
+import { Plus } from 'lucide-react';
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { PANEL_CLASS, useAnchoredPanel } from './anchored';
+import { Chip, useChipMotion } from './chips';
 import { labelKey, normalizeItem, type OttaCreateResult, type OttaSelectInputItem, type OttaSelectItem } from './items';
 
 /*
@@ -23,8 +24,8 @@ import { labelKey, normalizeItem, type OttaCreateResult, type OttaSelectInputIte
  * announced in a polite live region.
  *
  * Theming hooks: data-slot="tags-input" (the field), "tags-input-control"
- * (the text input), "tags-input-tag" (with data-active), "tags-input-list" and
- * "tags-input-option" (with data-active).
+ * (the text input), "tags-input-tag" holding a "chip" (with data-active),
+ * "tags-input-list" and "tags-input-option" (with data-active).
  */
 
 export interface OttaTagsInputProps {
@@ -123,6 +124,8 @@ export function OttaTagsInput({
     const [announcement, setAnnouncement] = useState('');
 
     const inputRef = useRef<HTMLInputElement>(null);
+    const fieldRef = useRef<HTMLDivElement>(null);
+    const { leaving } = useChipMotion(fieldRef, tags.map((tag) => tag.id).join('|'));
     const baseId = useId();
     const inputId = id ?? `${baseId}-input`;
     const listId = `${baseId}-list`;
@@ -233,10 +236,12 @@ export function OttaTagsInput({
         (index: number) => {
             const tag = tagsRef.current[index];
             if (!tag) return;
+            leaving(tag.id);
             setTags(tagsRef.current.filter((_, at) => at !== index));
             setAnnouncement(`Removed ${tag.name}`);
             setActiveTag(null);
         },
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- `leaving` only reads refs
         [setTags],
     );
 
@@ -381,13 +386,14 @@ export function OttaTagsInput({
     };
 
     return (
-        <div className={clsx('relative w-full', className)}>
+        <div className={cn('relative w-full', className)}>
             <div
+                ref={fieldRef}
                 data-slot="tags-input"
                 data-disabled={disabled ? '' : undefined}
                 aria-invalid={invalid || undefined}
-                className={clsx(
-                    'flex min-h-9 w-full flex-wrap items-center gap-1 rounded-md border bg-card px-1.5 py-1.5 text-sm text-foreground shadow-xs transition duration-fast ease-theme',
+                className={cn(
+                    'relative flex min-h-9 w-full flex-wrap items-center gap-1 rounded-md border bg-card px-1.5 py-1.5 text-sm text-foreground shadow-xs transition duration-fast ease-theme',
                     invalid ? 'border-destructive' : 'border-input',
                     disabled
                         ? 'cursor-not-allowed bg-muted text-faint-foreground'
@@ -408,30 +414,23 @@ export function OttaTagsInput({
                                 key={tag.id || `${tag.name}-${index}`}
                                 data-slot="tags-input-tag"
                                 data-active={activeTag === index ? '' : undefined}
-                                className={clsx(
-                                    'inline-flex h-[22px] min-w-0 max-w-full items-center gap-1 rounded-sm border pl-1.5 text-xs font-medium transition duration-fast ease-theme',
-                                    disabled ? 'pr-1.5' : 'pr-0.5',
-                                    activeTag === index
-                                        ? 'border-[color:var(--focus-ring-color,hsl(var(--ring)))] bg-accent text-accent-foreground'
-                                        : 'border-border bg-muted text-subtle-foreground',
-                                )}
+                                className="flex min-w-0 max-w-full"
                             >
-                                <span className="truncate">{renderTag ? renderTag(tag) : tag.name}</span>
-                                {!disabled && (
-                                    <button
-                                        type="button"
-                                        tabIndex={-1}
-                                        aria-label={`Remove ${tag.name}`}
-                                        className="grid size-4 shrink-0 place-items-center rounded-[3px] text-muted-foreground transition duration-fast ease-theme hover:bg-secondary hover:text-foreground"
-                                        onMouseDown={(event) => event.preventDefault()}
-                                        onClick={() => {
-                                            removeTag(index);
-                                            inputRef.current?.focus();
-                                        }}
-                                    >
-                                        <X aria-hidden="true" className="size-3 [stroke-width:2.25]" />
-                                    </button>
-                                )}
+                                <Chip
+                                    id={tag.id}
+                                    label={tag.name}
+                                    active={activeTag === index}
+                                    onRemove={
+                                        disabled
+                                            ? undefined
+                                            : () => {
+                                                  removeTag(index);
+                                                  inputRef.current?.focus();
+                                              }
+                                    }
+                                >
+                                    {renderTag ? renderTag(tag) : tag.name}
+                                </Chip>
                             </li>
                         ))}
                     </ul>
@@ -472,7 +471,12 @@ export function OttaTagsInput({
                     onPaste={handlePaste}
                 />
                 {creating ? (
-                    <Loader2 aria-hidden="true" className="mr-1 size-3.5 shrink-0 animate-spin text-muted-foreground" />
+                    <Spinner
+                        role={undefined}
+                        aria-label={undefined}
+                        aria-hidden="true"
+                        className="mr-1 size-3.5 text-muted-foreground"
+                    />
                 ) : null}
                 {maxTags !== undefined ? (
                     <span
@@ -485,15 +489,7 @@ export function OttaTagsInput({
             </div>
 
             {listOpen ? (
-                <ul
-                    id={listId}
-                    role="listbox"
-                    data-slot="tags-input-list"
-                    aria-label="Suggestions"
-                    className="absolute inset-x-0 top-full z-50 mt-1 max-h-64 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md animate-in fade-in-0 zoom-in-95 duration-fast"
-                    // Keep focus in the input while a row is clicked
-                    onMouseDown={(event) => event.preventDefault()}
-                >
+                <SuggestionList id={listId} anchorRef={fieldRef}>
                     {options.map((option, index) => (
                         <li
                             key={option.type === 'create' ? '__create' : option.item.id}
@@ -502,10 +498,9 @@ export function OttaTagsInput({
                             aria-selected={index === activeIndex}
                             data-slot="tags-input-option"
                             data-active={index === activeIndex ? '' : undefined}
-                            className={clsx(
-                                'flex cursor-pointer select-none items-center gap-2 rounded-sm px-2.5 py-2 text-sm',
-                                index === activeIndex ? 'bg-muted text-foreground' : 'text-popover-foreground',
-                            )}
+                            data-glide-item=""
+                            data-glide-active={index === activeIndex}
+                            className="flex cursor-pointer select-none items-center gap-2 rounded-sm px-2.5 py-2 text-sm text-popover-foreground"
                             onMouseMove={() => index !== activeIndex && setActiveIndex(index)}
                             onClick={() => choose(option)}
                         >
@@ -542,14 +537,14 @@ export function OttaTagsInput({
                     {showMessage && options.length === 0 ? (
                         <li
                             role="presentation"
-                            className={clsx(
+                            className={cn(
                                 'flex items-center gap-2 px-2.5 py-2 text-sm',
                                 error ? 'text-destructive-text' : 'text-muted-foreground',
                             )}
                         >
                             {loading ? (
                                 <>
-                                    <Loader2 aria-hidden="true" className="size-4 animate-spin" />
+                                    <Spinner role={undefined} aria-label={undefined} aria-hidden="true" />
                                     {loadingMessage}
                                 </>
                             ) : (
@@ -557,13 +552,53 @@ export function OttaTagsInput({
                             )}
                         </li>
                     ) : null}
-                </ul>
+                </SuggestionList>
             ) : null}
 
             <span role="status" aria-live="polite" className="sr-only">
                 {announcement}
             </span>
             {name ? tags.map((tag) => <input key={tag.id} type="hidden" name={name} value={tag.id} />) : null}
+        </div>
+    );
+}
+
+/** The suggestions under the field, with the one highlight that travels between them. */
+function SuggestionList({
+    id,
+    anchorRef,
+    children,
+}: {
+    id: string;
+    anchorRef: React.RefObject<HTMLDivElement | null>;
+    children: React.ReactNode;
+}) {
+    const panelRef = useRef<HTMLDivElement>(null);
+    useAnchoredPanel(anchorRef, panelRef, true);
+    const listRef = useGlide<HTMLUListElement>({ hover: false });
+    return (
+        <div ref={panelRef} className={PANEL_CLASS}>
+            <ul
+                ref={listRef}
+                id={id}
+                role="listbox"
+                data-slot="tags-input-list"
+                aria-label="Suggestions"
+                className="relative isolate min-h-0 flex-1 overflow-y-auto overscroll-contain p-1"
+                // Keep focus in the input while a row is clicked
+                onMouseDown={(event) => event.preventDefault()}
+            >
+                <li role="presentation" className="contents">
+                    <GlideMarker
+                        style={{
+                            borderRadius: 'calc(var(--radius) - 4px)',
+                            backgroundColor: 'hsl(var(--muted))',
+                            transitionDuration: 'var(--duration-fast)',
+                        }}
+                    />
+                </li>
+                {children}
+            </ul>
         </div>
     );
 }

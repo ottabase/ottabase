@@ -60,6 +60,15 @@ export interface FormFieldProps {
     onBlur?: () => void;
 }
 
+/** One part of a form: a heading and the fields under it. */
+export interface FieldGroupConfig {
+    title: string;
+    /** A line about the part, beside or under its heading. */
+    description?: string;
+    /** Field keys, in the order they stand. */
+    fields: string[];
+}
+
 /**
  * Model configuration for CRUD generation
  */
@@ -82,8 +91,11 @@ export interface ModelConfig<T = Record<string, unknown>> {
     defaultSort?: string;
     /** Default sort direction */
     defaultSortDirection?: 'asc' | 'desc';
-    /** Fields to search on */
-    searchFields?: string[];
+    /**
+     * The parts of the form. Fields named in none come last, under "More". Without it a form of ten fields or more is
+     * divided by kind (content, settings, structured data) and a shorter one stays whole.
+     */
+    groups?: FieldGroupConfig[];
     /** Pre-built Zod schema for create mode (auto-generated from fields) */
     zodCreateSchema?: z.ZodObject<any>;
     /** Pre-built Zod schema for update mode (auto-generated from fields) */
@@ -133,6 +145,10 @@ export interface ModelTableProps<T = Record<string, unknown>> {
     data?: T[];
     /** Loading state */
     isLoading?: boolean;
+    /** Asking again with rows on screen: they stay, and a line runs along the top. */
+    isFetching?: boolean;
+    /** Rows to tint for a moment, by id: the ones that just changed. */
+    flashRowIds?: ReadonlySet<string>;
     /** Total count for pagination */
     total?: number;
     /** Current page */
@@ -215,9 +231,9 @@ export interface ModelFormProps<T = Record<string, unknown>> {
     onServerErrorClear?: (field: string) => void;
     /** Fires when the form becomes dirty or clean again (relative to its initial values). */
     onDirtyChange?: (dirty: boolean) => void;
-    /** Keep the submit button disabled until the user changed something. */
+    /** Keep the create button disabled until the user filled something in. An edit form has no save bar until then. */
     disableUntilDirty?: boolean;
-    /** Submit button text; defaults to "Create" / "Save Changes". */
+    /** Submit button text; defaults to "Create" / "Save changes". */
     submitLabel?: string;
     /** Hide the built-in title row (the host renders its own heading). */
     hideHeader?: boolean;
@@ -236,6 +252,8 @@ export interface ModelDetailProps<T = Record<string, unknown>> {
     config: ModelConfig<T>;
     /** Record data to display */
     data: T;
+    /** Leave the title and the buttons to the host. */
+    hideHeader?: boolean;
     /** Edit action handler */
     onEdit?: () => void;
     /** Delete action handler */

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as ottaSelect from '../index';
 
@@ -118,7 +119,7 @@ describe('OttaSelect Component', () => {
 
             expect(root).toHaveAttribute('data-size', 'md');
             expect(root.className).toContain(
-                '[--otta-select-trigger-min-height:calc(1.625rem_+_var(--otta-select-space)*2)]',
+                '[--otta-select-trigger-min-height:calc(1.25rem_+_var(--otta-select-space)*2)]',
             );
             expect(screen.getByRole('button', { name: 'Pick an item' })).toBeTruthy();
         });
@@ -156,7 +157,7 @@ describe('OttaSelect Component', () => {
 
             expect(root).toHaveAttribute('data-size', 'xs');
             expect(root.className).toContain(
-                '[--otta-select-trigger-min-height:calc(1.375rem_+_var(--otta-select-space)*1.25)]',
+                '[--otta-select-trigger-min-height:calc(1.125rem_+_var(--otta-select-space)*1.25)]',
             );
 
             rerender(<ottaSelect.OttaSelect items={realItems} placeholder="Pick an item" size="sm" />);
@@ -164,7 +165,7 @@ describe('OttaSelect Component', () => {
 
             expect(root).toHaveAttribute('data-size', 'sm');
             expect(root.className).toContain(
-                '[--otta-select-trigger-min-height:calc(1.5rem_+_var(--otta-select-space)*1.5)]',
+                '[--otta-select-trigger-min-height:calc(1.25rem_+_var(--otta-select-space)*1.5)]',
             );
 
             rerender(<ottaSelect.OttaSelect items={realItems} placeholder="Pick an item" size="lg" />);
@@ -172,7 +173,7 @@ describe('OttaSelect Component', () => {
 
             expect(root).toHaveAttribute('data-size', 'lg');
             expect(root.className).toContain(
-                '[--otta-select-trigger-min-height:calc(1.75rem_+_var(--otta-select-space)*2.5)]',
+                '[--otta-select-trigger-min-height:calc(1.5rem_+_var(--otta-select-space)*2.5)]',
             );
         });
     });
@@ -219,5 +220,129 @@ describe('<OttaSelect mode="multiple"> chips', () => {
         expect(screen.getByText('+2 more')).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Remove Alpha' }));
         expect(onChange).toHaveBeenCalledWith(picked.slice(1));
+    });
+});
+
+describe('<OttaSelect> menu and field', () => {
+    const items = [
+        { id: '1', name: 'Alpha', kind: 'First' },
+        { id: '2', name: 'Beta', kind: 'Second' },
+        { id: '3', name: 'Gamma', kind: 'First' },
+    ];
+    function Harness(props: Partial<ottaSelect.OttaSelectProps> & { initial?: ottaSelect.OttaSelectItem[] }) {
+        const { initial, ...rest } = props;
+        const [value, setValue] = React.useState<ottaSelect.OttaSelectItem | ottaSelect.OttaSelectItem[] | null>(
+            initial ?? null,
+        );
+        return <ottaSelect.OttaSelect items={items} value={value} onChange={setValue} {...rest} />;
+    }
+    const names = () => screen.getAllByRole('option').map((option) => option.textContent);
+    const press = (key: string) => fireEvent.keyDown(screen.getByRole('combobox'), { key });
+
+    it('takes its name from a label and carries the invalid state', () => {
+        render(
+            <>
+                <label htmlFor="letter">Letter</label>
+                <Harness id="letter" aria-invalid />
+            </>,
+        );
+        expect(screen.getByLabelText('Letter')).toHaveAttribute('aria-invalid', 'true');
+        expect(screen.getByLabelText('Letter')).toHaveTextContent('Select an option');
+    });
+
+    it('takes its name and its note from the page: a label, an aria-label, a description', () => {
+        render(
+            <>
+                <label htmlFor="letter">Letter</label>
+                <Harness id="letter" aria-describedby="note" />
+                <p id="note">One is enough</p>
+                <Harness aria-label="Second letter" />
+            </>,
+        );
+        const first = screen.getByRole('button', { name: /^Letter/ });
+        expect(first).toHaveAttribute('id', 'letter');
+        expect(first).toHaveAccessibleDescription('One is enough');
+        fireEvent.click(screen.getByText('Letter'));
+        expect(screen.getByRole('button', { name: /^Second letter/ })).toBeInTheDocument();
+    });
+
+    it('clears from a button of its own, without opening the menu', () => {
+        render(<Harness initial={[items[0]]} mode="multiple" />);
+        const clear = screen.getByRole('button', { name: 'Clear selection' });
+        fireEvent.keyDown(clear, { key: 'Enter' });
+        fireEvent.click(clear);
+        expect(screen.queryByRole('listbox')).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Remove Alpha' })).toBeNull();
+    });
+
+    it('leads with what is picked, and keeps the order while the menu is open', () => {
+        render(<Harness initial={[items[1]]} mode="multiple" />);
+        fireEvent.click(screen.getByRole('button', { name: 'Beta' }));
+        expect(names()).toEqual(['Beta', 'Alpha', 'Gamma']);
+        fireEvent.click(screen.getByRole('option', { name: 'Gamma' }));
+        expect(names()).toEqual(['Beta', 'Alpha', 'Gamma']);
+        expect(screen.getByRole('option', { name: 'Gamma' })).toHaveAttribute('aria-selected', 'true');
+    });
+
+    it('puts options under headings', () => {
+        render(<Harness groupBy={(item) => item.kind} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Select an option' }));
+        expect(names()).toEqual(['Alpha', 'Gamma', 'Beta']);
+        expect(screen.getByText('First')).toBeInTheDocument();
+        expect(screen.getByText('Second')).toBeInTheDocument();
+    });
+
+    it('arms the best match while searching, and gives focus back when it closes', () => {
+        render(<Harness />);
+        fireEvent.click(screen.getByRole('button', { name: 'Select an option' }));
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'ga' } });
+        press('Enter');
+        const trigger = screen.getByRole('button', { name: 'Gamma' });
+        expect(document.activeElement).toBe(trigger);
+        fireEvent.click(trigger);
+        press('Escape');
+        expect(screen.queryByRole('listbox')).toBeNull();
+        expect(document.activeElement).toBe(trigger);
+    });
+
+    it('puts the best match first, so Enter takes what was typed', () => {
+        const cities = ['Indianapolis', 'Tbilisi', 'Port Lister', 'Lisbon'].map((name) => ({
+            id: name,
+            name,
+            kind: name === 'Lisbon' ? 'Europe' : 'Elsewhere',
+        }));
+        const { unmount } = render(<Harness items={cities} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Select an option' }));
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'lis' } });
+        expect(names()).toEqual(['Lisbon', 'Port Lister', 'Indianapolis', 'Tbilisi']);
+        unmount();
+
+        render(<Harness items={cities} groupBy={(item) => item.kind} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Select an option' }));
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'lis' } });
+        expect(names()).toEqual(['Lisbon', 'Port Lister', 'Indianapolis', 'Tbilisi']);
+    });
+
+    it('says how many options are not shown', () => {
+        render(<Harness maxDisplayItems={2} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Select an option' }));
+        expect(screen.getByText(/Showing 2 of 3/)).toBeInTheDocument();
+    });
+
+    it('ignores the answer to an older search', async () => {
+        const answers: Record<string, (rows: ottaSelect.OttaSelectInputItem[]) => void> = {};
+        const fetchCollection = vi.fn(
+            (query: string) =>
+                new Promise<ottaSelect.OttaSelectInputItem[]>((resolve) => {
+                    answers[query] = resolve;
+                }),
+        );
+        render(<Harness items={undefined} fetchCollection={fetchCollection} searchDebounceMs={0} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Select an option' }));
+        fireEvent.change(screen.getByRole('combobox'), { target: { value: 'new' } });
+        await vi.waitFor(() => expect(answers.new).toBeDefined());
+        await act(async () => answers.new([{ id: 'n', name: 'New' }]));
+        await act(async () => answers['']([{ id: 'o', name: 'Old' }]));
+        expect(names()).toEqual(['New']);
     });
 });

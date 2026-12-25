@@ -1,336 +1,227 @@
 # @ottabase/forms
 
-Auto-generated CRUD Forms for OttaORM fat models. Zero config, real-time Zod validation, works standalone or with
-ModelCrud.
-
-## Two entry points (headless vs rendered UI)
-
-This package ships as two subpaths so a consumer that only needs config/schema logic never pulls in the React UI (or its
-UI dependencies):
-
-| Import                  | Contents                                                                                     | Deps pulled in                                                                                 |
-| ----------------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `@ottabase/forms`       | **Headless.** `createModelConfig`, `defineModelConfig`, Zod schema generation, and all types | Zero rendered UI — only `@ottabase/ottaorm` + `zod`                                            |
-| `@ottabase/forms/react` | **Rendered UI.** `ModelForm`, `ModelCrud`, `ModelTable`, `ModelDetail`, `FormField`          | React + the UI packages (`@ottabase/ui`, `ui-datatable`, `ottaselect`, `lucide-react`, `clsx`) |
-
-The UI packages are declared as **optional peer dependencies**, so installing `@ottabase/forms` for headless use does
-not force them into your dependency tree. Install them only when you import from `@ottabase/forms/react`.
+This package builds the list, the form and the detail view of a record from the fields of its OttaORM model. Use it for
+admin screens and for any place where people edit a record the ordinary way, instead of writing the table, the form and
+the requests yourself.
 
 ```tsx
-// Headless — config + schema only, no UI
-import { createModelConfig, defineModelConfig } from '@ottabase/forms';
-import type { ModelConfig } from '@ottabase/forms';
-
-// Rendered components live under the /react subpath
-import { ModelCrud, ModelForm } from '@ottabase/forms/react';
-```
-
-## Features
-
-- **Auto-generated Forms**: Create/edit forms instantly from OttaORM model field metadata.
-- **Auto-generated Tables**: Display model data in sortable, paginated tables (powered by `@ottabase/ui-datatable`).
-- **CRUD Views**: Full `ModelCrud` component for List, Create, Update, and Detail views.
-- **Zod Validation**: Real-time client-side validation (on blur + on submit) built from field metadata.
-- **OttaORM Validation**: Server-side validation via `Model.validate()` before create/update.
-- **Standalone Forms**: Use `action` prop to POST/PATCH directly to any endpoint.
-- **Model Defaults**: Respects `static defaults` from OttaORM models in create forms.
-- **OttaSelect**: Relationship fields use `@ottabase/ottaselect` for single/multi-select.
-- **JSON Editor**: JSON fields use the in-house `JsonEditor` from `@ottabase/ui/json-editor` (Tree + Raw modes, inline
-  editing, live validation).
-- **Type-safe**: Full TypeScript, seamlessly integrates with OttaORM types.
-
-## Installation
-
-```bash
-pnpm add @ottabase/forms @ottabase/ottaorm zod
-```
-
-## Usage
-
-### From OttaORM Model (recommended)
-
-```tsx
-import { createModelConfig } from '@ottabase/forms';
+import { defineModelConfig } from '@ottabase/forms';
 import { ModelCrud } from '@ottabase/forms/react';
+
+const notes = defineModelConfig({
+    entity: 'notes',
+    fields: {
+        id: { type: 'id', primaryKey: true },
+        title: { type: 'string', editable: true, validation: { rules: 'required' } },
+        body: { type: 'string', editable: true, formConfig: { fieldType: 'textarea' } },
+        pinned: { type: 'boolean', editable: true },
+    },
+});
+
+export function NotesPage() {
+    return <ModelCrud config={notes} apiBasePath="/api/ottaorm" />;
+}
+```
+
+That gives you a table with search, sorting and pages, and a sheet beside it for one record, its form or a new one. The
+server decides which fields the search looks in: the ones the model marks `searchable`. You can try it at
+`/demo/ottaforms` in the web app.
+
+| Import                  | What it holds                                                                               |
+| ----------------------- | ------------------------------------------------------------------------------------------- |
+| `@ottabase/forms`       | `defineModelConfig`, `createModelConfig` and the types. No React, so a Worker can import it |
+| `@ottabase/forms/react` | The components                                                                              |
+
+## Set it up
+
+The web app has all of this. In an app of your own:
+
+1. Add `"@ottabase/forms": "workspace:*"` to its `package.json`, with `@ottabase/ottaorm`, `@tanstack/react-query` and
+   `zod`. If you use `/react`, add `@ottabase/ui`, `@ottabase/ui-datatable`, `@ottabase/ottaselect`, `lucide-react` and
+   `clsx` too.
+2. Put the components under an [`OttaQueryProvider`](../ottaorm/README.md). Every request they make goes through its API
+   client, so sign-in, organization and error reporting work as in the rest of the app.
+3. The API must let the model through. Which models `/api/ottaorm` serves is explained in
+   [`@ottabase/ottaorm`](../ottaorm/README.md).
+
+## Describe the record
+
+`defineModelConfig` takes the fields as you write them. `createModelConfig(Model, options)` reads them from a model
+class, with its name and its `static defaults`. The options win over the model.
+
+```typescript
+import { createModelConfig } from '@ottabase/forms';
 import { Tag } from '@ottabase/ottaorm/models';
 
-const tagConfig = createModelConfig(Tag);
-
-export function TagManagement() {
-    return <ModelCrud config={tagConfig} apiBasePath="/api/ottaorm" />;
-}
+const topics = createModelConfig(Tag, { displayName: 'Topic', displayNamePlural: 'Topics' });
 ```
 
-### Request client integration
+A model class is server code. In a page, write the fields with `defineModelConfig`.
 
-Rendered OttaForms components require the request client provided by `OttaQueryProvider`. This keeps authentication
-headers, tenant context, cancellation, and structured HTTP status errors consistent with the rest of the app.
-`ModelCrud`, standalone `ModelForm` actions, relationship lookups, and uploads all follow this single request path.
+| Option                                | What it sets                                                    |
+| ------------------------------------- | --------------------------------------------------------------- |
+| `entity`, `fields`                    | The name in the API, and the fields. Required                   |
+| `displayName`, `displayNamePlural`    | What people read. By default made from `entity`                 |
+| `apiPath`                             | The full path of the API, instead of `apiBasePath` and `entity` |
+| `defaults`                            | Values of a new record. A function is called each time          |
+| `defaultSort`, `defaultSortDirection` | How the list starts                                             |
+| `groups`                              | The parts of a long form                                        |
 
-`ModelCrud` list/detail failures reach the provider's `errorReporter` once, after any safe-read retry budget is
-exhausted. Its create/update/delete failures and standalone form actions use inline state (plus standalone `onError`);
-relationship and upload failures render beside the field. The request transport itself never creates UI notifications.
+## Choose the input
 
-```tsx
-import { createApiClient } from '@ottabase/api';
-import { defineModelConfig } from '@ottabase/forms';
-import { ModelCrud } from '@ottabase/forms/react';
-import { OttaQueryProvider } from '@ottabase/ottaorm/client';
+A field gets its input from its type. `boolean` is a switch, `number`, `integer` and `float` are number inputs, `date`
+and `datetime` are date pickers, `json` is a JSON editor, and `array` is a list. Everything else is a line of text. Set
+`formConfig.fieldType` to choose another:
 
-const todoConfig = defineModelConfig({
-    entity: 'todos',
-    fields: {
-        id: { type: 'id', primaryKey: true },
-        title: { type: 'string', editable: true },
+| `fieldType`                    | What people get                                                   |
+| ------------------------------ | ----------------------------------------------------------------- |
+| `input`, `email`, `url`, `tel` | One line of text                                                  |
+| `textarea`                     | Several lines. `rows` sets the height, 4 by default               |
+| `number`                       | A number, with `min`, `max` and `step`                            |
+| `password`                     | A password that can be shown. `showPasswordHints` lists the rules |
+| `boolean`                      | A switch                                                          |
+| `date`, `datetime`, `time`     | The browser's own picker                                          |
+| `select`, `multiselect`        | One or several from `options`, or from another model              |
+| `file`, `image`                | A file, with `accept` and `maxSize` in bytes                      |
+| `json`, `editor`               | A JSON editor                                                     |
+| `readonly`, `hidden`           | The value to read, or nothing to see                              |
+
+`placeholder`, `helpText` and `order` work on every field, and `visible: false` leaves it out. So does `editable: false`
+on the field itself.
+
+To pick a record of another model, name it:
+
+```typescript
+const authorField = {
+    type: 'string',
+    editable: true,
+    formConfig: {
+        fieldType: 'select',
+        relationship: { entity: 'authors', labelField: 'name' },
     },
-});
-
-const api = createApiClient();
-
-function reportTerminalError(error: unknown) {
-    // Replace with the app's toast/telemetry integration.
-    console.error(error);
-}
-
-export function App({
-    currentOrganizationId,
-    currentUserId,
-}: {
-    currentOrganizationId: string | null;
-    currentUserId: string | null;
-}) {
-    return (
-        <OttaQueryProvider
-            apiClient={api}
-            visibilityScope={{
-                appId: 'my-app',
-                organizationId: currentOrganizationId,
-                principalId: currentUserId,
-            }}
-            errorReporter={reportTerminalError}
-        >
-            <ModelCrud config={todoConfig} />
-        </OttaQueryProvider>
-    );
-}
+} as const;
 ```
 
-Configure custom transports once through `OttaQueryProvider`; model and field configuration cannot bypass the provider
-client. Create and update submissions are awaited, and canonical server `fieldErrors` are rendered inline.
+The list is searched on the server. `valueField` is `id` unless you say otherwise, `endpoint` replaces the path, and
+`where` narrows the choice.
 
-### Standalone Form (no ModelCrud)
+Set `uploadEndpoint: '/api/files'` on a file field to store the file as soon as it is chosen. The field's value is then
+its address. `uploadPurpose` says what the file is for, and so
+[who may read it](../ottaupload/README.md#choose-a-purpose).
+
+> [!WARNING]
+>
+> Everyone can read a picture from an `image` field, because its purpose is `media`. A `file` field uses `attachment`,
+> which the members of the organization can read. Set `uploadPurpose` when that is not what you want.
+
+A route of your own gets the form fields `file`, `name` and `purpose`, and answers with a `url`, `key` or `path`.
+Without `uploadEndpoint` the value is the `File` itself. Send it on in your own `onSubmit`: `action` and `ModelCrud`
+send JSON, which cannot carry a file.
+
+## Check what people enter
+
+Write the rules on the field, separated by `|`, and your own words for each if you like:
+
+```typescript
+const email = {
+    type: 'string',
+    editable: true,
+    validation: { rules: 'required|email', messages: { required: 'We need an address to write to' } },
+} as const;
+```
+
+| Rule              | On text                       | On a number      |
+| ----------------- | ----------------------------- | ---------------- |
+| `required`        | Not empty                     | Must be there    |
+| `email`, `url`    | Must look like one            | Not used         |
+| `min:2`, `max:80` | How many characters           | The value itself |
+| `alpha_dash`      | Letters, numbers, `-` and `_` | Not used         |
+| `in:a,b`          | One of the listed values      | Not used         |
+
+A field is checked when someone leaves it, and all of them on submit. `create()` and `update()` of the model run the
+same rules on the server, which is the check that counts. The answer's `fieldErrors` appear beside the fields.
+
+## Lay out a long form
+
+Fields stand in the order of `formConfig.order`. Short answers share a line, and long ones take the width. A form with
+ten fields or more is divided into Content, Settings and Structured data. Name the parts yourself with `groups`; what
+you leave out comes last, under More.
+
+```typescript
+const books = defineModelConfig({
+    entity: 'books',
+    fields: bookFields,
+    groups: [
+        { title: 'The book', fields: ['title', 'author', 'summary'] },
+        { title: 'The copy', description: 'What stands on the shelf.', fields: ['pages', 'lendable'] },
+    ],
+});
+```
+
+## Use the form alone
 
 ```tsx
-import { defineModelConfig } from '@ottabase/forms';
 import { ModelForm } from '@ottabase/forms/react';
 
-const todoConfig = defineModelConfig({
-    entity: 'todos',
-    displayName: 'Todo',
-    fields: {
-        id: { type: 'id', primaryKey: true },
-        title: {
-            type: 'string',
-            editable: true,
-            validation: { rules: 'required', messages: { required: 'Title is required' } },
-        },
-        done: { type: 'boolean', editable: true },
-    },
-});
-
-// With action endpoint (POST directly)
-<ModelForm config={todoConfig} mode="create" action="/api/todos" onSuccess={(todo) => console.log('Created:', todo)} />;
-
-// With onSubmit callback
-<ModelForm config={todoConfig} mode="create" onSubmit={(data) => saveTodo(data)} />;
-```
-
-### Individual Components
-
-```tsx
-import { ModelForm, ModelTable, ModelDetail, FormField } from '@ottabase/forms/react';
-```
-
-## Validation
-
-Validation is driven by field metadata `validation.rules` (pipe-separated):
-
-```typescript
-fields: {
-    email: {
-        type: 'string',
-        editable: true,
-        validation: {
-            rules: 'required|email',
-            messages: {
-                required: 'Email is required',
-                email: 'Must be a valid email',
-            },
-        },
-    },
-    age: {
-        type: 'integer',
-        editable: true,
-        validation: { rules: 'required|min:0|max:150' },
-    },
+export function NewNote({ onDone }: { onDone: () => void }) {
+    return <ModelForm config={notes} mode="create" action="/api/ottaorm/notes" onSuccess={onDone} />;
 }
 ```
 
-**Supported rules**: `required`, `email`, `url`, `min:N`, `max:N`
+With `action` the form sends the request itself: `POST` for a new record, `PATCH` for an existing one, or what `method`
+says. Without it you get the checked values in `onSubmit`.
 
-### How it works
+An edit form shows a save bar with the first change. It names what changed, and Ctrl+S or Cmd+S saves.
 
-1. `createModelConfig()` / `defineModelConfig()` auto-builds Zod schemas from field metadata
-2. `ModelForm` validates per-field on blur, all fields on submit
-3. `BaseModel.create()` / `update()` validates server-side before DB write
-4. Same field metadata drives both client and server validation (DRY)
+| Prop                                 | What it does                                                            |
+| ------------------------------------ | ----------------------------------------------------------------------- |
+| `initialData`                        | The record to edit                                                      |
+| `onDirtyChange(dirty)`               | Tells you when there is something to lose, so you can guard the way out |
+| `serverErrors`, `onServerErrorClear` | Errors by field, when you send the request yourself                     |
+| `cleanKey`                           | Change it after a save to count the current values as saved             |
+| `disableUntilDirty`                  | Keeps Create disabled until something is filled in                      |
+| `submitLabel`, `hideHeader`          | The words on the button, and no title when the page has one             |
 
-### Server-side validation
+`ModelTable`, `ModelDetail` and `FormField` can also be used alone. `ModelTable` shows every field that is not
+`tableConfig.visible: false`. The primary key starts hidden, and people can show it from the View menu.
 
-```typescript
-// Automatic - happens in BaseModel.create() and BaseModel.update()
-const user = await User.create({ name: 'John', email: 'bad' });
-// → throws Error('Validation failed: Must be a valid email')
+## Show any model in the admin
 
-// Manual
-const result = User.validate({ name: 'John', email: 'bad' }, 'create');
-// → { success: false, errors: { email: 'Must be a valid email' } }
-```
+CrudHub is the screen at `/admin/crudhub`. It shows every model that has `static admin`, without a line of page code.
+[`@ottabase/ottaorm`](../ottaorm/README.md#show-a-model-in-crudhub) explains how a model joins. The parts are exported,
+so you can place them elsewhere:
 
-## Configuration
+| Part               | What it shows                                                   |
+| ------------------ | --------------------------------------------------------------- |
+| `useCrudHubModels` | The models this person may see, as descriptors                  |
+| `CrudHubDirectory` | The last change in every model, and a search over all of them   |
+| `CrudHubList`      | One model: search, sorting, pages, row actions and bulk actions |
+| `CrudHubDetail`    | One record, and the records related to it                       |
+| `CrudHubForm`      | Its form. Without an `id` it makes a new one                    |
 
-### From Model (`createModelConfig`)
+- You own the address. The list takes `state` and `onStateChange`, and every part takes `onNavigate`.
+- Page size, sorting, columns and row height are remembered in the browser for each model. The address wins over them.
+- `onDirtyChange` on the form is how you stop someone from leaving with changes. Without it only Cancel asks.
+- The directory reads `/_recent` and `/_search?q=` under the hub's API path. A model is searched when one of its fields
+  is `searchable`. `initialQuery` and `onQueryChange` let you keep the words in your address.
+- `onName` tells you what the record is called, for a breadcrumb.
+- `canWrite={false}` hides New, Edit, Delete and the model's own actions. A read-only model hides the first three and
+  keeps its actions, and Edit too when the model has an edit page of its own.
 
-```typescript
-const config = createModelConfig(Tag, {
-    displayName: 'Topic', // Override display name
-    apiPath: '/api/custom/tags', // Override API path
-});
-```
-
-`createModelConfig` pulls model defaults from `static defaults` and `uiConfig.defaultValue` and applies them to create
-forms.
-
-### Manual (`defineModelConfig`)
-
-```typescript
-const config = defineModelConfig({
-    entity: 'products',
-    displayName: 'Product',
-    fields: {
-        id: { type: 'id', primaryKey: true },
-        name: { type: 'string', editable: true, searchable: true, validation: { rules: 'required' } },
-        price: { type: 'number', editable: true, validation: { rules: 'required|min:0' } },
-        category: {
-            type: 'string',
-            editable: true,
-            formConfig: {
-                fieldType: 'select',
-                options: [
-                    { id: 'electronics', name: 'Electronics' },
-                    { id: 'books', name: 'Books' },
-                ],
-            },
-        },
-    },
-});
-```
-
-## Field Types
-
-| Field Type    | Renders As                     |
-| ------------- | ------------------------------ |
-| `input`       | Text input                     |
-| `textarea`    | Multi-line textarea            |
-| `number`      | ui NumberInput (min/max/step)  |
-| `email`       | Email input                    |
-| `password`    | ui PasswordInput (+ checklist) |
-| `url`         | URL input                      |
-| `tel`         | Phone input                    |
-| `date`        | Date picker                    |
-| `datetime`    | DateTime picker                |
-| `time`        | Time picker                    |
-| `boolean`     | Checkbox                       |
-| `select`      | OttaSelect (single)            |
-| `multiselect` | OttaSelect (multiple)          |
-| `file`        | ui FileInput + upload          |
-| `image`       | ui FileInput + upload, preview |
-| `json`        | JSON editor (edit + tree view) |
-| `editor`      | JSON editor (EditorJS format)  |
-| `hidden`      | Hidden input                   |
-| `readonly`    | Read-only display              |
-
-## Accessibility, SSR & performance
-
-- **Accessibility** — rendered components build on the `@ottabase/ui` form primitives (react-hook-form backed): every
-  field gets a label association, `aria-invalid` / `data-error` on the control, and an error message wired via
-  `aria-describedby`. Keyboard and focus behavior come from those primitives; you don't re-implement them.
-- **SSR** — components are client-rendered (TanStack Query). Validation is isomorphic: the same Zod schema
-  (`buildZodSchema`) runs client-side for UX and server-side as the trust boundary (see
-  [Server-side validation](#server-side-validation)). No special hydration handling is required.
-- **Performance** — the root `@ottabase/forms` entry is headless (zero rendered UI, tree-shakeable), so importing config
-  builders never pulls in React components. **Caveat:** the generated `ModelForm` currently holds field state in
-  `useState` and re-renders on each keystroke — fine for typical forms; for a very large administrative form prefer the
-  `@ottabase/ui` react-hook-form primitives directly (uncontrolled, no per-keystroke re-render).
-
-## CrudHub (generic admin data screens)
-
-CrudHub renders any model that opted in with `static admin` (see the OttaORM README) from the descriptors the worker
-serves at `GET /api/admin/crudhub`. Models are server code, so nothing here imports a model class.
+To draw one field your own way, register a renderer in the browser:
 
 ```tsx
-import { CrudHubDirectory, CrudHubList, CrudHubDetail, CrudHubForm, useCrudHubModels } from '@ottabase/forms/react';
+import { registerCrudHubRenderer } from '@ottabase/forms/react';
+import { Status } from '@ottabase/ui';
 
-const models = useCrudHubModels(); // { models: CrudHubModelDescriptor[] }
-<CrudHubDirectory models={models.data.models} onNavigate={(path) => navigate({ to: path })} />;
-<CrudHubList model={model} state={{ page, search }} onStateChange={patch} onNavigate={go} canWrite />;
-<CrudHubDetail model={model} id={id} onNavigate={go} />;
-<CrudHubForm model={model} id={id} onNavigate={go} />; // id undefined = create
+registerCrudHubRenderer('posts.status', (value) => <Status domain="post" value={String(value)} />);
 ```
 
-What the pieces do:
+## Limits
 
-- **Directory**: search as you type, groups Core / one heading per package / App, a card per model with a lazy row count
-  and chips (package, scope, read-only).
-- **List**: server search on the model's search field (debounced, "Reset" while active, disabled with a hint when there
-  is none), column menu (sort ascending / descending, choosing the active one clears it, hide), the stale rows stay
-  under a blurred overlay while the next page loads, 5 / 10 / 20 / 50 / 100 rows per page, first / previous / next /
-  last. Row menu: the model's actions (only those whose `when` passed server-side), View, Edit, Copy ID (copies
-  `model:id` and flashes the row), Delete behind `ConfirmDialog`. Bulk actions for `bulk: true` actions with a summary
-  toast. `page` and `search` live in the URL (the host passes them in `state`); page size, sort and visible columns are
-  remembered per model in localStorage (`ottabase.crudhub.<entity>`), URL winning over storage.
-- **Cells** (`CrudHubCell`): a registered client renderer first (`registerCrudHubRenderer('posts.status', fn)`), then
-  the title field as a link to details plus a pencil to edit, then by type: ids shortened to `abcd…wxyz` (full in
-  details, click to copy), Yes / No, dates in the user's timezone and locale with the raw value in the tooltip, JSON as
-  a preview chip opening a viewer (drawn outside the table, so a short list cannot cut it off), URLs as middle-truncated
-  external links, arrays and objects inline. Empties are typed and grey italic: `null`, `—` (undefined), `''`, `[]`,
-  `{}`.
-- **Details**: title, `Model · id` with copy, the model's actions, Edit and Delete; every field through the cell
-  renderer in details mode; then a "Related" section for the model's `admin.relations`, one chip per related row (linked
-  to its own details page when its model is in the hub; pass the directory's `models` to enable links).
-- **Form**: `ModelForm` from the descriptor, "Create <model>" / "Save changes" disabled until dirty, server
-  `fieldErrors` inline. After a create the host is told to replace the URL with the edit page (the new row is primed in
-  the query cache, so there is no reload or refetch flash). Leaving dirty asks "Discard changes?": pass `onDirtyChange`
-  and guard navigation in the host (otta-web uses a router blocker, covering links, Back and reload); without it the
-  form asks on Cancel only.
-- **What a caller may do**: `crudHubAbilities(model, canWrite)`. `readOnly` hides generic New / Edit / Delete but keeps
-  the model's actions and a custom `routes.edit` link. `resolveListPrefs` is the URL > storage > model-default rule.
-
-`ModelForm` gained `onDirtyChange`, `disableUntilDirty`, `submitLabel`, `hideHeader` and `cleanKey` for hosts that need
-the same behaviour.
-
-## Exports
-
-`@ottabase/forms` (headless — no rendered UI in its import graph):
-
-- **Utilities**: `createModelConfig`, `defineModelConfig`
-- **Types**: `ModelConfig`, `ModelCrudProps`, `ModelFormProps`, `ModelTableProps`, `ModelDetailProps`, `FormFieldProps`,
-  `FormFieldType`, `CrudViewMode`, `OttaModelClass`, and the re-exported OttaORM types (`ModelFieldType`,
-  `ModelFieldDescriptor`, `ModelFields`, `RelationshipConfig`)
-
-`@ottabase/forms/react` (rendered React components):
-
-- **Components**: `ModelCrud`, `ModelForm`, `ModelTable`, `ModelDetail`, `FormField` (plus their prop types)
-- **CrudHub**: `CrudHubDirectory`, `CrudHubList`, `CrudHubDetail`, `CrudHubForm`, `CrudHubCell`,
-  `registerCrudHubRenderer`, `useCrudHubModels`, `useCrudHubModel`, `crudHubModelConfig`, `crudHubPaths`,
-  `fillRouteTokens`, `rowTitle`, `readRemembered`, `writeRemembered`, `CRUDHUB_API`, `CRUDHUB_PATH`
+- An error of a request shows in place, with a way to try again. It also reaches the provider's `errorReporter` once,
+  with `errorPresentation` set to `inline` (`local` in CrudHub). Log it there, but do not show it a second time.
+- `ModelForm` renders again on every key. For a very large form, use `Form` from [`@ottabase/ui`](../ui/README.md),
+  which is built on `react-hook-form`.
+- Everything is rendered in the browser.
+- `ModelCrud` shows 10 rows a page. Change it with `perPage`.

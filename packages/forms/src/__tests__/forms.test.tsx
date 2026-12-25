@@ -276,28 +276,6 @@ describe('createModelConfig', () => {
         const config = createModelConfig(mockModel, { displayName: 'Member' });
         expect(config.displayName).toBe('Member');
     });
-
-    it('should detect searchable fields', () => {
-        const fieldsWithSearch: ModelFields = {
-            ...testFields,
-            name: { ...testFields.name, searchable: true },
-            email: { ...testFields.email, searchable: true },
-        };
-        const model = {
-            ...mockModel,
-            getFields: () => fieldsWithSearch,
-            getModelConfig: () => ({
-                entity: 'users',
-                primaryKey: 'id',
-                fields: fieldsWithSearch,
-                displayName: 'User',
-                displayNamePlural: 'Users',
-            }),
-        };
-        const config = createModelConfig(model);
-        expect(config.searchFields).toContain('name');
-        expect(config.searchFields).toContain('email');
-    });
 });
 
 // ============================================================

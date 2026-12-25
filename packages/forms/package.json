@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/forms",
     "version": "1.0.0",
-    "description": "Auto-generated CRUD forms from OttaORM model metadata",
+    "description": "Create, edit and list screens made from a model.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

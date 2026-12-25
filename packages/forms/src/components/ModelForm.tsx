@@ -7,18 +7,14 @@
 // ============================================================
 
 import { validateField } from '@ottabase/ottaorm';
-import { clsx } from 'clsx';
-import { AlertCircle, Loader2, Save, X } from 'lucide-react';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, cn, SaveBar } from '@ottabase/ui';
+import { X } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { getServerErrorData, useFormRequest } from '../hooks/useFormRequest';
-import type { ModelFieldDescriptor, ModelFormProps } from '../types';
+import type { ModelFormProps } from '../types';
+import { fieldLabel, humanize, isShortField, sectionsOf, singularize, type FieldEntry } from '../utils/fieldLayout';
+import { FORM_CHECK } from '../utils/modelConfig';
 import { FormField } from './FormField';
-
-interface FieldEntry {
-    key: string;
-    field: ModelFieldDescriptor;
-    order: number;
-}
 
 /**
  * ModelForm - Auto-generated form for creating/editing model records
@@ -26,6 +22,8 @@ interface FieldEntry {
  * Features:
  * - Auto-generated fields from model metadata
  * - Real-time Zod validation (on blur per field, on submit for all)
+ * - Laid out by what each field holds: short answers share a line, a long form has parts (`config.groups`)
+ * - An edit form shows its save bar with the first change: what changed, Discard, Save. Ctrl+S or Cmd+S saves too
  * - Standalone mode: set `action` prop to POST/PATCH directly to an endpoint
  * - Works with ModelCrud or independently
  *
@@ -62,6 +60,8 @@ export function ModelForm<T extends Record<string, unknown>>({
     cleanKey,
 }: ModelFormProps<T>) {
     const request = useFormRequest();
+    const formRef = useRef<HTMLFormElement>(null);
+    const titleId = useId();
 
     // Validate that at least one submit handler is provided
     if (!action && !onSubmit) {
@@ -101,14 +101,15 @@ export function ModelForm<T extends Record<string, unknown>>({
     // Dirty tracking: the baseline is the initial values, re-taken whenever `cleanKey` changes
     // (a host bumps it after a save that keeps the form mounted). Compared by JSON so a value
     // typed and then reverted reads as clean again.
-    const [baseline, setBaseline] = useState(() => JSON.stringify(formData));
+    const [clean, setClean] = useState(formData);
+    const baseline = useMemo(() => JSON.stringify(clean), [clean]);
     const latestData = useRef(formData);
     latestData.current = formData;
     const firstCleanKey = useRef(cleanKey);
     useEffect(() => {
         if (cleanKey === firstCleanKey.current) return;
         firstCleanKey.current = cleanKey;
-        setBaseline(JSON.stringify(latestData.current));
+        setClean(latestData.current);
     }, [cleanKey]);
     const isDirty = JSON.stringify(formData) !== baseline;
     const lastDirty = useRef<boolean | null>(null);
@@ -117,6 +118,14 @@ export function ModelForm<T extends Record<string, unknown>>({
         lastDirty.current = isDirty;
         onDirtyChange?.(isDirty);
     }, [isDirty, onDirtyChange]);
+
+    const discard = () => {
+        setFormData(clean);
+        setErrors({});
+        setSubmitError(null);
+        touchedRef.current.clear();
+        Object.keys(serverErrors ?? {}).forEach((key) => onServerErrorClear?.(key));
+    };
 
     // Merge external server errors into displayed errors
     const displayErrors = useMemo(() => {
@@ -135,8 +144,8 @@ export function ModelForm<T extends Record<string, unknown>>({
             // Skip primary key in create mode
             if (mode === 'create' && field.primaryKey) continue;
 
-            // Skip non-editable fields in edit mode (except for display)
-            if (mode === 'edit' && field.editable === false && !field.primaryKey) continue;
+            // A field nobody may set is never asked for: what was typed into it would be dropped on the way out
+            if (field.editable === false && !field.primaryKey) continue;
 
             // For edit mode, make primary key readonly
             const adjustedField = { ...field };
@@ -162,7 +171,7 @@ export function ModelForm<T extends Record<string, unknown>>({
         (key: string, value: unknown): string | null => {
             const field = config.fields[key];
             if (!field) return null;
-            return validateField(field, value);
+            return validateField(field, value, FORM_CHECK);
         },
         [config.fields],
     );
@@ -250,7 +259,7 @@ export function ModelForm<T extends Record<string, unknown>>({
         for (const { key, field } of visibleFields) {
             if (field.editable === false) continue;
             const value = submitData[key as keyof T];
-            const error = validateField(field, value);
+            const error = validateField(field, value, FORM_CHECK);
             if (error) newErrors[key] = error;
         }
 
@@ -307,7 +316,15 @@ export function ModelForm<T extends Record<string, unknown>>({
         setSubmitError(null);
 
         const submitData = validateAll();
-        if (!submitData) return;
+        if (!submitData) {
+            // To the first field that needs a look, once its message is on the page
+            requestAnimationFrame(() => {
+                const first = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+                first?.focus({ preventScroll: true });
+                first?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+            });
+            return;
+        }
 
         setIsSubmitting(true);
         try {
@@ -328,115 +345,163 @@ export function ModelForm<T extends Record<string, unknown>>({
         }
     };
 
-    const displayName = config.displayName || capitalize(singularize(config.entity));
-    const title = mode === 'create' ? `Create ${displayName}` : `Edit ${displayName}`;
+    const displayName = config.displayName || humanize(singularize(config.entity));
+    const title = `${mode === 'create' ? 'New' : 'Edit'} ${displayName.toLowerCase()}`;
     const loading = isLoading || isSubmitting;
     const submitDisabled = loading || (disableUntilDirty && !isDirty);
+    const sections = useMemo(() => sectionsOf(visibleFields, config.groups), [visibleFields, config.groups]);
 
-    return (
-        <form onSubmit={handleSubmit} className={clsx('space-y-6', className)} noValidate data-dirty={isDirty}>
+    const names = (keys: string[]) => {
+        const labels = keys.map((key) => fieldLabel(key, config.fields[key]));
+        return labels.length > 3 ? `${labels.slice(0, 2).join(', ')} and ${labels.length - 2} more` : list(labels);
+    };
+    const wrong = visibleFields.filter(({ key }) => displayErrors[key]).map(({ key }) => key);
+    const changed = isDirty
+        ? visibleFields
+              .filter(({ key }) => JSON.stringify(formData[key as keyof T]) !== JSON.stringify(clean[key as keyof T]))
+              .map(({ key }) => key)
+        : [];
+    const status = submitError ? (
+        <span role="alert" className="text-destructive-text">
+            {submitError}
+        </span>
+    ) : wrong.length > 0 ? (
+        <span className="text-destructive-text">
+            {names(wrong)} {wrong.length === 1 ? 'needs' : 'need'} a look.
+        </span>
+    ) : mode === 'edit' && changed.length > 0 ? (
+        <>
+            Not saved yet: <span className="font-medium text-foreground">{names(changed)}</span>
+        </>
+    ) : null;
+    const saveByKey = (event: React.KeyboardEvent) => {
+        if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
+        event.preventDefault();
+        if (!submitDisabled) formRef.current?.requestSubmit();
+    };
+    // An untouched edit form has nothing to save, so it has no bar. A server's refusal keeps it.
+    const showBar = isDirty || loading || Boolean(submitError);
+
+    const form = (
+        <form
+            ref={formRef}
+            onSubmit={handleSubmit}
+            onKeyDown={saveByKey}
+            aria-labelledby={hideHeader ? undefined : titleId}
+            className={cn('@container flex flex-col gap-8', mode === 'create' && className)}
+            noValidate
+            data-dirty={isDirty}
+        >
             {/* Header */}
             {!hideHeader && (
-                <div className="flex items-center justify-between">
-                    <h2 className="text-[0.9375rem] font-semibold text-foreground">{title}</h2>
+                <div className="flex items-center justify-between gap-4">
+                    <h2 id={titleId} className="text-lg font-semibold leading-snug tracking-[-0.025em]">
+                        {title}
+                    </h2>
                     {onCancel && (
-                        <button
+                        <Button
                             type="button"
+                            variant="ghost"
+                            size="icon-sm"
                             onClick={onCancel}
                             disabled={loading}
                             aria-label="Close"
-                            className="rounded-lg p-2 text-muted-foreground transition-colors duration-normal hover:bg-muted/70 hover:text-foreground disabled:opacity-50"
                         >
-                            <X className="h-4 w-4" />
-                        </button>
+                            <X />
+                        </Button>
                     )}
-                </div>
-            )}
-
-            {/* Submit Error Banner */}
-            {submitError && (
-                <div className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                    <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-                    <span>{submitError}</span>
                 </div>
             )}
 
             {/* Form Fields */}
-            <div className="space-y-5 rounded-xl bg-muted/40 p-5">
-                {visibleFields.map(({ key, field }) => (
-                    <FormField
-                        key={key}
-                        name={key}
-                        label={field.uiConfig?.label || capitalize(key)}
-                        value={formData[key as keyof T]}
-                        onChange={(value) => handleChange(key, value)}
-                        onBlur={() => handleBlur(key)}
-                        field={field}
-                        error={displayErrors[key]}
-                        disabled={loading || field.formConfig?.fieldType === 'readonly'}
-                        apiBasePath={apiBasePath}
-                    />
-                ))}
-            </div>
-
-            {/* Actions */}
-            <div className="flex items-center justify-end gap-3 border-t border-border/60 pt-4">
-                {onCancel && (
-                    <button
-                        type="button"
-                        onClick={onCancel}
-                        disabled={loading}
-                        className={clsx(
-                            'h-9 rounded-lg px-4 text-sm font-medium transition-colors duration-normal',
-                            'bg-background text-foreground ring-1 ring-border',
-                            'hover:bg-muted/70',
-                            'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                            'disabled:cursor-not-allowed disabled:opacity-50',
-                        )}
-                    >
-                        Cancel
-                    </button>
-                )}
-                <button
-                    type="submit"
-                    disabled={submitDisabled}
-                    className={clsx(
-                        'flex h-9 items-center gap-2 rounded-lg px-4 text-sm font-medium transition-colors duration-normal',
-                        'bg-primary text-primary-foreground',
-                        'hover:bg-primary/90',
-                        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-                        'disabled:cursor-not-allowed disabled:opacity-50',
+            {sections.map((section) => (
+                <div
+                    key={section.title}
+                    role={section.title ? 'group' : undefined}
+                    aria-label={section.title || undefined}
+                    className={cn(
+                        section.title &&
+                            'grid gap-x-12 gap-y-5 border-t pt-8 first:border-t-0 first:pt-0 @3xl:grid-cols-[13rem_minmax(0,1fr)]',
                     )}
                 >
-                    {loading ? (
-                        <>
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            {mode === 'create' ? 'Creating…' : 'Saving…'}
-                        </>
-                    ) : (
-                        <>
-                            <Save className="h-4 w-4" />
-                            {submitLabel ?? (mode === 'create' ? 'Create' : 'Save Changes')}
-                        </>
+                    {section.title && (
+                        <div>
+                            <h3 className="text-base font-semibold tracking-[-0.02em]">{section.title}</h3>
+                            {section.description && (
+                                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                                    {section.description}
+                                </p>
+                            )}
+                        </div>
                     )}
-                </button>
-            </div>
+                    <div className="@container min-w-0">
+                        {/* An error takes the note's place, or the gap under a field that has none: nothing moves */}
+                        <div className="grid gap-x-6 gap-y-6 @md:grid-cols-2 [&>:not([data-noted])>[data-slot=field-error]]:absolute [&>:not([data-noted])>[data-slot=field-error]]:inset-x-0 [&>:not([data-noted])>[data-slot=field-error]]:top-full [&>:not([data-noted])>[data-slot=field-error]]:truncate [&>:not([data-noted])>[data-slot=field-error]]:pt-1">
+                            {section.fields.map(({ key, field }) => (
+                                <FormField
+                                    key={key}
+                                    name={key}
+                                    label={fieldLabel(key, field)}
+                                    value={formData[key as keyof T]}
+                                    onChange={(value) => handleChange(key, value)}
+                                    onBlur={() => handleBlur(key)}
+                                    field={field}
+                                    error={displayErrors[key]}
+                                    disabled={loading || field.formConfig?.fieldType === 'readonly'}
+                                    apiBasePath={apiBasePath}
+                                    className={isShortField(field) ? undefined : '@md:col-span-2'}
+                                />
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            ))}
+
+            {/* Actions */}
+            {mode === 'create' && (
+                <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-x-4 gap-y-3 border-t bg-card py-4">
+                    <div aria-live="polite" className="min-w-0 flex-1 basis-48 text-sm text-muted-foreground">
+                        {status}
+                    </div>
+                    <div className="ml-auto flex gap-2">
+                        {onCancel && (
+                            <Button type="button" variant="ghost" onClick={onCancel} disabled={loading}>
+                                Cancel
+                            </Button>
+                        )}
+                        <Button type="submit" disabled={submitDisabled} loading={loading}>
+                            {submitLabel ?? 'Create'}
+                        </Button>
+                    </div>
+                </div>
+            )}
+            {/* The bar stands outside, and a form with no submit button does not hear Enter */}
+            {mode === 'edit' && <button type="submit" hidden disabled={submitDisabled || !showBar} />}
         </form>
+    );
+    if (mode === 'create') return form;
+    return (
+        <div className={cn('flex flex-col gap-8', className)}>
+            {form}
+            {/* Beside the form, not in it: its buttons say what they do, and none of them is a submit */}
+            <div className="contents" onKeyDown={saveByKey}>
+                <SaveBar
+                    show={showBar}
+                    onDiscard={discard}
+                    onSave={() => formRef.current?.requestSubmit()}
+                    saving={loading}
+                    saveText={submitLabel}
+                >
+                    <span className="text-muted-foreground">{status}</span>
+                </SaveBar>
+            </div>
+        </div>
     );
 }
 
-// ============================================================
-// Utility Functions
-// ============================================================
-
-function capitalize(str: string): string {
-    return str.charAt(0).toUpperCase() + str.slice(1);
-}
-
-function singularize(str: string): string {
-    if (str.endsWith('ies')) return str.slice(0, -3) + 'y';
-    if (str.endsWith('s')) return str.slice(0, -1);
-    return str;
+function list(words: string[]): string {
+    if (words.length < 2) return words.join('');
+    return `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`;
 }
 
 export default ModelForm;

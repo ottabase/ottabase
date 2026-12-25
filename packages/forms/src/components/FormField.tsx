@@ -5,18 +5,36 @@
 // ============================================================
 
 import { OttaSelect, type OttaSelectItem } from '@ottabase/ottaselect';
+import { cn } from '@ottabase/ui';
+import { Field, FieldContent, FieldDescription, FieldError, FieldLabel } from '@ottabase/ui/field';
 import { FileInput } from '@ottabase/ui/file-input';
+import { Input } from '@ottabase/ui/input';
 import { JsonEditor, type JsonValue } from '@ottabase/ui/json-editor';
 import { NumberInput } from '@ottabase/ui/number-input';
 import { PasswordInput, passwordRequirements } from '@ottabase/ui/password-input';
+import { Switch } from '@ottabase/ui/switch';
+import { Textarea } from '@ottabase/ui/textarea';
 import { redactErrorForLog } from '@ottabase/utils/http-errors';
 import { sanitizeUrl } from '@ottabase/utils/sanitize';
 import { formatDateForUser } from '@ottabase/utils/timezone';
-import { clsx } from 'clsx';
-import { AlertCircle, Calendar } from 'lucide-react';
 import React, { useCallback } from 'react';
 import { useFormRequest } from '../hooks/useFormRequest';
 import type { FormFieldProps, ModelFieldDescriptor } from '../types';
+import { fieldTypeOf, isNumeric, saysMore } from '../utils/fieldLayout';
+
+/** How long the answer is, so the box says what is expected before a word is typed. */
+const WIDTH: Record<string, string> = {
+    number: 'max-w-40',
+    time: 'max-w-36',
+    date: 'max-w-44',
+    datetime: 'max-w-60',
+    tel: 'max-w-60',
+    select: 'max-w-sm',
+    password: 'max-w-sm',
+};
+
+/** The plain text inputs, by field type. */
+const TEXT_INPUT: Record<string, string> = { input: 'text', email: 'email', url: 'url', tel: 'tel' };
 
 /**
  * FormField - Renders the appropriate input based on field type
@@ -35,18 +53,15 @@ export function FormField({
 }: FormFieldProps) {
     const formConfig = field.formConfig || {};
     const uiConfig = field.uiConfig || {};
-    const fieldType = formConfig.fieldType || inferFieldType(field);
+    const fieldType = fieldTypeOf(field);
 
-    const placeholder = formConfig.placeholder || uiConfig.placeholder || `Enter ${label.toLowerCase()}`;
-    const helpText = formConfig.helpText || uiConfig.hint;
-
-    const baseInputClasses = clsx(
-        'w-full rounded-lg border bg-background px-3 py-2 text-sm text-foreground transition-colors duration-normal',
-        'placeholder:text-muted-foreground',
-        'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:border-transparent',
-        error ? 'border-destructive/60' : 'border-border/60 hover:border-border',
-        disabled && 'opacity-50 cursor-not-allowed bg-muted/40',
-    );
+    // An empty box needs no "Enter name": the label over it says so. A model that has an example to give, gives it.
+    const placeholder = formConfig.placeholder || uiConfig.placeholder;
+    const note =
+        formConfig.helpText ||
+        uiConfig.hint ||
+        (saysMore(label, uiConfig.description) ? uiConfig.description : undefined);
+    const required = Boolean(field.validation?.rules?.split('|').includes('required'));
 
     // Check if value is an object (not null, not array, not Date, not primitive)
     const isObjectValue = React.useMemo(() => {
@@ -57,215 +72,123 @@ export function FormField({
     }, [value]);
 
     // Use JSON editor when field is explicitly 'json' or when value is an object
-    const useJsonEditor = fieldType === 'json' || (isObjectValue && fieldType !== 'readonly');
+    const useJsonEditor = fieldType === 'json' || fieldType === 'editor' || (isObjectValue && fieldType !== 'readonly');
 
-    const renderField = () => {
+    if (fieldType === 'hidden') {
+        return <input type="hidden" name={name} value={String(value || '')} />;
+    }
+
+    const labelId = `${name}-label`;
+    const noteId = `${name}-note`;
+    const errorId = `${name}-error`;
+    const control = {
+        id: name,
+        name,
+        disabled,
+        'aria-invalid': error ? true : undefined,
+        'aria-required': required || undefined,
+        'aria-describedby': error ? errorId : note ? noteId : undefined,
+    };
+
+    const renderControl = () => {
         if (useJsonEditor) {
-            return (
-                <JsonField
-                    name={name}
-                    value={value}
-                    onChange={onChange}
-                    disabled={disabled}
-                    placeholder={placeholder || '{}'}
-                    rows={formConfig.rows || 6}
-                    className={clsx(baseInputClasses, 'resize-y min-h-[150px] font-mono')}
-                />
-            );
+            return <JsonField value={value} onChange={onChange} disabled={disabled} labelledBy={labelId} />;
         }
 
         switch (fieldType) {
-            case 'editor':
-                return (
-                    <JsonField
-                        name={name}
-                        value={value}
-                        onChange={onChange}
-                        disabled={disabled}
-                        placeholder={placeholder || '{}'}
-                        rows={formConfig.rows || 10}
-                        className={clsx(baseInputClasses, 'resize-y min-h-[220px] font-mono')}
-                    />
-                );
             case 'textarea':
                 return (
-                    <textarea
-                        id={name}
-                        name={name}
-                        value={(value as string) || ''}
+                    <Textarea
+                        {...control}
+                        value={toText(value)}
                         onChange={(e) => onChange(e.target.value)}
                         placeholder={placeholder}
-                        disabled={disabled}
                         rows={formConfig.rows || 4}
-                        className={clsx(baseInputClasses, 'resize-y min-h-[100px]')}
+                        className="resize-y"
                     />
                 );
 
             case 'number':
                 return (
                     <NumberInput
-                        id={name}
-                        name={name}
+                        {...control}
                         value={toNumberOrNull(value)}
                         onChange={onChange}
                         placeholder={placeholder}
-                        disabled={disabled}
                         min={formConfig.min}
                         max={formConfig.max}
                         step={formConfig.step}
                         decimalScale={field.type === 'integer' ? 0 : undefined}
-                        aria-invalid={error ? true : undefined}
-                    />
-                );
-
-            case 'email':
-                return (
-                    <input
-                        type="email"
-                        id={name}
-                        name={name}
-                        value={(value as string) || ''}
-                        onChange={(e) => onChange(e.target.value)}
-                        placeholder={placeholder}
-                        disabled={disabled}
-                        className={baseInputClasses}
+                        className={WIDTH.number}
                     />
                 );
 
             case 'password':
                 return (
                     <PasswordInput
-                        id={name}
-                        name={name}
-                        value={(value as string) || ''}
+                        {...control}
+                        value={toText(value)}
                         onChange={(e) => onChange(e.target.value)}
                         placeholder={placeholder}
-                        disabled={disabled}
                         autoComplete="new-password"
-                        aria-invalid={error ? true : undefined}
                         requirements={
                             formConfig.showPasswordHints ? passwordRequirements(formConfig.min || 8) : undefined
                         }
                     />
                 );
 
-            case 'url':
-                return (
-                    <input
-                        type="url"
-                        id={name}
-                        name={name}
-                        value={(value as string) || ''}
-                        onChange={(e) => onChange(e.target.value)}
-                        placeholder={placeholder || 'https://'}
-                        disabled={disabled}
-                        className={baseInputClasses}
-                    />
-                );
-
-            case 'tel':
-                return (
-                    <input
-                        type="tel"
-                        id={name}
-                        name={name}
-                        value={(value as string) || ''}
-                        onChange={(e) => onChange(e.target.value)}
-                        placeholder={placeholder}
-                        disabled={disabled}
-                        className={baseInputClasses}
-                    />
-                );
-
             case 'date':
                 return (
-                    <div className="relative">
-                        <input
-                            type="date"
-                            id={name}
-                            name={name}
-                            value={formatDateValue(value)}
-                            onChange={(e) => {
-                                if (!e.target.value) {
-                                    onChange(null);
-                                    return;
-                                }
-                                const [year, month, day] = e.target.value.split('-').map((v) => Number(v));
-                                const utcMillis = Date.UTC(year, (month || 1) - 1, day || 1);
-                                onChange(new Date(utcMillis));
-                            }}
-                            disabled={disabled}
-                            className={baseInputClasses}
-                        />
-                        <Calendar className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
-                    </div>
+                    <Input
+                        {...control}
+                        type="date"
+                        value={formatDateValue(value)}
+                        onChange={(e) => {
+                            if (!e.target.value) {
+                                onChange(null);
+                                return;
+                            }
+                            const [year, month, day] = e.target.value.split('-').map((v) => Number(v));
+                            const utcMillis = Date.UTC(year, (month || 1) - 1, day || 1);
+                            onChange(new Date(utcMillis));
+                        }}
+                        className={cn('tabular-nums', WIDTH.date)}
+                    />
                 );
 
             case 'datetime':
                 return (
-                    <input
+                    <Input
+                        {...control}
                         type="datetime-local"
-                        id={name}
-                        name={name}
                         value={formatDateTimeValue(value)}
                         onChange={(e) => onChange(e.target.value ? new Date(e.target.value) : null)}
-                        disabled={disabled}
-                        className={baseInputClasses}
+                        className={cn('tabular-nums', WIDTH.datetime)}
                     />
                 );
 
             case 'time':
                 return (
-                    <input
+                    <Input
+                        {...control}
                         type="time"
-                        id={name}
-                        name={name}
-                        value={(value as string) || ''}
+                        value={toText(value)}
                         onChange={(e) => onChange(e.target.value)}
-                        disabled={disabled}
-                        className={baseInputClasses}
+                        className={cn('tabular-nums', WIDTH.time)}
                     />
-                );
-
-            case 'boolean':
-                return (
-                    <label className="flex items-center gap-3 cursor-pointer">
-                        <input
-                            type="checkbox"
-                            id={name}
-                            name={name}
-                            checked={Boolean(value)}
-                            onChange={(e) => onChange(e.target.checked)}
-                            disabled={disabled}
-                            className="h-4 w-4 rounded border-border/60 text-primary focus-visible:ring-2 focus-visible:ring-ring"
-                        />
-                        <span className="text-sm text-foreground">{uiConfig.description || label}</span>
-                    </label>
                 );
 
             case 'select':
-                return (
-                    <SelectField
-                        value={value}
-                        onChange={onChange}
-                        field={field}
-                        disabled={disabled}
-                        placeholder={placeholder}
-                        apiBasePath={apiBasePath}
-                        mode="single"
-                    />
-                );
-
             case 'multiselect':
                 return (
                     <SelectField
+                        control={control}
                         value={value}
                         onChange={onChange}
                         field={field}
-                        disabled={disabled}
-                        placeholder={placeholder}
+                        placeholder={placeholder || (fieldType === 'select' ? 'Choose one' : 'Choose any')}
                         apiBasePath={apiBasePath}
-                        mode="multiple"
+                        mode={fieldType === 'select' ? 'single' : 'multiple'}
                     />
                 );
 
@@ -273,73 +196,93 @@ export function FormField({
             case 'image':
                 return (
                     <FileField
-                        name={name}
+                        control={control}
                         value={value}
                         onChange={onChange}
-                        disabled={disabled}
                         accept={formConfig.accept || (fieldType === 'image' ? 'image/*' : undefined)}
                         maxSize={formConfig.maxSize}
                         isImage={fieldType === 'image'}
                         uploadEndpoint={formConfig.uploadEndpoint}
+                        uploadPurpose={formConfig.uploadPurpose}
                     />
                 );
-
-            case 'hidden':
-                return <input type="hidden" name={name} value={String(value || '')} />;
 
             case 'readonly':
                 return (
                     <div
-                        className={clsx(
-                            baseInputClasses,
-                            'flex min-h-9 items-center border-transparent bg-muted/40 text-muted-foreground',
+                        className={cn(
+                            'min-w-0 break-words text-sm text-subtle-foreground',
+                            field.type === 'id' && 'font-mono text-[0.8125rem]',
                         )}
                     >
                         {formatDisplayValue(value, field)}
                     </div>
                 );
 
-            case 'input':
             default:
                 return (
-                    <input
-                        type="text"
-                        id={name}
-                        name={name}
-                        value={(value as string) || ''}
+                    <Input
+                        {...control}
+                        type={TEXT_INPUT[fieldType] ?? 'text'}
+                        value={toText(value)}
                         onChange={(e) => onChange(e.target.value)}
-                        placeholder={placeholder}
-                        disabled={disabled}
-                        className={baseInputClasses}
+                        placeholder={placeholder || (fieldType === 'url' ? 'https://' : undefined)}
+                        // A number the model asks for as text keeps its text, in a box the size of a number
+                        inputMode={isNumeric(field) ? 'decimal' : undefined}
+                        className={isNumeric(field) ? cn('tabular-nums', WIDTH.number) : WIDTH[fieldType]}
                     />
                 );
         }
     };
 
-    // Hidden fields don't need labels
-    if (fieldType === 'hidden') {
-        return renderField();
+    if (fieldType === 'boolean' && !useJsonEditor) {
+        return (
+            <Field
+                orientation="horizontal"
+                data-invalid={Boolean(error)}
+                className={cn('items-start gap-3', className)}
+                onBlur={onBlur}
+            >
+                <Switch {...control} checked={Boolean(value)} onCheckedChange={(checked) => onChange(checked)} />
+                <FieldContent className="gap-1">
+                    <FieldLabel htmlFor={name}>{label}</FieldLabel>
+                    {error ? (
+                        <FieldError id={errorId}>{error}</FieldError>
+                    ) : (
+                        note && <FieldDescription id={noteId}>{note}</FieldDescription>
+                    )}
+                </FieldContent>
+            </Field>
+        );
     }
 
     return (
-        <div className={clsx('space-y-1.5', className)} onBlur={onBlur}>
-            {/* Label */}
-            {fieldType !== 'boolean' && (
-                <label htmlFor={name} className="block text-sm font-medium text-foreground">
+        <Field
+            data-invalid={Boolean(error)}
+            data-noted={note ? '' : undefined}
+            className={cn('relative gap-2', className)}
+            onBlur={onBlur}
+        >
+            {/* The mark stands beside the label, not in it: the field's name stays its name */}
+            <div className="flex gap-1">
+                <FieldLabel id={labelId} htmlFor={useJsonEditor || fieldType === 'readonly' ? undefined : name}>
                     {label}
-                    {field.validation?.rules?.includes('required') && <span className="ml-1 text-destructive">*</span>}
-                </label>
+                </FieldLabel>
+                {required && fieldType !== 'readonly' && (
+                    <span aria-hidden="true" title="Required" className="text-sm leading-snug text-destructive-text">
+                        *
+                    </span>
+                )}
+            </div>
+            {renderControl()}
+            {error ? (
+                <FieldError id={errorId} title={error}>
+                    {error}
+                </FieldError>
+            ) : (
+                note && <FieldDescription id={noteId}>{note}</FieldDescription>
             )}
-
-            {/* Field */}
-            {renderField()}
-
-            {/* Help text */}
-            {helpText && !error && <p className="text-xs leading-relaxed text-muted-foreground">{helpText}</p>}
-
-            {/* Error */}
-            {error && <p className="text-xs text-destructive">{error}</p>}
-        </div>
+        </Field>
     );
 }
 
@@ -347,9 +290,18 @@ export function FormField({
 // Helper Components
 // ============================================================
 
+/** What every control gets from its field. */
+interface ControlProps {
+    id: string;
+    name: string;
+    disabled: boolean;
+    'aria-invalid'?: boolean;
+    'aria-describedby'?: string;
+}
+
 /**
  * JSON field: wraps `@ottabase/ui/json-editor` JsonEditor (Tree + Raw modes,
- * inline editing, live validation). Used for fieldType 'json' and for
+ * inline editing, live validation). Used for fieldType 'json' and 'editor', and for
  * arbitrary object values (instead of rendering [Object]).
  *
  * Accepts `unknown` from the form system and normalizes it to a JsonValue:
@@ -362,15 +314,12 @@ function JsonField({
     value,
     onChange,
     disabled,
-    className,
+    labelledBy,
 }: {
-    name: string;
     value: unknown;
     onChange: (value: unknown) => void;
     disabled: boolean;
-    placeholder: string;
-    rows: number;
-    className: string;
+    labelledBy: string;
 }) {
     // Normalize the incoming value so the editor always has something JSON-shaped
     const normalized: JsonValue = React.useMemo(() => {
@@ -392,7 +341,7 @@ function JsonField({
     }, [value]);
 
     return (
-        <div className={clsx('min-h-[150px]', className)}>
+        <div role="group" aria-labelledby={labelledBy}>
             <JsonEditor
                 value={normalized}
                 onChange={(next) => onChange(next)}
@@ -404,18 +353,18 @@ function JsonField({
 }
 
 function SelectField({
+    control: { name: _name, ...control },
     value,
     onChange,
     field,
-    disabled,
     placeholder,
     apiBasePath,
     mode,
 }: {
+    control: ControlProps;
     value: unknown;
     onChange: (value: unknown) => void;
     field: ModelFieldDescriptor;
-    disabled: boolean;
     placeholder: string;
     apiBasePath: string;
     mode: 'single' | 'multiple';
@@ -424,6 +373,8 @@ function SelectField({
     const relationship = formConfig.relationship;
     const staticOptions = formConfig.options;
     const [fetchError, setFetchError] = React.useState<string | null>(null);
+    // Names learned from the options loaded so far: a stored value is only an id
+    const [names, setNames] = React.useState<ReadonlyMap<string, OttaSelectItem>>(new Map());
     const request = useFormRequest();
     const requestSequenceRef = React.useRef(0);
     const abortControllerRef = React.useRef<AbortController | null>(null);
@@ -440,23 +391,15 @@ function SelectField({
     const normalizedValue = React.useMemo(() => {
         if (!value) return null;
 
-        if (mode === 'single') {
-            if (typeof value === 'object' && value !== null) {
-                return value as OttaSelectItem;
-            }
-            // If just an ID, we need to find the full item or create a placeholder
-            return { id: String(value), name: String(value) };
-        }
-
-        if (Array.isArray(value)) {
-            return value.map((v) => {
-                if (typeof v === 'object' && v !== null) return v as OttaSelectItem;
-                return { id: String(v), name: String(v) };
-            });
-        }
-
-        return null;
-    }, [value, mode]);
+        // An id shows the name of its option, or itself until that option has been seen
+        const toItem = (v: unknown): OttaSelectItem => {
+            if (typeof v === 'object' && v !== null) return v as OttaSelectItem;
+            const id = String(v);
+            return staticOptions?.find((option) => String(option.id) === id) ?? names.get(id) ?? { id, name: id };
+        };
+        if (mode === 'single') return toItem(value);
+        return Array.isArray(value) ? value.map(toItem) : null;
+    }, [value, mode, staticOptions, names]);
 
     // Create fetch function for relationship fields with error handling
     const fetchCollection = useCallback(
@@ -507,8 +450,8 @@ function SelectField({
                     return [];
                 }
 
-                const errorMsg = error instanceof Error ? error.message : 'Network error';
-                setFetchError(`Failed to load options: ${errorMsg}`);
+                const errorMsg = error instanceof Error ? error.message : '';
+                setFetchError(`The options did not load. ${errorMsg}`.trim());
                 console.error(`[OttaForms] Fetch error for ${relationship.entity}:`, redactErrorForLog(error));
                 return [];
             });
@@ -516,11 +459,14 @@ function SelectField({
 
             const items = await safeLoadPromise;
             if (sequence !== requestSequenceRef.current && latestLoadRef.current) {
-                // OttaSelect does not sequence async completions itself. Returning
-                // the newest result from stale calls prevents an older request from
-                // overwriting the latest search results.
+                // A stale call answers with the newest result, so whichever settles last is right
                 return latestLoadRef.current;
             }
+            setNames((known) => {
+                const next = new Map(known);
+                items.forEach((item) => next.set(item.id, item));
+                return next;
+            });
 
             if (abortControllerRef.current === controller) {
                 abortControllerRef.current = null;
@@ -544,24 +490,20 @@ function SelectField({
     );
 
     return (
-        <div className="space-y-1">
+        <>
             <OttaSelect
+                {...control}
                 mode={mode}
+                className={mode === 'single' ? WIDTH.select : undefined}
                 value={normalizedValue}
                 onChange={handleChange}
                 items={staticOptions}
                 fetchCollection={relationship ? fetchCollection : undefined}
                 placeholder={placeholder}
-                disabled={disabled}
                 searchable={true}
             />
-            {fetchError && (
-                <div className="flex items-center gap-1 text-xs text-destructive">
-                    <AlertCircle className="h-3 w-3" />
-                    <span>{fetchError}</span>
-                </div>
-            )}
-        </div>
+            {fetchError && <FieldError>{fetchError}</FieldError>}
+        </>
     );
 }
 
@@ -570,24 +512,26 @@ function SelectField({
  * `uploadEndpoint` (when set) and the blob URL of a picked image.
  */
 function FileField({
-    name,
+    control,
     value,
     onChange,
-    disabled,
     accept,
     maxSize,
     isImage,
     uploadEndpoint,
+    // Who may read it is decided here: a picture is for everyone, any other file for the organization
+    uploadPurpose = isImage ? 'media' : 'attachment',
 }: {
-    name: string;
+    control: ControlProps;
     value: unknown;
     onChange: (value: unknown) => void;
-    disabled: boolean;
     accept?: string;
     maxSize?: number;
     isImage: boolean;
-    /** Custom upload endpoint (e.g. /api/files) */
+    /** Where the file goes, such as /api/files */
     uploadEndpoint?: string;
+    /** The files purpose it is stored under */
+    uploadPurpose?: string;
 }) {
     const localPreviewRef = React.useRef<string | null>(null);
     const uploadControllerRef = React.useRef<AbortController | null>(null);
@@ -655,6 +599,7 @@ function FileField({
             const formData = new FormData();
             formData.append('file', file);
             formData.append('name', file.name);
+            formData.append('purpose', uploadPurpose);
 
             const result = await request<unknown>(uploadEndpoint, {
                 method: 'POST',
@@ -679,18 +624,16 @@ function FileField({
 
     return (
         <FileInput
-            id={name}
-            name={name}
+            {...control}
             accept={accept}
             maxSize={maxSize}
-            disabled={disabled}
             loading={uploading}
             error={error}
             previewUrl={isImage ? localPreview || serverPreview : null}
-            placeholder={`Click to upload ${isImage ? 'an image' : 'a file'}`}
+            placeholder={isImage ? 'Choose an image' : 'Choose a file'}
             hint={
                 uploadEndpoint
-                    ? `${accept ? `Accepted: ${accept}. ` : ''}Files will be uploaded automatically`
+                    ? `${accept ? `Accepted: ${accept}. ` : ''}It uploads as soon as you choose it.`
                     : undefined
             }
             onChange={(files) => void handleFiles(files)}
@@ -707,6 +650,11 @@ function FileField({
 // Utility Functions
 // ============================================================
 
+/** A form value as text: a stored 0 is something, only null and undefined are nothing. */
+function toText(value: unknown): string {
+    return value === null || value === undefined ? '' : String(value);
+}
+
 /** A form value as a number for NumberInput: numbers pass, numeric strings parse, anything else is empty. */
 function toNumberOrNull(value: unknown): number | null {
     if (typeof value === 'number') return Number.isNaN(value) ? null : value;
@@ -717,12 +665,14 @@ function toNumberOrNull(value: unknown): number | null {
     return null;
 }
 
+/** Where the uploaded file is: `/api/files` answers `{ file: { url } }`, a route of your own may answer it flat. */
 function getUploadLocation(result: unknown): string {
     if (!result || typeof result !== 'object' || Array.isArray(result)) {
         throw new Error('Upload response must be an object containing url, key, or path');
     }
 
-    const response = result as Record<string, unknown>;
+    const { file } = result as { file?: unknown };
+    const response = (file && typeof file === 'object' ? file : result) as Record<string, unknown>;
     for (const field of ['url', 'key', 'path'] as const) {
         const value = response[field];
         if (typeof value === 'string' && value.trim()) {
@@ -731,38 +681,6 @@ function getUploadLocation(result: unknown): string {
     }
 
     throw new Error('Upload response is missing a valid url, key, or path');
-}
-
-/**
- * Infer field type from model field descriptor
- */
-function inferFieldType(field: ModelFieldDescriptor): string {
-    // Use explicit formConfig.fieldType if provided
-    if (field.formConfig?.fieldType) {
-        return field.formConfig.fieldType;
-    }
-
-    // Infer from base type
-    switch (field.type) {
-        case 'boolean':
-            return 'boolean';
-        case 'number':
-        case 'integer':
-        case 'float':
-            return 'number';
-        case 'date':
-            return 'date';
-        case 'datetime':
-            return 'datetime';
-        case 'json':
-            return 'json';
-        case 'array':
-            return 'multiselect';
-        case 'id':
-            return field.primaryKey ? 'readonly' : 'input';
-        default:
-            return 'input';
-    }
 }
 
 /**
@@ -797,7 +715,7 @@ function formatDateTimeValue(value: unknown): string {
  * Format value for display in readonly fields
  */
 function formatDisplayValue(value: unknown, field: ModelFieldDescriptor): string {
-    if (value === null || value === undefined) return '-';
+    if (value === null || value === undefined) return 'Not set';
 
     switch (field.type) {
         case 'boolean':

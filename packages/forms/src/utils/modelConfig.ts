@@ -4,11 +4,14 @@
 // Utilities for extracting configuration from OttaORM models
 // ============================================================
 
-import { buildZodSchema } from '@ottabase/ottaorm';
+import { buildZodSchema, type FieldSchemaOptions } from '@ottabase/ottaorm';
 import type { ModelConfig, ModelFields } from '../types';
 
 // Alias for clarity
 type FormFields = ModelFields;
+
+/** How a form checks its fields: a file field may hold the `File` someone chose. */
+export const FORM_CHECK: FieldSchemaOptions = { acceptFiles: true };
 
 /**
  * OttaORM model class interface
@@ -77,8 +80,8 @@ export function createModelConfig<T = Record<string, unknown>>(
     let zodCreateSchema = options?.zodCreateSchema;
     let zodUpdateSchema = options?.zodUpdateSchema;
     try {
-        if (!zodCreateSchema) zodCreateSchema = buildZodSchema(fields, 'create', writable);
-        if (!zodUpdateSchema) zodUpdateSchema = buildZodSchema(fields, 'update', writable);
+        if (!zodCreateSchema) zodCreateSchema = buildZodSchema(fields, 'create', writable, FORM_CHECK);
+        if (!zodUpdateSchema) zodUpdateSchema = buildZodSchema(fields, 'update', writable, FORM_CHECK);
     } catch {
         // Schema building is best-effort - forms still work without it
     }
@@ -95,7 +98,7 @@ export function createModelConfig<T = Record<string, unknown>>(
         apiPath: options?.apiPath,
         defaultSort: options?.defaultSort || modelConfig.defaultSort,
         defaultSortDirection: options?.defaultSortDirection || modelConfig.defaultSortDirection,
-        searchFields: options?.searchFields || getSearchableFields(fields),
+        groups: options?.groups,
         zodCreateSchema,
         zodUpdateSchema,
     };
@@ -126,8 +129,8 @@ export function defineModelConfig<T = Record<string, unknown>>(
     let zodCreateSchema = config.zodCreateSchema;
     let zodUpdateSchema = config.zodUpdateSchema;
     try {
-        if (!zodCreateSchema) zodCreateSchema = buildZodSchema(config.fields, 'create');
-        if (!zodUpdateSchema) zodUpdateSchema = buildZodSchema(config.fields, 'update');
+        if (!zodCreateSchema) zodCreateSchema = buildZodSchema(config.fields, 'create', undefined, FORM_CHECK);
+        if (!zodUpdateSchema) zodUpdateSchema = buildZodSchema(config.fields, 'update', undefined, FORM_CHECK);
     } catch {
         // Schema building is best-effort
     }
@@ -142,19 +145,10 @@ export function defineModelConfig<T = Record<string, unknown>>(
         apiPath: config.apiPath,
         defaultSort: config.defaultSort,
         defaultSortDirection: config.defaultSortDirection,
-        searchFields: config.searchFields || getSearchableFields(config.fields),
+        groups: config.groups,
         zodCreateSchema,
         zodUpdateSchema,
     };
-}
-
-/**
- * Get searchable field names from fields configuration
- */
-function getSearchableFields(fields: FormFields): string[] {
-    return Object.entries(fields)
-        .filter(([_, field]) => field.searchable)
-        .map(([key]) => key);
 }
 
 /**

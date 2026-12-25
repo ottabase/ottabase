@@ -1,364 +1,245 @@
 # @ottabase/ui-datatable
 
-Advanced, headless-first data table built on **TanStack Table v8** for ottabase. Supports server-side
-sort/filter/pagination (via OttaORM), column visibility, row selection, inline editing, bulk actions, and theme-aware
-styling.
+This package is the table people sort, search, page through and pick rows from. Use it for any list longer than a
+handful of rows; for a few fixed rows, `Table` from [`@ottabase/ui`](../ui/README.md) is enough. It is built on TanStack
+Table, and looks like the rest of the kit.
 
-## Why
-
-Every admin panel, CMS, and SaaS dashboard needs a rich data table. **OttaORM** and **@ottabase/forms** handle
-create/edit; this package handles **list views** — closing the full CRUD loop.
-
-## Two entry points (headless vs rendered)
-
-This package is split so the root import stays UI-free:
-
-| Import                         | Contains                                                                                                                                                                     | Renders React? |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- |
-| `@ottabase/ui-datatable`       | `useDataTable`, `useServerTable`, `truncateText`, all types, TanStack re-exports (`ColumnDef`, `flexRender`, …)                                                              | No — headless  |
-| `@ottabase/ui-datatable/react` | `DataTable`, `DataTableToolbar`, `DataTablePagination`, `DataTableColumnHeader`, `DataTableViewOptions`, `createColumns`, `selectColumn`, `actionsColumn`, `formatCellValue` | Yes            |
-
-Import hooks and types from the root; import the rendered components and the column factories from `/react`. Pulling
-from the root never drags in `lucide-react` or `clsx`.
-
-## Installation
-
-```bash
-pnpm add @ottabase/ui-datatable
-```
-
-**Peer dependencies:** `react`, `react-dom` (required), plus `lucide-react` and `clsx` (**optional** — only needed when
-you use the `/react` subpath). `@tanstack/react-query` is an optional peer required only by `useServerTable`.
-
-## Quick Start
-
-### 1. Define columns
+If the rows are the records of one model, you may not need it directly: `ModelCrud` from
+[`@ottabase/forms`](../forms/README.md) gives you this table with its form and its requests.
 
 ```tsx
-// Column factories render React → import them from the /react subpath.
-import { createColumns, actionsColumn, selectColumn } from '@ottabase/ui-datatable/react';
+import { useDataTable } from '@ottabase/ui-datatable';
+import { createColumns, DataTable } from '@ottabase/ui-datatable/react';
 
-const columns = createColumns<TodoType>([
-    { key: 'title', header: 'Title', sortable: true },
-    { key: 'completed', header: 'Done', format: 'boolean' },
-    { key: 'createdAt', header: 'Created', format: 'datetime', sortable: true },
+type Invoice = {
+    id: string;
+    customer: string;
+    amount: number;
+    issuedAt: string;
+};
+
+const columns = createColumns<Invoice>([
+    { key: 'customer', header: 'Customer', sortable: true },
+    { key: 'amount', header: 'Amount', format: 'currency', sortable: true },
+    { key: 'issuedAt', header: 'Issued', format: 'date', sortable: true },
 ]);
+
+export function Invoices({ invoices }: { invoices: Invoice[] }) {
+    const { table } = useDataTable({ data: invoices, columns });
+    return <DataTable table={table} showPagination emptyMessage="No invoices yet" />;
+}
 ```
 
-### 2. Create the table instance
+Define the columns outside the component, or with `useMemo`. Write the row as a `type`: TypeScript refuses an
+`interface` here. The demo at `/demo/ui-datatable` shows the rest.
+
+| Import                         | What it holds                                                                                 |
+| ------------------------------ | --------------------------------------------------------------------------------------------- |
+| `@ottabase/ui-datatable`       | `useDataTable`, `useServerTable`, `truncateText`, `flexRender` and the types. Renders nothing |
+| `@ottabase/ui-datatable/react` | `DataTable`, its parts, and the column helpers                                                |
+
+To install it, add `"@ottabase/ui-datatable": "workspace:*"` to your app, with `@tanstack/react-query`. For `/react`,
+add `@ottabase/ui`, `lucide-react` and `clsx`.
+
+## Describe the columns
+
+| Option                          | What it does                                                                        |
+| ------------------------------- | ----------------------------------------------------------------------------------- |
+| `key`, `header`                 | The field, and the words above it                                                   |
+| `sortable`                      | Lets people sort by it. Off by default                                              |
+| `format`                        | How the value is written. See below                                                 |
+| `cell({ row, value })`          | Your own content for the cell                                                       |
+| `width`, `minWidth`, `maxWidth` | Pixels. `width` also takes a CSS width such as `'20%'`                              |
+| `align`                         | `left`, `center` or `right`. Amounts and percentages are on the right by themselves |
+| `visible: false`                | Hidden at first. People can show it from the View menu                              |
+| `truncate`, `maxLength`         | Shortens a long text, to 80 characters unless you say otherwise                     |
+| `className`, `headerClassName`  | Classes for the cells and the header                                                |
+
+| `format`           | What people see                                                                                        |
+| ------------------ | ------------------------------------------------------------------------------------------------------ |
+| `date`, `datetime` | The person's own language and time zone, with the raw value in a tooltip                               |
+| `boolean`          | Yes or No                                                                                              |
+| `currency`         | An amount in `currency`, `USD` by default, written the American way                                    |
+| `percentage`       | The number as it is, with one decimal: 12.5 becomes "12.5%"                                            |
+| `link`, `image`    | A link that opens in a new tab, or a small picture. Unsafe addresses such as `javascript:` do not work |
+| `badge`            | A small tag                                                                                            |
+
+An ordinary TanStack column definition works too, beside these or instead of them.
+
+## Act on rows
+
+Add a column of actions at the end, and a column of checkboxes at the start:
 
 ```tsx
-// Hook from the headless root; rendered component from /react.
 import { useDataTable } from '@ottabase/ui-datatable';
-import { DataTable } from '@ottabase/ui-datatable/react';
+import { actionsColumn, DataTable, selectColumn } from '@ottabase/ui-datatable/react';
+import { Pencil, Trash2 } from 'lucide-react';
+import { useMemo } from 'react';
 
-function TodosPage() {
+export function InvoiceTable({ invoices, onOpen, onDelete }: Props) {
+    const { table, clearSelection } = useDataTable({
+        data: invoices,
+        columns: useMemo(
+            () => [
+                selectColumn<Invoice>(),
+                ...columns,
+                actionsColumn<Invoice>([
+                    { label: 'Edit', icon: Pencil, onClick: onOpen },
+                    { label: 'Delete', icon: Trash2, variant: 'destructive', onClick: (row) => onDelete([row]) },
+                ]),
+            ],
+            [onOpen, onDelete],
+        ),
+        enableRowSelection: true,
+    });
+
+    return (
+        <DataTable
+            table={table}
+            onRowClick={onOpen}
+            showPagination
+            bulkActions={[
+                { label: 'Delete', variant: 'destructive', onClick: (rows) => onDelete(rows, clearSelection) },
+            ]}
+        />
+    );
+}
+```
+
+- One or two actions sit in the row, as icons when they have one. Three or more go behind a menu.
+- An action can be `hidden(row)` or `disabled(row)`, and `separator: true` puts a line above it in the menu.
+- Shift and click picks a range. While rows are picked, a bar with `bulkActions` takes the place of the search field.
+  Escape lets go of them.
+- `getSelectedRows()` returns the picked rows on this page. With paging on the server, rows picked on another page are
+  not in it.
+- Ask before you delete, with `ConfirmDialog` from the kit.
+
+## Ask the server for each page
+
+For more rows than you want to send at once, keep the page, the sorting and the search yourself, and let the server do
+the work:
+
+```tsx
+import { useApiClient } from '@ottabase/ottaorm/client';
+import { useDataTable, type DataTableSortingState } from '@ottabase/ui-datatable';
+import { DataTable } from '@ottabase/ui-datatable/react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+
+interface Page {
+    data: Invoice[];
+    pagination: { total: number };
+}
+
+export function ServerInvoices() {
+    const api = useApiClient();
+    const [page, setPage] = useState({ page: 1, perPage: 20 });
+    const [sorting, setSorting] = useState<DataTableSortingState | null>(null);
+    const [search, setSearch] = useState('');
+
+    const list = useQuery({
+        queryKey: ['invoices', page, sorting, search],
+        placeholderData: keepPreviousData,
+        queryFn: () => {
+            const query = new URLSearchParams({ page: String(page.page), perPage: String(page.perPage) });
+            if (sorting) query.set('orderBy', sorting.column);
+            if (sorting) query.set('orderDirection', sorting.direction);
+            if (search) query.set('search', search);
+            return api<Page>(`/api/ottaorm/invoices?${query}`);
+        },
+    });
+
+    const total = list.data?.pagination.total ?? 0;
+    const pagination = { ...page, total };
     const { table } = useDataTable({
-        data: todos,
+        data: list.data?.data ?? [],
         columns,
-        enablePagination: true,
-        initialPageSize: 20,
+        manualPagination: true,
+        manualSorting: true,
+        manualFiltering: true,
+        pagination,
+        rowCount: total,
+        onPaginationChange: ({ page, perPage }) => setPage({ page, perPage }),
+        sorting,
+        onSortingChange: setSorting,
     });
 
     return (
         <DataTable
             table={table}
-            onRowClick={(row) => navigate(`/todos/${row.id}`)}
-            showPagination
-            showColumnVisibility
-        />
-    );
-}
-```
-
-### 3. With row selection & bulk actions
-
-```tsx
-// selectColumn/actionsColumn/createColumns come from /react; useDataTable from the root.
-import { useDataTable } from '@ottabase/ui-datatable';
-import { DataTable, createColumns, selectColumn, actionsColumn } from '@ottabase/ui-datatable/react';
-
-const columns = [
-    selectColumn<TodoType>(),
-    ...createColumns<TodoType>([
-        { key: 'title', header: 'Title', sortable: true },
-        { key: 'completed', header: 'Done', format: 'boolean' },
-    ]),
-    actionsColumn<TodoType>([
-        { label: 'Edit', icon: Edit2, onClick: (row) => openEdit(row) },
-        { label: 'Delete', variant: 'destructive', onClick: (row) => remove(row.id) },
-    ]),
-];
-
-const { table, getSelectedRows, clearSelection } = useDataTable({
-    data: todos,
-    columns,
-    enableRowSelection: true,
-});
-
-<DataTable
-    table={table}
-    bulkActions={[{ label: 'Delete All', variant: 'destructive', onClick: (rows) => bulkDelete(rows) }]}
-    showPagination
-/>;
-```
-
-## Server-Side with OttaORM
-
-`useServerTable` connects directly to the OttaORM CRUD API for server-driven sorting, pagination, and search:
-
-```tsx
-import { useServerTable } from '@ottabase/ui-datatable';
-import { DataTable } from '@ottabase/ui-datatable/react';
-
-function TodosPage() {
-    const { table, isLoading, pagination, setSearchQuery, refetch } = useServerTable<TodoType>({
-        entityName: 'todos',
-        columns: todoColumns,
-        perPage: 20,
-        defaultSort: 'createdAt',
-        defaultSortDirection: 'desc',
-    });
-
-    return (
-        <DataTable
-            table={table}
-            isLoading={isLoading}
             pagination={pagination}
-            onSearchChange={setSearchQuery}
             showPagination
+            isLoading={list.isLoading}
+            isFetching={list.isFetching}
+            searchValue={search}
+            onSearchChange={(value) => {
+                setSearch(value);
+                setPage((now) => ({ ...now, page: 1 }));
+            }}
         />
     );
 }
 ```
 
-## Integration with @ottabase/forms
+- `page` starts at 1.
+- `isLoading` shows placeholders for the first load. `isFetching` keeps the old rows in place, a little quieter, while
+  the next ones load.
+- The search field calls you on every key. Wait with `useDebouncedValue` from `@ottabase/ui` before you ask the server.
 
-`@ottabase/forms`' `ModelTable` component is built on `@ottabase/ui-datatable`, so `ModelCrud` renders its list view
-with this table automatically:
+`useServerTable` does all of this for a model of `/api/ottaorm`, the search and the order included. Give it the app's
+client as `fetcher`, and `apiPath` for a route of your own that answers the same way:
 
 ```tsx
-import { createModelConfig } from '@ottabase/forms';
-import { ModelCrud } from '@ottabase/forms/react';
-import { User } from '@ottabase/ottaorm/models';
-
-const usersConfig = createModelConfig(User);
-
-function UsersPage() {
-    return <ModelCrud config={usersConfig} apiBasePath="/api/ottaorm" />;
-}
+const { table, isLoading, isFetching, pagination, searchQuery, setSearchQuery } = useServerTable<Invoice>({
+    entityName: 'invoices',
+    columns,
+    fetcher: useApiClient(),
+    perPage: 20,
+    defaultSort: 'createdAt',
+});
 ```
 
-## API Reference
+## Reference
 
-### Hooks
+`useDataTable` options:
 
-Exported from the headless root `@ottabase/ui-datatable`.
+| Option                                                 | What it does                               |
+| ------------------------------------------------------ | ------------------------------------------ |
+| `data`, `columns`                                      | Required                                   |
+| `getRowId(row)`                                        | What identifies a row. `row.id` by default |
+| `initialSorting`, `initialPageSize`                    | How it starts. 10 rows a page              |
+| `enablePagination`                                     | Pages in the browser. On by default        |
+| `enableRowSelection`, `enableMultiRowSelection`        | Lets people pick rows, and more than one   |
+| `manualPagination`, `manualSorting`, `manualFiltering` | The server does it, and you hold the state |
 
-| Hook                      | Description                                                                  |
-| ------------------------- | ---------------------------------------------------------------------------- |
-| `useDataTable(options)`   | Core hook — wraps TanStack Table with sorting, pagination, selection bridges |
-| `useServerTable(options)` | Server-side hook — fetches data from OttaORM API with auto-pagination/sort   |
+It returns `table`, the current `sorting`, `columnVisibility` and `rowSelection`, and `getSelectedRows`,
+`clearSelection`, `hasSelection` and `selectedCount`.
 
-### Components
+`DataTable` props, besides `table`:
 
-Exported from `@ottabase/ui-datatable/react`.
+| Prop                                                               | What it does                                                                  |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------- |
+| `onRowClick(row)`                                                  | Makes the row open something, with the mouse or Enter                         |
+| `onCellClick(row, columnId, value)`                                | For one cell. A click it handles does not reach `onRowClick`                  |
+| `showPagination`, `pageSizeOptions`                                | The footer, and its choices: 10, 20, 30, 50 and 100                           |
+| `showSearch`, `searchValue`, `onSearchChange`, `searchPlaceholder` | The search field, on by default                                               |
+| `showColumnVisibility`                                             | The View menu: columns and row height                                         |
+| `toolbarLeft`, `toolbarRight`                                      | Your own controls beside the search                                           |
+| `emptyMessage`, `emptyDescription`, `emptyAction`, `emptyIcon`     | What an empty table says                                                      |
+| `flashRowIds`                                                      | Tints rows for a moment, such as the one you saved                            |
+| `compact`, `onCompactChange`                                       | Lower rows, and what the person chose, so you can remember it                 |
+| `maxHeight`, `stickyHeader`                                        | A body that scrolls under a header that stays                                 |
+| `pinFirstColumn`                                                   | Keeps the first column in view when the table scrolls sideways. On by default |
+| `striped`, `bordered`                                              | A tint on every other row, and lines between cells                            |
 
-| Component               | Description                                             |
-| ----------------------- | ------------------------------------------------------- |
-| `DataTable`             | Main table renderer — header, body, toolbar, pagination |
-| `DataTableToolbar`      | Search input, column visibility toggle, bulk actions    |
-| `DataTablePagination`   | Page navigation with size selector                      |
-| `DataTableColumnHeader` | Sortable column header with direction indicators        |
-| `DataTableViewOptions`  | Column visibility dropdown                              |
+## Keyboard
 
-### Column Helpers
+The rows are one stop for Tab when they open something or can be picked. Arrow keys, Home and End move between them,
+Enter opens, and Space picks. Sorted headers carry `aria-sort`, and the table says when it is loading.
 
-Exported from `@ottabase/ui-datatable/react` (they emit React elements). `formatCellValue` (cell renderer) lives there
-too.
+## Limits
 
-| Helper                   | Description                                              |
-| ------------------------ | -------------------------------------------------------- |
-| `createColumns(defs)`    | Convert declarative column configs to TanStack ColumnDef |
-| `selectColumn()`         | Checkbox selection column (place first)                  |
-| `actionsColumn(actions)` | Row actions column with dropdown (place last)            |
-
-### Pure helpers
-
-`truncateText(text, maxLength)` is a plain string helper exported from the headless root `@ottabase/ui-datatable`.
-
-### Column Definition (`DataTableColumnDef<T>`)
-
-```typescript
-{
-    key: string & keyof T;     // Accessor key on data
-    header: string;            // Column header label
-    sortable?: boolean;        // Enable sorting (default: false)
-    filterable?: boolean;      // Stored in column meta only; no built-in filter UI
-    format?: 'date' | 'datetime' | 'boolean' | 'currency' | 'percentage' | 'image' | 'link' | 'badge';
-    currency?: string;         // ISO 4217 code for format: 'currency' (default: 'USD')
-    cell?: (props) => ReactNode;  // Custom cell renderer
-    width?: number | string;   // Number = px; string = any CSS width ('200px', '20%')
-    align?: 'left' | 'center' | 'right';
-    visible?: boolean;         // false = hidden initially, still toggleable (default: true)
-    truncate?: boolean;        // Enable text truncation
-    maxLength?: number;        // Max chars before truncation
-}
-```
-
-`link` and `image` formats pass the cell value through `sanitizeUrl` (`@ottabase/utils/sanitize`), so a
-`javascript:`/`data:` value renders as `#`. Inline editing and controlled filters are not built in; use `cell` for
-custom editors and filter server-side via `useServerTable`.
-
-### DataTable Props
-
-```typescript
-{
-    table: Table<T>;           // From useDataTable/useServerTable
-    onRowClick?: (row: T) => void;
-    onCellClick?: (row: T, columnId: string, value: unknown) => void;
-    isLoading?: boolean;       // No rows yet: skeleton
-    isFetching?: boolean;      // Refetch with rows on screen: stale rows stay under a blurred overlay
-    flashRowIds?: ReadonlySet<string>; // Rows to tint briefly (after a copy or a settled action)
-    emptyMessage?: string;
-    showColumnVisibility?: boolean;
-    searchValue?: string;
-    onSearchChange?: (value: string) => void;
-    bulkActions?: DataTableBulkAction<T>[];
-    pagination?: DataTablePaginationState;
-    onPaginationChange?: (p: DataTablePaginationState) => void;
-    showPagination?: boolean;
-    compact?: boolean;         // Reduced padding
-    striped?: boolean;         // Alternating row colors
-    bordered?: boolean;        // Cell borders
-    stickyHeader?: boolean;    // Sticky table header
-    maxHeight?: string | number; // Scrollable body
-    toolbarRight?: ReactNode;  // Custom toolbar controls
-    toolbarLeft?: ReactNode;
-}
-```
-
-> **`onCellClick` vs `onRowClick`:** When both are provided, `onCellClick` fires on cell clicks (with `stopPropagation`)
-> while `onRowClick` fires on clicks that don't hit a cell handler. Use `onCellClick` when you need to know _which_
-> column was clicked.
-
-> **Loading states:** pass `isLoading` for the first load (skeleton) and `isFetching` for later pages (TanStack Query's
-> `isFetching` with `placeholderData: keepPreviousData`): the old rows stay visible under a blurred overlay with a
-> spinner, so nothing jumps between pages.
-
-> **Column header menu:** a sortable or hideable column's header opens a small menu: Ascending (smallest first),
-> Descending (largest first), and Hide column. Choosing the active direction again clears the sort. The current sort
-> shows as an arrow in the primary colour. The menu is the `@ottabase/ui` dropdown menu: it is drawn outside the table
-> and kept inside the window, so a table with one row or none cannot cut it off, and it works from the keyboard.
-
-> **Dates follow the person:** `format: 'date' | 'datetime'` renders through `formatDateForUser` from
-> `@ottabase/utils/timezone`, so cells use the signed-in user's locale and timezone (the raw value sits in the tooltip).
-> First and last page buttons hide on small screens; previous and next always stay.
-
-### Row Action (`DataTableAction<T>`)
-
-```typescript
-{
-    label: string;
-    icon?: ElementType;
-    onClick: (row: T) => void;
-    variant?: 'default' | 'destructive';
-    separator?: boolean;       // Separator before this action
-    hidden?: (row: T) => boolean;
-    disabled?: (row: T) => boolean;
-}
-```
-
-## Theming
-
-The rendered `/react` components style themselves with theme CSS variables (the same names `@ottabase/ui` /
-`@ottabase/ui-tailwind` define). This package does **not** depend on those design-system packages — it just consumes the
-variables the host app already provides, so it works out of the box in light and dark mode. Key variables used:
-
-- `--background`, `--foreground` — base colors
-- `--muted`, `--muted-foreground` — headers, empty states
-- `--border`, `--input`, `--ring` — borders and focus rings
-- `--primary`, `--primary-foreground` — buttons, selection
-- `--accent` — hover states
-- `--destructive` — delete actions
-
-## Architecture
-
-```
-@ottabase/ui-datatable
-├── src/
-│   ├── index.ts                        # `.` barrel — PURE (hooks, types, truncateText)
-│   ├── react.ts                        # `/react` barrel — rendered UI + column factories
-│   ├── types.ts                        # Core type definitions
-│   ├── hooks/
-│   │   ├── useDataTable.ts             # Client-side table hook
-│   │   └── useServerTable.ts           # Server-side OttaORM hook
-│   ├── components/
-│   │   ├── DataTable.tsx               # Main renderer
-│   │   ├── DataTableToolbar.tsx        # Toolbar (search, bulk actions)
-│   │   ├── DataTablePagination.tsx     # Pagination controls
-│   │   ├── DataTableColumnHeader.tsx   # Sortable headers
-│   │   └── DataTableViewOptions.tsx    # Column visibility
-│   ├── columns/
-│   │   └── createColumns.ts           # Column definition helpers (emit React)
-│   └── utils/
-│       ├── formatters.ts              # Cell value formatters (return React nodes)
-│       └── text.ts                    # Pure string helpers (truncateText)
-└── __tests__/
-    └── DataTable.test.tsx
-```
-
-## Nuances
-
-### Actions dropdown uses fixed positioning
-
-The row actions dropdown (`actionsColumn` with 3+ actions) renders with `position: fixed` so it escapes
-`overflow: hidden` on the table container. It auto-closes on scroll, outside click, and `Escape`.
-
-### `onCellClick` stops propagation
-
-When `onCellClick` is provided, clicking a cell fires `onCellClick(row, columnId, value)` and calls
-`e.stopPropagation()` — the row-level `onRowClick` will **not** fire for that click. This lets you use both handlers
-without double-firing.
-
-### Server-side hook needs `@tanstack/react-query`
-
-`useServerTable` imports `useQuery` from `@tanstack/react-query` (a peer dependency). If you only use `useDataTable`
-(client-side), you don't need react-query installed.
-
-### Column sizing defaults
-
-TanStack Table defaults column size to `150`. The DataTable component skips writing an explicit `width` style when
-`header.getSize() === 150` to avoid fighting with natural table layout. Set an explicit `width` in your column def to
-override.
-
-### Pagination is 1-indexed
-
-`DataTablePaginationState.page` is **1-indexed** (not 0-indexed like TanStack's internal `pageIndex`). The hooks handle
-the conversion automatically.
-
-### Bulk actions toolbar replaces search
-
-When rows are selected and `bulkActions` are provided, the toolbar switches from showing the search input to showing the
-bulk action buttons + selection count. Clearing the selection restores the search input.
-
-## Accessibility, SSR & performance
-
-- **Accessibility** — renders a semantic `<table>`; selected rows expose `data-state="selected"` and the loading overlay
-  sets `aria-busy` so assistive tech is told the grid is updating. Row actions and the selection checkbox column are
-  keyboard-operable.
-- **SSR** — client-rendered. For large datasets use the server-side path (`useServerTable` / OttaORM integration): sort,
-  filter, and pagination happen in the API, so the browser never sorts or filters a big result set. Pair with OttaORM
-  `deferred` columns to keep list payloads small.
-- **Performance** — the headless `useDataTable` hook separates table state from rendering (usable without the
-  `DataTable` component). Server-side mode is the scaling story; the client-side path is for modest datasets. Pagination
-  is 1-indexed and page size is explicit, so you control how many rows render.
-
-## Dependencies
-
-- **@tanstack/react-table** v8 — headless table core (real dependency; the pure hooks use its runtime, so it is never
-  optional)
-- **react**, **react-dom** — required peers
-- **@tanstack/react-query** — optional peer, needed only by `useServerTable`
-- **lucide-react** — icons — optional peer, needed only by the `/react` subpath
-- **clsx** — className merging — optional peer, needed only by the `/react` subpath
+- Editing inside a cell and filters per column are not built in. Use `cell` for the first. `filterable` on a column does
+  nothing by itself.
+- Without paging on the server, every row is in the browser. That suits hundreds of rows, not tens of thousands.
+- The footer is hidden while the list is shorter than the smallest page size.

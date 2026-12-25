@@ -5,17 +5,19 @@
 //   1. a client renderer registered for `entity.field`
 //   2. the title field links to details (+ pencil to edit)
 //   3. by type/format (id, boolean, date, json, url, code, array/object)
-//   4. typed empties: an admin must tell null from '' from [].
+//   4. empties: nothing in a list, where a column of "null" is noise; typed on the record's own page,
+//      where an admin must tell '' from [].
 // ============================================================
 
 import type { ModelFieldDescriptor } from '@ottabase/ottaorm';
+import { Tag } from '@ottabase/ui';
 import { JsonEditor, type JsonValue as JsonEditorValue } from '@ottabase/ui/json-editor';
 import { Popover, PopoverContent, PopoverTrigger } from '@ottabase/ui/popover';
 import { sanitizeUrl } from '@ottabase/utils/sanitize';
 import { formatDateForUser } from '@ottabase/utils/timezone';
-import { clsx } from 'clsx';
-import { Check, ExternalLink, Pencil, X } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import React from 'react';
+import { LongText, OutLink, YesNo } from '../parts';
 
 export type CrudHubRenderer = (value: unknown, row: Record<string, unknown>, mode: CrudHubCellMode) => React.ReactNode;
 export type CrudHubCellMode = 'table' | 'details';
@@ -34,7 +36,10 @@ export function getCrudHubRenderer(entity: string, field: string): CrudHubRender
     return renderers.get(`${entity}.${field}`);
 }
 
-const EMPTY_CLASS = 'italic text-muted-foreground/70';
+const EMPTY_CLASS = 'font-mono text-xs italic text-faint-foreground';
+/** A value a person can press: an id to copy, an object to open. */
+const VALUE_BUTTON =
+    'relative inline-flex h-6 max-w-full items-center truncate rounded-sm border bg-muted px-1.5 font-mono text-xs text-subtle-foreground transition duration-fast ease-theme after:absolute after:-inset-1 hover:border-input hover:bg-secondary hover:text-foreground';
 const MUTED = 'text-muted-foreground';
 
 /** `null`, `—` (undefined), `''`, `[]`, `{}` as visible, typed empties. Returns null when the value is not empty. */
@@ -52,6 +57,8 @@ export function shortId(value: string, mode: CrudHubCellMode): string {
     if (mode === 'details' || value.length <= 12) return value;
     return `${value.slice(0, 4)}…${value.slice(-4)}`;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function middleTruncate(text: string, max = 48): string {
     if (text.length <= max) return text;
@@ -93,7 +100,9 @@ export function CrudHubCell({
     if (custom) return <>{custom(value, row, mode)}</>;
 
     const empty = emptyLabel(value);
-    if (empty !== null) return <span className={EMPTY_CLASS}>{empty}</span>;
+    if (empty !== null) {
+        return mode === 'table' ? <span className="sr-only">Empty</span> : <span className={EMPTY_CLASS}>{empty}</span>;
+    }
 
     const go = (path: string) => (e: React.MouseEvent) => {
         if (!onNavigate) return;
@@ -104,8 +113,13 @@ export function CrudHubCell({
 
     if (titleHref && mode === 'table') {
         return (
-            <span className="inline-flex items-center gap-1.5">
-                <a href={titleHref} onClick={go(titleHref)} className="font-medium text-foreground hover:underline">
+            <span className="flex max-w-[26rem] items-center gap-1">
+                <a
+                    href={titleHref}
+                    onClick={go(titleHref)}
+                    title={String(value)}
+                    className="link-line min-w-0 truncate font-medium text-foreground"
+                >
                     {String(value)}
                 </a>
                 {editHref && (
@@ -113,9 +127,11 @@ export function CrudHubCell({
                         href={editHref}
                         onClick={go(editHref)}
                         aria-label="Edit"
-                        className="rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover/row:opacity-100 focus-visible:opacity-100"
+                        data-icon-tip=""
+                        // It takes no room on the line's height, and a finger never needs it: the row menu has Edit too
+                        className="relative -my-1 grid size-6 shrink-0 place-items-center rounded-sm text-muted-foreground opacity-0 transition duration-fast ease-theme after:absolute after:-inset-1 hover:bg-secondary hover:text-foreground focus-visible:opacity-100 group-hover/row:opacity-100"
                     >
-                        <Pencil className="h-3 w-3" />
+                        <Pencil aria-hidden="true" className="draw-line size-3.5" />
                     </a>
                 )}
             </span>
@@ -130,12 +146,12 @@ export function CrudHubCell({
         return (
             <button
                 type="button"
-                title={full}
+                title={`Copy ${full}`}
                 onClick={(e) => {
                     e.stopPropagation();
                     onCopy?.(full);
                 }}
-                className="rounded bg-muted/50 px-1.5 py-0.5 font-mono text-xs text-foreground ring-1 ring-border hover:bg-muted"
+                className={VALUE_BUTTON}
             >
                 {shortId(full, mode)}
             </button>
@@ -143,21 +159,20 @@ export function CrudHubCell({
     }
 
     if (type === 'boolean' || format === 'boolean' || typeof value === 'boolean') {
-        return value ? (
-            <span className="inline-flex items-center gap-1 text-success">
-                <Check className="h-3.5 w-3.5" /> Yes
-            </span>
-        ) : (
-            <span className={clsx('inline-flex items-center gap-1', MUTED)}>
-                <X className="h-3.5 w-3.5" /> No
-            </span>
-        );
+        return <YesNo value={Boolean(value)} />;
     }
 
-    if (type === 'date' || type === 'datetime' || format === 'date' || format === 'datetime') {
-        const style = type === 'date' || format === 'date' ? 'date' : mode === 'details' ? 'long' : 'datetime';
+    // A column the model does not describe still says what it is by its name: `updatedAt` holds a moment
+    const moment = !field && /(At|_at)$/.test(fieldKey) && (typeof value === 'number' ? value > 1e11 : true);
+    if (type === 'date' || type === 'datetime' || format === 'date' || format === 'datetime' || moment) {
+        const style =
+            type === 'date' || format === 'date' ? 'date' : mode === 'details' && !moment ? 'long' : 'datetime';
         const raw = value instanceof Date ? value.toISOString() : String(value);
-        return <span title={raw}>{formatDateForUser(value as string | number | Date, style) || raw}</span>;
+        return (
+            <span title={raw} className="whitespace-nowrap tabular-nums">
+                {formatDateForUser(value as string | number | Date, style) || raw}
+            </span>
+        );
     }
 
     if (type === 'json' || (typeof value === 'object' && value !== null)) {
@@ -165,34 +180,38 @@ export function CrudHubCell({
     }
 
     if (format === 'image' && typeof value === 'string') {
-        return <img src={sanitizeUrl(value)} alt="" className="h-8 w-8 rounded object-cover ring-1 ring-border" />;
+        return <img src={sanitizeUrl(value)} alt="" className="size-8 rounded-sm border object-cover" />;
     }
 
     if (typeof value === 'string' && (format === 'link' || isHttpUrl(value))) {
         return (
-            <a
-                href={sanitizeUrl(value)}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
-                className="inline-flex items-center gap-1 text-primary hover:underline"
-                title={value}
-            >
+            <OutLink href={sanitizeUrl(value)} title={value}>
                 {mode === 'details' ? value : middleTruncate(value)}
-                <ExternalLink className="h-3 w-3" />
-            </a>
+            </OutLink>
         );
     }
 
     if (format === 'currency' || format === 'percentage') {
         const number = Number(value);
-        return <span>{format === 'currency' ? number.toFixed(2) : `${number.toFixed(1)}%`}</span>;
+        return (
+            <span className="tabular-nums">{format === 'currency' ? number.toFixed(2) : `${number.toFixed(1)}%`}</span>
+        );
     }
 
+    // One of a known few shows its name, as a tag the eye can run down
+    const option = field?.formConfig?.options?.find((candidate) => String(candidate.id) === String(value));
+    if (option) return <Tag>{option.name}</Tag>;
+
     const text = String(value);
-    if (mode === 'details' && (text.length > 200 || text.includes('\n'))) {
-        return <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-lg bg-muted/40 p-3">{text}</div>;
+    // An id that points at another record: short in a list, whole on the record's own page
+    if (UUID.test(text)) {
+        return (
+            <span title={text} className="font-mono text-xs text-subtle-foreground">
+                {shortId(text, mode)}
+            </span>
+        );
     }
+    if (mode === 'details' && (text.length > 200 || text.includes('\n'))) return <LongText>{text}</LongText>;
     if (mode === 'table' && text.length > 80) {
         return <span title={text}>{`${text.slice(0, 77)}…`}</span>;
     }
@@ -222,17 +241,17 @@ function JsonValue({ value, mode }: { value: unknown; mode: CrudHubCellMode }) {
                     type="button"
                     onClick={(e) => e.stopPropagation()}
                     title={pretty.length > 400 ? `${pretty.slice(0, 400)}…` : pretty}
-                    className="rounded bg-muted/50 px-1.5 py-0.5 font-mono text-xs ring-1 ring-border hover:bg-muted"
+                    className={VALUE_BUTTON}
                 >
                     {preview}
                 </button>
             </PopoverTrigger>
             <PopoverContent
                 align="start"
-                className="max-h-72 w-[22rem] overflow-auto p-3 text-left"
+                className="max-h-72 w-[22rem] overflow-auto p-4 text-left"
                 onClick={(e) => e.stopPropagation()}
             >
-                <pre className="text-xs">
+                <pre className="font-mono text-xs leading-relaxed">
                     <code>{pretty}</code>
                 </pre>
             </PopoverContent>

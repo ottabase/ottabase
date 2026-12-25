@@ -1,10 +1,9 @@
 // ============================================================
 // @ottabase/ui-datatable/react - Rendered UI surface
 // ============================================================
-// Every export here renders React (imports lucide-react / clsx,
-// or emits React.createElement + className). Keeping it behind
-// this single subpath lets the `.` barrel stay headless so pure
-// consumers never pull in the optional UI peer dependencies.
+// Every export here renders React, on @ottabase/ui and lucide-react.
+// Keeping it behind this single subpath lets the `.` barrel stay
+// headless, so pure consumers never pull in the UI peers.
 // ============================================================
 
 // ── Components ───────────────────────────────────────────────
@@ -14,7 +13,7 @@ export { DataTablePagination } from './components/DataTablePagination';
 export { DataTableToolbar } from './components/DataTableToolbar';
 export { DataTableViewOptions } from './components/DataTableViewOptions';
 
-// ── Column Helpers (emit React.createElement) ────────────────
+// ── Column Helpers (render cells) ────────────────────────────
 export { createColumns, selectColumn, actionsColumn } from './columns/createColumns';
 
 // ── Cell Formatter (returns React nodes) ─────────────────────

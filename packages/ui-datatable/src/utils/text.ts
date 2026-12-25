@@ -2,7 +2,7 @@
 // @ottabase/ui-datatable - Text Helpers (pure, UI-free)
 // ============================================================
 // Framework-agnostic string utilities. Lives apart from
-// formatters.ts (which emits React) so the headless `.` barrel
+// formatters.tsx (which emits React) so the headless `.` barrel
 // stays free of any rendered UI.
 // ============================================================
 

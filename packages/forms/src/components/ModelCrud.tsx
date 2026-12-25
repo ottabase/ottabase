@@ -1,18 +1,33 @@
 // ============================================================
 // @ottabase/forms - ModelCrud Component
 // ============================================================
-// Complete CRUD interface combining list, detail, create, edit views
+// Complete CRUD interface: the list stays on the page, and a record
+// (read, edited or new) opens in a sheet beside it.
 // ============================================================
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getStableQuerySignal } from '@ottabase/ottaorm/client';
-import { clsx } from 'clsx';
-import { useCallback, useState } from 'react';
+import {
+    Button,
+    cn,
+    ConfirmDialog,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetHeader,
+    SheetTitle,
+    toast,
+} from '@ottabase/ui';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Pencil, Trash2 } from 'lucide-react';
+import { useCallback, useRef, useState } from 'react';
+import { useFlashIds } from '../hooks/useFlashIds';
 import { getServerErrorData, useFormRequest } from '../hooks/useFormRequest';
 import type { CrudViewMode, ModelCrudProps } from '../types';
-import { ModelDetail } from './ModelDetail';
+import { humanize, singularize } from '../utils/fieldLayout';
+import { ModelDetail, recordTitle } from './ModelDetail';
 import { ModelForm } from './ModelForm';
 import { ModelTable } from './ModelTable';
+import { LoadFailed, RecordSkeleton } from './parts';
 
 interface PaginationResult<T> {
     data: T[];
@@ -28,11 +43,10 @@ interface PaginationResult<T> {
  * ModelCrud - Complete CRUD interface for a model
  *
  * Features:
- * - List view with pagination, sorting, search
- * - Detail view with key/value display
- * - Create form with validation
- * - Edit form with validation
- * - Delete confirmation
+ * - List with pagination, sorting, search
+ * - A record opens in a sheet over its list: read it, edit it, delete it, or make a new one
+ * - The row you changed is tinted for a moment when the sheet closes
+ * - Leaving a form with changes asks first, and so does every delete
  * - Integrated with TanStack Query for caching
  */
 export function ModelCrud<T extends Record<string, unknown>>({
@@ -56,19 +70,30 @@ export function ModelCrud<T extends Record<string, unknown>>({
     // View state
     const [viewMode, setViewMode] = useState<CrudViewMode>(initialMode);
     const [selectedRecordId, setSelectedRecordId] = useState<string | number | null>(initialRecordId ?? null);
-    const [selectedIds, setSelectedIds] = useState<(string | number)[]>([]);
+    // Opened straight on a record, the list waits until that record is closed
+    const [showList, setShowList] = useState(initialMode === 'list');
+    const { flashIds, flash } = useFlashIds();
+    // The row to tint once the sheet is out of its way
+    const touchedRef = useRef<string | null>(null);
+    const dirtyRef = useRef(false);
+    const [askDiscard, setAskDiscard] = useState(false);
+    const [saves, setSaves] = useState(0);
 
     // Pagination & sorting state
     const [page, setPage] = useState(1);
     const [sortField, setSortField] = useState<string | undefined>(config.defaultSort);
     const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(config.defaultSortDirection || 'asc');
     const [searchQuery, setSearchQuery] = useState('');
+    const canSearch = Object.values(config.fields).some((field) => field.searchable);
 
     // Delete confirmation state
     const [deleteConfirm, setDeleteConfirm] = useState<T | null>(null);
 
     // Server-side field validation errors (from create/update mutations)
     const [serverFieldErrors, setServerFieldErrors] = useState<Record<string, string>>({});
+
+    const displayName = config.displayName || humanize(singularize(config.entity));
+    const displayNamePlural = config.displayNamePlural || humanize(config.entity);
 
     // Build query key
     const listQueryKey = [config.entity, 'list', { page, perPage, sortField, sortDirection, searchQuery }];
@@ -78,6 +103,8 @@ export function ModelCrud<T extends Record<string, unknown>>({
     // Fetch list
     const listQuery = useQuery<PaginationResult<T>>({
         queryKey: listQueryKey,
+        // Said on the page, and still reported
+        meta: { errorPresentation: 'inline' },
         queryFn: async (context) => {
             const signal = await getStableQuerySignal(context);
             const params = new URLSearchParams();
@@ -131,12 +158,16 @@ export function ModelCrud<T extends Record<string, unknown>>({
 
             return data as unknown as PaginationResult<T>;
         },
-        enabled: viewMode === 'list',
+        enabled: showList,
+        // The next page or search replaces the rows when it arrives, not before
+        placeholderData: keepPreviousData,
     });
 
     // Fetch single record
     const detailQuery = useQuery<T>({
         queryKey: detailQueryKey,
+        // Said on the page, and still reported
+        meta: { errorPresentation: 'inline' },
         queryFn: async (context) => {
             const signal = await getStableQuerySignal(context);
             if (selectedRecordId === null) {
@@ -189,8 +220,11 @@ export function ModelCrud<T extends Record<string, unknown>>({
         onSuccess: (record) => {
             setServerFieldErrors({});
             queryClient.invalidateQueries({ queryKey: [config.entity] });
+            dirtyRef.current = false;
             setViewMode('detail');
             setSelectedRecordId(record[primaryKey] as string | number);
+            touchedRef.current = String(record[primaryKey]);
+            toast.success(`${displayName} created`);
             onCreate?.(record);
         },
     });
@@ -219,7 +253,11 @@ export function ModelCrud<T extends Record<string, unknown>>({
         onSuccess: (record) => {
             setServerFieldErrors({});
             queryClient.invalidateQueries({ queryKey: [config.entity] });
+            dirtyRef.current = false;
+            setSaves((count) => count + 1);
             setViewMode('detail');
+            touchedRef.current = String(record[primaryKey] ?? selectedRecordId);
+            toast.success('Saved');
             onUpdate?.(record);
         },
     });
@@ -235,9 +273,12 @@ export function ModelCrud<T extends Record<string, unknown>>({
         onSuccess: (_, id) => {
             queryClient.invalidateQueries({ queryKey: [config.entity] });
             setViewMode('list');
+            setShowList(true);
             setSelectedRecordId(null);
+            toast.success(`${displayName} deleted`);
             onDelete?.(id);
         },
+        onError: (error) => toast.error(error.message || 'It was not deleted'),
     });
 
     // Handlers
@@ -274,10 +315,22 @@ export function ModelCrud<T extends Record<string, unknown>>({
         setViewMode('create');
     }, []);
 
-    const handleBack = useCallback(() => {
+    const handleClose = useCallback(() => {
+        dirtyRef.current = false;
+        setAskDiscard(false);
         setServerFieldErrors({});
         setViewMode('list');
-        setSelectedRecordId(null);
+        setShowList(true);
+        if (touchedRef.current) flash(touchedRef.current);
+        touchedRef.current = null;
+    }, [flash]);
+    // Every way out of the sheet (its cross, Escape, a press outside, Cancel) comes through here
+    const requestClose = useCallback(() => {
+        if (dirtyRef.current) setAskDiscard(true);
+        else handleClose();
+    }, [handleClose]);
+    const handleDirtyChange = useCallback((dirty: boolean) => {
+        dirtyRef.current = dirty;
     }, []);
 
     const handleServerErrorClear = useCallback((field: string) => {
@@ -299,197 +352,150 @@ export function ModelCrud<T extends Record<string, unknown>>({
         setPage(1);
     }, []);
 
-    const visibleError = listQuery.error ?? detailQuery.error ?? deleteMutation.error;
+    const isOpen = viewMode !== 'list';
+    const record = selectedRecordId === null ? undefined : detailQuery.data;
 
     return (
-        <div className={clsx('space-y-4', className)}>
-            {/* Custom Header */}
+        <div className={cn('flex flex-col gap-6', className)}>
             {header}
 
-            {/* List View */}
-            {viewMode === 'list' && (
-                <ModelTable
-                    config={config}
-                    data={listQuery.data?.data}
-                    isLoading={listQuery.isLoading}
-                    total={listQuery.data?.total}
-                    page={page}
-                    perPage={perPage}
-                    onPageChange={setPage}
-                    onView={handleView}
-                    onEdit={handleEdit}
-                    onDelete={handleDelete}
-                    onCreate={handleCreate}
-                    onSortChange={handleSortChange}
-                    sortField={sortField}
-                    sortDirection={sortDirection}
-                    onSearch={handleSearch}
-                    selectable={selectable}
-                    selectedIds={selectedIds}
-                    onSelectionChange={setSelectedIds}
-                />
-            )}
+            {/* A list that did not load is not an empty list */}
+            {showList &&
+                (listQuery.error && !listQuery.data ? (
+                    <LoadFailed
+                        what={`The ${displayNamePlural.toLowerCase()}`}
+                        error={listQuery.error}
+                        onRetry={() => void listQuery.refetch()}
+                    />
+                ) : (
+                    <ModelTable
+                        config={config}
+                        data={listQuery.data?.data}
+                        isLoading={listQuery.isLoading}
+                        isFetching={listQuery.isFetching && !listQuery.isLoading}
+                        flashRowIds={flashIds}
+                        total={listQuery.data?.total}
+                        page={page}
+                        perPage={perPage}
+                        onPageChange={setPage}
+                        onRowClick={handleView}
+                        onView={handleView}
+                        onEdit={handleEdit}
+                        onDelete={handleDelete}
+                        onCreate={handleCreate}
+                        onSortChange={handleSortChange}
+                        sortField={sortField}
+                        sortDirection={sortDirection}
+                        // Without a searchable field the server ignores the words and lists everything
+                        onSearch={canSearch ? handleSearch : undefined}
+                        selectable={selectable}
+                    />
+                ))}
 
-            {/* Detail View */}
-            {viewMode === 'detail' && detailQuery.data && (
-                <ModelDetail
-                    config={config}
-                    data={detailQuery.data}
-                    isLoading={detailQuery.isLoading}
-                    onEdit={() => setViewMode('edit')}
-                    onDelete={() => setDeleteConfirm(detailQuery.data!)}
-                    onBack={handleBack}
-                />
-            )}
-
-            {/* Create Form */}
-            {viewMode === 'create' && (
-                <ModelForm
-                    config={config}
-                    mode="create"
-                    onSubmit={async (data) => {
-                        await createMutation.mutateAsync(data);
-                    }}
-                    onCancel={handleBack}
-                    isLoading={createMutation.isPending}
-                    apiBasePath={apiBasePath}
-                    serverErrors={serverFieldErrors}
-                    onServerErrorClear={handleServerErrorClear}
-                />
-            )}
-
-            {/* Edit Form */}
-            {viewMode === 'edit' && detailQuery.data && (
-                <ModelForm
-                    config={config}
-                    mode="edit"
-                    initialData={detailQuery.data}
-                    onSubmit={async (data) => {
-                        await updateMutation.mutateAsync(data);
-                    }}
-                    onCancel={() => setViewMode('detail')}
-                    isLoading={updateMutation.isPending}
-                    apiBasePath={apiBasePath}
-                    serverErrors={serverFieldErrors}
-                    onServerErrorClear={handleServerErrorClear}
-                />
-            )}
-
-            {/* Delete Confirmation Modal */}
-            {deleteConfirm && (
-                <DeleteConfirmModal
-                    entityName={config.displayName || singularize(config.entity)}
-                    recordId={String(deleteConfirm[primaryKey])}
-                    isLoading={deleteMutation.isPending}
-                    onConfirm={confirmDelete}
-                    onCancel={() => setDeleteConfirm(null)}
-                />
-            )}
-
-            {/* Error Display */}
-            {visibleError && <ErrorBanner error={visibleError} />}
-        </div>
-    );
-}
-
-// ============================================================
-// Helper Components
-// ============================================================
-
-interface DeleteConfirmModalProps {
-    entityName: string;
-    recordId: string;
-    isLoading: boolean;
-    onConfirm: () => void;
-    onCancel: () => void;
-}
-
-function DeleteConfirmModal({ entityName, recordId, isLoading, onConfirm, onCancel }: DeleteConfirmModalProps) {
-    return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center">
-            {/* Backdrop */}
-            <div className="absolute inset-0 bg-black/80 duration-normal ease-theme" onClick={onCancel} />
-
-            {/* Modal */}
-            <div className="relative mx-4 w-full max-w-md rounded-lg border border-border bg-background p-6 shadow-lg duration-normal ease-theme">
-                <h3 className="text-[0.9375rem] font-semibold text-foreground">Delete {entityName}?</h3>
-                <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
-                    Are you sure you want to delete this {entityName.toLowerCase()} (ID: {recordId}
-                    )? This action cannot be undone.
-                </p>
-
-                <div className="mt-6 flex items-center justify-end gap-3">
-                    <button
-                        onClick={onCancel}
-                        disabled={isLoading}
-                        className={clsx(
-                            'h-9 rounded-lg px-4 text-sm font-medium transition-colors duration-normal',
-                            'bg-background text-foreground ring-1 ring-border',
-                            'hover:bg-muted/70',
-                            'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                            'disabled:opacity-50',
+            <Sheet open={isOpen} onOpenChange={(open) => !open && requestClose()}>
+                <SheetContent className="gap-0 p-0 sm:max-w-[640px]">
+                    <SheetHeader className="min-h-[3.5625rem] flex-row items-center gap-3 space-y-0 border-b py-3 pl-6 pr-14 text-left">
+                        <div className="min-w-0 flex-1">
+                            <SheetTitle className="truncate">
+                                {viewMode === 'create'
+                                    ? `New ${displayName.toLowerCase()}`
+                                    : record
+                                      ? recordTitle(record, config)
+                                      : displayName}
+                            </SheetTitle>
+                            <SheetDescription className="sr-only">
+                                {viewMode === 'create'
+                                    ? `Fill in the form to add it to ${displayNamePlural.toLowerCase()}.`
+                                    : `One of the ${displayNamePlural.toLowerCase()}.`}
+                            </SheetDescription>
+                        </div>
+                        {viewMode === 'detail' && record && (
+                            <>
+                                <Button
+                                    variant="ghost"
+                                    size="icon-sm"
+                                    aria-label="Delete"
+                                    onClick={() => setDeleteConfirm(record)}
+                                >
+                                    <Trash2 className="draw-line" />
+                                </Button>
+                                <Button size="sm" onClick={() => setViewMode('edit')}>
+                                    <Pencil className="draw-line" />
+                                    Edit
+                                </Button>
+                            </>
                         )}
-                    >
-                        Cancel
-                    </button>
-                    <button
-                        onClick={onConfirm}
-                        disabled={isLoading}
-                        className={clsx(
-                            'h-9 rounded-lg px-4 text-sm font-medium transition-colors duration-normal',
-                            'bg-destructive text-destructive-foreground',
-                            'hover:bg-destructive/90',
-                            'focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2',
-                            'disabled:opacity-50',
-                        )}
-                    >
-                        {isLoading ? 'Deleting…' : 'Delete'}
-                    </button>
-                </div>
-            </div>
+                    </SheetHeader>
+                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pt-6">
+                        {viewMode === 'create' ? (
+                            <ModelForm
+                                config={config}
+                                mode="create"
+                                hideHeader
+                                onSubmit={async (data) => {
+                                    await createMutation.mutateAsync(data);
+                                }}
+                                onCancel={requestClose}
+                                isLoading={createMutation.isPending}
+                                apiBasePath={apiBasePath}
+                                serverErrors={serverFieldErrors}
+                                onServerErrorClear={handleServerErrorClear}
+                                onDirtyChange={handleDirtyChange}
+                                submitLabel={`Create ${displayName.toLowerCase()}`}
+                            />
+                        ) : record && viewMode === 'edit' ? (
+                            <ModelForm
+                                config={config}
+                                mode="edit"
+                                hideHeader
+                                className="pb-6"
+                                initialData={record}
+                                onSubmit={async (data) => {
+                                    await updateMutation.mutateAsync(data);
+                                }}
+                                onCancel={requestClose}
+                                isLoading={updateMutation.isPending}
+                                apiBasePath={apiBasePath}
+                                serverErrors={serverFieldErrors}
+                                onServerErrorClear={handleServerErrorClear}
+                                onDirtyChange={handleDirtyChange}
+                                cleanKey={saves}
+                            />
+                        ) : record ? (
+                            <ModelDetail config={config} data={record} hideHeader className="pb-6" />
+                        ) : detailQuery.error ? (
+                            <LoadFailed
+                                what={`The ${displayName.toLowerCase()}`}
+                                error={detailQuery.error}
+                                onRetry={() => void detailQuery.refetch()}
+                                retrying={detailQuery.isFetching}
+                            />
+                        ) : isOpen ? (
+                            <RecordSkeleton />
+                        ) : null}
+                    </div>
+                </SheetContent>
+            </Sheet>
+
+            <ConfirmDialog
+                open={askDiscard}
+                onOpenChange={setAskDiscard}
+                tone="unsaved-changes"
+                onConfirm={handleClose}
+            />
+            <ConfirmDialog
+                open={deleteConfirm !== null}
+                onOpenChange={(open) => !open && setDeleteConfirm(null)}
+                tone="destructive"
+                title={`Delete this ${displayName.toLowerCase()}?`}
+                description={
+                    deleteConfirm ? `“${recordTitle(deleteConfirm, config)}” will be gone for good.` : undefined
+                }
+                confirmLabel="Delete"
+                onConfirm={confirmDelete}
+            />
         </div>
     );
-}
-
-interface ErrorBannerProps {
-    error: Error;
-}
-
-function ErrorBanner({ error }: ErrorBannerProps) {
-    const status = (error as Error & { status?: unknown }).status;
-
-    if (status === 403) {
-        return (
-            <div
-                role="alert"
-                className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
-            >
-                <p className="font-medium">Access denied</p>
-                <p className="mt-1 text-destructive/80">
-                    You do not have permission to access this resource. The server blocked the request.
-                </p>
-            </div>
-        );
-    }
-
-    return (
-        <div
-            role="alert"
-            className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive"
-        >
-            {error.message || 'An error occurred'}
-        </div>
-    );
-}
-
-// ============================================================
-// Utility Functions
-// ============================================================
-
-function singularize(str: string): string {
-    if (str.endsWith('ies')) return str.slice(0, -3) + 'y';
-    if (str.endsWith('s')) return str.slice(0, -1);
-    return str;
 }
 
 export default ModelCrud;

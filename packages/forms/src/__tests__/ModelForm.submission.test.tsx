@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { ModelForm } from '../components/ModelForm';
 import type { ModelConfig } from '../types';
+import { defineModelConfig } from '../utils/modelConfig';
 
 interface TestRecord extends Record<string, unknown> {
     id: string;
@@ -76,5 +77,44 @@ describe('ModelForm submission', () => {
         expect(screen.getByText('Name is already in use')).toBeInTheDocument();
         fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Bob' } });
         expect(onServerErrorClear).toHaveBeenCalledWith('name');
+    });
+});
+
+describe('a chosen file', () => {
+    const fields = {
+        title: { type: 'string', editable: true, uiConfig: { label: 'Title' } },
+        doc: {
+            type: 'string',
+            editable: true,
+            uiConfig: { label: 'Document' },
+            formConfig: { fieldType: 'file' },
+            validation: { rules: 'required|max:5', messages: { required: 'Choose a file' } },
+        },
+    } as const satisfies ModelConfig['fields'];
+    const file = new File(['x'], 'report.pdf', { type: 'application/pdf' });
+    const show = (config: ModelConfig, onSubmit = vi.fn()) => {
+        render(
+            <OttaQueryProvider apiClient={vi.fn()} visibilityScope={visibilityScope}>
+                <ModelForm config={config} mode="create" onSubmit={onSubmit} />
+            </OttaQueryProvider>,
+        );
+        return onSubmit;
+    };
+
+    it.each([
+        ['the schema of the config', defineModelConfig({ entity: 'reports', fields })],
+        ['the fields alone', { entity: 'reports', fields } as ModelConfig],
+    ])('passes in a text field and is handed on, checked by %s', async (_, reports) => {
+        const onSubmit = show(reports);
+        fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+        await waitFor(() => expect(screen.getByLabelText('Document')).toHaveAttribute('aria-invalid', 'true'));
+        expect(onSubmit).not.toHaveBeenCalled();
+
+        // The field was marked, so it is checked again as it changes
+        fireEvent.change(screen.getByLabelText('Document'), { target: { files: [file] } });
+        await waitFor(() => expect(screen.getByLabelText('Document')).not.toHaveAttribute('aria-invalid', 'true'));
+        fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+        await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+        expect(onSubmit.mock.calls[0]![0].doc).toBe(file);
     });
 });

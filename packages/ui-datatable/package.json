@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/ui-datatable",
     "version": "1.0.0",
-    "description": "Headless-first advanced data table built on TanStack Table v8 for ottabase",
+    "description": "Tables that sort, filter and page on the server.",
     "sideEffects": false,
     "main": "dist/index.js",
     "module": "dist/index.mjs",

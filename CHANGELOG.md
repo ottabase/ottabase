@@ -18,10 +18,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     - **Charts are redrawn**: names at the end of their lines, gaps shown as gaps, every chart readable by keyboard and
       as a table, and chart colours that colour-blind readers can tell apart. The analytics page opens with its answer,
       and shortlinks, referrals, AI keys and premium packages are new pages.
+    - **Tables, forms, selects and date pickers are redrawn**, and edit forms name what changed in a save bar. Create
+      forms no longer ask for fields nobody may set.
     - In `@ottabase/ui`: `SearchField`, `Pager`, `SaveBar`, `TickLine`, `SkeletonRows`, `useGlide` and `GlideMarker`,
       `PageSection`, `StatGroup`, `RollingNumber`, `Card interactive`, `TableRow interactive`, `Kbd live`, checks that
       draw themselves, a one-line spinner, and a theme switch that opens the new theme from the button where the browser
       can.
+    - **Data tables, generated forms and the uploader follow the theme.** Tables sit on a card with the selection in the
+      accent, form fields match the kit's inputs, and `@ottabase/ottaupload` uses the design tokens instead of fixed
+      blues and greys, so it now works in dark mode.
 - **Security: the Amazon SES webhook needs its secret.** Without `EMAIL_SES_WEBHOOK_SECRET`, `POST /api/email/hooks/ses`
   accepted anybody: it could mark any address as dead and make the Worker open any address. It now answers 503, and a
   subscription is confirmed on Amazon's own hosts only.
@@ -53,6 +58,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   out, and work again.
 - **An analytics filter that cannot be used is refused** (400 `INVALID_FILTER`) instead of answering with everything,
   and a 90-day chart includes today.
+- **Forms and tables**: a file field uploads (it sent no `purpose` and could not read the answer;
+  `formConfig.uploadPurpose` sets it), a chosen `File` passes validation, the rules `alpha_dash` and `in:a,b` are
+  enforced (both were ignored). `useServerTable` reads the API's `pagination.total`, so it gets past page one; it takes
+  a `fetcher`. `searchFields`, `pageSizeOptions` and `useDeleteComment` are gone (read by nothing, or able to fail
+  only).
+- **Small fixes to forms and lists**: a required text left empty says so in the words of its model, a table steps back
+  when the rows of its last page are gone, and `ModelCrud` shows a search only for a model with a searchable field.
 - **`@ottabase/ottaorm`**: `collectTableSchemas` finds real tables, relations leave out soft-deleted rows.
 - **`@ottabase/utils`**: time zones under today's names (`Asia/Kolkata`), old ones still understood; `generateUUID()`
   gives a UUID; currencies use their own decimals.

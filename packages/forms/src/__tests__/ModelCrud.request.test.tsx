@@ -75,8 +75,10 @@ describe('ModelCrud request integration', () => {
             </StrictMode>,
         );
 
-        expect(await screen.findByText('Access denied')).toBeInTheDocument();
-        expect(screen.getByText(/server blocked the request/i)).toBeInTheDocument();
+        expect(await screen.findByText('The users did not load')).toBeInTheDocument();
+        expect(screen.getByText(/your account may not open this/i)).toBeInTheDocument();
+        // Asking again would get the same answer
+        expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
         await waitFor(() => expect(apiClient).toHaveBeenCalledTimes(1));
         expect(apiClient).toHaveBeenCalledWith(
             '/api/ottaorm/users?page=1&perPage=10',
@@ -85,7 +87,8 @@ describe('ModelCrud request integration', () => {
         expect(errorReporter).toHaveBeenCalledTimes(1);
         expect(errorReporter).toHaveBeenCalledWith(forbidden, {
             source: 'query',
-            meta: undefined,
+            // The page says it already; the app's reporter leaves its toast out
+            meta: { errorPresentation: 'inline' },
         });
     });
 

@@ -1,72 +1,95 @@
 // ============================================================
 // @ottabase/ui-datatable - DataTableViewOptions
 // ============================================================
-// Column visibility toggle dropdown
+// How the table is shown: which columns, how tall the rows are
 // ============================================================
 
-import { useClickOutside } from '@ottabase/ui';
+import {
+    Button,
+    DropdownMenu,
+    DropdownMenuCheckboxItem,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuLabel,
+    DropdownMenuSeparator,
+    DropdownMenuTrigger,
+} from '@ottabase/ui';
 import type { Table } from '@tanstack/react-table';
-import { clsx } from 'clsx';
 import { SlidersHorizontal } from 'lucide-react';
-import { useRef, useState } from 'react';
 
 interface DataTableViewOptionsProps<TData> {
     table: Table<TData>;
+    /** Compact rows, and what to do when the person changes it. Without a handler the choice is not offered. */
+    compact?: boolean;
+    onCompactChange?: (compact: boolean) => void;
 }
 
 /**
- * Column visibility toggle — dropdown listing all hideable columns
- * with checkboxes to show/hide them.
+ * The View menu: a checkbox per hideable column and one for compact rows. It stays open while
+ * boxes are ticked, and its button says how many columns are out of sight.
  */
-export function DataTableViewOptions<TData>({ table }: DataTableViewOptionsProps<TData>) {
-    const [open, setOpen] = useState(false);
-    const ref = useRef<HTMLDivElement>(null);
-
-    // Close on outside click
-    useClickOutside(ref, () => setOpen(false), open);
-
+export function DataTableViewOptions<TData>({
+    table,
+    compact = false,
+    onCompactChange,
+}: DataTableViewOptionsProps<TData>) {
     const hideableColumns = table.getAllColumns().filter((column) => column.getCanHide());
+    const hidden = hideableColumns.filter((column) => !column.getIsVisible()).length;
 
     if (hideableColumns.length === 0) return null;
 
     return (
-        <div ref={ref} className="relative">
-            <button
-                onClick={() => setOpen(!open)}
-                className={clsx(
-                    'inline-flex h-9 items-center gap-1.5 rounded-md bg-background px-3 text-sm font-medium ring-1 ring-border transition-colors duration-normal',
-                    'hover:bg-muted/70 hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
-                    open && 'bg-muted/70 text-foreground',
-                )}
+        <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+                <Button type="button" variant="outline" className="px-3">
+                    <SlidersHorizontal className="draw-line text-muted-foreground" />
+                    View
+                    {hidden > 0 && <span className="font-normal text-muted-foreground">{hidden} hidden</span>}
+                </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+                align="end"
+                className="max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto"
             >
-                <SlidersHorizontal className="h-4 w-4" />
-                <span>Columns</span>
-            </button>
-
-            {open && (
-                <div className="absolute right-0 top-full z-50 mt-1 min-w-[180px] rounded-lg border border-border/60 bg-popover p-2 text-popover-foreground shadow-md animate-in fade-in-0 zoom-in-95">
-                    <div className="px-2 py-1.5 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                        Toggle columns
-                    </div>
-                    <div className="-mx-1 my-1 h-px bg-border/60" />
-                    {hideableColumns.map((column) => (
-                        <label
-                            key={column.id}
-                            className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors duration-normal hover:bg-muted/70"
+                <DropdownMenuLabel>Show columns</DropdownMenuLabel>
+                {hideableColumns.map((column) => (
+                    <DropdownMenuCheckboxItem
+                        key={column.id}
+                        checked={column.getIsVisible()}
+                        onCheckedChange={(checked) => column.toggleVisibility(checked)}
+                        // Several at a time: the menu closes when the person is done, not after each
+                        onSelect={(event) => event.preventDefault()}
+                    >
+                        <span className="truncate">
+                            {typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id}
+                        </span>
+                    </DropdownMenuCheckboxItem>
+                ))}
+                {hidden > 0 && (
+                    <DropdownMenuItem
+                        inset
+                        className="text-muted-foreground"
+                        onSelect={(event) => {
+                            event.preventDefault();
+                            table.toggleAllColumnsVisible(true);
+                        }}
+                    >
+                        Show all
+                    </DropdownMenuItem>
+                )}
+                {onCompactChange && (
+                    <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuCheckboxItem
+                            checked={compact}
+                            onCheckedChange={onCompactChange}
+                            onSelect={(event) => event.preventDefault()}
                         >
-                            <input
-                                type="checkbox"
-                                checked={column.getIsVisible()}
-                                onChange={(e) => column.toggleVisibility(e.target.checked)}
-                                className="h-4 w-4 rounded border-input bg-background text-primary focus:ring-ring"
-                            />
-                            <span className="capitalize">
-                                {typeof column.columnDef.header === 'string' ? column.columnDef.header : column.id}
-                            </span>
-                        </label>
-                    ))}
-                </div>
-            )}
-        </div>
+                            Compact rows
+                        </DropdownMenuCheckboxItem>
+                    </>
+                )}
+            </DropdownMenuContent>
+        </DropdownMenu>
     );
 }

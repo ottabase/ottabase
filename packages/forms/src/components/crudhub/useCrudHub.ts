@@ -5,7 +5,7 @@
 import type { CrudHubModelDescriptor } from '@ottabase/ottaorm';
 import { getStableQuerySignal } from '@ottabase/ottaorm/client';
 import { getStorageValue, setStorageValue } from '@ottabase/ui';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { useFormRequest } from '../../hooks/useFormRequest';
 import type { ModelConfig } from '../../types';
@@ -48,6 +48,7 @@ export function useCrudHubModels(apiBasePath = CRUDHUB_API) {
         queryKey: ['crudhub', 'models'],
         queryFn: async (context) => request(apiBasePath, { signal: await getStableQuerySignal(context) }),
         staleTime: 60_000,
+        meta: { errorPresentation: 'local' },
     });
 }
 
@@ -64,6 +65,60 @@ export function useCrudHubModel(entity: string, apiBasePath = CRUDHUB_API) {
     });
 }
 
+/** A record named, not read. */
+export interface CrudHubGlance {
+    id: string;
+    title: string | null;
+    /** When it last changed. */
+    at: string | number | null;
+    /** Whose it is: the author, the uploader, a guest. Not who changed it. */
+    by: string | null;
+    /** Who changed it last, for a model that keeps that. */
+    changedBy: string | null;
+}
+
+export interface CrudHubRecent {
+    /** `total` is null when that model could not be read; `last` when it has no record, or no time to go by. */
+    models: { entity: string; total: number | null; last: CrudHubGlance | null }[];
+}
+
+export interface CrudHubFound {
+    results: { entity: string; records: CrudHubGlance[]; more: boolean }[];
+    /** Models that could not be searched just now. */
+    failed: string[];
+}
+
+/** How many rows each model has, and the last one changed: one request for all of them, asked anew on every visit. */
+export function useCrudHubRecent(apiBasePath = CRUDHUB_API, enabled = true) {
+    const request = useFormRequest();
+    return useQuery<CrudHubRecent>({
+        queryKey: ['crudhub', 'recent'],
+        queryFn: async (context) => request(`${apiBasePath}/_recent`, { signal: await getStableQuerySignal(context) }),
+        enabled,
+        refetchOnMount: 'always',
+        meta: { errorPresentation: 'inline' },
+    });
+}
+
+/** The fewest letters the server searches every model for. */
+export const CRUDHUB_MIN_SEARCH = 2;
+
+/** Records of any model that hold the words. The answer to the words before stays until the new one is here. */
+export function useCrudHubSearch(words: string, apiBasePath = CRUDHUB_API) {
+    const request = useFormRequest();
+    return useQuery<CrudHubFound>({
+        queryKey: ['crudhub', 'search', words],
+        queryFn: async (context) =>
+            request(`${apiBasePath}/_search?q=${encodeURIComponent(words)}`, {
+                signal: await getStableQuerySignal(context),
+            }),
+        enabled: words.length >= CRUDHUB_MIN_SEARCH,
+        placeholderData: keepPreviousData,
+        staleTime: 15_000,
+        meta: { errorPresentation: 'inline' },
+    });
+}
+
 /** Turn a server descriptor into the ModelConfig the forms components render from. */
 export function crudHubModelConfig(model: CrudHubModelDescriptor, apiBasePath = CRUDHUB_API): ModelConfig {
     return defineModelConfig({
@@ -76,7 +131,6 @@ export function crudHubModelConfig(model: CrudHubModelDescriptor, apiBasePath = 
         defaultSort: model.defaultSort,
         defaultSortDirection: model.defaultSortDirection,
         apiPath: `${apiBasePath}/${encodeURIComponent(model.entity)}`,
-        searchFields: model.searchField ? [model.searchField] : undefined,
     });
 }
 
@@ -97,6 +151,7 @@ export interface RememberedListState {
     perPage?: number;
     sort?: { column: string; direction: 'asc' | 'desc' } | null;
     columns?: Record<string, boolean>;
+    compact?: boolean;
 }
 
 /** Per-model list preferences in localStorage; blocked storage or a corrupt value reads as no preferences. */

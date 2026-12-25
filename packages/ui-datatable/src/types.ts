@@ -146,8 +146,6 @@ export interface UseDataTableOptions<TData> {
     initialPageSize?: number;
     /** Enable client-side pagination */
     enablePagination?: boolean;
-    /** Page size options */
-    pageSizeOptions?: number[];
 }
 
 // ── useDataTable Return ──────────────────────────────────────
@@ -185,19 +183,25 @@ export interface DataTableProps<TData> {
     /** Loading state: no rows yet, show the skeleton */
     isLoading?: boolean;
     /**
-     * Refetching with rows already on screen: the old rows stay put under a blurred overlay
-     * with a spinner, so nothing jumps between pages. Pair with TanStack Query's `isFetching`
+     * Refetching with rows already on screen: the old rows stay put and go quiet while a line runs
+     * along the top edge, so nothing jumps between pages. Pair with TanStack Query's `isFetching`
      * and `placeholderData: keepPreviousData`.
      */
     isFetching?: boolean;
     /** Empty state message */
     emptyMessage?: string;
+    /** A second line for the empty state: what to do next. */
+    emptyDescription?: React.ReactNode;
+    /** The way out of the empty state (a button). With a search running, "Clear search" is offered when this is unset. */
+    emptyAction?: React.ReactNode;
     /** Row ids to flash briefly (a fading primary tint), e.g. after a copy or a settled action. */
     flashRowIds?: ReadonlySet<string>;
     /** Empty state icon */
     emptyIcon?: React.ElementType;
     /** Whether to show column visibility toggle */
     showColumnVisibility?: boolean;
+    /** `false` leaves the search field out of the toolbar. Default true. */
+    showSearch?: boolean;
     /** Search value (controlled) */
     searchValue?: string;
     /** Search change handler */
@@ -220,28 +224,40 @@ export interface DataTableProps<TData> {
     pageSizeOptions?: number[];
     /** Show pagination */
     showPagination?: boolean;
-    /** Compact mode – reduced padding */
+    /** Compact rows. The person can change it from the View menu; this is where it starts. */
     compact?: boolean;
+    /** Called when the person changes the row height, to remember it. */
+    onCompactChange?: (compact: boolean) => void;
+    /**
+     * Keep the first data column (and the select column before it) in place while the table scrolls
+     * sideways. Default true: it changes nothing until the table is wider than its frame.
+     */
+    pinFirstColumn?: boolean;
     /** Striped rows */
     striped?: boolean;
     /** Bordered cells */
     bordered?: boolean;
-    /** Stickyheader */
+    /** Keep the header in view while the body scrolls inside `maxHeight`. Default: on whenever `maxHeight` is set. */
     stickyHeader?: boolean;
-    /** Max height for scrollable body (enables sticky header) */
+    /** Max height of the scrolling body */
     maxHeight?: string | number;
 }
 
 // ── Server Table Options ─────────────────────────────────────
 
 /**
- * Options for useServerTable — integrates with OttaORM's useList/useInfiniteList
+ * Options for useServerTable
  */
 export interface UseServerTableOptions<TData> {
     /** Entity name for OttaORM (e.g. 'todos') */
     entityName: string;
     /** TanStack Table column definitions */
     columns: ColumnDef<TData, unknown>[];
+    /**
+     * Asks the API and answers with the parsed body, or throws. Pass the app's client: `useApiClient()` from
+     * `@ottabase/ottaorm/client`.
+     */
+    fetcher: (url: string, options: { signal?: AbortSignal }) => Promise<unknown>;
     /** Items per page (default: 10) */
     perPage?: number;
     /** Default sort column */
@@ -254,17 +270,15 @@ export interface UseServerTableOptions<TData> {
     initialColumnVisibility?: VisibilityState;
     /** Row ID accessor */
     getRowId?: (row: TData) => string;
-    /** API base path (default: '/api/ottaorm') */
+    /** The list's address (default: `/api/ottaorm/{entityName}`) */
     apiPath?: string;
-    /** Custom fetch function */
-    fetchFn?: typeof fetch;
-    /** Page size options */
-    pageSizeOptions?: number[];
 }
 
 export interface UseServerTableReturn<TData> extends UseDataTableReturn<TData> {
-    /** Loading state */
+    /** The first rows are on their way */
     isLoading: boolean;
+    /** Rows are on their way, the first or the next */
+    isFetching: boolean;
     /** Error state */
     error: Error | null;
     /** Refetch data */

@@ -2,17 +2,42 @@
 // @ottabase/ui-datatable - DataTable Component
 // ============================================================
 // Main table UI component rendering TanStack Table state
-// Uses semantic HTML + theme CSS variables for consistent styling
+// Uses semantic HTML + the kit of @ottabase/ui
 // ============================================================
 
-import { LoadingOverlay } from '@ottabase/ui';
-import { flexRender } from '@tanstack/react-table';
-import { clsx } from 'clsx';
+import {
+    Button,
+    cn,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon as EmptyMark,
+    EmptyTitle,
+    Progress,
+    Skeleton,
+} from '@ottabase/ui';
+import { flexRender, type Column, type Row } from '@tanstack/react-table';
 import { Inbox } from 'lucide-react';
+import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useRowFlash, useRowMotion } from '../hooks/useRowMotion';
+import { useScrollEdges } from '../hooks/useScrollEdges';
 import type { DataTableProps } from '../types';
 import { DataTableColumnHeader } from './DataTableColumnHeader';
 import { DataTablePagination } from './DataTablePagination';
 import { DataTableToolbar } from './DataTableToolbar';
+
+interface ColumnMeta {
+    align?: 'left' | 'center' | 'right';
+    className?: string;
+    width?: number | string;
+    pin?: 'right';
+}
+
+const metaOf = (column: Column<never, unknown>) => (column.columnDef.meta ?? {}) as ColumnMeta;
+
+const SELECT_COLUMN = '_select';
+/** Widths a loading cell's bar takes, so a skeleton reads as text and not as a grid. */
+const BARS = ['72%', '54%', '83%', '46%', '64%'];
 
 /**
  * DataTable — the primary table renderer.
@@ -41,8 +66,11 @@ export function DataTable<TData extends Record<string, unknown>>({
     isFetching = false,
     flashRowIds,
     emptyMessage = 'No results found.',
+    emptyDescription,
+    emptyAction,
     emptyIcon: EmptyIcon = Inbox,
     showColumnVisibility = true,
+    showSearch = true,
     searchValue,
     onSearchChange,
     searchPlaceholder,
@@ -55,64 +83,155 @@ export function DataTable<TData extends Record<string, unknown>>({
     pageSizeOptions,
     showPagination = true,
     compact = false,
+    onCompactChange,
+    pinFirstColumn = true,
     striped = false,
     bordered = false,
-    stickyHeader = false,
     maxHeight,
+    stickyHeader = maxHeight !== undefined,
 }: DataTableProps<TData>) {
     const headerGroups = table.getHeaderGroups();
     const rows = table.getRowModel().rows;
-    const selectedCount = Object.keys(table.getState().rowSelection).length;
-    const totalColumns = headerGroups[0]?.headers.length ?? 1;
+    const columns = table.getVisibleLeafColumns();
+    const totalColumns = columns.length || 1;
+    const refetching = isFetching && !isLoading && rows.length > 0;
+
+    // The View menu changes it; the prop is where it starts, and wins again when the host changes it
+    const [dense, setDense] = useState(compact);
+    useEffect(() => setDense(compact), [compact]);
 
     // Helpers to retrieve selected rows & clear selection
-    const getSelectedRows = () => table.getSelectedRowModel().rows.map((r) => r.original);
+    const selectedRows = table.getSelectedRowModel().rows;
+    const getSelectedRows = () => selectedRows.map((r) => r.original);
     const clearSelection = () => table.resetRowSelection();
 
+    const scrollerRef = useRef<HTMLDivElement>(null);
+    const bodyRef = useRef<HTMLTableSectionElement>(null);
+    useScrollEdges(scrollerRef);
+    useRowMotion(bodyRef, `${dense}|${rows.map((row) => row.id).join('|')}`);
+    useRowFlash(bodyRef, flashRowIds);
+
+    // Rows a person can act on take the keyboard: one tab stop for the list, arrows between the rows
+    const focusable = Boolean(onRowClick) || Boolean(table.options.enableRowSelection);
+    const [focusedId, setFocusedId] = useState<string | null>(null);
+    const tabStop = rows.some((row) => row.id === focusedId) ? focusedId : rows[0]?.id;
+
+    const onRowKeyDown = (event: KeyboardEvent<HTMLTableRowElement>, row: Row<TData>) => {
+        // Only the row itself: a button or a link inside it keeps its own keys
+        if (event.target !== event.currentTarget) return;
+        const all = [...(bodyRef.current?.querySelectorAll<HTMLTableRowElement>(':scope > tr[data-row-id]') ?? [])];
+        const at = all.indexOf(event.currentTarget);
+        const goTo: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 };
+        if (event.key in goTo) {
+            event.preventDefault();
+            all[goTo[event.key]]?.focus();
+        } else if (event.key === 'Enter' && onRowClick) {
+            event.preventDefault();
+            onRowClick(row.original);
+        } else if (event.key === ' ' && row.getCanSelect() && table.options.enableRowSelection) {
+            event.preventDefault();
+            row.toggleSelected();
+        }
+    };
+
+    const onRowPress = (event: MouseEvent<HTMLTableRowElement>, row: Row<TData>) => {
+        // Dragging across a cell to copy it is not opening the row
+        const picked = window.getSelection?.();
+        if (picked && !picked.isCollapsed && event.currentTarget.contains(picked.anchorNode)) return;
+        onRowClick?.(row.original);
+    };
+
     // Show toolbar if we have search, bulk actions, custom slots, or column visibility
+    const searchable = showSearch && (onSearchChange !== undefined || searchValue === undefined);
     const showToolbar =
-        onSearchChange !== undefined ||
-        searchValue !== undefined ||
+        searchable ||
         bulkActions !== undefined ||
         toolbarRight !== undefined ||
         toolbarLeft !== undefined ||
         showColumnVisibility;
 
-    const cellPadding = compact ? 'px-2 py-1.5' : 'px-3 py-2.5';
-    const headerPadding = compact ? 'px-2 py-2' : 'px-3 py-3';
+    // ── Cells ────────────────────────────────────────────────
+    const hasSelect = columns[0]?.id === SELECT_COLUMN;
+    const pinnedAt = pinFirstColumn ? (hasSelect ? 1 : 0) : -1;
+
+    /** What a header cell and a body cell of one column share: spacing, alignment, and staying put while others scroll. */
+    const cellClass = (column: Column<TData, unknown>, index: number, height: string) => {
+        const meta = metaOf(column as unknown as Column<never, unknown>);
+        return cn(
+            height,
+            dense ? 'px-2.5' : 'px-3',
+            'border-b text-left align-middle first:pl-4 last:pr-4',
+            meta.align === 'center' && 'text-center',
+            meta.align === 'right' && 'text-right',
+            column.id === SELECT_COLUMN && 'w-10 min-w-10 pr-2',
+            bordered && 'border-r last:border-r-0',
+            index <= pinnedAt && '!sticky z-[1]',
+            index === pinnedAt &&
+                'transition-shadow duration-fast ease-theme group-data-[scrolled]/scroll:shadow-[1px_0_0_hsl(var(--border)),10px_0_14px_-10px_rgb(0_0_0/0.22)]',
+            // The way to act on a row stays in reach on a wide table; on a phone the width is worth more
+            meta.pin === 'right' &&
+                index === columns.length - 1 &&
+                'w-px transition-shadow duration-fast ease-theme sm:!sticky sm:right-0 sm:z-[1] sm:group-data-[more]/scroll:shadow-[-1px_0_0_hsl(var(--border)),-10px_0_14px_-10px_rgb(0_0_0/0.22)]',
+        );
+    };
+    const leftOf = (index: number) => (index > pinnedAt ? undefined : index === 0 ? 0 : '2.5rem');
+
+    const isSearching = Boolean(searchValue ?? table.getState().globalFilter);
+    const clearSearch = () => (onSearchChange ? onSearchChange('') : table.setGlobalFilter(''));
 
     return (
-        <div className={clsx('space-y-3', className)}>
+        <div
+            data-slot="data-table"
+            className={cn('flex min-w-0 flex-col gap-3', className)}
+            onKeyDown={(event) => {
+                // Escape lets go of the picked rows, unless a menu or a field had a use for it first
+                if (event.key === 'Escape' && !event.defaultPrevented && selectedRows.length > 0) clearSelection();
+            }}
+        >
             {/* Toolbar */}
             {showToolbar && (
                 <DataTableToolbar
                     table={table}
+                    showSearch={searchable}
                     searchValue={searchValue}
                     onSearchChange={onSearchChange}
                     searchPlaceholder={searchPlaceholder}
                     showColumnVisibility={showColumnVisibility}
                     bulkActions={bulkActions}
-                    selectedCount={selectedCount}
+                    selectedCount={selectedRows.length}
                     getSelectedRows={getSelectedRows}
                     clearSelection={clearSelection}
                     toolbarRight={toolbarRight}
                     toolbarLeft={toolbarLeft}
+                    compact={dense}
+                    onCompactChange={(next) => {
+                        setDense(next);
+                        onCompactChange?.(next);
+                    }}
                 />
             )}
 
             {/* Table container */}
             <div
-                className={clsx('relative overflow-hidden rounded-xl border border-border/60')}
+                data-slot="data-table-frame"
+                className="relative overflow-hidden rounded-xl border bg-card"
                 aria-busy={isFetching || isLoading || undefined}
             >
-                {/* Refetch overlay: stale rows stay visible, blurred, under a spinner */}
-                <LoadingOverlay
-                    visible={isFetching && !isLoading && rows.length > 0}
-                    label="Loading…"
-                    className="bg-background/40"
-                />
+                {refetching && (
+                    <>
+                        <Progress
+                            value={null}
+                            aria-hidden="true"
+                            className="absolute inset-x-0 top-0 z-[4] h-0.5 rounded-none bg-transparent"
+                        />
+                        <span role="status" className="sr-only">
+                            Loading…
+                        </span>
+                    </>
+                )}
                 <div
-                    className="overflow-x-auto"
+                    ref={scrollerRef}
+                    className="group/scroll overflow-x-auto [container-type:inline-size]"
                     style={
                         maxHeight
                             ? {
@@ -122,51 +241,61 @@ export function DataTable<TData extends Record<string, unknown>>({
                             : undefined
                     }
                 >
-                    <table className="w-full caption-bottom text-sm">
+                    {/* Separate borders: a collapsed one stays behind when its cell sticks */}
+                    <table
+                        className={cn(
+                            'w-full caption-bottom border-separate border-spacing-0',
+                            dense ? 'text-[0.8125rem]' : 'text-sm',
+                        )}
+                    >
                         {/* Header */}
-                        <thead
-                            className={clsx(
-                                'bg-muted/40 [&_tr]:border-b [&_tr]:border-border/60',
-                                stickyHeader && 'sticky top-0 z-10 bg-muted/95 backdrop-blur-xs',
-                            )}
-                        >
+                        <thead className={cn(stickyHeader && 'sticky top-0 z-[3]')}>
                             {headerGroups.map((headerGroup) => (
-                                <tr key={headerGroup.id} className="border-b border-border/60 transition-colors">
-                                    {headerGroup.headers.map((header) => {
-                                        const meta = header.column.columnDef.meta as
-                                            | Record<string, unknown>
-                                            | undefined;
-                                        const align = (meta?.align as string) ?? 'left';
+                                <tr key={headerGroup.id}>
+                                    {headerGroup.headers.map((header, index) => {
+                                        const { column } = header;
+                                        const meta = metaOf(column as unknown as Column<never, unknown>);
+                                        const sorted = column.getIsSorted();
 
                                         return (
                                             <th
                                                 key={header.id}
-                                                className={clsx(
-                                                    headerPadding,
-                                                    'text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground',
-                                                    align === 'center' && 'text-center',
-                                                    align === 'right' && 'text-right',
-                                                    bordered && 'border-r border-border/60 last:border-r-0',
+                                                scope="col"
+                                                aria-sort={
+                                                    !column.getCanSort()
+                                                        ? undefined
+                                                        : sorted === 'asc'
+                                                          ? 'ascending'
+                                                          : sorted === 'desc'
+                                                            ? 'descending'
+                                                            : 'none'
+                                                }
+                                                data-sorted={sorted || undefined}
+                                                className={cn(
+                                                    'relative whitespace-nowrap bg-muted text-xs font-medium text-muted-foreground',
+                                                    cellClass(column, index, dense ? 'h-8' : 'h-9'),
+                                                    // The line under the column that decides the order: drawn in, run out
+                                                    'after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:origin-right after:scale-x-0 after:bg-primary after:transition-transform after:duration-slow after:ease-theme data-[sorted]:text-foreground data-[sorted]:after:origin-left data-[sorted]:after:scale-x-100',
                                                 )}
                                                 style={{
+                                                    left: leftOf(index),
                                                     width:
-                                                        typeof meta?.width === 'string'
+                                                        typeof meta.width === 'string'
                                                             ? meta.width
                                                             : header.getSize() !== 150
                                                               ? header.getSize()
                                                               : undefined,
-                                                    minWidth: header.column.columnDef.minSize,
-                                                    maxWidth: header.column.columnDef.maxSize,
+                                                    minWidth: column.columnDef.minSize,
+                                                    maxWidth: column.columnDef.maxSize,
                                                 }}
                                             >
-                                                {header.isPlaceholder ? null : (
+                                                {header.isPlaceholder ? null : typeof column.columnDef.header ===
+                                                  'function' ? (
+                                                    flexRender(column.columnDef.header, header.getContext())
+                                                ) : (
                                                     <DataTableColumnHeader
-                                                        column={header.column}
-                                                        title={
-                                                            typeof header.column.columnDef.header === 'string'
-                                                                ? header.column.columnDef.header
-                                                                : header.column.id
-                                                        }
+                                                        column={column}
+                                                        title={column.columnDef.header ?? column.id}
                                                     />
                                                 )}
                                             </th>
@@ -177,24 +306,60 @@ export function DataTable<TData extends Record<string, unknown>>({
                         </thead>
 
                         {/* Body */}
-                        <tbody className="[&_tr:last-child]:border-0">
+                        <tbody
+                            ref={bodyRef}
+                            className={cn(
+                                'transition-opacity duration-normal ease-theme [&>tr:last-child>td]:border-b-0',
+                                refetching && 'opacity-60',
+                            )}
+                        >
                             {isLoading ? (
-                                <tr>
-                                    <td colSpan={totalColumns} className="p-4">
-                                        <div className="space-y-2.5" aria-busy="true">
-                                            <span className="sr-only">Loading…</span>
-                                            {Array.from({ length: 5 }, (_, i) => (
-                                                <div key={i} className="h-9 animate-pulse rounded-lg bg-muted/40" />
-                                            ))}
-                                        </div>
-                                    </td>
-                                </tr>
+                                Array.from({ length: 6 }, (_, row) => (
+                                    <tr key={row}>
+                                        {columns.map((column, index) => (
+                                            <td
+                                                key={column.id}
+                                                className={cellClass(column, index, dense ? 'h-9' : 'h-11')}
+                                            >
+                                                {row === 0 && index === 0 && <span className="sr-only">Loading…</span>}
+                                                {column.getCanHide() || index === pinnedAt ? (
+                                                    <Skeleton
+                                                        className="inline-block h-3 align-middle"
+                                                        style={{ width: BARS[(row + index * 2) % BARS.length] }}
+                                                    />
+                                                ) : null}
+                                            </td>
+                                        ))}
+                                    </tr>
+                                ))
                             ) : rows.length === 0 ? (
                                 <tr>
-                                    <td colSpan={totalColumns} className="p-4">
-                                        <div className="flex flex-col items-center justify-center gap-2 rounded-xl bg-muted/40 py-12 text-muted-foreground">
-                                            <EmptyIcon className="h-10 w-10 opacity-40" />
-                                            <span className="text-sm">{emptyMessage}</span>
+                                    <td colSpan={totalColumns} className="p-0">
+                                        {/* As wide as the frame and stuck to it, so it stays centred over a wide table */}
+                                        <div className="sticky left-0 w-[100cqw]">
+                                            <Empty variant="plain">
+                                                <EmptyMark>
+                                                    <EmptyIcon />
+                                                </EmptyMark>
+                                                <EmptyTitle>{emptyMessage}</EmptyTitle>
+                                                {emptyDescription && (
+                                                    <EmptyDescription>{emptyDescription}</EmptyDescription>
+                                                )}
+                                                {emptyAction ? (
+                                                    <EmptyContent>{emptyAction}</EmptyContent>
+                                                ) : isSearching ? (
+                                                    <EmptyContent>
+                                                        <Button
+                                                            type="button"
+                                                            variant="outline"
+                                                            size="sm"
+                                                            onClick={clearSearch}
+                                                        >
+                                                            Clear search
+                                                        </Button>
+                                                    </EmptyContent>
+                                                ) : null}
+                                            </Empty>
                                         </div>
                                     </td>
                                 </tr>
@@ -206,55 +371,59 @@ export function DataTable<TData extends Record<string, unknown>>({
                                     return (
                                         <tr
                                             key={row.id}
+                                            data-row-id={row.id}
+                                            data-row={onRowClick ? 'interactive' : undefined}
                                             data-state={isSelected ? 'selected' : undefined}
                                             data-flash={flashing ? 'true' : undefined}
-                                            className={clsx(
-                                                'border-b border-border/60 transition-colors',
-                                                'hover:bg-muted/40',
-                                                // A row flash: primary tint that fades over ~2s (motion-safe only)
+                                            tabIndex={focusable ? (row.id === tabStop ? 0 : -1) : undefined}
+                                            onFocus={(e) => e.target === e.currentTarget && setFocusedId(row.id)}
+                                            onKeyDown={focusable ? (e) => onRowKeyDown(e, row) : undefined}
+                                            onClick={onRowClick ? (e) => onRowPress(e, row) : undefined}
+                                            className={cn(
+                                                'group/row focus-visible:outline-offset-[-2px]',
+                                                // One opaque colour per state, worn by every cell: a pinned cell covers what
+                                                // scrolls under it and still matches its row
+                                                isSelected
+                                                    ? '[--row:hsl(var(--accent))]'
+                                                    : cn(
+                                                          striped && rowIdx % 2 === 1
+                                                              ? '[--row:color-mix(in_srgb,hsl(var(--muted))_35%,hsl(var(--card)))]'
+                                                              : '[--row:hsl(var(--card))]',
+                                                          'hover:[--row:color-mix(in_srgb,hsl(var(--muted))_60%,hsl(var(--card)))]',
+                                                      ),
                                                 flashing &&
-                                                    'bg-primary/15 motion-safe:[transition-duration:2000ms] motion-safe:ease-out',
-                                                isSelected && 'bg-background ring-1 ring-inset ring-border',
-                                                striped && !isSelected && rowIdx % 2 === 1 && 'bg-muted/20',
+                                                    'motion-reduce:[--row:color-mix(in_srgb,hsl(var(--primary))_15%,hsl(var(--card)))]',
                                                 onRowClick && 'cursor-pointer',
                                             )}
-                                            onClick={() => onRowClick?.(row.original)}
                                         >
-                                            {row.getVisibleCells().map((cell) => {
-                                                const meta = cell.column.columnDef.meta as
-                                                    | Record<string, unknown>
-                                                    | undefined;
-                                                const align = (meta?.align as string) ?? 'left';
-                                                const cellClassName = (meta?.className as string) ?? '';
-
-                                                return (
-                                                    <td
-                                                        key={cell.id}
-                                                        className={clsx(
-                                                            cellPadding,
-                                                            'align-middle',
-                                                            align === 'center' && 'text-center',
-                                                            align === 'right' && 'text-right',
-                                                            bordered && 'border-r border-border/60 last:border-r-0',
-                                                            cellClassName,
-                                                        )}
-                                                        onClick={
-                                                            onCellClick
-                                                                ? (e) => {
-                                                                      e.stopPropagation();
-                                                                      onCellClick(
-                                                                          row.original,
-                                                                          cell.column.id,
-                                                                          cell.getValue(),
-                                                                      );
-                                                                  }
-                                                                : undefined
-                                                        }
-                                                    >
-                                                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                                                    </td>
-                                                );
-                                            })}
+                                            {row.getVisibleCells().map((cell, index) => (
+                                                <td
+                                                    key={cell.id}
+                                                    className={cn(
+                                                        'bg-[var(--row)] py-1.5 transition-colors duration-fast ease-theme',
+                                                        cellClass(cell.column, index, dense ? 'h-9' : 'h-11'),
+                                                        cell.column.getCanHide() && 'max-w-[24rem] truncate',
+                                                        index === pinnedAt && 'max-sm:max-w-[11rem]',
+                                                        metaOf(cell.column as unknown as Column<never, unknown>)
+                                                            .className,
+                                                    )}
+                                                    style={{ left: leftOf(index) }}
+                                                    onClick={
+                                                        onCellClick
+                                                            ? (e) => {
+                                                                  e.stopPropagation();
+                                                                  onCellClick(
+                                                                      row.original,
+                                                                      cell.column.id,
+                                                                      cell.getValue(),
+                                                                  );
+                                                              }
+                                                            : undefined
+                                                    }
+                                                >
+                                                    {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                                                </td>
+                                            ))}
                                         </tr>
                                     );
                                 })
@@ -271,7 +440,8 @@ export function DataTable<TData extends Record<string, unknown>>({
                     pagination={pagination}
                     onPaginationChange={onPaginationChange}
                     pageSizeOptions={pageSizeOptions}
-                    selectedCount={selectedCount}
+                    selectedCount={selectedRows.length}
+                    isLoading={isLoading}
                 />
             )}
         </div>

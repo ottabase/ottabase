@@ -53,23 +53,54 @@ describe('FormField ui inputs', () => {
         expect(screen.getByText('At least 12 characters')).toBeInTheDocument();
     });
 
-    it('file: uploads the picked file and stores the returned url', async () => {
+    it.each([
+        ['file', undefined, 'attachment'],
+        ['image', undefined, 'media'],
+        ['file', 'ticket-file', 'ticket-file'],
+    ] as const)('%s: uploads to /api/files with a purpose (%s) and stores the url', async (fieldType, named, sent) => {
         const onChange = vi.fn();
-        const apiClient = vi.fn().mockResolvedValue({ url: 'https://cdn.example.com/a.pdf' });
+        // What POST /api/files answers
+        const apiClient = vi.fn().mockResolvedValue({
+            success: true,
+            file: { id: 'f1', purpose: sent, url: '/api/files/f1', thumbnailUrl: '/api/files/f1/thumb' },
+        });
         wrap(
             <FormField
                 name="doc"
                 label="Document"
                 value={null}
                 onChange={onChange}
-                field={{ type: 'string', formConfig: { fieldType: 'file', uploadEndpoint: '/api/files' } }}
+                field={{
+                    type: 'string',
+                    formConfig: { fieldType, uploadEndpoint: '/api/files', uploadPurpose: named },
+                }}
             />,
             apiClient,
         );
-        const file = new File(['x'], 'a.pdf', { type: 'application/pdf' });
+        const file = new File(['x'], 'a.png', { type: 'image/png' });
         fireEvent.change(screen.getByLabelText('Document'), { target: { files: [file] } });
-        await waitFor(() => expect(onChange).toHaveBeenCalledWith('https://cdn.example.com/a.pdf'));
-        expect(apiClient).toHaveBeenCalledWith('/api/files', expect.objectContaining({ method: 'POST' }));
+        await waitFor(() => expect(onChange).toHaveBeenCalledWith('/api/files/f1'));
+        const [path, options] = apiClient.mock.calls[0]!;
+        expect(path).toBe('/api/files');
+        expect(options.method).toBe('POST');
+        expect(options.body.get('purpose')).toBe(sent);
+        expect(options.body.get('file').name).toBe('a.png');
+    });
+
+    it('file: also takes the url, key or path of a route of your own', async () => {
+        const onChange = vi.fn();
+        wrap(
+            <FormField
+                name="doc"
+                label="Document"
+                value={null}
+                onChange={onChange}
+                field={{ type: 'string', formConfig: { fieldType: 'file', uploadEndpoint: '/api/mine' } }}
+            />,
+            vi.fn().mockResolvedValue({ key: 'mine/a.pdf' }),
+        );
+        fireEvent.change(screen.getByLabelText('Document'), { target: { files: [new File(['x'], 'a.pdf')] } });
+        await waitFor(() => expect(onChange).toHaveBeenCalledWith('mine/a.pdf'));
     });
 
     it('file: refuses a file over maxSize without uploading it', () => {
