@@ -1,8 +1,7 @@
-import { getShortlinkPageCss } from './styles';
 import { sanitizeJsonForScript, sanitizeUrl } from '@ottabase/utils/sanitize';
+import { DEFAULT_THEME_STORAGE_KEY, escapeHtml, shortlinkDocument, SHORTLINK_PAGE_HEADERS } from './styles';
 
-/** Default localStorage key for theme (must match app's theme provider) */
-export const DEFAULT_THEME_STORAGE_KEY = 'ottabase.theme';
+export { DEFAULT_THEME_STORAGE_KEY };
 
 type InterstitialOptions = {
     url: string;
@@ -16,197 +15,151 @@ function truncateUrl(url: string, maxLength: number = 60) {
     return `${url.slice(0, maxLength - 1)}…`;
 }
 
-function escapeHtml(value: string): string {
-    return value.replace(
-        /[&<>"']/g,
-        (character) =>
-            ({
-                '&': '&amp;',
-                '<': '&lt;',
-                '>': '&gt;',
-                '"': '&quot;',
-                "'": '&#39;',
-            })[character] as string,
-    );
+/**
+ * Where a (sanitized) target really leads, as the reader needs to judge it: the host the browser
+ * will talk to. Read by the URL parser rather than from the text, so `https://bank.com@evil.test`
+ * says evil.test and a lookalike host shows in its punycode form.
+ */
+function destinationOf(target: string): { lead: string; name: string } {
+    if (target === '#')
+        return {
+            lead: 'What was saved behind it is not a web address. Ask whoever sent it for a new one.',
+            name: 'This link cannot be opened',
+        };
+    if (target.startsWith('/') && !target.startsWith('//'))
+        return { lead: 'You are going to', name: 'another page here' };
+    try {
+        const url = new URL(target, 'https://relative.invalid');
+        if (url.protocol === 'mailto:') return { lead: 'You are writing to', name: decode(url.pathname) };
+        if (url.protocol === 'tel:') return { lead: 'You are calling', name: decode(url.pathname) };
+        if (url.protocol === 'sms:') return { lead: 'You are texting', name: decode(url.pathname) };
+        if (url.hostname && url.hostname !== 'relative.invalid') {
+            return { lead: 'You are going to', name: url.host.replace(/^www\./, '') };
+        }
+    } catch {
+        // Not a URL the parser accepts: the full text below still says what it is.
+    }
+    return { lead: 'You are going to', name: 'another page' };
 }
 
-export function renderShortlinkInterstitialPage(options: InterstitialOptions): Response {
-    const seconds = Math.max(1, Math.min(60, options.seconds ?? 10));
-    // Scheme allowlist: a stored `javascript:`/`data:` target must never reach href or location.href.
-    const targetUrl = sanitizeUrl(options.url);
-    const displayUrl = escapeHtml(truncateUrl(targetUrl));
-    const targetUrlAttribute = escapeHtml(targetUrl);
-    const themeKey = options.themeStorageKey ?? DEFAULT_THEME_STORAGE_KEY;
-    const themeKeyJson = sanitizeJsonForScript(themeKey);
-    const targetUrlJson = sanitizeJsonForScript(targetUrl);
-    const css = `${getShortlinkPageCss({ maxWidth: 420 })}
-.wrap {
-  padding: 32px 20px;
+function decode(value: string): string {
+    try {
+        return decodeURIComponent(value);
+    } catch {
+        return value;
+    }
 }
-.content {
-  text-align: left;
-  max-width: 520px;
-  padding: 36px 28px 32px;
-  border-radius: 16px;
-  box-shadow: none;
-  border: none;
-}
-.label {
-  margin: 0 0 14px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-h1 {
-  margin: 0 0 10px;
-  font-size: 32px;
-  line-height: 1.1;
-  letter-spacing: -0.03em;
-}
-.lead {
-  margin: 0;
-  font-size: 15px;
-  max-width: 34ch;
-}
-.panel {
-  margin-top: 28px;
-  padding: 0;
-}
-.panel-label {
-  margin: 0 0 10px;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-}
-.dest {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.55;
-}
-.dest a {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-weight: 500;
-}
-.timer {
-  margin-top: 8px;
-  font-size: 14px;
-  color: var(--muted);
-}
+
+const CSS = `.lead { font-size: 1.125rem; margin-bottom: 0.375rem; }
+.dest { margin-top: 0.875rem; font: 0.875rem/1.6 "JetBrains Mono", ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; overflow-wrap: anywhere; }
+/* The line: one stroke, from here to there, in the time the countdown takes. */
+.track { height: 6px; margin: 2.25rem 0 1.5rem; border-radius: 6px; background: var(--border); }
+.track span { display: block; width: 6px; height: 100%; border-radius: inherit; background: var(--accent); }
+.is-running .track span { animation: reach var(--seconds) linear forwards; }
+.is-stopped .track span { animation-play-state: paused; }
+@keyframes reach { to { width: 100%; } }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+.timer { margin-right: auto; font-variant-numeric: tabular-nums; }
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  margin-top: 28px;
-  min-height: 34px;
-  padding: 0 10px;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--text);
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  min-height: 2.75rem;
+  padding: 0 1.25rem;
+  border: 0;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 0.9375rem;
+  font-weight: 600;
   text-decoration: none;
+  cursor: pointer;
+  color: var(--on-accent);
+  background: var(--accent);
+  transition: background-color 120ms, transform 120ms;
 }
-.btn:hover {
-  background: var(--bg);
+.btn:hover { background: var(--accent-hover); }
+.btn:active { transform: translateY(1px); }
+.btn.quiet { color: var(--text); background: none; box-shadow: inset 0 0 0 1px var(--input); }
+.btn.quiet:hover { box-shadow: inset 0 0 0 1px var(--muted); }
+[hidden] { display: none !important; }
+@media (max-width: 34rem) {
+  .timer { flex: 1 0 100%; margin-bottom: 0.25rem; }
+  .btn { flex: 1; }
 }
-.meta {
-  margin-top: 8px;
-  font-size: 11px;
-  opacity: 0.72;
-  color: var(--muted);
+/* No sweep for readers who asked for less motion: the line moves once a second, with the number. */
+@media (prefers-reduced-motion: reduce) {
+  .is-running .track span { animation-timing-function: steps(var(--steps)); }
+  .btn { transition: none; }
 }
-.hidden { display: none; }
-[data-theme="dark"] .btn:hover {
-  background: #111827;
-}
-@media (max-width: 620px) {
-  .wrap { padding: 18px; }
-  .content { padding: 28px 20px 24px; }
-  h1 { font-size: 28px; }
+@media (forced-colors: active) {
+  .btn { border: 1px solid ButtonText; }
+  .track { background: GrayText; forced-color-adjust: none; }
+  .track span { background: Highlight; }
 }
 `;
 
-    const html = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Opening link…</title>
-    <script>
-      (function () {
-        try {
-          var theme = localStorage.getItem(${themeKeyJson});
-          if (theme === "dark" || theme === "light") {
-            document.documentElement.setAttribute("data-theme", theme);
-          } else if (theme === "system") {
-            document.documentElement.setAttribute(
-              "data-theme",
-              window.matchMedia("(prefers-color-scheme: dark)").matches
-                ? "dark"
-                : "light",
-            );
-          }
-        } catch (e) {
-          // ignore
-        }
-      })();
-    </script>
-    <style>
-      ${css}
-    </style>
-  </head>
-  <body>
-    <div class="wrap">
-      <div class="content">
-        <p class="label">Please wait</p>
-        <h1>Opening your link…</h1>
-        <p class="lead">You will be there in a moment.</p>
-        <div class="panel">
-          <p class="panel-label">Destination</p>
-          <p class="dest"><a href="${targetUrlAttribute}" rel="noopener noreferrer">${displayUrl}</a></p>
+export function renderShortlinkInterstitialPage(options: InterstitialOptions): Response {
+    const seconds = Math.max(1, Math.min(60, Math.round(options.seconds ?? 10)));
+    // Scheme allowlist: a stored `javascript:`/`data:` target must never reach href or location.href.
+    const targetUrl = sanitizeUrl(options.url);
+    const leadsSomewhere = targetUrl !== '#';
+    const displayUrl = escapeHtml(truncateUrl(targetUrl, 180));
+    const targetUrlAttribute = escapeHtml(targetUrl);
+    const targetUrlJson = sanitizeJsonForScript(targetUrl);
+    const { lead, name } = destinationOf(targetUrl);
+
+    const html = shortlinkDocument({
+        title: leadsSomewhere ? 'Opening link…' : name,
+        themeStorageKey: options.themeStorageKey,
+        css: `${CSS.replace('steps(var(--steps))', () => `steps(${seconds})`)}:root { --seconds: ${seconds}s; }
+`,
+        body: leadsSomewhere
+            ? `        <p class="lead">${escapeHtml(lead)}</p>
+        <h1>${escapeHtml(name)}</h1>
+        <p class="dest"><a href="${targetUrlAttribute}" rel="noopener noreferrer">${displayUrl}</a></p>
+        <div class="track" aria-hidden="true"><span></span></div>
+        <div class="foot">
+          <p class="timer" id="timer">Opens in <span id="countdown">${seconds}</span> <span id="unit">${seconds === 1 ? 'second' : 'seconds'}</span></p>
+          <button class="btn quiet" id="stay" type="button" hidden>Stay here</button>
+          <a class="btn" id="open" href="${targetUrlAttribute}" rel="noopener noreferrer">Open it now</a>
         </div>
-        <p class="timer">Opens in <span id="countdown">${seconds}</span>s.</p>
-        <a class="btn" href="${targetUrlAttribute}" rel="noopener noreferrer">Open now</a>
-        <p class="meta hidden">Powered by Ottabase</p>
-      </div>
-    </div>
-    <script>
+        <script>
       (function () {
         var remaining = ${seconds};
+        var root = document.documentElement;
         var el = document.getElementById("countdown");
+        var unit = document.getElementById("unit");
+        var stay = document.getElementById("stay");
         var url = ${targetUrlJson};
+        var timer = 0;
         var tick = function () {
           remaining -= 1;
           var shown = remaining < 0 ? 0 : remaining;
           if (el) el.textContent = String(shown);
+          if (unit) unit.textContent = shown === 1 ? "second" : "seconds";
           if (remaining <= 0) {
             window.location.href = url;
             return;
           }
-          setTimeout(tick, 1000);
+          timer = setTimeout(tick, 1000);
         };
-        setTimeout(tick, 1000);
+        root.classList.add("is-running");
+        timer = setTimeout(tick, 1000);
+        // Nobody is carried off a page they are still reading (WCAG 2.2.1).
+        stay.hidden = false;
+        stay.addEventListener("click", function () {
+          clearTimeout(timer);
+          root.classList.add("is-stopped");
+          stay.hidden = true;
+          document.getElementById("open").focus();
+          document.getElementById("timer").textContent = "It waits until you open it.";
+        });
       })();
-    </script>
-  </body>
-</html>`;
-
-    return new Response(html, {
-        status: 200,
-        headers: {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'no-store',
-            'Content-Security-Policy':
-                "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; connect-src 'none'; form-action 'none'; frame-ancestors 'none'",
-            'X-Content-Type-Options': 'nosniff',
-        },
+        </script>`
+            : // No link and no countdown: what was stored is not something a browser may open.
+              `        <h1>${escapeHtml(name)}</h1>
+        <p class="message">${escapeHtml(lead)}</p>`,
     });
+
+    return new Response(html, { status: 200, headers: { ...SHORTLINK_PAGE_HEADERS } });
 }

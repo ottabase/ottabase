@@ -10,9 +10,9 @@ describe('Shortlink Page Renderers', () => {
             expect(response.headers.get('Content-Type')).toBe('text/html; charset=utf-8');
             expect(response.headers.get('Cache-Control')).toBe('no-store');
             const html = await response.text();
-            expect(html).toContain('<title>Link Not Found</title>');
-            expect(html).toContain('Link not found');
-            expect(html).not.toContain('Link expired');
+            expect(html).toContain('<title>There is no link here</title>');
+            expect(html).toContain('<h1>There is no link here</h1>');
+            expect(html).not.toContain('expired');
         });
     });
 
@@ -62,11 +62,11 @@ describe('Shortlink Page Renderers', () => {
             expect(html).toContain('<meta name="viewport" content="width=device-width, initial-scale=1" />');
         });
 
-        it('should have title "Link Expired"', async () => {
+        it('says it has expired in the title', async () => {
             const response = renderExpiredShortlinkPage();
             const html = await response.text();
 
-            expect(html).toContain('<title>Link Expired</title>');
+            expect(html).toContain('<title>This link has expired</title>');
         });
 
         it('should include theme detection script', async () => {
@@ -96,11 +96,12 @@ describe('Shortlink Page Renderers', () => {
             const response = renderExpiredShortlinkPage();
             const html = await response.text();
 
-            expect(html).toContain('Link expired');
-            expect(html).toContain('This shortlink is no longer available');
+            expect(html).toContain('<h1>This link has expired</h1>');
+            // What to do about it, not only what is wrong.
+            expect(html).toContain('Ask whoever sent it for a new one.');
         });
 
-        it('should include SVG icon', async () => {
+        it('draws the line that stops short', async () => {
             const response = renderExpiredShortlinkPage();
             const html = await response.text();
 
@@ -115,7 +116,20 @@ describe('Shortlink Page Renderers', () => {
             expect(html).toContain('<div class="wrap">');
             expect(html).toContain('<div class="content">');
             expect(html).toContain('<h1>');
-            expect(html).toContain('<p>');
+            expect(html).toContain('<p class="message">');
+        });
+
+        it('is locked down like the interstitial, and escapes the theme key', async () => {
+            const response = renderExpiredShortlinkPage({
+                themeStorageKey: '");alert(1)//</script><script>alert(2)</script>',
+            });
+            expect(response.headers.get('Content-Security-Policy')).toBe(
+                renderShortlinkInterstitialPage({ url: 'https://example.com' }).headers.get('Content-Security-Policy'),
+            );
+            expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff');
+            const html = await response.text();
+            expect(html).not.toContain('getItem("");alert(1)');
+            expect(html).not.toContain('</script><script>alert(2)');
         });
 
         it('should include proper body structure', async () => {
@@ -243,14 +257,15 @@ describe('Shortlink Page Renderers', () => {
         });
 
         it('should truncate long URLs', async () => {
-            const longUrl = 'https://example.com/very/long/url/that/exceeds/the/max/length';
+            const longUrl = `https://example.com/${'very/long/'.repeat(40)}`;
             const response = renderShortlinkInterstitialPage({
                 url: longUrl,
             });
             const html = await response.text();
 
-            // Should contain truncated version with ellipsis in display
-            expect(html).toContain('…');
+            // Shortened to read, whole to follow.
+            expect(html).toMatch(/very\/[a-z/]*…<\/a>/);
+            expect(html).toContain(`href="${longUrl}"`);
         });
 
         it('should not truncate short URLs', async () => {
@@ -338,7 +353,29 @@ describe('Shortlink Page Renderers', () => {
             const html = await renderShortlinkInterstitialPage({ url: 'javascript:alert(1)' }).text();
 
             expect(html).not.toContain('javascript:');
-            expect(html).toContain('href="#"');
+            // Nothing to follow and nothing that follows by itself.
+            expect(html).toContain('<h1>This link cannot be opened</h1>');
+            expect(html).not.toContain('<a ');
+            expect(html).not.toContain('window.location.href');
+        });
+
+        it.each([
+            ['https://www.docs.example.com/guide', 'docs.example.com'],
+            ['https://example.com:8443/x', 'example.com:8443'],
+            // The part before an @ is a user name: the host is what comes after it.
+            ['https://your-bank.example@evil.test/login', 'evil.test'],
+            // A Cyrillic "a" is not the letter it looks like, and does not get to look like it.
+            ['https://ex\u0430mple.com/', 'xn--'],
+            ['mailto:ada@example.com', 'ada@example.com'],
+        ])('says where %s really leads', async (url, name) => {
+            const html = await renderShortlinkInterstitialPage({ url }).text();
+            expect(/<h1>(.*?)<\/h1>/.exec(html)![1]).toContain(name);
+        });
+
+        it('can be stopped, and says so', async () => {
+            const html = await renderShortlinkInterstitialPage({ url: 'https://example.com' }).text();
+            expect(html).toContain('Stay here');
+            expect(html).toContain('clearTimeout(timer)');
         });
 
         it('escapes markup in the target URL and theme key', async () => {

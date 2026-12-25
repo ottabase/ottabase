@@ -93,16 +93,16 @@ describe('handleAnalyticsTrack', () => {
         expect(call.doubles).toEqual([2]);
     });
 
-    it('uses defaultAppId when appId is not in body', async () => {
-        const req = mockRequest({ event: 'click' });
+    it('believes the route about the app, not the page', async () => {
+        const req = mockRequest({ event: 'click', appId: 'somebody-else' });
         await handleAnalyticsTrack({
             request: req,
             dataset: mockDataset as any,
-            defaultAppId: 'default-app',
+            appId: 'this-app',
         });
 
         const call = mockDataset.writeDataPoint.mock.calls[0][0];
-        expect(call.blobs[0]).toBe('default-app');
+        expect(call.blobs[0]).toBe('this-app');
     });
 
     it('passes metadata through to trackCoreEvent', async () => {

@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/shortlinks",
     "version": "0.0.1",
-    "description": "Reusable shortlink management system for Cloudflare infrastructure",
+    "description": "Short addresses that count clicks.",
     "ottabase": {
         "key": "shortlinks",
         "tables": {

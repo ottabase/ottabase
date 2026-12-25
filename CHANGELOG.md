@@ -30,6 +30,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the kit asks for and type, corners, shadows and motion of their own. Several could not be read under the new design:
   Rose drew white links on white. A test now measures every preset in light and dark. `visited` and `marquee` no longer
   hide the text of the selected sidebar item.
+- **Analytics numbers are right.** Averages and sums count what Cloudflare's sampling left out, percentiles use the
+  function its SQL has (`quantileExactWeighted`), and demo, staging and preview read their own events instead of
+  production's. Event names may hold a dot.
 - **`PremiumGate` opens for members.** Only administrators could read `/api/premium`, so a paid feature stayed closed
   for everybody else. Who holds a license and until when is for platform administrators only.
 - **`ChoiceTiles`** takes `manual`: the arrow keys move, a click or Space chooses. For a theme that goes live at once.
@@ -44,6 +47,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   interrupts a screen reader (`role="status"` otherwise).
 - **Shortening the session length ends older sessions.** They would otherwise outlive the record that they were signed
   out, and work again.
+- **An analytics filter that cannot be used is refused** (400 `INVALID_FILTER`) instead of answering with everything,
+  and a 90-day chart includes today.
 - **`@ottabase/ottaorm`**: `collectTableSchemas` finds real tables, relations leave out soft-deleted rows.
 - **`@ottabase/utils`**: time zones under today's names (`Asia/Kolkata`), old ones still understood; `generateUUID()`
   gives a UUID; currencies use their own decimals.

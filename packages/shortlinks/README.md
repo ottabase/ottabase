@@ -1,146 +1,122 @@
 # @ottabase/shortlinks
 
-URL shortening system for Cloudflare D1 — redirect handling, interstitial pages, expiry, and click analytics.
+Turns a long address into a short one of your own, such as `/s/launch`, and counts the clicks. Reach for it for links in
+mails, on paper and in posts, which you may want to point somewhere else later.
 
-## Features
-
-- URL shortening with custom short codes
-- Multi-app support via `appId`
-- Optional expiry dates
-- Interstitial countdown page before redirect
-- Standalone theme-aware interstitial UI with a built-in countdown and manual continue actions
-- Expired link page
-- Click tracking via Cloudflare Analytics Engine (WAE)
-- Built on OttaORM for Cloudflare D1
-
-## Installation
+## Install
 
 ```bash
-pnpm add @ottabase/shortlinks
+pnpm otta add shortlinks my-app
 ```
 
-## Usage
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/shortlinks.ts`, the
+line in the package list and the admin page. Then [run the migrations](../kernel/README.md#install-packages-in-an-app)
+to create its table. otta-web already has it. No preset does.
 
-### Schema
+## Quick example
 
-Export the table from your app's Drizzle schema:
-
-```typescript
-// ottabase/db/schema.ts
-export { shortlinksTable } from '@ottabase/shortlinks';
-```
-
-### Model
+Make a link under Admin > Growth > Shortlinks, or from code:
 
 ```typescript
 import { Shortlink } from '@ottabase/shortlinks';
 
-// Create a shortlink
-const link = await Shortlink.create({
-    fullUrl: 'https://github.com/ottabase',
-    shortCode: 'gh',
-    type: 'redirect', // redirect | tracking | internal | external
-    interstitialEnabled: false,
-    interstitialSeconds: 5, // countdown duration when interstitial enabled
+await Shortlink.create({
+    shortCode: 'launch',
+    fullUrl: 'https://acme.example/blog/we-are-live',
+    appId: 'my-app',
 });
-
-// Find by short code
-const link = await Shortlink.findByCode('gh');
-const link = await Shortlink.findByCode('gh', { appId: 'myapp' });
-
-// List for an app
-const links = await Shortlink.forApp('myapp');
 ```
 
-### Redirect Handler
+`/s/launch` now leads there, with a 302. To point it somewhere else, change `fullUrl`.
 
-Use `buildRedirectResponse` in your worker route handler for short code redirects:
+## Use a short domain
+
+Set the variable `SHORTLINKS_HOST` to a domain such as `go.example.com`, and point that domain at the same Worker. There
+`https://go.example.com/launch` works without the `/s/`, and everything else is a 404. The admin page then shows the
+short addresses.
+
+The domain of the app itself, the one in `AUTH_URL`, is ignored here.
+
+## Show where a link leads before it opens
+
+With `interstitialEnabled: true` people see a page that names the site, counts down, and lets them open it at once or
+stay. `interstitialSeconds` is 1 to 60, and 10 if you say nothing.
+
+The page names the real host, so `https://bank.com@evil.test` says `evil.test`.
+
+## End a link
+
+Set `expiryDate`, in milliseconds. After that people see a page that says the link has expired, with the status 410.
+
+## See the clicks
+
+Clicks go to the dataset behind `OBCF_ANALYTICS_SHORTLINKS`, with the country, the browser, the page before and the
+address. They show under Admin > Growth > Analytics, once [analytics can be read](../analytics/README.md#install).
+
+Every visit counts, also one to a link that has expired.
+
+## Answer short links in a route of your own
 
 ```typescript
-import {
-    Shortlink,
-    buildRedirectResponse,
-    renderExpiredShortlinkPage,
-    renderShortlinkInterstitialPage,
-} from '@ottabase/shortlinks';
+import { buildRedirectResponse, renderShortlinkNotFoundPage, SHORT_CODE, Shortlink } from '@ottabase/shortlinks';
 
-// In your worker router:
-const shortlink = await Shortlink.findByCode(code);
-
-if (!shortlink) {
-    return new Response('Not found', { status: 404 });
+export async function openLink(code: string): Promise<Response> {
+    const link = SHORT_CODE.test(code) ? await Shortlink.findByCode(code) : null;
+    return link ? buildRedirectResponse(link) : renderShortlinkNotFoundPage();
 }
-
-// Handles expiry, interstitial, and direct redirect automatically
-return buildRedirectResponse(shortlink);
 ```
 
-In `otta-web` short codes resolve at `/s/<code>` (GET and HEAD), an ordinary package route, so no other request pays a
-lookup. Set the `SHORTLINKS_HOST` var (for example `go.example.com`) to add a redirect-only domain: on that host a bare
-`/<code>` resolves and everything else is a 404. Point the domain at the same Worker; the admin page then shows each
-link at its short-domain address. A value that names the app's own domain (`AUTH_URL`) is ignored.
+`buildRedirectResponse` picks the redirect, the page with the countdown or the one for an expired link. `SHORT_CODE`
+spares you a question to the database for something that cannot be a code.
 
-A short code is 2 to 50 letters, numbers, dashes or underscores (`SHORT_CODE`). The model refuses anything else on
-create and update, so a handler can turn away a path that cannot be a code without a database read:
+## Reference
 
-```typescript
-import { SHORT_CODE, renderShortlinkNotFoundPage } from '@ottabase/shortlinks';
+### Exports
 
-if (!SHORT_CODE.test(code)) return renderShortlinkNotFoundPage(); // 404, same look as the expired page
-```
+| Export                                                          | What it is                                                            |
+| --------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `createShortlinksPackage(options)`                              | The manifest: the table, the model, and the routes you give it        |
+| `Shortlink`, `shortlinksTable`                                  | The model, with `findByCode`, `forApp` and `isExpired`, and its table |
+| `buildRedirectResponse(link)`                                   | The answer to a visit                                                 |
+| `renderShortlinkInterstitialPage({ url, seconds })`             | The page with the countdown                                           |
+| `renderExpiredShortlinkPage()`, `renderShortlinkNotFoundPage()` | The other two pages                                                   |
+| `SHORT_CODE`                                                    | What a code may look like                                             |
 
-`buildRedirectResponse` checks `expiryDate` and `interstitialEnabled` internally. If you need custom pages:
+The pages follow the reader's light or dark theme, which they read from `ottabase.theme` in the browser. If your app
+uses another key, pass it as `themeStorageKey`.
 
-```typescript
-// Expired link page (reads theme from localStorage key 'ottabase.theme')
-return renderExpiredShortlinkPage();
+### Environment
 
-// Custom theme key
-return renderExpiredShortlinkPage({ themeStorageKey: 'myapp.theme' });
+| Name                        | Meaning                                                     |
+| --------------------------- | ----------------------------------------------------------- |
+| `SHORTLINKS_HOST`           | The short domain, if you have one                           |
+| `OBCF_ANALYTICS_SHORTLINKS` | The binding for the clicks. Without it they are not counted |
 
-// Interstitial countdown page
-return renderShortlinkInterstitialPage({
-    url: shortlink.fullUrl,
-    seconds: shortlink.interstitialSeconds ?? 5,
-    themeStorageKey: 'ottabase.theme',
-});
-```
+### Tables
 
-The interstitial passes `url` through `sanitizeUrl` (non-`http(s)`/`mailto`/`tel`/`sms` targets become `#`) and escapes
-it for HTML and inline script, so a stored `javascript:` target cannot execute.
+`shortlinks`:
 
-**Theme detection:** Both page helpers read `localStorage` for `'ottabase.theme'` (or your custom key) to apply
-light/dark mode. The value should be `'light'`, `'dark'`, or `'system'`.
+| Column                                       | Holds                                                                            |
+| -------------------------------------------- | -------------------------------------------------------------------------------- |
+| `shortCode`                                  | 2 to 50 letters, digits, `-` or `_`. Unique, and capitals make a difference      |
+| `fullUrl`                                    | Where it leads. `http` or `https`, without a password in it                      |
+| `type`                                       | `redirect`, `tracking`, `internal` or `external`, for sorting. All work the same |
+| `appId`                                      | Which app it belongs to                                                          |
+| `expiryDate`                                 | When it ends                                                                     |
+| `interstitialEnabled`, `interstitialSeconds` | The page before                                                                  |
 
-## Database Schema
+### Routes
 
-`shortlinks` table fields:
+| Route                                                     | Who                     | Does                                           |
+| --------------------------------------------------------- | ----------------------- | ---------------------------------------------- |
+| `GET /s/:code`                                            | Anybody                 | Opens the link                                 |
+| `GET /api/shortlinks`                                     | Platform administrators | Lists them, by `appId` and `type`              |
+| `POST /api/shortlinks`                                    | Platform administrators | Makes one. 409 when the code is taken          |
+| `PATCH /api/shortlinks/:id`, `DELETE /api/shortlinks/:id` | Platform administrators | Changes or removes one                         |
+| `GET /api/shortlinks/analytics`                           | Platform administrators | The clicks, by `country`, `day` or `shortCode` |
 
-| Column                | Description                                    |
-| --------------------- | ---------------------------------------------- |
-| `id`                  | UUID primary key                               |
-| `fullUrl`             | Destination URL                                |
-| `shortCode`           | Unique short identifier                        |
-| `type`                | `redirect`, `tracking`, `internal`, `external` |
-| `appId`               | Nullable app identifier (multi-app support)    |
-| `interstitialEnabled` | Show countdown page before redirect            |
-| `interstitialSeconds` | Countdown duration (1–60)                      |
-| `expiryDate`          | Optional expiry Unix timestamp (ms)            |
-| `createdAt`           | Creation timestamp                             |
-| `updatedAt`           | Last update timestamp                          |
+## Limits
 
-## Click Analytics
-
-Shortlink clicks are tracked via Cloudflare Analytics Engine. Configure the WAE binding in `wrangler.jsonc`:
-
-```jsonc
-"analytics_engine_datasets": [
-    { "binding": "OBCF_ANALYTICS_SHORTLINKS", "dataset": "shortlink_clicks" }
-]
-```
-
-Use `@ottabase/analytics` to write click events, then query via the `/analytics` page in the Vite app.
-
-## License
-
-MIT
+- A code is unique in the whole table, also between apps that share a database.
+- An old link can be in a browser's history, but no browser remembers where it led, because a 302 is asked for each
+  time.

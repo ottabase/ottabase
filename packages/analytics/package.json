@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/analytics",
     "version": "1.0.0",
-    "description": "Cloudflare Workers Analytics Engine wrapper — track events, query aggregated data",
+    "description": "Events and queries on Analytics Engine.",
     "type": "module",
     "main": "dist/index.js",
     "module": "dist/index.mjs",

@@ -23,8 +23,8 @@ export interface AnalyticsTrackContext {
     request: Request;
     /** The WAE dataset to write to. */
     dataset: AnalyticsEngineDataset | undefined;
-    /** Default appId if not provided in the body (e.g. `env.APP_ID`). */
-    defaultAppId?: string;
+    /** The app these events belong to. With it, the `appId` a page sends is not believed. */
+    appId?: string;
     /** Authenticated userId if available. */
     userId?: string;
 }
@@ -38,7 +38,7 @@ export interface AnalyticsTrackContext {
  * Returns `{ ok: true }` on success. Non-blocking write — always responds quickly.
  */
 export async function handleAnalyticsTrack(ctx: AnalyticsTrackContext): Promise<Response> {
-    const { request, dataset, defaultAppId, userId } = ctx;
+    const { request, dataset, appId, userId } = ctx;
 
     if (!dataset) {
         return new Response(JSON.stringify({ error: 'Analytics not configured' }), {
@@ -71,7 +71,7 @@ export async function handleAnalyticsTrack(ctx: AnalyticsTrackContext): Promise<
     trackCoreEvent({
         dataset,
         event: body.event,
-        appId: body.appId ?? defaultAppId ?? '',
+        appId: appId ?? body.appId ?? '',
         userId: userId ?? '',
         ...reqCtx,
         visitorId,

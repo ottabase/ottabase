@@ -148,7 +148,7 @@ export class Shortlink extends BaseModel {
             searchable: true,
             sortable: true,
             uiConfig: {
-                label: 'Short Code',
+                label: 'Short code',
                 description: 'Unique identifier for the short URL',
                 placeholder: 'gh',
             },
@@ -215,7 +215,7 @@ export class Shortlink extends BaseModel {
             editable: true,
             sortable: true,
             uiConfig: {
-                label: 'Expiry Date',
+                label: 'Expiry date',
                 description: 'Optional expiration date',
             },
             formConfig: {
@@ -249,7 +249,7 @@ export class Shortlink extends BaseModel {
             editable: true,
             sortable: true,
             uiConfig: {
-                label: 'Interstitial Seconds',
+                label: 'Interstitial seconds',
                 description: 'Seconds to wait before redirect',
             },
             formConfig: {

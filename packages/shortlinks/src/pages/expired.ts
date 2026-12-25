@@ -1,5 +1,4 @@
-import { getShortlinkPageCss } from './styles';
-import { DEFAULT_THEME_STORAGE_KEY } from './interstitial';
+import { escapeHtml, shortlinkDocument, SHORTLINK_PAGE_HEADERS } from './styles';
 
 export type ExpiredPageOptions = {
     /** localStorage key for theme detection (default: ottabase.theme) */
@@ -8,72 +7,35 @@ export type ExpiredPageOptions = {
 
 /** The one page both dead ends share: an expired link (410) and a code that was never a link (404). */
 function renderUnavailablePage(
-    page: { status: 404 | 410; title: string; heading: string; message: string },
+    page: { status: 404 | 410; title: string; message: string },
     options?: ExpiredPageOptions,
 ): Response {
-    const css = getShortlinkPageCss();
-    const html = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>${page.title}</title>
-    <script>
-      (function () {
-        try {
-          var theme = localStorage.getItem("${options?.themeStorageKey ?? DEFAULT_THEME_STORAGE_KEY}");
-          if (theme === "dark" || theme === "light") {
-            document.documentElement.setAttribute("data-theme", theme);
-          } else if (theme === "system") {
-            document.documentElement.setAttribute(
-              "data-theme",
-              window.matchMedia("(prefers-color-scheme: dark)").matches
-                ? "dark"
-                : "light",
-            );
-          }
-        } catch (e) {
-          // ignore
-        }
-      })();
-    </script>
-    <style>
-      ${css}
-    </style>
-  </head>
-  <body>
-    <div class="wrap">
-      <div class="content">
-        <div class="icon" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="70" height="70" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="9" />
-            <path d="M12 7v6" />
-            <path d="M12 16h.01" />
-          </svg>
-        </div>
-        <h1>${page.heading}</h1>
-        <p>${page.message}</p>
-      </div>
-    </div>
-  </body>
-</html>`;
-
-    return new Response(html, {
-        status: page.status,
-        headers: {
-            'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'no-store',
-        },
+    const html = shortlinkDocument({
+        title: page.title,
+        themeStorageKey: options?.themeStorageKey,
+        css: `.line { display: block; width: 100%; max-width: 22rem; margin: 0 0 2rem; }
+.line path, .line circle { fill: none; stroke-width: 6; stroke-linecap: round; }
+.line .ghost { stroke: var(--input); }
+.line .ink { stroke: var(--accent); }
+`,
+        // The same line the interstitial draws, stopped short of where it was going.
+        body: `        <svg class="line" viewBox="0 0 352 24" aria-hidden="true" focusable="false">
+          <path class="ink" d="M4 12H176" />
+          <path class="ghost" d="M212 12H214M250 12H252M288 12H290" />
+          <circle class="ghost" cx="338" cy="12" r="8" />
+        </svg>
+        <h1>${escapeHtml(page.title)}</h1>
+        <p class="message">${escapeHtml(page.message)}</p>`,
     });
+    return new Response(html, { status: page.status, headers: { ...SHORTLINK_PAGE_HEADERS } });
 }
 
 export function renderExpiredShortlinkPage(options?: ExpiredPageOptions): Response {
     return renderUnavailablePage(
         {
             status: 410,
-            title: 'Link Expired',
-            heading: 'Link expired',
-            message: 'This shortlink is no longer available. Please request a new link from the sender.',
+            title: 'This link has expired',
+            message: 'It had an end date, and that has passed. Ask whoever sent it for a new one.',
         },
         options,
     );
@@ -84,9 +46,9 @@ export function renderShortlinkNotFoundPage(options?: ExpiredPageOptions): Respo
     return renderUnavailablePage(
         {
             status: 404,
-            title: 'Link Not Found',
-            heading: 'Link not found',
-            message: 'There is no shortlink at this address. Check the link, or ask the sender for a new one.',
+            title: 'There is no link here',
+            message:
+                'Check the address for a missing or extra letter; capitals count. If it is right, ask whoever sent it for a new one.',
         },
         options,
     );

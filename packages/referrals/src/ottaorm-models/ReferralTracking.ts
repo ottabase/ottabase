@@ -50,7 +50,7 @@ export class ReferralTracking extends BaseModel {
             editable: false,
             searchable: true,
             uiConfig: {
-                label: 'Referrer User ID',
+                label: 'Referrer user ID',
             },
             tableConfig: {
                 visible: true,
@@ -62,7 +62,7 @@ export class ReferralTracking extends BaseModel {
             editable: false,
             searchable: true,
             uiConfig: {
-                label: 'Referral Code',
+                label: 'Referral code',
             },
             tableConfig: {
                 visible: true,
@@ -73,7 +73,7 @@ export class ReferralTracking extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'Referred User ID',
+                label: 'Referred user ID',
             },
             tableConfig: {
                 visible: true,
@@ -96,7 +96,7 @@ export class ReferralTracking extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'IP Address',
+                label: 'IP address',
             },
             tableConfig: {
                 visible: false,
@@ -106,7 +106,7 @@ export class ReferralTracking extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'User Agent',
+                label: 'User agent',
             },
             tableConfig: {
                 visible: false,

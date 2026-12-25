@@ -1,106 +1,97 @@
 # @ottabase/referrals
 
-Referral system package for Ottabase — schema, model, validation, and attribution tracking.
+Remembers who brought each new account. This package holds the table, the model and the rules for the names in the
+links; the pages and the API around it are in the app.
 
-## Features
+[Referrals](../../docs/REFERRAL_SYSTEM.md) is the guide: how it works, the settings, the API, and how to reward
+somebody.
 
-- **Referral username** — Unique, user-chosen identifier for referral links (3–20 chars, `[a-zA-Z0-9_]`)
-- **First-touch attribution** — First valid referral code wins; stored for 90 days then expires
-- **Click analytics** — Referral clicks written to Cloudflare Analytics Engine (WAE); no per-click DB writes
-- **Conversion tracking** — D1 record created on signup, linked to the referring user
-
-## Installation
+## Install
 
 ```bash
-pnpm add @ottabase/referrals
+pnpm otta add referrals my-app
 ```
 
-## Usage
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/referrals.ts`, the line
+in the package list and the page `/referrals`. Then [run the migrations](../kernel/README.md#install-packages-in-an-app)
+to create its table. otta-web and the `saas` preset already have it. Then switch it on in the
+[settings](../../docs/REFERRAL_SYSTEM.md#settings).
 
-### Schema
+## Quick example
 
-Export the table from your Drizzle schema file:
-
-```typescript
-// ottabase/db/schema.ts
-export { referralTrackingTable } from '@ottabase/referrals';
-```
-
-### Model
+Whom did this person bring?
 
 ```typescript
 import { ReferralTracking } from '@ottabase/referrals';
 
-// Record a conversion (called at signup when referral cookie exists)
+const rows = await ReferralTracking.forUser(userId, { status: 'completed', limit: 20 });
+const { completed } = await ReferralTracking.getStats(userId);
+console.log(completed, rows[0]?.get('conversionAt'));
+```
+
+A row also holds the id, the IP address and the browser of the new person. When you show rows to the one who brought
+them, send `id`, `referralCode`, `status`, `createdAt` and `conversionAt`, and leave out the rest.
+
+## Record a sign-up
+
+otta-web does this when somebody registers, in `ottabase/helpers/referral-attribution.ts`. If you make accounts in
+another way, write the row yourself:
+
+```typescript
+import { ReferralTracking } from '@ottabase/referrals';
+
 await ReferralTracking.create({
     userId: referrerId,
-    referralCode: 'alice',
-    referredUserId: newUser.id,
+    referralCode: 'ada',
+    referredUserId: newUserId,
     status: 'completed',
-    ipAddress: request.headers.get('cf-connecting-ip'),
-    userAgent: request.headers.get('user-agent'),
     conversionAt: Date.now(),
 });
-
-// Query referrals for a user
-const referrals = await ReferralTracking.where({ userId: 'user-123' });
 ```
 
-### Validation
+Look the referrer up on the server, from the name. Do not take their id from the browser.
+
+## Check or suggest a name
 
 ```typescript
-import { validateReferralUsername, isReferralExpired, REFERRAL_EXPIRY_MS } from '@ottabase/referrals';
+import { generateReferralUsername, validateReferralUsername } from '@ottabase/referrals';
 
-const result = validateReferralUsername('myusername');
-if (!result.valid) {
-    console.error(result.error);
-}
-// Rules: 3–20 characters, letters/numbers/underscores only
+const { valid, error } = validateReferralUsername('ada_l');
+if (!valid) return new Response(error, { status: 400 });
 
-// Check if a stored referral timestamp has expired (90-day window)
-if (isReferralExpired(storedTimestamp)) {
-    // referral cookie is stale — ignore it
-}
+const free = await generateReferralUsername({ id: userId, name: 'Ada L' }, async (name) => isTaken(name));
+console.log(free);
 ```
 
-**Validation constants:**
+A name has 3 to 20 letters, digits or underscores.
 
-```typescript
-import {
-    REFERRAL_USERNAME_MIN_LENGTH, // 3
-    REFERRAL_USERNAME_MAX_LENGTH, // 20
-    REFERRAL_USERNAME_PATTERN, // /^[a-zA-Z0-9_]+$/
-    REFERRAL_EXPIRY_MS, // 90 days in ms
-} from '@ottabase/referrals';
-```
+## Reference
 
-## Database Schema
+### Exports
 
-`referral_tracking` table — stores conversions only (clicks go to WAE):
+| Export                                                                                      | What it is                                                     |
+| ------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `createReferralsPackage(options)`                                                           | The manifest: the table, the model, and the routes you give it |
+| `ReferralTracking`, `referralTrackingTable`                                                 | The model and its table                                        |
+| `validateReferralUsername`, `generateReferralUsername`, `suggestReferralUsernames`          | For the names                                                  |
+| `REFERRAL_USERNAME_MIN_LENGTH`, `REFERRAL_USERNAME_MAX_LENGTH`, `REFERRAL_USERNAME_PATTERN` | The rules, for a form                                          |
 
-| Column           | Type      | Description                         |
-| ---------------- | --------- | ----------------------------------- |
-| `id`             | string    | Unique tracking ID                  |
-| `userId`         | string    | Referrer's user ID                  |
-| `referralCode`   | string    | Code used at click time             |
-| `referredUserId` | string    | Converted (new) user ID             |
-| `status`         | string    | `completed` for conversion records  |
-| `ipAddress`      | string    | Client IP at signup                 |
-| `userAgent`      | string    | Browser user agent                  |
-| `referer`        | string    | HTTP Referer header                 |
-| `meta`           | JSON      | UTM params and full request context |
-| `createdAt`      | timestamp | Record creation time                |
-| `conversionAt`   | timestamp | Conversion time                     |
+### Tables
 
-## Integration Points
+`referral_tracking` has one row for each sign-up:
 
-1. **User model** — add `referralUsername` (the user's own code) and `referredById` fields
-2. **Signup flow** — read referral cookie, validate + attribute on account creation
-3. **Click tracking** — write to WAE on each referral link visit (via `@ottabase/analytics`)
-4. **Frontend** — display referral link (`/{username}`), show conversion stats
+| Column                              | Holds                                                  |
+| ----------------------------------- | ------------------------------------------------------ |
+| `userId`, `referralCode`            | Who brought them, and the name that was in the link    |
+| `referredUserId`                    | The new person                                         |
+| `status`                            | `completed`. `pending` and `invalid` are there for you |
+| `conversionAt`, `createdAt`         | When                                                   |
+| `ipAddress`, `userAgent`, `referer` | Where they came from                                   |
+| `meta`                              | JSON, such as the UTM tags                             |
 
-See the Vite app implementation (`/api/referrals/*`) for a full example.
+`referralUsername` and `referredById` are columns of `users`.
 
-## License
+## Limits
 
-MIT
+- Clicks are not in this table. They go to Cloudflare's analytics.
+- `getStats` reads all rows of a person. Count in SQL for somebody with thousands.

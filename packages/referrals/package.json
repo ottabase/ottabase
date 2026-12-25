@@ -1,6 +1,7 @@
 {
     "name": "@ottabase/referrals",
     "version": "0.0.1",
+    "description": "Referral links and who they brought.",
     "private": true,
     "type": "module",
     "exports": {

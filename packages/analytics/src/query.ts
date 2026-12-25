@@ -31,12 +31,12 @@ export function validateAnalyticsConfig(config: Partial<AnalyticsQueryConfig>): 
 
 /**
  * Sanitize a string for safe use in WAE SQL WHERE clauses.
- * Only allows alphanumeric, dash, and underscore characters.
+ * Only allows letters, numbers, dots, dashes and underscores.
  * Returns empty string for invalid input.
  */
 export function sanitizeIndexFilter(value: string): string {
     if (!value) return '';
-    return /^[a-zA-Z0-9_-]+$/.test(value) ? value.replace(/'/g, "''") : '';
+    return /^[a-zA-Z0-9_.-]+$/.test(value) ? value : '';
 }
 
 /**
@@ -80,7 +80,15 @@ function buildWhereParts(days: number, indexFilter?: string, extraWhere?: string
 
     if (indexFilter) {
         const safe = sanitizeIndexFilter(indexFilter);
-        if (safe) parts.push(`index1 = '${safe}'`);
+        // Left out, the filter would answer with everything
+        if (!safe) {
+            throw new AnalyticsQueryError(
+                'A filter holds letters, numbers, dots, - and _ only',
+                400,
+                'index filter not usable',
+            );
+        }
+        parts.push(`index1 = '${safe}'`);
     }
     if (extraWhere) {
         parts.push(extraWhere);
@@ -111,17 +119,15 @@ export function buildAnalyticsQuery(filters: AnalyticsQueryFilters): string {
     const whereParts = buildWhereParts(days, indexFilter, extraWhere);
     const whereClause = whereParts.join(' AND ');
 
-    // Determine the column and expression for aggregation
-    let aggExpr: string;
-    if (aggregate === 'SUM' || aggregate === 'COUNT') {
-        // For counting, always use _sample_interval to compensate for WAE sampling
-        const col = aggregateColumn ?? '_sample_interval';
-        aggExpr = `${aggregate}(${col})`;
-    } else {
-        // AVG, MIN, MAX — apply to the specified double column
-        const col = aggregateColumn ?? 'double1';
-        aggExpr = `${aggregate}(${col})`;
-    }
+    // A stored row stands for `_sample_interval` events, so every sum and average is weighted by it
+    const column = aggregateColumn ?? 'double1';
+    const aggExpr = {
+        COUNT: 'SUM(_sample_interval)',
+        SUM: aggregateColumn ? `SUM(_sample_interval * ${aggregateColumn})` : 'SUM(_sample_interval)',
+        AVG: `SUM(_sample_interval * ${column}) / SUM(_sample_interval)`,
+        MIN: `MIN(${column})`,
+        MAX: `MAX(${column})`,
+    }[aggregate];
 
     return `SELECT ${select}, ${aggExpr} AS value
 FROM ${dataset}
@@ -151,7 +157,7 @@ LIMIT ${safeK}`;
 
 /**
  * Build a quantile query — compute a percentile of a numeric column.
- * Uses `quantileWeighted` with `_sample_interval` for sampling compensation.
+ * Uses `quantileExactWeighted` with `_sample_interval` for sampling compensation.
  */
 export function buildQuantileQuery(options: QuantileQueryOptions): string {
     const { dataset, quantile, column = 'double1', days = 7, indexFilter, extraWhere } = options;
@@ -159,7 +165,7 @@ export function buildQuantileQuery(options: QuantileQueryOptions): string {
     const whereParts = buildWhereParts(days, indexFilter, extraWhere);
     const whereClause = whereParts.join(' AND ');
 
-    return `SELECT quantileWeighted(${safeQ})(${column}, _sample_interval) AS value, SUM(_sample_interval) AS count
+    return `SELECT quantileExactWeighted(${safeQ})(${column}, _sample_interval) AS value, SUM(_sample_interval) AS count
 FROM ${dataset}
 WHERE ${whereClause}`;
 }

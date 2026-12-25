@@ -1,274 +1,175 @@
 # @ottabase/analytics
 
-Cloudflare Workers Analytics Engine (WAE) wrapper — track events, query aggregated data, and analyze user behavior.
+Counts things that happen, such as page views, clicks and calls, in Cloudflare's Analytics Engine, and asks it for the
+totals. Reach for it when you want numbers over time and do not want a database row for each event.
 
-## Installation
+To record who changed what, use the [audit log](../audit/README.md). To count what a customer may use up, use
+[`@ottabase/meter`](../meter/README.md).
 
-```json
-{ "@ottabase/analytics": "workspace:*" }
-```
+## Install
 
-## Setup
-
-This package queries the
-[Cloudflare Workers Analytics Engine](https://developers.cloudflare.com/analytics/analytics-engine/) GraphQL API to read
-back events. Two environment values are required:
-
-| Variable                         | Type   | Purpose                              |
-| -------------------------------- | ------ | ------------------------------------ |
-| `CLOUDFLARE_ACCOUNT_ID`          | var    | Your 32-char Cloudflare account ID   |
-| `CLOUDFLARE_ANALYTICS_API_TOKEN` | secret | API token with Analytics Engine Read |
-
-### Creating the API token
-
-1. Go to **Cloudflare Dashboard → My Profile → [API Tokens](https://dash.cloudflare.com/profile/api-tokens)**
-2. Click **Create Token → Create Custom Token**
-3. Add permission: **Account | Account Analytics | Read**
-4. (Optional) Restrict to your specific account under **Account Resources**
-5. Click **Continue to summary → Create Token** and copy the value
-
-### Registering the token
+Every app made from the `web` template has it. For another app:
 
 ```bash
-# Store as a Worker secret (production)
-pnpm wrangler secret put CLOUDFLARE_ANALYTICS_API_TOKEN
-
-# Local dev — add to apps/<your-app>/.env.local
-CLOUDFLARE_ACCOUNT_ID=your-32-char-account-id
-CLOUDFLARE_ANALYTICS_API_TOKEN=your-token-here
-# PS: Cloudflare Analytics will NOT work for localhost
+pnpm --filter ./apps/my-app add "@ottabase/analytics@workspace:*"
 ```
 
-`CLOUDFLARE_ACCOUNT_ID` goes in `wrangler.jsonc` under `vars`. The token must **never** be committed — use
-`wrangler secret put` for production and `.env.local` (gitignored) for local dev.
+An app from the template counts page views by itself, and shows the numbers under Admin > Growth > Analytics once
+[two values are set](../../docs/CLOUDFLARE_CONFIGURATION_GUIDE.md#read-the-analytics). Writing needs only the binding:
 
-## Write Events
-
-### Low-level (positional slots)
-
-```typescript
-import { getRequestCountry, trackEvent } from '@ottabase/analytics';
-
-trackEvent({
-    dataset: env.OBCF_ANALYTICS_SHORTLINKS,
-    index: shortCode,
-    blobs: [getRequestCountry(request), userAgent, referer, fullUrl],
-    doubles: [1],
-});
+```jsonc
+{ "analytics_engine_datasets": [{ "binding": "OBCF_ANALYTICS_CORE", "dataset": "core_events" }] }
 ```
 
-`getRequestCountry(request)` reads `request.cf.country`, then the `CF-IPCountry` header, else `'unknown'`. (Cloudflare
-sends no `cf-connecting-country` header.)
+A dataset appears with its first event.
 
-### Structured (named fields)
+## Quick example
+
+From a page, without any setup:
 
 ```typescript
-import { trackCoreEvent, extractRequestContext } from '@ottabase/analytics';
+navigator.sendBeacon('/api/analytics/track', JSON.stringify({ event: 'signup_click', metadata: ['/pricing'] }));
+```
+
+From the Worker, with what you know there:
+
+```typescript
+import { extractRequestContext, trackCoreEvent } from '@ottabase/analytics/track';
 import { resolveVisitorId } from '@ottabase/analytics/identity';
 
 trackCoreEvent({
     dataset: env.OBCF_ANALYTICS_CORE,
-    event: 'button_click',
+    event: 'export_made',
     appId: 'my-app',
-    userId: session?.user?.id,
+    userId,
     visitorId: await resolveVisitorId(request),
     ...extractRequestContext(request),
-    metadata: ['/pricing', 'cta-signup'],
+    metadata: ['csv'],
 });
 ```
 
-**Core event slot mapping:**
+It does not wait and never throws. Name events with letters, digits, dots, `-` and `_`: a name with anything else, such
+as a space, is counted but cannot be asked for.
 
-| Slot     | Field             |
-| -------- | ----------------- |
-| index1   | event             |
-| blob1    | appId             |
-| blob2    | userId            |
-| blob3    | country           |
-| blob4    | userAgent         |
-| blob5    | referer           |
-| blob6    | visitorId         |
-| blob7–11 | metadata[]        |
-| double1  | value (default 1) |
-
-## Visitor Identity
-
-Pluggable visitor identification. Default: `SHA-256(IP + UA + weeklySalt)` → 16 hex chars, rotated every 7 days.
+## Ask for the numbers
 
 ```typescript
-import { resolveVisitorId, setVisitorIdResolver, defaultVisitorIdResolver } from '@ottabase/analytics/identity';
+import { queryEvents, queryFunnel, queryTopK, queryUniqueVisitors } from '@ottabase/analytics/query';
 
-// Use the default (hashed IP+UA, stable for 7 days)
-const visitorId = await resolveVisitorId(request);
+const config = { accountId: env.CLOUDFLARE_ACCOUNT_ID!, apiToken: env.CLOUDFLARE_ANALYTICS_API_TOKEN };
 
-// Swap strategy globally (e.g. use authenticated user)
-setVisitorIdResolver(async (request) => {
-    const session = await getSession(request);
-    if (session?.user?.id) return session.user.id;
-    return defaultVisitorIdResolver(request);
-});
-```
-
-**How the default resolver works:**
-
-1. Reads `cf-connecting-ip` (falls back to `x-forwarded-for`, then `"unknown"`)
-2. Reads `user-agent` header
-3. Appends an ISO week salt (`"2026-W08"`) — same value Mon–Sun
-4. Hashes the concatenation with SHA-256 (Web Crypto API, available in Workers)
-5. Returns first 16 hex chars (64-bit — sufficient for approximate unique counting)
-
-**Trade-offs of the default (IP+UA hash):**
-
-| Behavior                                                  | Impact                                                                 |
-| --------------------------------------------------------- | ---------------------------------------------------------------------- |
-| Same IP + same UA = same visitor                          | Undercounts on shared networks (corporate NAT, public WiFi)            |
-| Same person, different browser/device = different visitor | Overcounts multi-device users                                          |
-| 7-day salt rotation (ISO week)                            | Same visitor is trackable within a week; cannot correlate across weeks |
-| `COUNT(DISTINCT blob6)`                                   | Approximate due to WAE sampling (`_sample_interval` compensation)      |
-| Incognito / private browsing                              | Still works — no cookies or localStorage needed                        |
-
-**When to swap the resolver:**
-
-- **Authenticated apps**: Use `session.user.id` for exact counts
-- **Longer retention**: Use a cookie-based ID or authenticated ID (no weekly rotation)
-- **Higher accuracy**: Combine IP+UA with `CF-Ray` or a first-party cookie
-- **Sync-only contexts**: Use `fastVisitorHash(request)` (FNV-1a 32-bit, synchronous, same 7-day window)
-
-## Query Events
-
-### Standard aggregation
-
-```typescript
-import { queryEvents } from '@ottabase/analytics';
-
-const result = await queryEvents(
-    { accountId: env.CLOUDFLARE_ACCOUNT_ID, apiToken: env.CLOUDFLARE_ANALYTICS_API_TOKEN },
-    { dataset: 'core_events', groupBy: 'country', days: 7 },
-);
-// result.data = [{ dimension: 'US', value: 42 }, ...]
-```
-
-### Aggregate functions
-
-```typescript
-// AVG, MIN, MAX, SUM, COUNT supported
-const avg = await queryEvents(config, {
+const perDay = await queryEvents(config, {
     dataset: 'core_events',
+    indexFilter: 'page_view',
     groupBy: 'day',
     days: 30,
-    aggregate: 'AVG',
-    aggregateColumn: 'double1',
 });
-```
-
-### Top-K
-
-```typescript
-import { queryTopK } from '@ottabase/analytics';
-
-const topCountries = await queryTopK(config, {
-    dataset: 'core_events',
-    column: 'blob3',
-    k: 10,
-    days: 7,
-});
-```
-
-### Quantiles / Percentiles
-
-```typescript
-import { queryQuantile } from '@ottabase/analytics';
-
-const p95 = await queryQuantile(config, {
-    dataset: 'core_events',
-    quantile: 0.95,
-    column: 'double1',
-});
-```
-
-### Funnel analysis
-
-```typescript
-import { queryFunnel } from '@ottabase/analytics';
-
+const countries = await queryTopK(config, { dataset: 'core_events', column: 'blob3', k: 10 });
+const people = await queryUniqueVisitors(config, { dataset: 'core_events', days: 7 });
 const funnel = await queryFunnel(config, {
     dataset: 'core_events',
-    steps: [
-        { event: 'page_view', label: 'Landing' },
-        { event: 'signup_click', label: 'Signup Click' },
-        { event: 'signup_complete', label: 'Signed Up' },
-    ],
-    days: 30,
+    steps: [{ event: 'page_view' }, { event: 'signup_click', label: 'Clicked' }],
 });
-// [{ step: 0, count: 1000, dropOff: 0, conversionRate: 1 }, ...]
+console.log(perDay.data, countries.data, people, funnel[1]?.conversionRate);
 ```
 
-### Unique visitors
+`data` is a list of `{ dimension, value }`. The name of the dataset is the one in `wrangler.jsonc`, not the binding, and
+it may differ between environments.
+
+A failed query throws an `AnalyticsQueryError` with a `status` and a `detail`. The status is 400 when the filter has a
+character that is not allowed, and otherwise what Cloudflare answered.
+
+For days on which nothing happened there is no row. [`fillTimeSeries`](../charts/README.md#prepare-the-data) adds them.
+
+## Decide what a visitor is
+
+Without cookies, a visitor is a hash of the IP address and the browser, which changes every week. So you can count
+people, but you cannot follow one from week to week. People behind one address with the same browser count as one.
+
+To use something else, set it once when the Worker starts:
 
 ```typescript
-import { queryUniqueVisitors } from '@ottabase/analytics';
+import { defaultVisitorIdResolver, setVisitorIdResolver } from '@ottabase/analytics/identity';
 
-const count = await queryUniqueVisitors(config, { dataset: 'core_events', days: 7 });
+setVisitorIdResolver(async (request) => (await readUserId(request)) ?? defaultVisitorIdResolver(request));
 ```
 
-**`groupBy` shortcuts:**
+## Keep a dataset of your own
 
-| Shortcut    | SQL expression                     |
-| ----------- | ---------------------------------- |
-| `"index"`   | `index1` (event name)              |
-| `"country"` | `blob1`                            |
-| `"visitor"` | `blob6` (visitor ID)               |
-| `"day"`     | `toStartOfDay(timestamp)`          |
-| `"hour"`    | `toStartOfHour(timestamp)`         |
-| `"week"`    | `toStartOfWeek(timestamp)`         |
-| `"month"`   | `toStartOfMonth(timestamp)`        |
-| anything    | Used verbatim as column expression |
-
-## Server Endpoint
-
-Drop-in `POST /api/analytics/track` handler for client-side event tracking:
+A dataset has numbered places instead of names. Fill them in the same order every time:
 
 ```typescript
-import { handleAnalyticsTrack } from '@ottabase/analytics/server';
+import { getRequestCountry, trackEvent } from '@ottabase/analytics/track';
 
-// In your worker router:
-if (route === '/api/analytics/track' && method === 'POST') {
-    return handleAnalyticsTrack({
-        request,
-        dataset: env.OBCF_ANALYTICS_CORE,
-        defaultAppId: 'my-app',
-        userId: session?.user?.id,
-    });
-}
+trackEvent({
+    dataset: env.OBCF_ANALYTICS_SHORTLINKS,
+    index: shortCode,
+    blobs: [getRequestCountry(request), request.headers.get('user-agent') ?? ''],
+    doubles: [1],
+});
 ```
 
-Client-side usage:
+`index` is what you filter by, `blobs` are texts and `doubles` are numbers. Put the country first, and
+`groupBy: 'country'` works.
 
-```typescript
-// Fire-and-forget beacon
-navigator.sendBeacon(
-    '/api/analytics/track',
-    JSON.stringify({
-        event: 'page_view',
-        metadata: [window.location.pathname],
-    }),
-);
-```
+## Reference
 
-## Wrangler Binding
+### Entry points
 
-```jsonc
-// wrangler.jsonc
-"analytics_engine_datasets": [
-    { "binding": "OBCF_ANALYTICS_CORE", "dataset": "core_events" }
-]
-```
+| Import                         | Holds                                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------- |
+| `@ottabase/analytics`          | All but the last two                                                         |
+| `@ottabase/analytics/track`    | `trackCoreEvent`, `trackEvent`, `extractRequestContext`, `getRequestCountry` |
+| `@ottabase/analytics/query`    | The queries, `buildAnalyticsQuery`, `validateAnalyticsConfig`                |
+| `@ottabase/analytics/identity` | `resolveVisitorId`, `setVisitorIdResolver`, `fastVisitorHash`                |
+| `@ottabase/analytics/server`   | `handleAnalyticsTrack`, the route below                                      |
 
-## Tree-shakeable Imports
+### Where a core event keeps things
 
-```typescript
-import { trackEvent, trackCoreEvent } from '@ottabase/analytics/track';
-import { queryEvents, queryTopK, queryFunnel } from '@ottabase/analytics/query';
-import { resolveVisitorId, setVisitorIdResolver } from '@ottabase/analytics/identity';
-import { handleAnalyticsTrack } from '@ottabase/analytics/server';
-```
+| Place               | Holds                          |
+| ------------------- | ------------------------------ |
+| `index1`            | The event's name               |
+| `blob1`, `blob2`    | The app, the user              |
+| `blob3`             | The country                    |
+| `blob4`, `blob5`    | The browser, the page before   |
+| `blob6`             | The visitor                    |
+| `blob7` to `blob11` | `metadata`, five texts at most |
+| `double1`           | `value`, 1 if you give none    |
+
+### Options of `queryEvents`
+
+| Option            | Meaning                                                                    | Default                 |
+| ----------------- | -------------------------------------------------------------------------- | ----------------------- |
+| `dataset`         | Which one                                                                  | Required                |
+| `indexFilter`     | Only this event                                                            | All                     |
+| `days`            | How far back, 1 to 90                                                      | 7                       |
+| `groupBy`         | `index`, `country`, `visitor`, `hour`, `day`, `week`, `month`, or a column | `country`               |
+| `aggregate`       | `SUM`, `COUNT`, `AVG`, `MIN` or `MAX`                                      | `SUM`                   |
+| `aggregateColumn` | Which number                                                               | The count, or `double1` |
+| `limit`           | Rows, 1000 at most                                                         | 100                     |
+| `extraWhere`      | More SQL for the condition                                                 | None                    |
+
+`groupBy: 'country'` reads `blob1`. For core events write `blob3`. For any other question,
+`executeRawQuery(config, sql)` runs SQL.
+
+> [!WARNING]
+>
+> `dataset`, `groupBy`, `aggregateColumn`, `extraWhere` and the `column` of `queryTopK` go into the SQL as they are.
+> Never take them from a request.
+
+### Routes
+
+| Route                       | Who                     | Does                                    |
+| --------------------------- | ----------------------- | --------------------------------------- |
+| `POST /api/analytics/track` | Anybody                 | Counts `{ event, metadata, value }`     |
+| `GET /api/analytics/core`   | Platform administrators | The numbers. `event`, `days`, `groupBy` |
+
+`groupBy` is `event`, `country` or `day` here. An `event` that cannot be a filter gives `400 INVALID_FILTER`.
+
+## Limits
+
+- Cloudflare keeps events for three months, and nothing is stored from your own machine.
+- When there is a lot, Cloudflare stores a sample. `SUM` allows for that; unique visitors are then too low.
+- An event has no organization. Do not show these numbers to one of your customers as theirs.
+- Anybody can send events to the track route. Do not bill by them.
+- A funnel compares how often each event happened. It does not follow a person from one step to the next.

@@ -123,14 +123,9 @@ describe('buildAnalyticsQuery', () => {
         expect(sql).toContain("index1 = 'abc123'");
     });
 
-    it('skips invalid index filter values', () => {
-        const sql = buildAnalyticsQuery({
-            dataset: 'shortlink_clicks',
-            indexFilter: "'; DROP TABLE --",
-            groupBy: 'country',
-        });
-
-        expect(sql).not.toContain('index1 =');
+    it('refuses a filter it cannot use: left out, it would answer with everything', () => {
+        const build = () => buildAnalyticsQuery({ dataset: 'test_events', indexFilter: "'; DROP TABLE --" });
+        expect(build).toThrow(expect.objectContaining({ name: 'AnalyticsQueryError', status: 400 }));
     });
 
     it('clamps days to 1–90 range', () => {
@@ -175,7 +170,7 @@ describe('buildAnalyticsQuery', () => {
             dataset: 'test',
             aggregate: 'AVG',
         });
-        expect(sql).toContain('AVG(double1) AS value');
+        expect(sql).toContain('SUM(_sample_interval * double1) / SUM(_sample_interval) AS value');
     });
 
     it('uses a custom aggregateColumn', () => {
@@ -187,12 +182,22 @@ describe('buildAnalyticsQuery', () => {
         expect(sql).toContain('MAX(double2) AS value');
     });
 
-    it('COUNT uses _sample_interval by default', () => {
+    it('COUNT counts events, not the rows sampling left', () => {
         const sql = buildAnalyticsQuery({
             dataset: 'test',
             aggregate: 'COUNT',
         });
-        expect(sql).toContain('COUNT(_sample_interval) AS value');
+        expect(sql).toContain('SUM(_sample_interval) AS value');
+    });
+
+    it('SUM of a number weighs each row by the events it stands for', () => {
+        const sql = buildAnalyticsQuery({ dataset: 'test', aggregate: 'SUM', aggregateColumn: 'double3' });
+        expect(sql).toContain('SUM(_sample_interval * double3) AS value');
+    });
+
+    it('filters by a name with a dot', () => {
+        const sql = buildAnalyticsQuery({ dataset: 'test', indexFilter: 'ottaai.completion' });
+        expect(sql).toContain("index1 = 'ottaai.completion'");
     });
 });
 
@@ -299,7 +304,7 @@ describe('buildTopKQuery', () => {
 describe('buildQuantileQuery', () => {
     it('builds a quantile query with default column', () => {
         const sql = buildQuantileQuery({ dataset: 'core_events', quantile: 0.95, days: 7 });
-        expect(sql).toContain('quantileWeighted(0.95)(double1, _sample_interval)');
+        expect(sql).toContain('quantileExactWeighted(0.95)(double1, _sample_interval)');
         expect(sql).toContain('SUM(_sample_interval) AS count');
     });
 
@@ -310,7 +315,7 @@ describe('buildQuantileQuery', () => {
 
     it('clamps quantile to 0–1', () => {
         const sql = buildQuantileQuery({ dataset: 'test', quantile: 2.5 });
-        expect(sql).toContain('quantileWeighted(1)');
+        expect(sql).toContain('quantileExactWeighted(1)');
     });
 });
 
