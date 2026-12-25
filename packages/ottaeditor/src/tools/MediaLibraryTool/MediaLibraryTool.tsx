@@ -199,7 +199,7 @@ export default class MediaLibraryTool {
             button({
                 label: 'Choose from library',
                 icon: 'library',
-                variant: 'primary',
+                variant: 'outline',
                 size: 'sm',
                 onClick: () => this.openMediaLib(),
             }),

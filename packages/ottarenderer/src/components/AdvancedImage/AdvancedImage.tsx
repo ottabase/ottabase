@@ -8,10 +8,10 @@ import { AdvancedImageData } from './advancedimage.types';
 /**
  * Image (advancedImage). The stylesheet owns every look: the figure shrink-wraps the image so a
  * frame or tint hugs it, the modifiers (`--with-border`, `--with-background`, `--featured`,
- * `--stretched`, `--aspect-*`) compose, and "featured" is a presentation (lead image, full
- * column, shadow, caption bar), not a badge. A stored image offers its renditions through
- * `srcSet`, with `sizes` following the modifier: 34rem plain, the column featured, full bleed
- * stretched.
+ * `--stretched`, `--aspect-*`) compose, and "featured" is a presentation (the full column), not a
+ * badge. A stored image offers its renditions through `srcSet`, with `sizes` following the modifier:
+ * 38rem plain, the column featured, full bleed stretched. Inside a lightbox provider the picture is a
+ * button that opens it.
  */
 const AdvancedImageBlock: BlockRenderer<AdvancedImageData> = ({ data, className = '' }) => {
     const linkRel = useLinkRel();
@@ -66,17 +66,7 @@ const AdvancedImageBlock: BlockRenderer<AdvancedImageData> = ({ data, className 
         .join(' ');
     const zoomable = !linkUrl && hasLightbox;
 
-    const image = (
-        <img
-            {...props}
-            alt={altFinal}
-            loading="lazy"
-            decoding="async"
-            className="otta-image__img"
-            data-zoom={zoomable || undefined}
-            onClick={zoomable ? () => openLightbox() : undefined}
-        />
-    );
+    const image = <img {...props} alt={altFinal} loading="lazy" decoding="async" className="otta-image__img" />;
 
     return (
         <figure className={classes}>
@@ -90,6 +80,15 @@ const AdvancedImageBlock: BlockRenderer<AdvancedImageData> = ({ data, className 
                 >
                     {image}
                 </a>
+            ) : zoomable ? (
+                <button
+                    type="button"
+                    className="otta-image__zoom"
+                    aria-label={`Open picture: ${altFinal}`}
+                    onClick={() => openLightbox()}
+                >
+                    {image}
+                </button>
             ) : (
                 image
             )}

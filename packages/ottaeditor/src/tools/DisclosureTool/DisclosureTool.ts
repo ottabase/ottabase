@@ -199,7 +199,7 @@ export default class DisclosureTool implements BlockTool {
         const parts = [];
         if (this.data.aiEnabled && this.data.aiLevel !== 'none') parts.push(AI_LEVEL_LABELS[this.data.aiLevel]);
         if (this.data.sponsoredEnabled) parts.push('sponsored');
-        return parts.length ? parts.join(' · ') : 'nothing to disclose yet';
+        return parts.length ? parts.join(', ') : 'nothing to disclose yet';
     }
 
     private previewData(): Record<string, unknown> {

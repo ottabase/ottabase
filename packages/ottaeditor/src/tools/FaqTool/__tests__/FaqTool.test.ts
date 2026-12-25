@@ -67,7 +67,7 @@ describe('FaqTool', () => {
                 { question: 'Free?', answer: '' },
             ],
         });
-        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('2 questions · flat');
+        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('2 questions, flat');
         fireEvent.click(screen.getByRole('button', { name: 'Move question 2 up' }));
         expect(tool.save().items[0]!.question).toBe('Free?');
         fireEvent.click(screen.getByRole('button', { name: 'Remove question 1' }));

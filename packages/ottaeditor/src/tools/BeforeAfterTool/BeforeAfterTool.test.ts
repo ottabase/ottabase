@@ -80,7 +80,7 @@ describe('BeforeAfterTool', () => {
             beforePosition: 'top-left',
             height: '420px',
         });
-        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('vertical · 70%');
+        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('vertical, 70%');
         expect(element.querySelector('.oe-compare__stage--vertical.oe-compare__stage--cover')).toBeTruthy();
         expect(element.querySelector('.oe-compare__label--before')).toBeNull();
     });

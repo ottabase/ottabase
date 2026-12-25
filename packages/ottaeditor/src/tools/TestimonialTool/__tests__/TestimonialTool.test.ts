@@ -89,7 +89,7 @@ describe('TestimonialTool', () => {
             rating: 4,
             authorAvatar: 'https://img.test/e.png',
         });
-        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('Quote bubble · 4/5');
+        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('Quote bubble, 4/5');
         // clicking the same star again clears the rating
         fireEvent.click(screen.getByRole('button', { name: 'Rate 4 out of 5' }));
         expect(tool.save().rating).toBeUndefined();

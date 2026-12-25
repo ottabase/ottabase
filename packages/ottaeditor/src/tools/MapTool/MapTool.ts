@@ -161,7 +161,7 @@ export default class MapTool implements BlockTool {
     }
 
     private summary(): string {
-        return `${this.data.provider === 'gmaps' ? 'Google Maps' : 'OpenStreetMap'} · ${this.data.height}px`;
+        return `${this.data.provider === 'gmaps' ? 'Google Maps' : 'OpenStreetMap'}, ${this.data.height}px`;
     }
 
     /** Convert a standard map URL to an embeddable iframe src */

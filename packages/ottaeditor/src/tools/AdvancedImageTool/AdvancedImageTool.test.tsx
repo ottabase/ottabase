@@ -104,7 +104,7 @@ describe('AdvancedImageTool', () => {
         const { tool, element } = mount();
         fireEvent.input(screen.getByLabelText('Image URL'), { target: { value: 'https://example.com/page' } });
         expect(tool.save().image).toBeUndefined();
-        expect(element.querySelector('.oe-image__status')?.textContent).toMatch(/direct image URL/);
+        expect(element.querySelector('.oe-image__status')?.textContent).toMatch(/address of the image itself/);
     });
 
     it('filled: options and text fields flow into save()', () => {

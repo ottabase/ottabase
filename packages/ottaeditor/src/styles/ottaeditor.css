@@ -2,40 +2,88 @@
  * @ottabase/ottaeditor — Stylesheet
  *
  * One sheet for the whole editor:
- *   1. Canvas: the Editor.js surface, typed like the published page (`@ottabase/ottarenderer/styles`
+ *   0. Tokens: the editor's own names for the app's design tokens, on every root that renders apart from the canvas.
+ *   1. Canvas: the Editor.js surface, typed and spaced like the published page (`@ottabase/ottarenderer/styles`
  *      is loaded alongside, so a heading in the editor is the heading readers get).
  *   2. Chrome: Editor.js toolbars, popovers and selection on the design tokens.
  *   3. Kit: `oe-*` controls every custom block is built from (src/ui/kit.ts).
  *   4. Shell: the frame around a custom block with its Edit / Preview switch (src/ui/shell.tsx).
- *   5. Inline tools: the annotation popup.
+ *   5. Inline tools: the annotation popup and the inline marks.
+ *   6. Block palette.
+ *   7. Motion: icons that draw themselves, and reduced motion.
  * Block-specific layout lives next to the block (oe-<block>__* in its own small file).
  *
  * Tokens follow the shadcn convention (raw HSL channels in --background etc.); everything here reads
- * them through hsl(). The `!important`s on Editor.js classes exist because Editor.js injects its own
- * stylesheet after ours at runtime.
+ * them through hsl(), and a token newer than that convention carries a fallback, so the editor also
+ * works on a page without the Ottabase theme. The `!important`s on Editor.js classes exist because
+ * Editor.js injects its own stylesheet after ours at runtime.
  */
+
+/* ======================================================================
+ * 0. Tokens
+ * ==================================================================== */
+
+.ottaeditor,
+.oe-palette,
+.oe-popup {
+    --oe-font: var(--font-body, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+    --oe-font-heading: var(--font-heading, var(--oe-font));
+    --oe-font-mono: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
+
+    /* Surfaces: a block is a card, what rests inside it is tinted, what is touched is one step darker */
+    --oe-surface: hsl(var(--card, var(--background)));
+    --oe-tint: hsl(var(--muted));
+    --oe-tint-hover: hsl(var(--secondary, var(--muted)));
+    --oe-hairline: hsl(var(--border));
+    --oe-edge: hsl(var(--input, var(--border)));
+
+    /* The text ladder under the foreground */
+    --oe-subtle: hsl(var(--subtle-foreground, var(--muted-foreground)));
+    --oe-muted: hsl(var(--muted-foreground));
+    --oe-faint: hsl(var(--faint-foreground, var(--muted-foreground)));
+
+    /* Corners step down as things nest: block, control, chip */
+    --oe-radius: var(--radius, 0.75rem);
+    --oe-radius-inner: calc(var(--radius, 0.75rem) - 2px);
+    --oe-radius-chip: calc(var(--radius, 0.75rem) - 4px);
+
+    --oe-control: 2.25rem; /* h-9, the app's input height */
+    --oe-label: 0.8125rem;
+    --oe-focus: var(--focus-ring-color, hsl(var(--ring)));
+    --oe-halo: 0 0 0 3px color-mix(in srgb, var(--oe-focus) 22%, transparent);
+    --oe-ease: var(--ease, cubic-bezier(0.16, 1, 0.3, 1));
+    --oe-transition: var(--duration-fast, 120ms) var(--oe-ease);
+}
 
 /* ======================================================================
  * 1. Canvas
  * ==================================================================== */
 
 .ottaeditor {
-    --oe-tint: hsl(var(--muted) / 0.4);
-    --oe-tint-hover: hsl(var(--muted) / 0.7);
-    --oe-hairline: hsl(var(--border) / 0.6);
-    --oe-radius: calc(var(--radius) + 4px);
-    --oe-radius-inner: var(--radius);
-    --oe-radius-chip: calc(var(--radius) - 2px);
-    --oe-control: 2.25rem; /* h-9, the app's input height */
-    --oe-label: 0.6875rem;
-    --oe-transition: var(--duration-normal, 200ms) var(--ease, cubic-bezier(0.4, 0, 0.2, 1));
+    /* Room on the left for the + and the grip, which Editor.js places outside the content. A host that wants the
+       text to line up with its own column pulls the canvas out by the same amount: margin-left: -3.5rem. */
+    --oe-gutter: 3.5rem;
+
+    /* The published page's contract (.ottarenderer). A host whose posts are set larger says so on any ancestor:
+       --oe-text, --oe-leading, --oe-flow and --oe-section. They are never declared here, so nothing shadows them. */
+    --oe-body: var(--oe-text, var(--text-base, 1rem));
+    --oe-line: var(--oe-leading, 1.7);
+    --oe-gap: var(--oe-flow, 1.5rem);
+    --oe-gap-section: var(--oe-section, 3rem);
+
+    /* The renderer's own pen strokes: a quote's marks and a break's loop */
+    --oe-quote-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 32' fill='none' stroke='%23000' stroke-width='5.5' stroke-linecap='round'%3E%3Cpath d='M17 3.5C9 7 4.5 13.5 4.5 21a6 6 0 1 0 6-6'/%3E%3Cpath d='M41 3.5C33 7 28.5 13.5 28.5 21a6 6 0 1 0 6-6'/%3E%3C/svg%3E");
+    --oe-loop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 176 44' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M2 40H70C90 40 101 33 101 23C101 13 95 4 88 4C81 4 75 13 75 23C75 33 86 40 106 40H174'/%3E%3C/svg%3E");
+    --oe-peak: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 39' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M0 36C9 36 12 33.5 14.5 29L26.5 7C28 4.3 32 4.3 33.5 7L45.5 29C48 33.5 51 36 60 36'/%3E%3Cpath stroke-width='2.5' d='M30 15V23.5M30 29.6V29.65'/%3E%3C/svg%3E");
+    --oe-peak-fill: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 39'%3E%3Cpath d='M0 36C9 36 12 33.5 14.5 29L26.5 7C28 4.3 32 4.3 33.5 7L45.5 29C48 33.5 51 36 60 36V39H0Z'/%3E%3C/svg%3E");
 
     position: relative;
-    /* Room on the left for the + and ⋮⋮ toolbar, which Editor.js places outside the content */
-    padding-inline-start: 3.25rem;
-    padding-inline-end: 0.5rem;
-    font-family: var(--font-body, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
-    color: hsl(var(--foreground));
+    padding-inline-start: var(--oe-gutter);
+    font-family: var(--oe-font);
+    font-size: var(--oe-body);
+    line-height: var(--oe-line);
+    color: var(--reading-ink, var(--oe-subtle));
+    -webkit-font-smoothing: antialiased;
 }
 
 /* Full-width canvas: Editor.js caps content at 650px; the host decides the measure. */
@@ -45,405 +93,691 @@
 }
 
 .ottaeditor .codex-editor__redactor {
-    padding-bottom: 6rem !important;
+    padding-bottom: var(--oe-end, 6rem) !important;
 }
 
-/* Empty-editor placeholder */
-.ottaeditor .codex-editor--empty .ce-block:first-child .ce-paragraph[data-placeholder]:empty::before,
-.ottaeditor .ce-paragraph[data-placeholder-active]:empty::before {
-    color: hsl(var(--muted-foreground));
-    opacity: 0.8;
+/* What follows what decides the space, in the renderer's order */
+.ottaeditor .ce-block + .ce-block {
+    margin-top: var(--oe-gap);
+}
+.ottaeditor .ce-block + .ce-block:has(> .ce-block__content > .ce-header) {
+    margin-top: var(--oe-gap-section);
+}
+.ottaeditor .ce-block:has(> .ce-block__content > .ce-header) + .ce-block {
+    margin-top: calc(var(--oe-gap) * 0.55);
+}
+.ottaeditor .ce-block + .ce-block:has(> .ce-block__content > :is(h4, h5, h6).ce-header) {
+    margin-top: calc(var(--oe-gap) * 1.5);
+}
+.ottaeditor .ce-block:has(> .ce-block__content > .ce-paragraph) + .ce-block:has(> .ce-block__content > .ce-paragraph) {
+    margin-top: calc(var(--oe-gap) * 0.78);
+}
+.ottaeditor
+    .ce-block:not(:has(> .ce-block__content > .ce-header))
+    + .ce-block:has(> .ce-block__content > :is(.oe-block, .cdx-quote)),
+.ottaeditor
+    .ce-block:has(> .ce-block__content > :is(.oe-block, .cdx-quote))
+    + .ce-block:not(:has(> .ce-block__content > .ce-header)) {
+    margin-top: calc(var(--oe-gap) * 1.6);
+}
+.ottaeditor .ce-block + .ce-block:has(> .ce-block__content > .ce-delimiter),
+.ottaeditor .ce-block:has(> .ce-block__content > .ce-delimiter) + .ce-block {
+    margin-top: calc(var(--oe-gap) * 2);
+}
+.ottaeditor .ce-block + .ce-block:has(> .ce-block__content > .cdx-warning) {
+    margin-top: calc(var(--oe-gap) + 2.25rem);
+}
+
+/* What an empty line offers */
+.ottaeditor .codex-editor [data-placeholder]::before,
+.ottaeditor .codex-editor [data-placeholder-active]::before {
+    color: var(--oe-faint) !important;
+    font-weight: inherit;
 }
 
 /* Native blocks read like the renderer. Selectors mirror .otta-* in ottarenderer/styles.css. */
 .ottaeditor .ce-paragraph {
-    font-size: var(--text-base, 1rem);
-    line-height: 1.75;
-    padding: 0.2em 0;
+    padding: 0;
+    line-height: inherit;
 }
 
 .ottaeditor .ce-header {
-    font-family: var(--font-heading, inherit);
-    font-weight: 600;
-    letter-spacing: var(--typography-heading-spacing, -0.02em);
-    text-transform: var(--typography-heading-transform, none);
     margin: 0;
-    padding: 0.35em 0 0.15em;
+    padding: 0;
+    color: hsl(var(--foreground));
+    font-family: var(--oe-font-heading);
+    font-weight: 600;
+    letter-spacing: var(--typography-heading-spacing, -0.03em);
+    text-transform: var(--typography-heading-transform, none);
     text-wrap: balance;
 }
 .ottaeditor h1.ce-header {
-    font-size: var(--text-4xl, 2.25rem);
-    line-height: 1.15;
-    font-weight: 700;
-    letter-spacing: var(--typography-heading-spacing, -0.03em);
+    font-size: var(--text-4xl, 2.5rem);
+    line-height: 1.08;
+    letter-spacing: var(--typography-heading-spacing, -0.045em);
 }
 .ottaeditor h2.ce-header {
-    font-size: var(--text-3xl, 1.75rem);
-    line-height: 1.2;
-    font-weight: 700;
+    font-size: var(--text-3xl, 1.875rem);
+    line-height: 1.18;
+    letter-spacing: var(--typography-heading-spacing, -0.04em);
 }
 .ottaeditor h3.ce-header {
-    font-size: var(--text-2xl, 1.375rem);
-    line-height: 1.3;
+    font-size: var(--text-2xl, 1.4375rem);
+    line-height: 1.28;
 }
 .ottaeditor h4.ce-header {
-    font-size: var(--text-xl, 1.125rem);
+    font-size: var(--text-xl, 1.1875rem);
     line-height: 1.4;
+    letter-spacing: var(--typography-heading-spacing, -0.025em);
 }
 .ottaeditor h5.ce-header,
 .ottaeditor h6.ce-header {
     font-size: var(--text-base, 1rem);
     line-height: 1.5;
+    letter-spacing: var(--typography-heading-spacing, -0.015em);
 }
 .ottaeditor h6.ce-header {
-    font-size: var(--oe-label);
-    font-weight: 500;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
+    color: var(--oe-muted);
 }
 
-/* Quiet inputs: the official tools wrap their text in .cdx-input, which ships with a border and shadow */
-.ottaeditor .cdx-input {
-    border: 0;
-    box-shadow: none;
-    background: transparent;
+/* The official tools wrap their text in .cdx-input, which ships with a border and shadow: the text is enough */
+.ottaeditor .cdx-block {
     padding: 0;
-    border-radius: 0;
 }
-
+.ottaeditor .cdx-input {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+}
 .ottaeditor .cdx-input:focus-within {
     outline: none;
 }
 
-/* Lists */
-.ottaeditor .cdx-nested-list {
-    font-size: var(--text-base, 1rem);
-    line-height: 1.75;
+/* Lists: a dash of type in the marker's grey, as published */
+.ottaeditor .cdx-nested-list__item {
+    margin: 0;
+    line-height: inherit;
+}
+.ottaeditor .cdx-nested-list__item + .cdx-nested-list__item,
+.ottaeditor .cdx-nested-list__item-children:not(:empty) {
+    margin-top: 0.5em;
 }
 .ottaeditor .cdx-nested-list__item::before {
-    color: hsl(var(--muted-foreground));
+    min-width: 1.75rem;
+    margin-right: 0;
+    color: var(--reading-marker, var(--oe-faint));
+    font-variant-numeric: tabular-nums;
+}
+.ottaeditor .cdx-nested-list--unordered > .cdx-nested-list__item::before {
+    content: '–';
+    flex: 0 0 1.25em;
+    min-width: 0;
 }
 
-/* Quote */
+/* Quote: two strokes of the pen, then the words, set large */
 .ottaeditor .cdx-quote {
-    padding: 0.25rem 0 0.25rem 1.5rem;
-    border-left: 3px solid hsl(var(--primary) / 0.5);
-    margin: 0.5rem 0;
+    padding: 0.5rem 0;
+}
+.ottaeditor .cdx-quote::before {
+    content: '';
+    display: block;
+    width: 2.875rem;
+    height: 2rem;
+    margin-bottom: 1.125rem;
+    background: hsl(var(--primary));
+    -webkit-mask: var(--oe-quote-mark) left center / contain no-repeat;
+    mask: var(--oe-quote-mark) left center / contain no-repeat;
 }
 .ottaeditor .cdx-quote__text {
     min-height: 0;
-    margin-bottom: 0.5rem;
-    font-size: var(--text-xl, 1.25rem);
-    line-height: 1.5;
-    letter-spacing: -0.01em;
+    margin-bottom: 0;
+    font-family: var(--oe-font-heading);
+    font-size: calc(var(--oe-body) * 1.5);
+    font-weight: 500;
+    line-height: 1.36;
+    letter-spacing: var(--typography-heading-spacing, -0.03em);
+    text-wrap: pretty;
 }
 .ottaeditor .cdx-quote__caption {
-    font-size: var(--oe-label);
-    font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
+    margin-top: 1.125rem;
+    padding-left: 2.25rem;
+    background: linear-gradient(var(--oe-edge), var(--oe-edge)) 0 50% / 1.5rem 1.5px no-repeat;
+    font-size: 0.875rem;
+    line-height: 1.5;
+    color: var(--oe-muted);
 }
 
-/* Checklist */
+/* Checklist: rows on hairlines; a done one is ticked and steps back */
+.ottaeditor .cdx-checklist {
+    gap: 0;
+}
+.ottaeditor .cdx-checklist__item {
+    padding: 0.55em 0;
+}
+.ottaeditor .cdx-checklist__item + .cdx-checklist__item {
+    border-top: 1px solid var(--oe-hairline);
+}
+.ottaeditor .cdx-checklist__item-text {
+    font-size: inherit;
+    line-height: inherit;
+}
 .ottaeditor .cdx-checklist__item-checkbox {
-    width: 1.125rem;
-    height: 1.125rem;
-    margin-top: 0.35rem;
-    border-radius: var(--oe-radius-chip);
+    width: 1.375rem;
+    height: 1.375rem;
+    margin-top: calc((var(--oe-body) * var(--oe-line) - 1.375rem) / 2);
+    margin-right: 0.75rem;
 }
 .ottaeditor .cdx-checklist__item-checkbox-check {
-    border-radius: var(--oe-radius-chip) !important;
-    border-color: hsl(var(--input)) !important;
-    background: hsl(var(--background)) !important;
+    width: 1.375rem;
+    height: 1.375rem;
+    border: 1.5px solid var(--oe-edge) !important;
+    border-radius: 50%;
+    background: transparent !important;
+    transition:
+        background var(--oe-transition),
+        border-color var(--oe-transition);
+}
+.ottaeditor .cdx-checklist__item-checkbox:hover .cdx-checklist__item-checkbox-check {
+    border-color: hsl(var(--primary)) !important;
+}
+.ottaeditor .cdx-checklist__item-checkbox-check::before {
+    border-radius: 50%;
+    background-color: hsl(var(--primary));
+}
+.ottaeditor .cdx-checklist__item-checkbox-check svg {
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    color: hsl(var(--primary));
 }
 .ottaeditor .cdx-checklist__item--checked .cdx-checklist__item-checkbox-check {
     background: hsl(var(--primary)) !important;
     border-color: hsl(var(--primary)) !important;
 }
+.ottaeditor .cdx-checklist__item--checked .cdx-checklist__item-checkbox-check svg path {
+    stroke: hsl(var(--primary-foreground));
+}
 .ottaeditor .cdx-checklist__item--checked .cdx-checklist__item-text {
-    color: hsl(var(--muted-foreground));
+    color: var(--oe-muted);
 }
 
-/* Divider: the renderer's three quiet dots instead of Editor.js's asterisks */
+/* Divider: the line loops once, instead of Editor.js's asterisks */
 .ottaeditor .ce-delimiter {
+    padding: 0;
     line-height: 1;
-    padding: 1rem 0;
 }
 .ottaeditor .ce-delimiter::before {
-    content: '\2022\00a0\00a0\00a0\2022\00a0\00a0\00a0\2022';
-    display: inline-block;
-    font-size: 0.875rem;
-    letter-spacing: 0.05em;
-    color: hsl(var(--muted-foreground));
-    opacity: 0.7;
-    line-height: 1;
+    content: '';
+    display: block;
+    width: 11rem;
+    height: 2.75rem;
+    margin: 0 auto;
+    background: var(--oe-edge);
+    -webkit-mask: var(--oe-loop) center / contain no-repeat;
+    mask: var(--oe-loop) center / contain no-repeat;
 }
 
-/* Callout (warning): the renderer's status tint */
+/* Callout (warning): the edge of the notice rises into a peak */
 .ottaeditor .cdx-warning {
     position: relative;
-    padding: 1rem 1rem 1rem 3.5rem;
-    border-radius: var(--oe-radius);
+    padding: 1.75rem 1.5rem 1.375rem;
+    border: 1.5px solid hsl(var(--warning));
+    border-radius: calc(var(--radius, 0.75rem) + 4px);
     background: hsl(var(--warning-soft, var(--warning) / 0.1));
-    border: 1px solid hsl(var(--warning-line, var(--warning) / 0.3));
-    margin: 0.5rem 0;
 }
-.ottaeditor .cdx-warning::before {
-    left: 1rem;
-    top: 1rem;
-    width: 2rem;
-    height: 2rem;
-    border-radius: var(--oe-radius-inner);
-    background-color: hsl(var(--background));
-    background-size: 1rem;
-    box-shadow: 0 0 0 1px hsl(var(--warning) / 0.3);
+.ottaeditor .cdx-warning::before,
+.ottaeditor .cdx-warning::after {
+    content: '';
+    display: block;
+    position: absolute;
+    inset: auto auto calc(100% - 1.4px) 1.125rem;
+    z-index: 1;
+    width: 3.75rem;
+    height: 2.4375rem;
+    margin: 0;
+    background: hsl(var(--warning));
+    -webkit-mask: var(--oe-peak) center / contain no-repeat;
+    mask: var(--oe-peak) center / contain no-repeat;
+    pointer-events: none;
+}
+.ottaeditor .cdx-warning::after {
+    z-index: 0;
+    background: hsl(var(--warning-soft, var(--warning) / 0.1));
+    -webkit-mask-image: var(--oe-peak-fill);
+    mask-image: var(--oe-peak-fill);
 }
 .ottaeditor .cdx-warning__title {
-    font-size: 0.9375rem;
-    font-weight: 600;
     margin-bottom: 0.25rem;
+    font-family: var(--oe-font-heading);
+    font-size: calc(var(--oe-body) * 1.0625);
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.025em;
 }
 .ottaeditor .cdx-warning__message {
-    font-size: var(--text-sm, 0.875rem);
-    line-height: 1.625;
-    color: hsl(var(--warning-text, var(--muted-foreground)));
+    min-height: 0;
+    font-size: calc(var(--oe-body) * 0.9375);
+    line-height: 1.6;
+    color: var(--oe-subtle);
+}
+.ottaeditor .cdx-warning [data-placeholder]::before {
+    color: hsl(var(--warning-text, var(--muted-foreground))) !important;
 }
 
 /* Embeds and link previews */
 .ottaeditor .embed-tool__content {
     border-radius: var(--oe-radius);
 }
+.ottaeditor .embed-tool__preloader {
+    border: 1px solid var(--oe-hairline);
+    border-radius: var(--oe-radius);
+    background: var(--oe-tint);
+}
+.ottaeditor .embed-tool__preloader::before {
+    border-color: var(--oe-hairline);
+    border-top-color: hsl(var(--primary));
+}
+.ottaeditor .embed-tool__url {
+    color: var(--oe-muted);
+    font-family: var(--oe-font-mono);
+}
 .ottaeditor .embed-tool__caption {
-    font-size: var(--oe-label);
-    text-transform: uppercase;
-    letter-spacing: 0.025em;
-    color: hsl(var(--muted-foreground));
+    margin-top: 0.625rem;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--oe-muted);
     text-align: center;
 }
 .ottaeditor .link-tool__content {
+    border: 1px solid var(--oe-hairline) !important;
     border-radius: var(--oe-radius) !important;
-    background: var(--oe-tint) !important;
-    border: 0 !important;
+    background: var(--oe-surface) !important;
     box-shadow: none !important;
 }
+.ottaeditor .link-tool__anchor {
+    color: var(--oe-muted) !important;
+    font-family: var(--oe-font-mono);
+    font-size: 0.75rem;
+}
 .ottaeditor .link-tool__input-holder .link-tool__input {
-    border-radius: var(--oe-radius-inner);
-    border: 1px solid hsl(var(--input));
-    background: hsl(var(--background));
+    min-height: var(--oe-control);
     padding: 0.4375rem 0.75rem 0.4375rem 2.25rem;
+    border: 1px solid var(--oe-edge);
+    border-radius: var(--oe-radius-inner);
+    background-color: var(--oe-surface);
+    background-position: 0.5rem center;
+    font-size: var(--text-sm, 0.875rem);
+    line-height: 1.25rem;
+    transition:
+        border-color var(--oe-transition),
+        box-shadow var(--oe-transition);
+}
+.ottaeditor .link-tool__input-holder .link-tool__input:focus {
+    border-color: var(--oe-focus);
+    box-shadow: var(--oe-halo);
+}
+.ottaeditor .link-tool__input-holder--error .link-tool__input {
+    border-color: hsl(var(--destructive-line, var(--destructive) / 0.4));
+    background-color: hsl(var(--destructive-soft, var(--destructive) / 0.08));
+    color: hsl(var(--destructive-text, var(--destructive)));
+}
+
+/* A block Editor.js could not draw keeps its data and says so */
+.ottaeditor .ce-stub {
+    margin: 0;
+    padding: 0.875rem 1rem;
+    border: 1px dashed var(--oe-edge);
+    border-radius: var(--oe-radius);
+    background: transparent;
+    color: var(--oe-muted);
+    font-size: var(--text-sm, 0.875rem);
+}
+.ottaeditor .ce-stub__info {
+    margin-left: 0.75rem;
+}
+.ottaeditor .ce-stub__title {
+    color: hsl(var(--foreground));
+}
+
+.ottaeditor .cdx-loader {
+    border-color: var(--oe-hairline);
+    border-radius: var(--oe-radius);
+}
+.ottaeditor .cdx-loader::before {
+    border-color: var(--oe-hairline);
+    border-left-color: hsl(var(--primary));
+}
+.ottaeditor .cdx-button {
+    border-color: var(--oe-edge);
+    border-radius: var(--oe-radius-inner);
+    background: var(--oe-surface);
+    box-shadow: none;
+    color: hsl(var(--foreground));
+}
+.ottaeditor .cdx-button:hover {
+    background: var(--oe-tint);
+    box-shadow: none;
 }
 
 /* ======================================================================
  * 2. Chrome — Editor.js toolbars, popovers, selection
  * ==================================================================== */
 
+/* The + and the grip are part of the margin, not two buttons on the page: ink on hover, a fill when open */
 .ottaeditor .ce-toolbar__plus,
 .ottaeditor .ce-toolbar__settings-btn {
-    background: hsl(var(--background)) !important;
-    color: hsl(var(--muted-foreground)) !important;
-    border: 1px solid hsl(var(--border)) !important;
+    border: 0;
     border-radius: var(--oe-radius-chip) !important;
+    background: transparent !important;
+    color: var(--oe-faint) !important;
     transition:
         background var(--oe-transition),
         color var(--oe-transition);
 }
-
 .ottaeditor .ce-toolbar__plus:hover,
 .ottaeditor .ce-toolbar__settings-btn:hover {
-    background: hsl(var(--muted) / 0.7) !important;
+    background: var(--oe-tint-hover) !important;
     color: hsl(var(--foreground)) !important;
 }
-
-.ottaeditor .ce-toolbar__plus svg,
-.ottaeditor .ce-toolbar__settings-btn svg {
-    fill: currentColor !important;
+.ottaeditor .codex-editor--toolbox-opened .ce-toolbar__plus,
+.ottaeditor .ce-toolbar__settings-btn--active {
+    background: hsl(var(--accent, var(--muted))) !important;
+    color: hsl(var(--accent-foreground, var(--foreground))) !important;
+    animation: none;
 }
 
-/* Keep Editor.js menus above custom block UIs */
-.ce-toolbar,
-.ce-inline-toolbar,
-.ce-conversion-toolbar,
-.ce-popover,
-.ce-settings,
-.ce-toolbox {
-    z-index: var(--z-popover, 60) !important;
+/* Editor.js is its own stacking context. The one with an open menu goes above the editors after it on the page. */
+.ottaeditor .codex-editor:has(.ce-popover--opened) {
+    z-index: 5;
 }
 
 /* Editor.js paints menu items, inline tools and icons from these custom properties, which it
  * hardcodes to a light palette on each menu root (so they ignore a class-driven dark mode).
  * Retargeting them at the root is the one place that recolors every item they feed. */
 .ottaeditor .ce-popover,
-.ottaeditor .ce-inline-toolbar,
-.ottaeditor .ce-conversion-toolbar {
+.ottaeditor .ce-inline-toolbar {
+    --width: 232px;
+    --max-height: 336px;
+    --padding: 6px;
+    --item-padding: 4px;
+    --border-radius: var(--oe-radius);
     --color-background: hsl(var(--popover, var(--background)));
-    --color-border: hsl(var(--border));
+    --color-border: var(--oe-hairline);
+    --color-shadow: transparent;
     --color-text-primary: hsl(var(--popover-foreground, var(--foreground)));
-    --color-text-secondary: hsl(var(--muted-foreground));
-    --color-border-icon: hsl(var(--border));
-    --color-border-icon-disabled: hsl(var(--border) / 0.5);
-    --color-text-icon-active: hsl(var(--primary));
-    --color-background-icon-active: hsl(var(--primary) / 0.15);
-    --color-background-item-focus: hsl(var(--muted) / 0.7);
-    --color-shadow-item-focus: hsl(var(--ring) / 0.2);
-    --color-background-item-hover: hsl(var(--muted) / 0.7);
+    --color-text-secondary: var(--oe-muted);
+    --color-border-icon: var(--oe-hairline);
+    --color-border-icon-disabled: var(--oe-hairline);
+    --color-text-icon-active: hsl(var(--accent-foreground, var(--primary)));
+    --color-background-icon-active: hsl(var(--accent, var(--muted)));
+    --color-background-item-focus: var(--oe-tint-hover);
+    --color-shadow-item-focus: transparent;
+    --color-background-item-hover: var(--oe-tint-hover);
     --color-background-item-confirm: hsl(var(--destructive));
-    --color-background-item-confirm-hover: hsl(var(--destructive) / 0.85);
-}
-
-/* Editor.js hardcodes a pale-blue ::selection that swallows light text in dark mode */
-.ottaeditor .codex-editor ::selection {
-    background-color: hsl(var(--primary) / 0.3);
-}
-.ottaeditor .codex-editor ::-moz-selection {
-    background-color: hsl(var(--primary) / 0.3);
+    --color-background-item-confirm-hover: hsl(var(--destructive) / 0.88);
 }
 
 /* Floating menus: the only editor surfaces that carry a shadow */
-.ce-popover__container,
-.ce-inline-toolbar,
-.ce-conversion-toolbar {
-    border-radius: var(--radius) !important;
-    border-color: hsl(var(--border)) !important;
-    background: hsl(var(--popover, var(--background))) !important;
-    color: hsl(var(--popover-foreground, var(--foreground))) !important;
-    box-shadow: var(--shadow-lg) !important;
+.ottaeditor .ce-popover--opened > .ce-popover__container {
+    border-radius: var(--oe-radius);
+    box-shadow: var(--shadow-md);
+}
+.ottaeditor .ce-popover__items {
+    scrollbar-width: thin;
+}
+.ottaeditor .ce-popover-item {
+    border-radius: var(--oe-radius-chip);
+    transition: background var(--oe-transition);
+}
+.ottaeditor .ce-popover-item__icon {
+    color: var(--oe-subtle);
+    transition: color var(--oe-transition);
+}
+/* Editor.js's own glyphs sit small inside a 24px box and ours fill theirs: drawn at 15px the two weigh the same */
+.ottaeditor .ce-popover-item__icon svg:is([width='16'], [width='17']) {
+    width: 15px;
+    height: 15px;
+    margin: 2.5px;
+    stroke-width: 2.25;
+}
+.ottaeditor .ce-popover-item:hover .ce-popover-item__icon,
+.ottaeditor .ce-popover-item--focused .ce-popover-item__icon {
+    color: hsl(var(--foreground));
+}
+.ottaeditor .ce-popover-item--active :is(.ce-popover-item__icon, .ce-popover-item__title) {
+    color: inherit;
+}
+.ottaeditor .ce-popover-item--confirmation :is(.ce-popover-item__icon, .ce-popover-item__title) {
+    color: hsl(var(--destructive-foreground, 0 0% 100%)) !important;
+}
+.ottaeditor .ce-popover-item__title {
+    font-size: var(--text-sm, 0.875rem);
+}
+.ottaeditor .ce-popover-item__secondary-title {
+    font-family: var(--oe-font-mono);
+    font-size: 0.6875rem;
+    letter-spacing: 0;
+    opacity: 1;
+}
+.ottaeditor .ce-popover-item-separator__line {
+    background: var(--oe-hairline);
+}
+.ottaeditor .ce-popover__nothing-found-message {
+    padding: 0.375rem 0.5rem;
+    color: var(--oe-muted);
+    font-weight: 400;
 }
 
-.ce-popover__item:hover,
-.ce-popover-item:hover,
-.ce-inline-tool:hover,
-.ce-conversion-tool:hover {
-    background: hsl(var(--muted) / 0.7) !important;
+/* Inline toolbar: a small bar over the words you selected */
+.ottaeditor .ce-popover--inline {
+    --height: 40px;
+    --container-padding: 5px;
 }
-
-.ce-popover__item--selected,
-.ce-popover-item--selected,
-.ce-popover__item--active,
-.ce-popover-item--active,
-.ce-inline-tool--active {
-    background: hsl(var(--accent, var(--primary) / 0.15)) !important;
-    color: hsl(var(--accent-foreground, var(--foreground))) !important;
-}
-
-.ce-popover__item--selected *,
-.ce-popover-item--selected *,
-.ce-popover__item--active *,
-.ce-popover-item--active * {
-    color: inherit !important;
-}
-
-.ce-popover-item__icon,
-.ce-popover__item-icon {
-    border-radius: var(--oe-radius-chip) !important;
-    background: hsl(var(--background)) !important;
-    box-shadow: 0 0 0 1px hsl(var(--border)) !important;
-    color: hsl(var(--foreground)) !important;
-}
-
-.ce-popover-item__title {
-    font-size: var(--text-sm, 0.875rem) !important;
-}
-
-.ce-block--selected .ce-block__content {
-    background: hsl(var(--muted) / 0.7) !important;
+.ottaeditor .ce-popover--inline.ce-popover--opened > .ce-popover__container {
     border-radius: var(--oe-radius-inner);
 }
+.ottaeditor .ce-popover--inline .ce-popover-item {
+    border-radius: calc(var(--oe-radius-inner) - 5px);
+}
+.ottaeditor .ce-inline-tool-input {
+    min-width: 15rem;
+    padding: 0.3125rem 0.625rem;
+    border: 1px solid var(--oe-edge);
+    border-radius: var(--oe-radius-chip);
+    background: var(--oe-surface);
+    color: hsl(var(--foreground));
+    font-size: var(--text-sm, 0.875rem);
+    font-weight: 400;
+}
+.ottaeditor .ce-inline-tool-input:focus {
+    border-color: var(--oe-focus);
+    box-shadow: var(--oe-halo);
+}
+.ottaeditor .ce-inline-tool-input::placeholder {
+    color: var(--oe-faint);
+}
 
-/* Toolbox search field: tint fill, hairline on focus */
-.cdx-search-field {
-    background: hsl(var(--muted) / 0.4) !important;
-    border: 1px solid transparent !important;
-    border-radius: var(--oe-radius-chip) !important;
+/* Toolbox search field */
+.ottaeditor .cdx-search-field {
+    border: 1px solid transparent;
+    border-radius: var(--oe-radius-chip);
+    background: var(--oe-tint);
     transition:
         border-color var(--oe-transition),
-        box-shadow var(--oe-transition);
+        background var(--oe-transition);
 }
-.cdx-search-field:focus-within {
-    border-color: hsl(var(--ring)) !important;
-    box-shadow: 0 0 0 1px hsl(var(--ring) / 0.2) !important;
+.ottaeditor .cdx-search-field:focus-within {
+    border-color: var(--oe-edge);
+    background: var(--oe-surface);
 }
-.cdx-search-field__input {
-    border: none !important;
-    color: hsl(var(--foreground)) !important;
+.ottaeditor .cdx-search-field__icon svg {
+    color: var(--oe-faint);
 }
-.cdx-search-field__input:focus {
-    outline: none !important;
-    box-shadow: none !important;
+.ottaeditor .cdx-search-field__input {
+    color: hsl(var(--foreground));
+    font-weight: 400;
+}
+.ottaeditor .cdx-search-field__input:focus {
+    outline: none;
+    box-shadow: none;
+}
+.ottaeditor .cdx-search-field__input::placeholder {
+    color: var(--oe-faint);
+    font-weight: 400;
+}
+
+/* Tunes some tools add to the block menu */
+.ottaeditor .cdx-settings-button {
+    border-radius: var(--oe-radius-chip);
+}
+.ottaeditor .cdx-settings-button:hover {
+    background-color: var(--oe-tint-hover);
+}
+.ottaeditor .cdx-settings-button--active {
+    background-color: hsl(var(--accent, var(--muted)));
+    color: hsl(var(--accent-foreground, var(--primary)));
+}
+
+/* Selection: Editor.js hardcodes a pale blue that swallows light text in the dark */
+.ottaeditor .codex-editor ::selection {
+    background-color: var(--selection-bg, color-mix(in srgb, hsl(var(--ring)) 24%, transparent));
+}
+.ottaeditor .ce-block--selected .ce-block__content {
+    border-radius: var(--oe-radius-chip);
+    background: hsl(var(--accent, var(--muted)));
+    box-shadow: 0 0 0 0.375rem hsl(var(--accent, var(--muted)));
+}
+.ottaeditor .codex-editor-overlay__rectangle {
+    border: 1px solid hsl(var(--primary) / 0.5);
+    border-radius: 2px;
+    background-color: hsl(var(--primary) / 0.1);
+}
+
+/* A dragged block lands on a line */
+.ottaeditor .ce-block--drop-target .ce-block__content::before {
+    top: calc(100% + var(--oe-gap) / 2 - 3px);
+    left: -4px;
+    width: 8px;
+    height: 8px;
+    margin: 0;
+    border: 2px solid hsl(var(--primary));
+    border-radius: 50%;
+    background: var(--oe-surface);
+    transform: none;
+}
+.ottaeditor .ce-block--drop-target .ce-block__content::after {
+    top: calc(100% + var(--oe-gap) / 2);
+    left: 4px;
+    height: 2px;
+    background: hsl(var(--primary));
 }
 
 /* Table tool */
-.tc-wrap {
-    --color-background: hsl(var(--background));
-    --color-border: hsl(var(--border));
-    --color-text: hsl(var(--foreground));
+.ottaeditor .tc-wrap {
+    --color-background: var(--oe-tint);
+    --color-border: var(--oe-hairline);
+    --color-text-secondary: var(--oe-faint);
 }
-.tc-table,
-.tc-row,
-.tc-cell {
-    border-color: hsl(var(--border)) !important;
+/* Open on both sides, ruled by hairlines */
+.ottaeditor .tc-table {
+    border: 0;
+    border-block: 1px solid var(--oe-edge);
+    font-size: calc(var(--oe-body) * 0.9);
+    line-height: 1.5;
 }
-.tc-cell {
-    background: hsl(var(--background)) !important;
-    color: hsl(var(--foreground)) !important;
-    font-size: var(--text-sm, 0.875rem);
+.ottaeditor .tc-cell {
+    padding: 0.75rem 1.5rem 0.75rem 0;
+    border-right: 0;
+    color: var(--oe-subtle);
+    transition: background var(--oe-transition);
 }
-.tc-cell::before {
-    background: transparent !important;
-}
-.tc-cell--selected {
-    background: hsl(var(--muted) / 0.7) !important;
-}
-.tc-row--head .tc-cell {
-    background: var(--oe-tint, hsl(var(--muted) / 0.4)) !important;
-    font-size: var(--oe-label, 0.6875rem);
+.ottaeditor .tc-row .tc-cell:first-child {
+    color: hsl(var(--foreground));
     font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground)) !important;
 }
-.tc-toolbox,
-.tc-toolbox--row,
-.tc-toolbox--column,
-.tc-toolbox__toggler,
-.tc-add-row,
-.tc-add-column {
-    background: hsl(var(--background)) !important;
-    border-color: hsl(var(--border)) !important;
-    color: hsl(var(--muted-foreground)) !important;
+/* The cell starts on the text's own edge, so its tint reaches past it */
+.ottaeditor .tc-cell:focus {
+    background: var(--oe-tint);
+    box-shadow: -0.75rem 0 0 var(--oe-tint);
 }
-.tc-toolbox__toggler:hover,
-.tc-add-row:hover,
-.tc-add-column:hover {
-    background: hsl(var(--muted) / 0.7) !important;
-    color: hsl(var(--foreground)) !important;
+.ottaeditor .tc-table--heading .tc-row:first-child {
+    position: relative;
+    border-bottom: 1px solid var(--oe-edge);
+    background: transparent;
 }
-.tc-toolbox__toggler svg,
-.tc-add-row svg,
-.tc-add-column svg {
-    fill: currentColor !important;
+.ottaeditor .tc-table--heading .tc-row:first-child::after {
+    bottom: -1px;
+    border-bottom: 1px solid var(--oe-edge);
 }
-.tc-popover {
-    background: hsl(var(--popover, var(--background))) !important;
-    border: 1px solid hsl(var(--border)) !important;
-    border-radius: var(--radius) !important;
-    box-shadow: var(--shadow-lg) !important;
+.ottaeditor .tc-table--heading .tc-row:first-child .tc-cell {
+    font-family: var(--oe-font-heading);
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: hsl(var(--foreground));
 }
-.tc-popover__item {
-    color: hsl(var(--foreground)) !important;
+.ottaeditor .tc-toolbox {
+    --toggler-dots-color: var(--oe-faint);
+    --toggler-dots-color-hovered: hsl(var(--foreground));
 }
-.tc-popover__item:hover {
-    background: hsl(var(--muted) / 0.7) !important;
+.ottaeditor .tc-add-row,
+.ottaeditor .tc-add-column {
+    color: var(--oe-faint);
 }
-.tc-popover__item-icon {
-    color: hsl(var(--muted-foreground)) !important;
+.ottaeditor .tc-add-column {
+    border-top: 0;
 }
-.tc-popover__item--confirm {
-    color: hsl(var(--destructive)) !important;
+.ottaeditor .tc-add-column svg {
+    background-color: transparent;
 }
-.tc-popover__item--confirm:hover {
-    background: hsl(var(--destructive) / 0.1) !important;
+.ottaeditor .tc-add-row:hover,
+.ottaeditor .tc-add-column:hover {
+    color: hsl(var(--foreground));
+}
+.ottaeditor .tc-popover {
+    --color-border: var(--oe-hairline);
+    --color-background: hsl(var(--popover, var(--background)));
+    --color-background-hover: var(--oe-tint-hover);
+    --color-background-confirm: hsl(var(--destructive));
+    --color-background-confirm-hover: hsl(var(--destructive) / 0.88);
+    --color-text-confirm: hsl(var(--destructive-foreground, 0 0% 100%));
+    z-index: 2;
+    border-radius: var(--oe-radius);
+    box-shadow: var(--shadow-md);
+    color: hsl(var(--popover-foreground, var(--foreground)));
+}
+.ottaeditor .tc-popover__item {
+    padding: 0.1875rem 0.875rem 0.1875rem 0.1875rem;
+    border-radius: var(--oe-radius-chip);
+}
+.ottaeditor .tc-popover__item-icon {
+    border: 0;
+    background: transparent;
+    color: var(--oe-subtle);
+}
+.ottaeditor .tc-popover__item--confirm .tc-popover__item-icon {
+    color: inherit;
+}
+
+/* Phones: Editor.js moves the + and the grip under the block, so the text takes the whole width back */
+@media (max-width: 650px) {
+    .ottaeditor {
+        --oe-gutter: 0rem;
+    }
+    .ottaeditor .ce-toolbar__plus,
+    .ottaeditor .ce-toolbar__settings-btn {
+        border: 1px solid var(--oe-hairline);
+        background: hsl(var(--popover, var(--background))) !important;
+        box-shadow: var(--shadow-sm);
+        color: hsl(var(--foreground)) !important;
+    }
+    .ottaeditor .ce-popover__overlay {
+        background: hsl(var(--overlay, 160 30% 6%) / 0.5);
+        opacity: 1;
+    }
 }
 
 /* ======================================================================
@@ -451,6 +785,7 @@
  * ==================================================================== */
 
 .oe-block *,
+.oe-palette *,
 .oe-popup * {
     box-sizing: border-box;
 }
@@ -465,14 +800,14 @@
 .oe-stack {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
+    gap: 1rem;
 }
 
 .oe-row {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    gap: 0.75rem;
+    gap: 0.75rem 1rem;
 }
 
 .oe-row > .oe-field {
@@ -484,37 +819,51 @@
     flex-basis: 16rem;
 }
 
+/* A choice of a few keeps the width of its words; two lists side by side share the row */
+.oe-row > .oe-field:has(> .oe-segment) {
+    flex: 0 0 auto;
+    max-width: 100%;
+}
+.oe-row > .oe-stack {
+    flex: 1 1 15rem;
+    min-width: 0;
+}
+
 .oe-field {
     display: flex;
     flex-direction: column;
-    gap: 0.3125rem;
+    gap: 0.4375rem;
     min-width: 0;
 }
 
 .oe-field--inline {
     flex-direction: row;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.625rem;
 }
 
 .oe-label,
 .oe-section-label {
     font-size: var(--oe-label);
     font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
-    line-height: 1.5;
+    line-height: 1.4;
+    color: hsl(var(--foreground));
+}
+
+.oe-section-label {
+    font-family: var(--oe-font-heading);
+    font-weight: 600;
+    letter-spacing: -0.01em;
 }
 
 .oe-hint {
     margin: 0;
     font-size: 0.75rem;
     line-height: 1.5;
-    color: hsl(var(--muted-foreground));
+    color: var(--oe-muted);
 }
 
-/* Text controls, h-9 rhythm */
+/* Text controls, on the app's own input recipe */
 .oe-input,
 .oe-select,
 .oe-textarea {
@@ -522,9 +871,10 @@
     width: 100%;
     min-height: var(--oe-control);
     padding: 0.4375rem 0.75rem;
-    border: 1px solid hsl(var(--input));
+    border: 1px solid var(--oe-edge);
     border-radius: var(--oe-radius-inner);
-    background: hsl(var(--card, var(--background)));
+    background-color: var(--oe-surface);
+    box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.05));
     color: hsl(var(--foreground));
     font: inherit;
     font-size: var(--text-sm, 0.875rem);
@@ -536,23 +886,28 @@
 
 .oe-input::placeholder,
 .oe-textarea::placeholder {
-    color: hsl(var(--muted-foreground));
-    opacity: 0.8;
+    color: var(--oe-faint);
+}
+
+.oe-input:hover,
+.oe-select:hover,
+.oe-textarea:hover {
+    border-color: var(--oe-faint);
 }
 
 .oe-input:focus,
 .oe-select:focus,
 .oe-textarea:focus {
     outline: none;
-    border-color: hsl(var(--ring));
-    box-shadow: 0 0 0 3px hsl(var(--ring) / 0.2);
+    border-color: var(--oe-focus);
+    box-shadow: var(--oe-halo);
 }
 
 .oe-input--sm,
 .oe-select--sm {
     min-height: 2rem;
-    padding: 0.25rem 0.5rem;
-    font-size: 0.75rem;
+    padding: 0.3125rem 0.625rem;
+    font-size: 0.8125rem;
 }
 
 .oe-textarea {
@@ -560,11 +915,21 @@
     line-height: 1.5;
 }
 
+/* Source is typed in the terminal's dark room, in either theme (kit.ts puts the scope on it) */
 .oe-textarea--mono {
-    font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
+    padding: 0.875rem 1rem;
+    border-color: hsl(var(--border));
+    background-color: hsl(var(--background));
+    box-shadow: none;
+    font-family: var(--oe-font-mono);
     font-size: 0.8125rem;
+    line-height: 1.65;
+    tab-size: 4;
     white-space: pre;
     overflow-x: auto;
+}
+.oe-textarea--mono::placeholder {
+    color: hsl(var(--muted-foreground));
 }
 
 .oe-select {
@@ -573,16 +938,24 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%23888' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 0.625rem center;
+    cursor: pointer;
 }
 
-/* Segmented control */
+/* Segmented control. One tile lifts the chosen segment and slides between them, where the browser can
+   anchor it; elsewhere each segment lifts itself. */
 .oe-segment {
+    position: relative;
+    isolation: isolate;
     display: inline-flex;
     align-items: center;
     gap: 0.125rem;
-    padding: 0.125rem;
+    width: max-content;
+    max-width: 100%;
+    padding: 3px;
+    overflow-x: auto;
+    scrollbar-width: none;
     border-radius: var(--oe-radius-inner);
-    background: var(--oe-tint);
+    background: var(--oe-tint-hover);
 }
 
 .oe-segment__btn {
@@ -590,22 +963,23 @@
     align-items: center;
     justify-content: center;
     gap: 0.375rem;
-    min-width: 1.875rem;
-    height: 1.875rem;
+    min-width: 2rem;
+    height: 1.75rem;
     padding: 0 0.625rem;
     border: 0;
-    border-radius: var(--oe-radius-chip);
+    border-radius: calc(var(--oe-radius-inner) - 3px);
     background: transparent;
-    color: hsl(var(--muted-foreground));
+    color: var(--oe-subtle);
     font: inherit;
-    font-size: 0.75rem;
+    font-size: 0.8125rem;
     font-weight: 500;
     line-height: 1;
+    flex-shrink: 0;
+    white-space: nowrap;
     cursor: pointer;
     transition:
         background var(--oe-transition),
-        color var(--oe-transition),
-        box-shadow var(--oe-transition);
+        color var(--oe-transition);
 }
 
 .oe-segment__btn:hover {
@@ -613,24 +987,53 @@
 }
 
 .oe-segment__btn[aria-checked='true'] {
-    background: hsl(var(--card, var(--background)));
+    background: var(--oe-surface);
+    box-shadow: var(--shadow-sm);
     color: hsl(var(--foreground));
-    box-shadow: 0 0 0 1px hsl(var(--border));
+}
+
+@supports (anchor-scope: --oe-segment) {
+    .oe-segment {
+        anchor-scope: --oe-segment;
+    }
+    .oe-segment__btn[aria-checked='true'] {
+        anchor-name: --oe-segment;
+        background: transparent;
+        box-shadow: none;
+    }
+    .oe-segment::before {
+        position: absolute;
+        position-anchor: --oe-segment;
+        top: anchor(top);
+        bottom: anchor(bottom);
+        left: anchor(left);
+        z-index: -1;
+        width: anchor-size(width);
+        border-radius: calc(var(--oe-radius-inner) - 3px);
+        background: var(--oe-surface);
+        box-shadow: var(--shadow-sm);
+        content: '';
+        transition:
+            left calc(var(--duration-normal, 200ms) * 1.4) var(--oe-ease),
+            width calc(var(--duration-normal, 200ms) * 1.4) var(--oe-ease);
+    }
 }
 
 .oe-segment__btn:has(.oe-icon):not(:has(span:not(.oe-icon))) {
+    width: 2rem;
     padding: 0;
-    width: 1.875rem;
 }
 
 /* Switch */
 .oe-switch {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 0.625rem;
-    cursor: pointer;
+    min-height: 2rem;
     font-size: var(--text-sm, 0.875rem);
     color: hsl(var(--foreground));
+    cursor: pointer;
 }
 
 .oe-switch__input {
@@ -644,23 +1047,25 @@
 .oe-switch__track {
     position: relative;
     flex-shrink: 0;
-    width: 2rem;
-    height: 1.125rem;
+    width: 2.125rem;
+    height: 1.25rem;
     border-radius: 999px;
-    background: hsl(var(--input));
-    transition: background var(--oe-transition);
+    background: var(--oe-edge);
+    transition: background var(--duration-normal, 200ms) var(--oe-ease);
 }
 
 .oe-switch__thumb {
     position: absolute;
     top: 2px;
     left: 2px;
-    width: calc(1.125rem - 4px);
-    height: calc(1.125rem - 4px);
-    border-radius: 50%;
-    background: hsl(var(--background));
+    width: 1rem;
+    height: 1rem;
+    border-radius: 999px;
+    background: hsl(var(--card, var(--background)));
     box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.1));
-    transition: transform var(--oe-transition);
+    transition:
+        transform var(--duration-normal, 200ms) var(--oe-ease),
+        width var(--duration-normal, 200ms) var(--oe-ease);
 }
 
 .oe-switch__input:checked + .oe-switch__track {
@@ -671,8 +1076,17 @@
     transform: translateX(0.875rem);
 }
 
+/* Held down, the thumb leans towards where it is going */
+.oe-switch:active .oe-switch__thumb {
+    width: 1.1875rem;
+}
+.oe-switch:active .oe-switch__input:checked + .oe-switch__track .oe-switch__thumb {
+    transform: translateX(0.6875rem);
+}
+
 .oe-switch__input:focus-visible + .oe-switch__track {
-    box-shadow: 0 0 0 3px hsl(var(--ring) / 0.3);
+    outline: 2px solid var(--oe-focus);
+    outline-offset: 2px;
 }
 
 .oe-switch__text {
@@ -686,6 +1100,7 @@
     display: inline-flex;
     align-items: center;
     gap: 0.5rem;
+    min-height: 2rem;
     font-size: var(--text-sm, 0.875rem);
     cursor: pointer;
 }
@@ -698,7 +1113,7 @@
     cursor: pointer;
 }
 
-/* Range */
+/* Range: a line, and a round thumb that swells when held */
 .oe-range {
     width: 100%;
     height: var(--oe-control);
@@ -711,66 +1126,81 @@
 .oe-range::-webkit-slider-runnable-track {
     height: 0.25rem;
     border-radius: 999px;
-    background: color-mix(in srgb, hsl(var(--foreground)) 16%, hsl(var(--border)));
+    background: var(--oe-edge);
 }
 .oe-range::-webkit-slider-thumb {
     appearance: none;
-    width: 0.875rem;
-    height: 0.875rem;
-    margin-top: -0.3125rem;
+    width: 1rem;
+    height: 1rem;
+    margin-top: -0.375rem;
+    border: 2px solid hsl(var(--primary));
     border-radius: 50%;
-    border: 2px solid hsl(var(--background));
-    background: hsl(var(--foreground));
-    box-shadow: 0 0 0 1px hsl(var(--foreground) / 0.2);
+    background: var(--oe-surface);
+    transition: box-shadow var(--oe-transition);
 }
 .oe-range::-moz-range-track {
     height: 0.25rem;
     border-radius: 999px;
-    background: color-mix(in srgb, hsl(var(--foreground)) 16%, hsl(var(--border)));
+    background: var(--oe-edge);
 }
 .oe-range::-moz-range-thumb {
-    width: 0.875rem;
-    height: 0.875rem;
+    width: 0.75rem;
+    height: 0.75rem;
+    border: 2px solid hsl(var(--primary));
     border-radius: 50%;
-    border: 2px solid hsl(var(--background));
-    background: hsl(var(--foreground));
+    background: var(--oe-surface);
+    transition: box-shadow var(--oe-transition);
 }
 .oe-range:focus-visible {
     outline: none;
 }
-.oe-range:focus-visible::-webkit-slider-thumb {
-    box-shadow: 0 0 0 3px hsl(var(--ring) / 0.35);
+.oe-range:is(:active, :focus-visible)::-webkit-slider-thumb {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--oe-focus) 22%, transparent);
+}
+.oe-range:is(:active, :focus-visible)::-moz-range-thumb {
+    box-shadow: 0 0 0 5px color-mix(in srgb, var(--oe-focus) 22%, transparent);
 }
 
-/* Stars */
+/* Stars: pointing at the fourth lights the first four */
 .oe-stars-row {
     display: flex;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.75rem;
 }
 .oe-stars {
     display: inline-flex;
-    gap: 0.125rem;
 }
 .oe-stars__star {
-    width: 1.5rem;
-    height: 1.5rem;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2rem;
+    height: 2rem;
     padding: 0;
     border: 0;
     border-radius: var(--oe-radius-chip);
     background: transparent;
-    color: hsl(var(--muted-foreground) / 0.5);
+    color: var(--oe-edge);
     cursor: pointer;
     transition: color var(--oe-transition);
 }
-.oe-stars__star:hover {
-    color: hsl(var(--warning));
+.oe-stars__star svg {
+    width: 1.25rem;
+    height: 1.25rem;
+    transition: transform var(--duration-normal, 200ms) var(--ease-spring, cubic-bezier(0.34, 1.56, 0.64, 1));
 }
-.oe-stars__star--on {
+.oe-stars__star--on,
+.oe-stars:hover .oe-stars__star:is(:hover, :has(~ .oe-stars__star:hover)) {
     color: hsl(var(--warning));
 }
 .oe-stars__star--on svg {
     fill: currentColor;
+}
+.oe-stars__star:hover svg {
+    transform: scale(1.15);
+}
+.oe-stars__value {
+    font-variant-numeric: tabular-nums;
 }
 
 /* Buttons */
@@ -778,7 +1208,7 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.375rem;
+    gap: 0.5rem;
     height: var(--oe-control);
     padding: 0 0.875rem;
     border: 1px solid transparent;
@@ -787,29 +1217,35 @@
     font-size: var(--text-sm, 0.875rem);
     font-weight: 500;
     line-height: 1;
-    cursor: pointer;
     white-space: nowrap;
+    cursor: pointer;
     transition:
         background var(--oe-transition),
         color var(--oe-transition),
-        border-color var(--oe-transition);
+        border-color var(--oe-transition),
+        transform var(--oe-transition);
+}
+.oe-btn:active,
+.oe-icon-btn:active {
+    transform: scale(0.97);
 }
 .oe-btn--sm {
     height: 2rem;
-    padding: 0 0.625rem;
-    font-size: 0.75rem;
+    padding: 0 0.75rem;
+    font-size: 0.8125rem;
 }
 .oe-btn--outline {
-    background: hsl(var(--card, var(--background)));
+    border-color: var(--oe-edge);
+    background: var(--oe-surface);
+    box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.05));
     color: hsl(var(--foreground));
-    border-color: hsl(var(--border));
 }
 .oe-btn--outline:hover {
-    background: var(--oe-tint-hover);
+    background: var(--oe-tint);
 }
 .oe-btn--ghost {
     background: transparent;
-    color: hsl(var(--muted-foreground));
+    color: var(--oe-subtle);
 }
 .oe-btn--ghost:hover {
     background: var(--oe-tint-hover);
@@ -827,7 +1263,7 @@
     color: hsl(var(--destructive-foreground, 0 0% 100%));
 }
 .oe-btn--danger:hover {
-    filter: brightness(0.95);
+    background: hsl(var(--destructive) / 0.88);
 }
 .oe-btn:disabled,
 .oe-icon-btn:disabled {
@@ -841,55 +1277,56 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: 1.875rem;
-    height: 1.875rem;
+    width: 2rem;
+    height: 2rem;
     padding: 0;
     border: 0;
     border-radius: var(--oe-radius-chip);
     background: transparent;
-    color: hsl(var(--muted-foreground));
+    color: var(--oe-muted);
     cursor: pointer;
     transition:
         background var(--oe-transition),
-        color var(--oe-transition);
+        color var(--oe-transition),
+        transform var(--oe-transition);
 }
 .oe-icon-btn:hover {
     background: var(--oe-tint-hover);
     color: hsl(var(--foreground));
 }
 .oe-icon-btn--danger:hover {
-    background: hsl(var(--destructive) / 0.1);
-    color: hsl(var(--destructive));
+    background: hsl(var(--destructive-soft, var(--destructive) / 0.1));
+    color: hsl(var(--destructive-text, var(--destructive)));
 }
 .oe-icon-btn[aria-pressed='true'] {
     background: hsl(var(--accent, var(--muted)));
     color: hsl(var(--accent-foreground, var(--foreground)));
 }
 
+/* "Add another": the line the next row will sit on */
 .oe-add {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 0.375rem;
+    gap: 0.5rem;
     width: 100%;
     height: var(--oe-control);
-    border: 1px dashed hsl(var(--border));
+    border: 1px dashed var(--oe-edge);
     border-radius: var(--oe-radius-inner);
     background: transparent;
-    color: hsl(var(--muted-foreground));
+    color: var(--oe-subtle);
     font: inherit;
     font-size: var(--text-sm, 0.875rem);
     font-weight: 500;
     cursor: pointer;
     transition:
-        background var(--oe-transition),
         border-color var(--oe-transition),
         color var(--oe-transition);
 }
 .oe-add:hover {
-    background: hsl(var(--primary) / 0.05);
-    border-color: hsl(var(--primary) / 0.5);
-    color: hsl(var(--primary));
+    border-color: hsl(var(--primary));
+    border-style: solid;
+    color: hsl(var(--accent-foreground, var(--primary)));
 }
 
 /* Focus ring for every kit button */
@@ -900,37 +1337,56 @@
 .oe-stars__star:focus-visible,
 .oe-posgrid__cell:focus-visible,
 .oe-list__row:focus-visible {
-    outline: 2px solid hsl(var(--ring));
+    outline: 2px solid var(--oe-focus);
     outline-offset: 2px;
 }
 
 /* Focal-point grid */
 .oe-posgrid {
     display: grid;
-    grid-template-columns: repeat(3, 1.25rem);
-    gap: 0.1875rem;
-    padding: 0.25rem;
-    border-radius: var(--oe-radius-chip);
-    background: var(--oe-tint);
+    grid-template-columns: repeat(3, 1.375rem);
+    gap: 2px;
     width: max-content;
+    padding: 3px;
+    border-radius: var(--oe-radius-chip);
+    background: var(--oe-tint-hover);
 }
 .oe-posgrid__cell {
-    width: 1.25rem;
-    height: 1.25rem;
+    position: relative;
+    width: 1.375rem;
+    height: 1.375rem;
     padding: 0;
     border: 0;
-    border-radius: 2px;
-    background: hsl(var(--background));
-    box-shadow: 0 0 0 1px var(--oe-hairline);
+    border-radius: 4px;
+    background: transparent;
     cursor: pointer;
     transition: background var(--oe-transition);
 }
+.oe-posgrid__cell::after {
+    position: absolute;
+    inset: 0;
+    width: 4px;
+    height: 4px;
+    margin: auto;
+    border-radius: 50%;
+    background: var(--oe-faint);
+    content: '';
+    transition:
+        width var(--oe-transition),
+        height var(--oe-transition),
+        background var(--oe-transition);
+}
 .oe-posgrid__cell:hover {
-    background: var(--oe-tint-hover);
+    background: var(--oe-surface);
 }
 .oe-posgrid__cell[aria-checked='true'] {
+    background: var(--oe-surface);
+    box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.1));
+}
+.oe-posgrid__cell[aria-checked='true']::after {
+    width: 10px;
+    height: 10px;
     background: hsl(var(--primary));
-    box-shadow: none;
 }
 
 /* Inline confirmation */
@@ -940,9 +1396,10 @@
     align-items: center;
     gap: 0.5rem;
     margin-top: 0.5rem;
-    padding: 0.5rem 0.75rem;
+    padding: 0.5rem 0.5rem 0.5rem 0.875rem;
+    border: 1px solid hsl(var(--destructive-line, var(--destructive) / 0.3));
     border-radius: var(--oe-radius-inner);
-    background: hsl(var(--destructive) / 0.08);
+    background: hsl(var(--destructive-soft, var(--destructive) / 0.08));
     font-size: var(--text-sm, 0.875rem);
     color: hsl(var(--foreground));
 }
@@ -950,7 +1407,7 @@
     flex: 1 1 auto;
 }
 
-/* Media input: thumb · url · library */
+/* Media input: thumb, address, library */
 .oe-media {
     display: flex;
     flex-wrap: wrap;
@@ -983,16 +1440,20 @@
 .oe-media .oe-icon-btn {
     width: var(--oe-control);
     height: var(--oe-control);
-    border: 1px solid hsl(var(--border));
-    background: hsl(var(--card, var(--background)));
+    border: 1px solid var(--oe-edge);
     border-radius: var(--oe-radius-inner);
+    background: var(--oe-surface);
+}
+.oe-media .oe-icon-btn:hover {
+    background: var(--oe-tint);
 }
 
-/* Sortable list */
+/* Sortable list: rows on hairlines, in the order readers meet them */
 .oe-list {
+    container-type: inline-size;
     display: flex;
     flex-direction: column;
-    gap: 0.5rem;
+    border-block: 1px solid var(--oe-hairline);
 }
 .oe-list__row {
     position: relative;
@@ -1000,43 +1461,54 @@
     grid-template-columns: auto auto minmax(0, 1fr) auto;
     align-items: start;
     gap: 0.625rem;
-    padding: 0.75rem;
-    border-radius: var(--oe-radius-inner);
-    background: hsl(var(--muted) / 0.55);
-    border: 1px solid hsl(var(--border) / 0.5);
-    transition:
-        background var(--oe-transition),
-        box-shadow var(--oe-transition);
+    padding: 0.875rem 0;
+    background: var(--oe-surface);
+    transition: opacity var(--oe-transition);
+}
+.oe-list__row + .oe-list__row {
+    border-top: 1px solid var(--oe-hairline);
 }
 .oe-list__row--dragging {
-    opacity: 0.5;
+    opacity: 0.4;
 }
-.oe-list__row--over {
-    box-shadow: inset 0 2px 0 hsl(var(--primary));
+/* Where the row will land */
+.oe-list__row--over::before {
+    position: absolute;
+    top: -1.5px;
+    right: 0;
+    left: 0;
+    height: 2px;
+    border-radius: 2px;
+    background: hsl(var(--primary));
+    content: '';
 }
 .oe-list__handle {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    width: 1.5rem;
     height: var(--oe-control);
-    color: hsl(var(--faint-foreground, var(--muted-foreground)));
+    color: var(--oe-faint);
     cursor: grab;
+    transition: color var(--oe-transition);
+}
+.oe-list__row:hover .oe-list__handle {
+    color: var(--oe-subtle);
 }
 .oe-list__handle:active {
+    color: hsl(var(--foreground));
     cursor: grabbing;
 }
 .oe-list__index {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
-    width: 1.5rem;
-    height: 1.5rem;
-    margin-top: calc((var(--oe-control) - 1.5rem) / 2);
-    border-radius: var(--oe-radius-chip);
-    background: hsl(var(--accent, var(--muted)));
-    box-shadow: 0 0 0 1px hsl(var(--accent-line, var(--border)));
-    font-size: var(--oe-label);
-    font-weight: 600;
-    color: hsl(var(--accent-foreground, var(--foreground)));
+    justify-content: flex-end;
+    min-width: 1.25rem;
+    height: var(--oe-control);
+    font-family: var(--oe-font-mono);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--oe-muted);
 }
 .oe-list__body {
     min-width: 0;
@@ -1044,19 +1516,36 @@
 .oe-list__actions {
     display: flex;
     align-items: center;
-    gap: 0.125rem;
-    margin-top: calc((var(--oe-control) - 1.875rem) / 2);
+    height: var(--oe-control);
 }
 .oe-list__empty {
-    padding: 1rem;
-    border-radius: var(--oe-radius-inner);
-    border: 1px dashed hsl(var(--border));
+    padding: 1.25rem 0;
     text-align: center;
     font-size: var(--text-sm, 0.875rem);
-    color: hsl(var(--muted-foreground));
+    color: var(--oe-muted);
 }
 .oe-list__row .oe-confirm {
     grid-column: 1 / -1;
+}
+
+/* In half a row the number gives way to the words */
+@container (max-width: 22rem) {
+    .oe-list__row {
+        gap: 0.25rem;
+    }
+    .oe-list__index {
+        display: none;
+    }
+    .oe-list__actions .oe-icon-btn {
+        width: 1.625rem;
+    }
+}
+
+/* A hairline between groups of fields inside a block */
+.oe-divider {
+    margin: 0.25rem 0;
+    border: 0;
+    border-top: 1px solid var(--oe-hairline);
 }
 
 /* ======================================================================
@@ -1065,34 +1554,37 @@
 
 .oe-block {
     position: relative;
-    margin: 0.5rem 0;
-    border-radius: var(--oe-radius);
     border: 1px solid transparent;
-    transition:
-        border-color var(--oe-transition),
-        background var(--oe-transition);
+    border-radius: var(--oe-radius);
+    transition: border-color var(--oe-transition);
 }
 
-/* Editing: a quiet card. Preview: invisible chrome, the block sits in the document like published. */
-/*
- * Edit mode has three surface levels so a block reads at a glance on any page colour:
- *   card (the block)  >  tint (header, list rows)  >  field (inputs, chips: card again, with a stronger edge)
- * The card is --card, which most themes make lighter than --background (white on the verdant off-white).
- */
+/* Editing: one card with its fields on it. Preview: no chrome at all, the block sits in the document as published. */
 .oe-block[data-mode='edit'] {
-    border-color: hsl(var(--border));
-    background: hsl(var(--card, var(--background)));
+    border-color: var(--oe-edge);
+    background: var(--oe-surface);
     box-shadow: var(--shadow-xs, 0 1px 2px rgb(0 0 0 / 0.05));
 }
 
 .oe-block[data-mode='edit']:focus-within {
-    border-color: hsl(var(--ring) / 0.45);
+    border-color: var(--oe-faint);
 }
 
 /* A preview shows its outline only when pointed at, so the document stays clean */
-.oe-block[data-mode='preview']:hover,
-.oe-block[data-mode='preview']:focus-within {
-    border-color: var(--oe-hairline);
+.oe-block[data-mode='preview'] {
+    border-width: 0;
+}
+.oe-block[data-mode='preview']::after {
+    position: absolute;
+    inset: -0.5rem;
+    border: 1px solid transparent;
+    border-radius: calc(var(--oe-radius) + 0.25rem);
+    content: '';
+    pointer-events: none;
+    transition: border-color var(--oe-transition);
+}
+.oe-block[data-mode='preview']:is(:hover, :focus-within)::after {
+    border-color: var(--oe-edge);
 }
 
 .oe-block__header {
@@ -1100,38 +1592,40 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    min-height: 2.5rem;
-    padding: 0.375rem 0.5rem 0.375rem 0.875rem;
-    border-radius: var(--oe-radius) var(--oe-radius) 0 0;
+    min-height: 3rem;
+    padding: 0.5rem 0.5rem 0.25rem 1.125rem;
 }
 
-.oe-block[data-mode='edit'] .oe-block__header {
-    background: hsl(var(--muted) / 0.6);
-    border-bottom: 1px solid hsl(var(--border));
-}
-
-/* In preview the header is a floating strip that appears on hover, so the document stays clean */
+/* In preview the header is a floating strip that appears on hover */
 .oe-block[data-mode='preview'] .oe-block__header {
     position: absolute;
-    top: -0.75rem;
-    right: 0.5rem;
+    top: -1.5rem;
+    right: 0.25rem;
     z-index: 2;
+    max-width: calc(100% - 0.5rem);
     min-height: 0;
-    padding: 0.125rem 0.25rem 0.125rem 0.625rem;
+    padding: 3px 3px 3px 0.75rem;
+    border: 1px solid var(--oe-hairline);
     border-radius: var(--oe-radius-inner);
     background: hsl(var(--popover, var(--background)));
-    border: 1px solid hsl(var(--border));
     box-shadow: var(--shadow-sm);
     opacity: 0;
-    transform: translateY(2px);
+    transform: translateY(4px);
     transition:
-        opacity var(--oe-transition),
-        transform var(--oe-transition);
+        opacity var(--duration-normal, 200ms) var(--oe-ease),
+        transform var(--duration-normal, 200ms) var(--oe-ease);
     pointer-events: none;
 }
+.oe-block[data-mode='preview'] .oe-segment {
+    padding: 0;
+    background: transparent;
+}
+.oe-block[data-mode='preview'] .oe-segment::before {
+    background: var(--oe-tint-hover);
+    box-shadow: none;
+}
 
-.oe-block[data-mode='preview']:hover .oe-block__header,
-.oe-block[data-mode='preview']:focus-within .oe-block__header,
+.oe-block[data-mode='preview']:is(:hover, :focus-within) .oe-block__header,
 .ce-block--selected .oe-block[data-mode='preview'] .oe-block__header {
     opacity: 1;
     transform: none;
@@ -1143,37 +1637,33 @@
     align-items: center;
     gap: 0.5rem;
     min-width: 0;
-    font-size: var(--oe-label);
-    font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
+    font-size: var(--text-sm, 0.875rem);
+    line-height: 1.4;
+    color: var(--oe-muted);
 }
-
 .oe-block__title .oe-icon {
-    color: hsl(var(--foreground));
+    color: var(--oe-subtle);
 }
-
 .oe-block__name {
+    flex-shrink: 0;
+    font-family: var(--oe-font-heading);
+    font-weight: 600;
+    letter-spacing: -0.01em;
     color: hsl(var(--foreground));
 }
-
 .oe-block__summary {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    text-transform: none;
-    letter-spacing: normal;
-    font-weight: 400;
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
 }
-
-.oe-block__summary:not(:empty)::before {
-    content: '·';
-    margin-right: 0.5rem;
+.oe-block[data-mode='preview'] .oe-block__title {
+    font-size: 0.8125rem;
 }
 
 .oe-block__fields {
-    padding: 1rem;
+    padding: 0.5rem 1.125rem 1.125rem;
 }
 
 .oe-block[data-mode='preview'] .oe-block__fields {
@@ -1181,7 +1671,7 @@
 }
 
 .oe-block__preview {
-    cursor: text;
+    cursor: pointer;
 }
 
 .oe-block[data-mode='edit'] .oe-block__preview {
@@ -1193,6 +1683,17 @@
     margin: 0;
 }
 
+/* A preview is set at the size of the text around it */
+.ottaeditor .oe-block__render {
+    --otta-text: var(--oe-body);
+    --otta-leading: var(--oe-line);
+}
+
+/* Editor.js underlines every link inside a block; in a preview the renderer decides that */
+.ottaeditor .oe-block__preview a {
+    text-decoration: none;
+}
+
 /* Things inside a preview are for looking at */
 .oe-block__preview a,
 .oe-block__preview button,
@@ -1202,7 +1703,7 @@
 }
 
 /* ======================================================================
- * 5. Inline tools — annotation popup
+ * 5. Inline tools — annotation popup and marks in the canvas
  * ==================================================================== */
 
 .oe-popup {
@@ -1210,35 +1711,81 @@
     z-index: var(--z-popover, 70);
     width: 20rem;
     max-width: calc(100vw - 2rem);
-    padding: 0.75rem;
-    border-radius: var(--radius);
-    border: 1px solid hsl(var(--border));
+    padding: 1rem;
+    border: 1px solid var(--oe-hairline);
+    border-radius: var(--oe-radius);
     background: hsl(var(--popover, var(--background)));
+    box-shadow: var(--shadow-md);
     color: hsl(var(--popover-foreground, var(--foreground)));
-    box-shadow: var(--shadow-lg);
-    font-family: var(--font-body, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+    font-family: var(--oe-font);
+    animation: oe-rise var(--duration-normal, 200ms) var(--oe-ease);
 }
 
 .oe-popup__header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 0.625rem;
+    margin: -0.375rem -0.375rem 0.625rem 0;
 }
 
 .oe-popup__title {
-    font-size: var(--oe-label, 0.6875rem);
-    font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
+    font-family: var(--oe-font-heading);
+    font-size: var(--text-sm, 0.875rem);
+    font-weight: 600;
+    letter-spacing: -0.01em;
 }
 
 .oe-popup__footer {
     display: flex;
     justify-content: space-between;
     gap: 0.5rem;
-    margin-top: 0.75rem;
+    margin-top: 0.875rem;
+}
+
+/* The words themselves. Imported and pasted text carries bare tags, so the tag is styled, not only the tool's class. */
+.ottaeditor .ce-block__content [contenteditable] a {
+    color: var(--reading-link, hsl(var(--accent-foreground, var(--primary))));
+    text-decoration: underline;
+    text-decoration-color: var(--reading-link-line, hsl(var(--accent-line, var(--border))));
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 0.22em;
+    transition: text-decoration-color var(--oe-transition);
+}
+.ottaeditor .ce-block__content [contenteditable] a:hover {
+    text-decoration-color: currentColor;
+}
+.ottaeditor .ce-block__content [contenteditable] :is(u, .cdx-underline) {
+    text-decoration-color: var(--oe-faint);
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 0.18em;
+}
+/* A pen laid along the line, not a pill behind the words */
+.ottaeditor .ce-block__content [contenteditable] :is(mark, .cdx-marker) {
+    margin: 0 -0.12em;
+    padding: 0 0.12em;
+    border-radius: 0.2em;
+    background: linear-gradient(
+        transparent 18%,
+        hsl(var(--warning) / 0.38) 18%,
+        hsl(var(--warning) / 0.38) 88%,
+        transparent 88%
+    );
+    color: inherit;
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+}
+.ottaeditor .ce-block__content [contenteditable] :is(code, .inline-code) {
+    margin: 0;
+    padding: 0.12em 0.3em;
+    border: 0;
+    border-radius: 0.3125rem;
+    background: var(--reading-code-fill, hsl(var(--muted)));
+    color: hsl(var(--foreground));
+    font-family: var(--oe-font-mono);
+    font-size: 0.875em;
+    font-variant-ligatures: none;
+    font-weight: 400;
+    letter-spacing: 0;
 }
 
 /* Inline spoiler in the canvas: the author must read it, so it stays sharp; a hatched chip and an
@@ -1259,18 +1806,16 @@
 }
 
 .ottaeditor .cdx-spoiler::after {
+    --oe-icon-hidden: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.7 5.1A10.7 10.7 0 0 1 22 11.7a10.8 10.8 0 0 1-1.4 2.5'/%3E%3Cpath d='M14.1 14.2a3 3 0 0 1-4.2-4.2'/%3E%3Cpath d='M17.5 17.5A10.8 10.8 0 0 1 2 12a10.8 10.8 0 0 1 4.5-5.1'/%3E%3Cpath d='m2 2 20 20'/%3E%3C/svg%3E");
     content: '';
     display: inline-block;
     width: 0.8em;
     height: 0.8em;
     margin-left: 0.25em;
     vertical-align: -0.05em;
-    background: hsl(var(--muted-foreground));
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.7 5.1A10.7 10.7 0 0 1 22 11.7a10.8 10.8 0 0 1-1.4 2.5'/%3E%3Cpath d='M14.1 14.2a3 3 0 0 1-4.2-4.2'/%3E%3Cpath d='M17.5 17.5A10.8 10.8 0 0 1 2 12a10.8 10.8 0 0 1 4.5-5.1'/%3E%3Cpath d='m2 2 20 20'/%3E%3C/svg%3E")
-        center / contain no-repeat;
-    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.7 5.1A10.7 10.7 0 0 1 22 11.7a10.8 10.8 0 0 1-1.4 2.5'/%3E%3Cpath d='M14.1 14.2a3 3 0 0 1-4.2-4.2'/%3E%3Cpath d='M17.5 17.5A10.8 10.8 0 0 1 2 12a10.8 10.8 0 0 1 4.5-5.1'/%3E%3Cpath d='m2 2 20 20'/%3E%3C/svg%3E")
-        center / contain no-repeat;
-    opacity: 0.7;
+    background: var(--oe-muted);
+    -webkit-mask: var(--oe-icon-hidden) center / contain no-repeat;
+    mask: var(--oe-icon-hidden) center / contain no-repeat;
 }
 
 /* Annotated text in the canvas, as the renderer draws it */
@@ -1281,34 +1826,6 @@
     cursor: help;
 }
 
-/* Inline toolbar marks match the renderer */
-.ottaeditor .cdx-marker {
-    padding: 0.05em 0.25em;
-    border-radius: var(--oe-radius-chip);
-    background: hsl(var(--warning) / 0.3);
-}
-.ottaeditor .inline-code {
-    font-family: var(--font-mono, ui-monospace, Menlo, Consolas, monospace);
-    font-size: 0.875em;
-    padding: 0.1em 0.4em;
-    border-radius: var(--oe-radius-chip);
-    background: hsl(var(--muted));
-    color: hsl(var(--foreground));
-    box-shadow: inset 0 0 0 1px var(--oe-hairline);
-}
-
-/* ======================================================================
- * Reduced motion
- * ==================================================================== */
-
-@media (prefers-reduced-motion: reduce) {
-    .ottaeditor *,
-    .oe-block *,
-    .oe-popup * {
-        transition: none !important;
-    }
-}
-
 /* ======================================================================
  * 6. Block palette — grouped, searchable "add a block" list for hosts
  * ==================================================================== */
@@ -1316,8 +1833,8 @@
 .oe-palette {
     display: flex;
     flex-direction: column;
-    gap: 1rem;
-    font-family: var(--font-body, var(--font-sans, ui-sans-serif, system-ui, sans-serif));
+    gap: 1.25rem;
+    font-family: var(--oe-font);
     color: hsl(var(--foreground));
 }
 
@@ -1327,10 +1844,16 @@
     gap: 0.375rem;
 }
 
+.oe-palette__group .oe-section-label {
+    margin: 0;
+    padding-inline: 0.5rem;
+    color: var(--oe-muted);
+}
+
 .oe-palette__list {
     display: flex;
     flex-direction: column;
-    gap: 0.125rem;
+    gap: 1px;
 }
 
 .oe-palette__item {
@@ -1338,21 +1861,24 @@
     align-items: center;
     gap: 0.75rem;
     width: 100%;
-    padding: 0.5rem 0.625rem;
+    min-height: 2.75rem;
+    padding: 0.375rem 0.5rem;
     border: 0;
-    border-radius: var(--radius);
+    border-radius: var(--oe-radius-chip);
     background: transparent;
     color: inherit;
     font: inherit;
     text-align: left;
     cursor: pointer;
-    transition: background var(--duration-normal, 200ms) var(--ease, ease);
+    transition: background var(--oe-transition);
 }
 
-.oe-palette__item:hover,
+.oe-palette__item:is(:hover, :focus-visible) {
+    background: var(--oe-tint-hover);
+}
 .oe-palette__item:focus-visible {
-    background: hsl(var(--muted) / 0.7);
-    outline: none;
+    outline: 2px solid var(--oe-focus);
+    outline-offset: -2px;
 }
 
 .oe-palette__item:disabled {
@@ -1365,12 +1891,13 @@
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-    width: 2rem;
-    height: 2rem;
-    border-radius: calc(var(--radius) - 2px);
-    background: hsl(var(--background));
-    box-shadow: 0 0 0 1px hsl(var(--border));
-    color: hsl(var(--foreground));
+    width: 1.75rem;
+    height: 1.75rem;
+    color: var(--oe-subtle);
+    transition: color var(--oe-transition);
+}
+.oe-palette__item:is(:hover, :focus-visible) .oe-palette__icon {
+    color: hsl(var(--accent-foreground, var(--primary)));
 }
 
 .oe-palette__text {
@@ -1382,22 +1909,56 @@
 .oe-palette__title {
     font-size: var(--text-sm, 0.875rem);
     font-weight: 500;
-    line-height: 1.3;
+    line-height: 1.35;
 }
 
 .oe-palette__desc {
     font-size: 0.75rem;
     line-height: 1.4;
-    color: hsl(var(--muted-foreground));
+    color: var(--oe-muted);
 }
 
 .oe-palette__empty {
-    padding: 0.5rem 0;
+    padding: 0.25rem 0.5rem;
+    font-size: var(--text-sm, 0.875rem);
 }
 
-/* A hairline between groups of fields inside a block */
-.oe-divider {
-    border: 0;
-    border-top: 1px solid hsl(var(--border) / 0.6);
-    margin: 0.25rem 0;
+/* ======================================================================
+ * 7. Motion
+ * ==================================================================== */
+
+@keyframes oe-rise {
+    from {
+        opacity: 0;
+        transform: translateY(6px);
+    }
+}
+
+/* Our icons are strokes: touch the control and its icon is drawn again */
+@keyframes oe-draw {
+    from {
+        stroke-dasharray: 72;
+        stroke-dashoffset: 72;
+    }
+    to {
+        stroke-dasharray: 72;
+        stroke-dashoffset: 0;
+    }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .oe-palette__item:is(:hover, :focus-visible) .oe-palette__icon svg > *,
+    :is(.oe-btn, .oe-add, .oe-segment__btn):is(:hover, :focus-visible) .oe-icon svg > *,
+    .ottaeditor .ce-toolbox .ce-popover-item:hover .ce-popover-item__icon svg > * {
+        animation: oe-draw 700ms var(--oe-ease);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ottaeditor *,
+    .oe-palette *,
+    .oe-popup,
+    .oe-popup * {
+        animation: none !important;
+        transition: none !important;
+    }
 }

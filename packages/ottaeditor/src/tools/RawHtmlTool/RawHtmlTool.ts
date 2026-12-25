@@ -50,7 +50,7 @@ export default class RawHtmlTool implements BlockTool {
             field({
                 label: 'HTML',
                 control: html,
-                hint: 'Wrapper and executable tags are removed when this block is saved.',
+                hint: 'Scripts and page tags such as <body> are taken out when it is saved.',
             }),
         );
         shell.preview({ html: sanitizeRawHtml(this.data.html) });

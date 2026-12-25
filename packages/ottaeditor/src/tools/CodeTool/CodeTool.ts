@@ -273,7 +273,7 @@ export default class CodeTool implements BlockTool {
 
     private summary(): string {
         const lines = this.data.code ? this.data.code.split('\n').length : 0;
-        return `${this.data.language || 'plaintext'} · ${lines} ${lines === 1 ? 'line' : 'lines'}`;
+        return `${this.data.language || 'plaintext'}, ${lines} ${lines === 1 ? 'line' : 'lines'}`;
     }
 
     private previewData(): Record<string, unknown> {

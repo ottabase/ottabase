@@ -37,9 +37,11 @@ const Embed: BlockRenderer<EmbedData> = ({ data }) => {
                         referrerPolicy="strict-origin-when-cross-origin"
                     />
                 ) : (
-                    <a className="otta-link" href={source!} target="_blank" rel={linkRel(true)}>
-                        {source}
-                    </a>
+                    <div className="otta-embed__fallback">
+                        <a className="otta-link" href={source!} target="_blank" rel={linkRel(true)}>
+                            {source}
+                        </a>
+                    </div>
                 )}
             </div>
             {data?.caption && (

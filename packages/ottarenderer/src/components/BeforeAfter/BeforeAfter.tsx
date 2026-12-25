@@ -1,8 +1,17 @@
-import { safeImageProps } from '@ottabase/utils/sanitize';
 import type { FileSource } from '@ottabase/utils/media';
+import { safeImageProps } from '@ottabase/utils/sanitize';
+import {
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+    type CSSProperties,
+    type KeyboardEvent,
+    type PointerEvent,
+} from 'react';
 import { IMAGE_SIZES } from '../../media';
+import { Icon } from '../../parts';
 import type { BlockRenderer } from '../../types';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /** Image position presets (maps to CSS object-position) */
 export type ImagePosition =
@@ -55,14 +64,19 @@ export interface BeforeAfterData {
     afterPosition?: ImagePosition;
 }
 
+const clamp = (value: number) => Math.max(0, Math.min(100, value));
+
+/** Where a double-click takes the line: near one end to the middle, from the middle on to the far end. */
+const nextStop = (at: number) => (at < 25 ? 50 : at < 75 ? 100 : 0);
+
 /**
- * Renderer for the Before/After comparison slider block.
- * Renders two overlapping images with a draggable divider handle.
+ * Two pictures of one place, and the line between them in the reader's hand.
  *
- * ## Enhanced Interactions:
- * - Drag anywhere on the image to move the slider
- * - Double-click: Smart toggle between 0 → 50 → 100 (cycles based on current position)
- * - Triple-click: Always resets to 0 (show full "after" image)
+ * - Press anywhere: the line comes to you. Keep hold and it follows.
+ * - Double-click steps it through the ends and the middle; a triple-click shows all of "after".
+ * - From the keyboard: arrows move it 2% (10% with Shift), Home and End go to the ends.
+ *
+ * The first time it is on screen the line moves a little on its own, to say that it can.
  */
 const BeforeAfter: BlockRenderer<BeforeAfterData> = ({ data, className = '' }) => {
     // Both layers span the reading column
@@ -71,180 +85,173 @@ const BeforeAfter: BlockRenderer<BeforeAfterData> = ({ data, className = '' }) =
     /* Labels: null or empty string means don't render */
     const beforeLabel = data?.beforeLabel || null;
     const afterLabel = data?.afterLabel || null;
-    const orientation = data?.orientation || 'horizontal';
-    const initialPos = data?.sliderPosition ?? 50;
-    const caption = data?.caption || '';
-    const height = data?.height;
-    const imageFit = data?.imageFit || 'contain';
-    const beforePosition = data?.beforePosition;
-    const afterPosition = data?.afterPosition;
+    const vertical = data?.orientation === 'vertical';
+    const rest = clamp(data?.sliderPosition ?? 50);
+    const cover = data?.imageFit === 'cover';
 
-    const [position, setPosition] = useState(initialPos);
-    const containerRef = useRef<HTMLDivElement>(null);
-    const isDragging = useRef(false);
-    const clickCount = useRef(0);
-    const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const [at, setAt] = useState(rest);
+    const [dragging, setDragging] = useState(false);
+    const stage = useRef<HTMLDivElement>(null);
+    const touched = useRef(false);
+    const clicks = useRef({ count: 0, from: rest, timer: 0 as unknown as ReturnType<typeof setTimeout> });
 
-    const isVertical = orientation === 'vertical';
-
-    const isVerticalRef = useRef(isVertical);
-    isVerticalRef.current = isVertical;
-
-    /* Start drag on container or handle */
-    const handlePointerDown = useCallback(() => {
-        isDragging.current = true;
-    }, []);
-
-    /* Smart double/triple click handler */
-    const handleClick = useCallback(
-        (e: React.MouseEvent) => {
-            clickCount.current++;
-
-            if (clickTimer.current) {
-                clearTimeout(clickTimer.current);
-            }
-
-            clickTimer.current = setTimeout(() => {
-                const clicks = clickCount.current;
-                clickCount.current = 0;
-
-                if (clicks === 3) {
-                    /* Triple-click: always reset to 0 (show full "after" image) */
-                    setPosition(0);
-                } else if (clicks === 2) {
-                    /* Double-click: smart toggle between 0 / 50 / 100 */
-                    setPosition((current) => {
-                        if (current < 25) return 50; // 0-24 → go to 50
-                        if (current < 75) return 100; // 25-74 → go to 100
-                        return 0; // 75-100 → go to 0
-                    });
-                }
-            }, 250); // Wait for potential triple-click
+    const place = useCallback(
+        (event: PointerEvent) => {
+            const box = stage.current?.getBoundingClientRect();
+            if (!box?.width || !box.height) return;
+            setAt(
+                clamp(
+                    vertical
+                        ? ((event.clientY - box.top) / box.height) * 100
+                        : ((event.clientX - box.left) / box.width) * 100,
+                ),
+            );
         },
-        [setPosition],
+        [vertical],
     );
 
+    const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+        if (event.button !== 0) return;
+        touched.current = true;
+        const seen = clicks.current;
+        if (seen.count === 0) seen.from = at;
+        seen.count += 1;
+        clearTimeout(seen.timer);
+        seen.timer = setTimeout(() => {
+            seen.count = 0;
+        }, 320);
+        if (seen.count === 2) return setAt(nextStop(seen.from));
+        if (seen.count >= 3) return setAt(0);
+        place(event);
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+    };
+
+    const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+        if (!event.currentTarget.hasPointerCapture?.(event.pointerId)) return;
+        setDragging(true);
+        place(event);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+        const step = event.shiftKey ? 10 : 2;
+        const moves: Record<string, number> = {
+            ArrowLeft: at - step,
+            ArrowUp: at - step,
+            ArrowRight: at + step,
+            ArrowDown: at + step,
+            PageUp: at - 10,
+            PageDown: at + 10,
+            Home: 0,
+            End: 100,
+        };
+        const next = moves[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        touched.current = true;
+        setAt(clamp(next));
+    };
+
     useEffect(() => {
-        const onMouseMove = (e: MouseEvent) => {
-            if (!isDragging.current || !containerRef.current) return;
-            const rect = containerRef.current.getBoundingClientRect();
-            const pct = isVerticalRef.current
-                ? ((e.clientY - rect.top) / rect.height) * 100
-                : ((e.clientX - rect.left) / rect.width) * 100;
-            setPosition(Math.max(0, Math.min(100, pct)));
-        };
-        const onTouchMove = (e: TouchEvent) => {
-            if (!isDragging.current || !containerRef.current || !e.touches.length) return;
-            const rect = containerRef.current.getBoundingClientRect();
-            const pct = isVerticalRef.current
-                ? ((e.touches[0].clientY - rect.top) / rect.height) * 100
-                : ((e.touches[0].clientX - rect.left) / rect.width) * 100;
-            setPosition(Math.max(0, Math.min(100, pct)));
-        };
-        const onUp = () => {
-            isDragging.current = false;
-        };
-
-        document.addEventListener('mousemove', onMouseMove);
-        document.addEventListener('touchmove', onTouchMove, { passive: true });
-        document.addEventListener('mouseup', onUp);
-        document.addEventListener('touchend', onUp);
+        const el = stage.current;
+        const seen = clicks.current;
+        if (!el || typeof IntersectionObserver === 'undefined') return;
+        if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
+        const timers: ReturnType<typeof setTimeout>[] = [];
+        const watch = new IntersectionObserver(
+            ([entry]) => {
+                if (!entry?.isIntersecting) return;
+                watch.disconnect();
+                const sway = (delay: number, offset: number) =>
+                    timers.push(setTimeout(() => !touched.current && setAt(clamp(rest + offset)), delay));
+                sway(450, 7);
+                sway(800, -4);
+                sway(1150, 0);
+            },
+            { threshold: 0.6 },
+        );
+        watch.observe(el);
         return () => {
-            document.removeEventListener('mousemove', onMouseMove);
-            document.removeEventListener('touchmove', onTouchMove);
-            document.removeEventListener('mouseup', onUp);
-            document.removeEventListener('touchend', onUp);
-            if (clickTimer.current) clearTimeout(clickTimer.current);
+            watch.disconnect();
+            timers.forEach(clearTimeout);
+            clearTimeout(seen.timer);
         };
-    }, []);
-
-    const clipBefore = isVertical ? `inset(0 0 ${100 - position}% 0)` : `inset(0 ${100 - position}% 0 0)`;
-
-    const handleStyle: React.CSSProperties = isVertical
-        ? { top: `${position}%`, left: 0, right: 0, width: '100%', height: '4px', transform: 'translateY(-50%)' }
-        : { left: `${position}%`, top: 0, bottom: 0, height: '100%', width: '4px', transform: 'translateX(-50%)' };
-
-    /* Container styles for height and cover mode */
-    const containerStyle = useMemo((): React.CSSProperties => {
-        const style: React.CSSProperties = {};
-        if (height) style.height = height;
-        return style;
-    }, [height]);
-
-    /* Image styles for cover mode with position */
-    const afterImgStyle = useMemo((): React.CSSProperties | undefined => {
-        if (imageFit !== 'cover') return undefined;
-        return { objectPosition: positionToCSS(afterPosition) };
-    }, [imageFit, afterPosition]);
-
-    const beforeImgStyle = useMemo((): React.CSSProperties | undefined => {
-        if (imageFit !== 'cover') return undefined;
-        return { objectPosition: positionToCSS(beforePosition) };
-    }, [imageFit, beforePosition]);
+    }, [rest]);
 
     if (!before && !after) return null;
 
-    const containerClasses = [
-        'otta-before-after__container',
-        // Opt out of Tailwind prose styles so `prose img` margins/border-radius don't affect inner images
-        'not-prose',
-        isVertical && 'otta-before-after__container--vertical',
-        imageFit === 'cover' && 'otta-before-after__container--cover',
-    ]
-        .filter(Boolean)
-        .join(' ');
-
+    const shown = Math.round(at);
     return (
-        <figure className={` not-prose otta-before-after`}>
+        <figure className={`${className} otta-compare not-prose`}>
             <div
-                ref={containerRef}
-                className={containerClasses}
-                style={containerStyle}
-                role="slider"
-                aria-label="Before and after comparison slider"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={Math.round(position)}
-                onMouseDown={handlePointerDown}
-                onTouchStart={handlePointerDown}
-                onClick={handleClick}
+                ref={stage}
+                className="otta-compare__stage"
+                data-orientation={vertical ? 'vertical' : 'horizontal'}
+                data-fit={cover ? 'cover' : 'contain'}
+                data-dragging={dragging || undefined}
+                style={{ '--otta-at': at, height: data?.height || undefined } as CSSProperties}
+                onPointerDown={onPointerDown}
+                onPointerMove={onPointerMove}
+                onPointerUp={() => setDragging(false)}
+                onPointerCancel={() => setDragging(false)}
             >
-                {/* After layer (bottom) */}
+                {/* After: the whole picture, underneath */}
                 {after && (
                     <img
                         {...after}
                         alt={afterLabel || 'After'}
-                        className="otta-before-after__after"
-                        style={afterImgStyle}
+                        className="otta-compare__after"
+                        style={cover ? { objectPosition: positionToCSS(data?.afterPosition) } : undefined}
                         draggable={false}
                     />
                 )}
 
-                {/* Before layer (clipped) */}
+                {/* Before: over it, cut at the line */}
                 {before && (
-                    <div className="otta-before-after__before" style={{ clipPath: clipBefore }}>
-                        <img {...before} alt={beforeLabel || 'Before'} style={beforeImgStyle} draggable={false} />
+                    <div className="otta-compare__before">
+                        <img
+                            {...before}
+                            alt={beforeLabel || 'Before'}
+                            style={cover ? { objectPosition: positionToCSS(data?.beforePosition) } : undefined}
+                            draggable={false}
+                        />
                     </div>
                 )}
 
-                {/* Labels: only render if the label has content */}
                 {beforeLabel && (
-                    <span className="otta-before-after__label otta-before-after__label--before">{beforeLabel}</span>
+                    <span
+                        className="otta-compare__label otta-compare__label--before"
+                        data-hidden={at < 16 || undefined}
+                    >
+                        {beforeLabel}
+                    </span>
                 )}
                 {afterLabel && (
-                    <span className="otta-before-after__label otta-before-after__label--after">{afterLabel}</span>
+                    <span className="otta-compare__label otta-compare__label--after" data-hidden={at > 84 || undefined}>
+                        {afterLabel}
+                    </span>
                 )}
 
-                {/* Drag handle */}
-                <div
-                    className="otta-before-after__handle"
-                    style={handleStyle}
-                    onMouseDown={handlePointerDown}
-                    onTouchStart={handlePointerDown}
-                />
+                <div className="otta-compare__line">
+                    <div
+                        className="otta-compare__grip"
+                        role="slider"
+                        tabIndex={0}
+                        aria-label="Compare before and after"
+                        aria-orientation={vertical ? 'vertical' : 'horizontal'}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={shown}
+                        aria-valuetext={`${shown}% ${beforeLabel || 'before'}`}
+                        onKeyDown={onKeyDown}
+                    >
+                        <Icon>
+                            <path d="M9 7l-5 5 5 5M15 7l5 5-5 5" />
+                        </Icon>
+                    </div>
+                </div>
             </div>
 
-            {caption && <figcaption className="otta-before-after__caption">{caption}</figcaption>}
+            {data?.caption && <figcaption className="otta-caption">{data.caption}</figcaption>}
         </figure>
     );
 };

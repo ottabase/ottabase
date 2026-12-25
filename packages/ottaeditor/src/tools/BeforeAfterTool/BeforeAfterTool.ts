@@ -203,7 +203,7 @@ export default class BeforeAfterTool implements BlockTool {
 
     private summary() {
         const sides = [this.data.before, this.data.after].filter(Boolean).length;
-        return sides === 2 ? `${this.data.orientation} · ${this.data.sliderPosition}%` : `${sides} of 2 images`;
+        return sides === 2 ? `${this.data.orientation}, ${this.data.sliderPosition}%` : `${sides} of 2 images`;
     }
 
     /* ── Stage: the live comparison the author drags ───────────────────────── */

@@ -6,7 +6,7 @@
 import type { BlockToolConstructable, InlineToolConstructable } from '@editorjs/editorjs';
 import CheckList from '@editorjs/checklist';
 import Delimiter from '@editorjs/delimiter';
-import Embed from '@editorjs/embed';
+import Embed from './tools/EmbedTool/EmbedTool';
 import Header from '@editorjs/header';
 import InlineCode from '@editorjs/inline-code';
 import LinkTool from '@editorjs/link';

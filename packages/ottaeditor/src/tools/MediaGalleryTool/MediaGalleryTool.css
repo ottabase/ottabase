@@ -1,6 +1,6 @@
 /* Gallery block: item rows and the items bar. Everything else is the kit. */
 
-.oe-gallery__bar {
+.oe-row.oe-gallery__bar {
     align-items: center;
     gap: 0.5rem;
 }
@@ -11,8 +11,8 @@
 
 .oe-gallery__item {
     display: grid;
-    grid-template-columns: 4.5rem minmax(0, 1fr);
-    gap: 0.75rem;
+    grid-template-columns: 5rem minmax(0, 1fr);
+    gap: 0.875rem;
     align-items: start;
 }
 
@@ -20,17 +20,16 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 4.5rem;
-    height: 4.5rem;
-    border-radius: var(--oe-radius-chip, calc(var(--radius) - 2px));
+    width: 5rem;
+    height: 5rem;
+    border-radius: var(--oe-radius-chip, calc(var(--radius) - 4px));
     object-fit: cover;
-    background: hsl(var(--background));
-    box-shadow: 0 0 0 1px hsl(var(--border));
+    background: var(--oe-tint, hsl(var(--muted)));
+    box-shadow: inset 0 0 0 1px hsl(var(--border));
 }
 
 .oe-gallery__thumb--kind {
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: 500;
-    letter-spacing: 0.025em;
     color: hsl(var(--muted-foreground));
 }

@@ -75,7 +75,7 @@ describe('MediaGalleryTool', () => {
             }),
         );
         expect(tool.save().items.map((i) => i.media)).toEqual([stored(7)]);
-        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('1 item · Grid');
+        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('1 item, Grid');
     });
 
     it('saves alt text per item and edits reach save()', () => {

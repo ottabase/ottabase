@@ -1,6 +1,6 @@
 /**
- * Every block the editor offers, described once: the name an author sees, what it is for, which
- * group it belongs to, and its icon. The toolbox order, the block palette, the shell headers and
+ * Every block the editor knows, described once: the name an author sees, what it is for, which
+ * group it belongs to, and its icon. A block is offered only where its tool is loaded. The toolbox order, the block palette, the shell headers and
  * the renamed Editor.js tools all read from this list, so a block is named the same way everywhere.
  */
 import { icon, toolbox, iconPath, type IconName } from './ui/icons';

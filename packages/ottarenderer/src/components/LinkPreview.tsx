@@ -1,4 +1,5 @@
 import { safeUrl, useLinkRel } from '../inline';
+import { Icon } from '../parts';
 import type { BlockRenderer } from '../types';
 
 /** @editorjs/link output: the URL plus whatever the preview endpoint returned */
@@ -20,7 +21,7 @@ const hostOf = (url: string) => {
     }
 };
 
-/** A link preview card: image, title, description and the site it points at. */
+/** A link preview card: title, description, the site it points at, and its picture. */
 const LinkPreview: BlockRenderer<LinkPreviewData> = ({ data }) => {
     const linkRel = useLinkRel();
     const href = safeUrl(data?.link);
@@ -30,13 +31,24 @@ const LinkPreview: BlockRenderer<LinkPreviewData> = ({ data }) => {
     const host = meta.site_name?.trim() || hostOf(href);
     return (
         <a className="otta-link-card" href={href} target="_blank" rel={linkRel(true)} data-has-image={!!image}>
-            {image && <img className="otta-link-card__image" src={image} alt="" loading="lazy" />}
+            {image && (
+                <span className="otta-link-card__image">
+                    <img src={image} alt="" loading="lazy" />
+                </span>
+            )}
             <span className="otta-link-card__body">
-                <span className="otta-link-card__title">{meta.title?.trim() || host}</span>
+                <span className="otta-link-card__title">
+                    <span>{meta.title?.trim() || host}</span>
+                </span>
                 {meta.description?.trim() && (
                     <span className="otta-link-card__description">{meta.description.trim()}</span>
                 )}
-                <span className="otta-link-card__host">{host}</span>
+                <span className="otta-link-card__host">
+                    {host}
+                    <Icon>
+                        <path d="M7 17 17 7M8.5 7H17v8.5" />
+                    </Icon>
+                </span>
             </span>
         </a>
     );

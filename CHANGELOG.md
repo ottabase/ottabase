@@ -70,6 +70,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   only).
 - **Small fixes to forms and lists**: a required text left empty says so in the words of its model, a table steps back
   when the rows of its last page are gone, and `ModelCrud` shows a search only for a model with a searchable field.
+- **The editor offers only blocks that are loaded.** `image` loads by default. The link preview block does not: it needs
+  a route that fetches any address, which a Worker cannot do safely. Markdown export covers columns, references and
+  links, and `@ottabase/ottaeditor/styles.css` is exported.
 - **`@ottabase/ottaorm`**: `collectTableSchemas` finds real tables, relations leave out soft-deleted rows.
 - **`@ottabase/utils`**: time zones under today's names (`Asia/Kolkata`), old ones still understood; `generateUUID()`
   gives a UUID; currencies use their own decimals.
@@ -93,6 +96,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`useFileUpload` keeps its limit when the list is full**, and removing a file stops its upload.
 - **Mails keep their links in plain text.** The text part dropped every address, so verify and reset mails had none.
   `renderEmail` takes a `preheader`, and sign-in mails say how many minutes the link works.
+- **Dark embeds are dark.** `@ottabase/ottarenderer`'s fallback tokens sat outside a layer and beat the theme's.
 - **`RealtimeClient.disconnect()` stays disconnected.** The closing socket's own event used to start a reconnect, and
   two calls to `connect()` opened two sockets.
 - **The auth client passes on the server's reason**: `code` and `fieldErrors` on refused sign-in, sign-up and magic

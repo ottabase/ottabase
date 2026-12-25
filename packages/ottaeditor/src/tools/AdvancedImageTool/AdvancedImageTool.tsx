@@ -178,7 +178,10 @@ export default class AdvancedImageTool implements BlockTool {
                 if (picked) return this.setImage(value, picked);
                 if (!value) return this.setStatus('');
                 if (typeof value !== 'string' || !this.isValidImageUrl(value))
-                    return this.setStatus('Enter a direct image URL (.jpg, .png, .webp, .gif, .svg).');
+                    return this.setStatus(
+                        'Enter the address of the image itself, ending in .jpg, .png, .webp, .gif or .svg.',
+                        true,
+                    );
                 this.setImage(value);
             },
         });
@@ -238,7 +241,7 @@ export default class AdvancedImageTool implements BlockTool {
             onCommit: (v) => {
                 const url = v.trim();
                 if (url && !this.isValidLinkUrl(url)) {
-                    this.setStatus('Link must start with https:// or /.');
+                    this.setStatus('A link starts with https:// or /.');
                     link.value = '';
                     this.update({ linkUrl: '' });
                 } else this.update({ linkUrl: url });
@@ -317,10 +320,13 @@ export default class AdvancedImageTool implements BlockTool {
         if (image) this.shell?.setMode('preview');
     }
 
-    private setStatus(text: string, error = false) {
+    /** What is going on under the image. `progress` draws how much of an upload has left. */
+    private setStatus(text: string, error = false, progress?: number) {
         if (!this.status) return;
         this.status.textContent = text;
         this.status.classList.toggle('oe-image__status--error', error);
+        this.status.classList.toggle('oe-image__status--sending', progress !== undefined);
+        this.status.style.setProperty('--sent', String((progress ?? 0) / 100));
     }
 
     private summary(): string {
@@ -329,21 +335,23 @@ export default class AdvancedImageTool implements BlockTool {
             this.data.aspectRatio && this.data.aspectRatio !== 'original' ? this.data.aspectRatio : '',
             this.data.stretched ? 'stretched' : '',
         ].filter(Boolean);
-        return parts.join(' · ') || 'original size';
+        return parts.join(', ') || 'original size';
     }
 
     // ── upload ──────────────────────────────────────────────────────────────
 
     async uploadFile(file: File) {
-        if (!validateFileType(file, ['image/*'])) return this.setStatus('Please choose an image file.', true);
-        this.setStatus('Uploading… 0%');
+        if (!validateFileType(file, ['image/*']))
+            return this.setStatus('That is not an image. Choose a JPG, PNG, WebP, GIF, SVG or AVIF.', true);
+        this.setStatus('Uploading, 0%', false, 0);
         try {
             const result = await uploadFile(file, {
                 endpoint: this.config.uploadEndpoint,
                 purpose: this.config.purpose,
                 maxFileSize: this.config.maxFileSize,
                 acceptedFileTypes: ['image/*'],
-                onProgress: (progress) => this.setStatus(`Uploading… ${progress}%`),
+                onProgress: (progress) =>
+                    this.setStatus(progress < 100 ? `Uploading, ${progress}%` : 'Storing it', false, progress),
                 onSuccess: (response) => {
                     // The stored file's view; content keeps its key, size and renditions, never its URL.
                     const view = response.file;
@@ -357,11 +365,11 @@ export default class AdvancedImageTool implements BlockTool {
                         alt: view.altText ?? undefined,
                     });
                 },
-                onError: (error) => this.setStatus(error.message || 'Upload failed.', true),
+                onError: (error) => this.setStatus(error.message || 'It did not upload. Try again in a moment.', true),
             });
-            if (!result.success) this.setStatus(result.error || 'Upload failed.', true);
+            if (!result.success) this.setStatus(result.error || 'It did not upload. Try again in a moment.', true);
         } catch {
-            this.setStatus('Upload failed.', true);
+            this.setStatus('It did not upload. Try again in a moment.', true);
         }
     }
 
@@ -416,7 +424,7 @@ export default class AdvancedImageTool implements BlockTool {
     }
 
     private pasteUrl(url: string) {
-        if (!this.isValidImageUrl(url)) return this.setStatus('That link is not a direct image URL.', true);
+        if (!this.isValidImageUrl(url)) return this.setStatus('That address is a page, not an image.', true);
         this.setImage(url);
     }
 

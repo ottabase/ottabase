@@ -1,7 +1,9 @@
-import { safeImageProps, sanitizeJsonForScript, sanitizeUrl } from '@ottabase/utils/sanitize';
 import type { FileSource } from '@ottabase/utils/media';
+import { safeImageProps, sanitizeJsonForScript, sanitizeUrl } from '@ottabase/utils/sanitize';
+import type { ReactNode } from 'react';
 import { useLinkRel } from '../inline';
 import { imageUrl } from '../media';
+import { Icon, Star } from '../parts';
 import type { BlockRenderer } from '../types';
 
 export type TestimonialVariant = 'card' | 'minimal' | 'featured' | 'quote-bubble' | 'side-by-side';
@@ -23,105 +25,94 @@ export interface TestimonialData {
     verified?: boolean;
 }
 
-// ─── Sub-components ──────────────────────────────────────────────────────────
-
 /** Renders 0-5 filled / empty stars */
 function StarRating({ rating }: { rating: number }) {
     const clamped = Math.min(5, Math.max(0, Math.round(rating)));
     return (
         <div className="otta-testimonial-stars" aria-label={`Rated ${clamped} out of 5`} role="img">
             {Array.from({ length: 5 }, (_, i) => (
-                <svg
+                <Star
                     key={i}
-                    xmlns="http://www.w3.org/2000/svg"
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill={i < clamped ? 'currentColor' : 'none'}
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    aria-hidden="true"
+                    fill={i < clamped ? 'full' : 'empty'}
                     className={i < clamped ? 'otta-testimonial-star--filled' : 'otta-testimonial-star--empty'}
-                >
-                    <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
-                </svg>
+                />
             ))}
         </div>
     );
 }
 
-/** Author attribution row — avatar + name + role + company */
-function AuthorAttribution({
-    authorName,
-    authorRole,
-    authorCompany,
-    authorAvatar,
+/** Who said it: portrait, name (a link when there is a source), and what they do. */
+function Author({
+    name,
+    role,
+    company,
+    avatar,
     sourceUrl,
     verified,
-    compact = false,
 }: {
-    authorName: string;
-    authorRole?: string;
-    authorCompany?: string;
-    authorAvatar?: string;
+    name: string;
+    role?: string;
+    company?: string;
+    avatar?: string;
     sourceUrl?: string;
-    verified?: boolean;
-    compact?: boolean;
+    verified: boolean;
 }) {
     const linkRel = useLinkRel();
-    const nameEl = sourceUrl ? (
-        <a href={sanitizeUrl(sourceUrl)} target="_blank" rel={linkRel(true)} className="otta-testimonial-name">
-            {authorName}
-        </a>
-    ) : (
-        <span className="otta-testimonial-name">{authorName}</span>
-    );
-
     return (
-        <div className={`otta-testimonial-author${compact ? ' otta-testimonial-author--compact' : ''}`}>
-            {authorAvatar && (
+        <div className="otta-testimonial-author">
+            {avatar && (
                 <img
-                    src={authorAvatar}
-                    alt={authorName}
+                    src={avatar}
+                    alt={name}
                     className="otta-testimonial-avatar"
-                    width={40}
-                    height={40}
+                    width={44}
+                    height={44}
                     loading="lazy"
                 />
             )}
             <div className="otta-testimonial-meta">
-                <span>
-                    {nameEl}
+                <span className="otta-testimonial-who">
+                    {sourceUrl ? (
+                        <a
+                            href={sanitizeUrl(sourceUrl)}
+                            target="_blank"
+                            rel={linkRel(true)}
+                            className="otta-testimonial-name"
+                        >
+                            {name}
+                        </a>
+                    ) : (
+                        <span className="otta-testimonial-name">{name}</span>
+                    )}
                     {verified && (
-                        <span className="otta-testimonial-verified" aria-label="Verified">
-                            ✓ Verified
+                        <span className="otta-testimonial-verified">
+                            <Icon>
+                                <circle cx="12" cy="12" r="9.5" />
+                                <path d="m8 12.5 2.8 2.8L16.2 9.5" />
+                            </Icon>
+                            Verified
                         </span>
                     )}
                 </span>
-                {(authorRole || authorCompany) && (
-                    <span className="otta-testimonial-sub">
-                        {[authorRole, authorCompany].filter(Boolean).join(' · ')}
-                    </span>
+                {(role || company) && (
+                    <span className="otta-testimonial-sub">{[role, company].filter(Boolean).join(', ')}</span>
                 )}
             </div>
         </div>
     );
 }
 
-// ─── Renderer ────────────────────────────────────────────────────────────────
-
 /**
- * Testimonial block renderer.
+ * Something somebody said about you. Five settings of the same words:
+ * - `card` (default): on a surface, rating first, the name under a hairline
+ * - `minimal`: the words and a name, nothing else
+ * - `featured`: a room of its own in the brand's deepest shade, set large
+ * - `quote-bubble`: one line round the words and down to who said them
+ * - `side-by-side`: who on the left, what on the right
  *
- * Three variants:
- * - `card` (default): Bordered card with avatar, attribution, quote, stars.
- * - `minimal`: Clean inline quote with minimal attribution — no border.
- * - `featured`: Full-width hero-style testimonial with large quote and optional logo.
- *
- * Emits `application/ld+json` Review structured data when rating is provided.
+ * Emits `application/ld+json` Review structured data when a rating is given.
  */
 const Testimonial: BlockRenderer<TestimonialData> = ({ data, className = '' }) => {
-    const linkRel = useLinkRel();
     const quote = data?.quote?.trim() ?? '';
     const authorName = data?.authorName?.trim() ?? '';
     const authorRole = data?.authorRole?.trim() || undefined;
@@ -131,8 +122,6 @@ const Testimonial: BlockRenderer<TestimonialData> = ({ data, className = '' }) =
     const companyLogo = safeImageProps(data?.companyLogo, '7.5rem');
     const rating = typeof data?.rating === 'number' && data.rating > 0 ? data.rating : undefined;
     const variant = data?.variant ?? 'card';
-    const sourceUrl = data?.sourceUrl?.trim() || undefined;
-    const verified = data?.verified ?? false;
 
     if (!quote || !authorName) {
         return null;
@@ -157,6 +146,106 @@ const Testimonial: BlockRenderer<TestimonialData> = ({ data, className = '' }) =
           }
         : null;
 
+    const author = (
+        <Author
+            name={authorName}
+            role={authorRole}
+            company={authorCompany}
+            avatar={authorAvatar}
+            sourceUrl={data?.sourceUrl?.trim() || undefined}
+            verified={data?.verified ?? false}
+        />
+    );
+    const stars = rating && <StarRating rating={rating} />;
+    const logo = companyLogo && (
+        <img
+            {...companyLogo}
+            alt={authorCompany ? `${authorCompany} logo` : 'Company logo'}
+            className="otta-testimonial-company-logo"
+            loading="lazy"
+        />
+    );
+    const words = (extra = '', tail?: ReactNode) => (
+        <blockquote className={`otta-testimonial-quote${extra}`} itemProp="reviewBody">
+            <p>{quote}</p>
+            {tail}
+        </blockquote>
+    );
+
+    const settings: Record<TestimonialVariant, { name: string; body: ReactNode }> = {
+        card: {
+            name: 'otta-testimonial-card',
+            body: (
+                <>
+                    {stars}
+                    {words()}
+                    <figcaption>
+                        {author}
+                        {logo}
+                    </figcaption>
+                </>
+            ),
+        },
+        minimal: {
+            name: 'otta-testimonial-minimal',
+            body: (
+                <>
+                    {words()}
+                    <figcaption>{author}</figcaption>
+                </>
+            ),
+        },
+        featured: {
+            name: 'otta-testimonial-featured',
+            body: (
+                <>
+                    {words(' otta-testimonial-quote--large')}
+                    <figcaption>
+                        {author}
+                        {(stars || logo) && (
+                            <div className="otta-testimonial-featured-right">
+                                {stars}
+                                {logo}
+                            </div>
+                        )}
+                    </figcaption>
+                </>
+            ),
+        },
+        'quote-bubble': {
+            name: 'otta-testimonial-bubble',
+            body: (
+                <>
+                    {words(
+                        '',
+                        <svg className="otta-testimonial-bubble__tail" viewBox="0 0 30 20" aria-hidden="true">
+                            {/* The fill hides the bubble's own edge; the stroke carries it round the tail */}
+                            <path stroke="none" d="M0 0H30C22 2 16 8 6 18.5 8 12 7 4 0 1.3z" />
+                            <path fill="none" d="M0 1.2C7 4 8 12 6 18.5 16 8 22 2.4 30 1.2" />
+                        </svg>,
+                    )}
+                    <figcaption>{author}</figcaption>
+                </>
+            ),
+        },
+        'side-by-side': {
+            name: 'otta-testimonial-side',
+            body: (
+                <>
+                    <div className="otta-testimonial-side-left">
+                        {author}
+                        {stars}
+                    </div>
+                    <div className="otta-testimonial-side-right">
+                        {words()}
+                        {logo}
+                    </div>
+                </>
+            ),
+        },
+    };
+    const setting = settings[variant];
+
     return (
         <>
             {structuredData && (
@@ -165,176 +254,13 @@ const Testimonial: BlockRenderer<TestimonialData> = ({ data, className = '' }) =
                     dangerouslySetInnerHTML={{ __html: sanitizeJsonForScript(structuredData) }}
                 />
             )}
-
-            {variant === 'card' && (
+            {setting && (
                 <figure
-                    className={`${className} not-prose otta-testimonial otta-testimonial-card`}
+                    className={`${className} not-prose otta-testimonial ${setting.name}`}
                     itemScope
                     itemType="https://schema.org/Review"
                 >
-                    {rating && <StarRating rating={rating} />}
-                    <blockquote className="otta-testimonial-quote" itemProp="reviewBody">
-                        <p>{quote}</p>
-                    </blockquote>
-                    <figcaption>
-                        <AuthorAttribution
-                            authorName={authorName}
-                            authorRole={authorRole}
-                            authorCompany={authorCompany}
-                            authorAvatar={authorAvatar}
-                            sourceUrl={sourceUrl}
-                            verified={verified}
-                        />
-                        {companyLogo && (
-                            <img
-                                {...companyLogo}
-                                alt={authorCompany ? `${authorCompany} logo` : 'Company logo'}
-                                className="otta-testimonial-company-logo"
-                                loading="lazy"
-                            />
-                        )}
-                    </figcaption>
-                </figure>
-            )}
-
-            {variant === 'minimal' && (
-                <figure
-                    className={`${className} not-prose otta-testimonial otta-testimonial-minimal`}
-                    itemScope
-                    itemType="https://schema.org/Review"
-                >
-                    <blockquote className="otta-testimonial-quote" itemProp="reviewBody">
-                        <p>{quote}</p>
-                    </blockquote>
-                    <figcaption>
-                        <AuthorAttribution
-                            authorName={authorName}
-                            authorRole={authorRole}
-                            authorCompany={authorCompany}
-                            authorAvatar={authorAvatar}
-                            sourceUrl={sourceUrl}
-                            verified={verified}
-                            compact
-                        />
-                    </figcaption>
-                </figure>
-            )}
-
-            {variant === 'featured' && (
-                <figure
-                    className={`${className} not-prose otta-testimonial otta-testimonial-featured`}
-                    itemScope
-                    itemType="https://schema.org/Review"
-                >
-                    {/* Large open-quote decoration rendered via CSS ::before */}
-                    <blockquote className="otta-testimonial-quote otta-testimonial-quote--large" itemProp="reviewBody">
-                        <p>{quote}</p>
-                    </blockquote>
-                    <figcaption className="otta-testimonial-featured-footer">
-                        <AuthorAttribution
-                            authorName={authorName}
-                            authorRole={authorRole}
-                            authorCompany={authorCompany}
-                            authorAvatar={authorAvatar}
-                            sourceUrl={sourceUrl}
-                            verified={verified}
-                        />
-                        <div className="otta-testimonial-featured-right">
-                            {rating && <StarRating rating={rating} />}
-                            {companyLogo && (
-                                <img
-                                    {...companyLogo}
-                                    alt={authorCompany ? `${authorCompany} logo` : 'Company logo'}
-                                    className="otta-testimonial-company-logo"
-                                    loading="lazy"
-                                />
-                            )}
-                        </div>
-                    </figcaption>
-                </figure>
-            )}
-
-            {/* Speech-bubble variant — similar to minimal but with a bubble border + pointer */}
-            {variant === 'quote-bubble' && (
-                <figure
-                    className={`${className} not-prose otta-testimonial otta-testimonial-bubble`}
-                    itemScope
-                    itemType="https://schema.org/Review"
-                >
-                    <blockquote className="otta-testimonial-quote" itemProp="reviewBody">
-                        <p>{quote}</p>
-                    </blockquote>
-                    <figcaption className="otta-testimonial-author">
-                        <AuthorAttribution
-                            authorName={authorName}
-                            authorRole={authorRole}
-                            authorCompany={authorCompany}
-                            authorAvatar={authorAvatar}
-                            sourceUrl={sourceUrl}
-                            verified={verified}
-                            compact
-                        />
-                    </figcaption>
-                </figure>
-            )}
-
-            {/* Side-by-side variant — avatar/author info on left, quote on right */}
-            {variant === 'side-by-side' && (
-                <figure
-                    className={`${className} not-prose otta-testimonial otta-testimonial-side`}
-                    itemScope
-                    itemType="https://schema.org/Review"
-                >
-                    <div className="otta-testimonial-side-left">
-                        {authorAvatar && (
-                            <img
-                                src={authorAvatar}
-                                alt={authorName}
-                                className="otta-testimonial-avatar"
-                                width={56}
-                                height={56}
-                                loading="lazy"
-                            />
-                        )}
-                        <div className="otta-testimonial-meta">
-                            {sourceUrl ? (
-                                <a
-                                    href={sanitizeUrl(sourceUrl)}
-                                    target="_blank"
-                                    rel={linkRel(true)}
-                                    className="otta-testimonial-name"
-                                >
-                                    {authorName}
-                                </a>
-                            ) : (
-                                <span className="otta-testimonial-name">{authorName}</span>
-                            )}
-                            {verified && (
-                                <span className="otta-testimonial-verified" aria-label="Verified">
-                                    ✓ Verified
-                                </span>
-                            )}
-                            {(authorRole || authorCompany) && (
-                                <span className="otta-testimonial-sub">
-                                    {[authorRole, authorCompany].filter(Boolean).join(' · ')}
-                                </span>
-                            )}
-                        </div>
-                        {rating && <StarRating rating={rating} />}
-                    </div>
-                    <div className="otta-testimonial-side-right">
-                        <blockquote className="otta-testimonial-quote" itemProp="reviewBody">
-                            <p>{quote}</p>
-                        </blockquote>
-                        {companyLogo && (
-                            <img
-                                {...companyLogo}
-                                alt={authorCompany ? `${authorCompany} logo` : 'Company logo'}
-                                className="otta-testimonial-company-logo"
-                                loading="lazy"
-                            />
-                        )}
-                    </div>
+                    {setting.body}
                 </figure>
             )}
         </>

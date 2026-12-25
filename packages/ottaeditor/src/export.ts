@@ -1,5 +1,7 @@
 import type { OutputData } from '@editorjs/editorjs';
 import { fileUrl, type FileSource } from '@ottabase/utils/media';
+import type { LayoutColumnData } from './tools/LayoutTool/LayoutTool';
+import type { ReferenceItem } from './tools/ReferencesTool/ReferencesTool';
 
 /**
  * Pretty-prints EditorJS OutputData as formatted JSON string
@@ -215,6 +217,35 @@ function blockToMarkdown(block: { type: string; data: Record<string, any> }): st
             return parts.join('\n\n') || '<!-- disclosure -->';
         }
 
+        case 'references':
+            // As the page shows them: an entry without an address is not finished
+            return (data.items || [])
+                .filter((item: ReferenceItem) => item.url?.trim())
+                .map((item: ReferenceItem, i: number) => {
+                    const by = [item.authors, item.year && `(${item.year})`].filter(Boolean).join(' ');
+                    const read = item.accessedDate && `${by ? `${by}, read` : 'Read'} ${item.accessedDate}`;
+                    const link = item.title ? `[${item.title}](${item.url})` : `<${item.url}>`;
+                    return `${i + 1}. ${[link, read || by, item.note].filter(Boolean).join('. ')}`;
+                })
+                .join('\n');
+
+        // Markdown has no columns: what they hold, in reading order
+        case 'layout':
+            return blocksToMarkdown(
+                (data.columns || []).flatMap((column: LayoutColumnData) => column.content?.blocks ?? []),
+            );
+
+        case 'linkTool': {
+            if (!data.link) return '';
+            const { title, description } = data.meta || {};
+            const link = title ? `[${title}](${data.link})` : `<${data.link}>`;
+            return description ? `${link}\n\n${description}` : link;
+        }
+
+        // A picker, not content: it is still here when nothing was chosen
+        case 'mediaLibrary':
+            return '';
+
         case 'map': {
             const url = data.url || data.embedUrl || '';
             return url ? `[View Map](${url})` : '<!-- map block: no URL -->';
@@ -315,7 +346,9 @@ function getAIDisclosureText(level: string, percent?: number): string {
  * Each block is separated by a blank line.
  */
 export function exportToMarkdown(data: OutputData): string {
-    if (!data?.blocks?.length) return '';
+    return blocksToMarkdown(data?.blocks ?? []);
+}
 
-    return data.blocks.map(blockToMarkdown).join('\n\n');
+function blocksToMarkdown(blocks: OutputData['blocks']): string {
+    return blocks.map(blockToMarkdown).filter(Boolean).join('\n\n');
 }

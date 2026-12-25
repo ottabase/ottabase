@@ -1,7 +1,7 @@
 // @ts-nocheck - EditorJS plugins have inconsistent type definitions
 import CheckList from '@editorjs/checklist';
 import Delimiter from '@editorjs/delimiter';
-import Embed from '@editorjs/embed';
+import Embed from './tools/EmbedTool/EmbedTool';
 import Header from '@editorjs/header';
 import InlineCode from '@editorjs/inline-code';
 import LinkTool from '@editorjs/link';
@@ -49,7 +49,7 @@ export const DEFAULT_PLUGIN_NAMES = {
     TABLE: 'table',
     WARNING: 'warning',
     DELIMITER: 'delimiter',
-    LINK_TOOL: 'linkTool',
+    IMAGE: 'image',
     EMBED: 'embed',
     RAW: 'raw',
     MARKER: 'Marker',
@@ -88,7 +88,7 @@ function buildLayoutNestedTools(): Record<string, any> {
         header: { class: Header, config: { levels: [1, 2, 3, 4, 5, 6], defaultLevel: 2 } },
         image: { class: AdvancedImageTool },
         delimiter: { class: Delimiter },
-        code: { class: CodeTool, config: { placeholder: 'Enter your code here…' } },
+        code: { class: CodeTool, config: { placeholder: 'Paste or type the code' } },
         list: { class: NestedList, config: { defaultStyle: 'unordered' } },
         checklist: { class: CheckList },
         table: { class: Table, config: { rows: 2, cols: 3 } },
@@ -98,14 +98,19 @@ function buildLayoutNestedTools(): Record<string, any> {
 
 /**
  * Default EditorJS plugins configuration
- * These plugins are pre-installed with ottaeditor and ready to use
+ * These plugins are pre-installed with ottaeditor and ready to use. Two blocks of the registry are not here, because
+ * they do nothing without a part only the app can give them; it adds them as `additionalPlugins`:
+ * - `mediaLibrary` (MediaLibraryTool) needs the app's media picker.
+ * - `linkTool` (LinkTool, a link preview) needs an `endpoint` that fetches whatever address an author types. A Worker
+ *   cannot tell that a public name leads to a private address (see @ottabase/utils/outbound-url), so Ottabase has no
+ *   such route.
  */
 const registeredPlugins: OttaEditorPlugin[] = [
     {
         name: DEFAULT_PLUGIN_NAMES.HEADER,
         tool: Header as any,
         config: {
-            placeholder: 'Enter a header',
+            placeholder: 'Heading',
             levels: [1, 2, 3, 4, 5, 6],
             defaultLevel: 2,
         } as any,
@@ -114,7 +119,7 @@ const registeredPlugins: OttaEditorPlugin[] = [
         name: DEFAULT_PLUGIN_NAMES.PARAGRAPH,
         tool: Paragraph as any,
         config: {
-            placeholder: 'Start writing your text...',
+            placeholder: 'Start writing, or press / for a block',
         } as any,
     },
     {
@@ -133,14 +138,14 @@ const registeredPlugins: OttaEditorPlugin[] = [
         name: DEFAULT_PLUGIN_NAMES.CODE,
         tool: CodeTool as any,
         config: {
-            placeholder: 'Enter your code here...',
+            placeholder: 'Paste or type the code',
         } as any,
     },
     {
         name: DEFAULT_PLUGIN_NAMES.QUOTE,
         tool: Quote as any,
         config: {
-            quotePlaceholder: 'Enter a quote',
+            quotePlaceholder: 'The words worth pulling out',
             captionPlaceholder: "Quote's author",
         } as any,
     },
@@ -166,11 +171,9 @@ const registeredPlugins: OttaEditorPlugin[] = [
         config: {},
     },
     {
-        name: DEFAULT_PLUGIN_NAMES.LINK_TOOL,
-        tool: LinkTool as any,
-        config: {
-            endpoint: '/api/link-preview', // Apps can override this
-        } as any,
+        name: DEFAULT_PLUGIN_NAMES.IMAGE,
+        tool: AdvancedImageTool as any,
+        config: {}, // Uploads to /api/files as `media`
     },
     {
         name: DEFAULT_PLUGIN_NAMES.EMBED,
@@ -181,7 +184,7 @@ const registeredPlugins: OttaEditorPlugin[] = [
         name: DEFAULT_PLUGIN_NAMES.RAW,
         tool: RawHtmlTool as any,
         config: {
-            placeholder: 'Enter raw HTML...',
+            placeholder: '<p>Your markup</p>',
         } as any,
     },
     {
@@ -218,7 +221,7 @@ const registeredPlugins: OttaEditorPlugin[] = [
         name: DEFAULT_PLUGIN_NAMES.SPOILER,
         tool: SpoilerTool as any,
         config: {
-            placeholder: 'Enter spoiler text...',
+            placeholder: 'What the reader should choose to see',
         } as any,
     },
     {
@@ -274,8 +277,8 @@ const registeredPlugins: OttaEditorPlugin[] = [
         name: DEFAULT_PLUGIN_NAMES.FAQ,
         tool: FaqTool as any,
         config: {
-            questionPlaceholder: 'Enter the question...',
-            answerPlaceholder: 'Enter the answer...',
+            questionPlaceholder: 'What people ask',
+            answerPlaceholder: 'The short answer',
             defaultStyle: 'accordion',
         } as any,
     },

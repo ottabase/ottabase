@@ -1,9 +1,9 @@
-import { safeImageProps } from '@ottabase/utils/sanitize';
+import { useClickOutside } from '@ottabase/ui';
 import type { FileSource } from '@ottabase/utils/media';
+import { safeImageProps } from '@ottabase/utils/sanitize';
+import { useCallback, useId, useRef, useState, type CSSProperties } from 'react';
 import { IMAGE_SIZES } from '../../media';
 import type { BlockRenderer } from '../../types';
-import { useClickOutside } from '@ottabase/ui';
-import { useCallback, useMemo, useRef, useState } from 'react';
 
 export interface HotspotItem {
     id: string;
@@ -57,98 +57,111 @@ export interface ImageHotspotsData {
 }
 
 /**
- * Renderer for the Image Hotspots block.
- * Displays an image with numbered hotspot markers that reveal tooltips on click.
+ * A picture with numbered points. Press a point, or its name under the picture, and a line leads from it to its
+ * note. One note at a time; Escape, a press elsewhere, or the same point again puts it away.
  */
 const ImageHotspots: BlockRenderer<ImageHotspotsData> = ({ data, className = '' }) => {
     const image = safeImageProps(data?.image, IMAGE_SIZES.column);
-    const alt = data?.alt || '';
-    const caption = data?.caption || '';
-    const hotspots = data?.hotspots || [];
-    const height = data?.height;
-    const imageFit = data?.imageFit || 'contain';
-    const imagePosition = data?.imagePosition;
+    const cover = data?.imageFit === 'cover';
+    const spots = data?.hotspots ?? [];
+    const base = useId();
+    const [open, setOpen] = useState<number | null>(null);
+    const stage = useRef<HTMLDivElement>(null);
+    const figure = useRef<HTMLElement>(null);
 
-    const [activeId, setActiveId] = useState<string | null>(null);
-    const containerRef = useRef<HTMLDivElement>(null);
-
-    const handleDotClick = useCallback((id: string) => {
-        setActiveId((prev) => (prev === id ? null : id));
-    }, []);
-
-    /* Close tooltip when clicking on image (not on dot/tooltip) */
-    const handleContainerClick = useCallback((e: React.MouseEvent) => {
-        const target = e.target as HTMLElement;
-        /* Only close if clicking directly on container or image, not on dots/tooltips */
-        if (
-            target.classList.contains('otta-image-hotspots__container') ||
-            target.classList.contains('otta-image-hotspots__image')
-        ) {
-            setActiveId(null);
-        }
-    }, []);
-
-    /* Close tooltip on outside click (listening only while one is open) */
-    useClickOutside(containerRef, () => setActiveId(null), activeId !== null);
-
-    /* Container styles for height and cover mode */
-    const containerStyle = useMemo((): React.CSSProperties => {
-        const style: React.CSSProperties = {};
-        if (height) style.height = height;
-        return style;
-    }, [height]);
-
-    /* Image styles for cover mode with position */
-    const imgStyle = useMemo((): React.CSSProperties | undefined => {
-        if (imageFit !== 'cover') return undefined;
-        return { objectPosition: positionToCSS(imagePosition) };
-    }, [imageFit, imagePosition]);
+    const close = useCallback(() => setOpen(null), []);
+    const toggle = (index: number) => setOpen((current) => (current === index ? null : index));
+    /* Listening only while a note is open */
+    useClickOutside(figure, close, open !== null);
 
     if (!image) return null;
 
-    const containerClasses = [
-        'otta-image-hotspots__container',
-        imageFit === 'cover' && 'otta-image-hotspots__container--cover',
-    ]
-        .filter(Boolean)
-        .join(' ');
+    const spot = open === null ? undefined : spots[open];
+    const at = (item: HotspotItem) => ({ '--otta-x': item.x, '--otta-y': item.y }) as CSSProperties;
+    // Below the point in the upper part of the picture, above it in the lower: the note stays by the picture
+    const side = spot && spot.y > 52 ? 'above' : 'below';
+    const nameOf = (item: HotspotItem, index: number) => item.title || `Point ${index + 1}`;
 
     return (
-        <figure className={` otta-image-hotspots not-prose`}>
-            <div ref={containerRef} className={containerClasses} style={containerStyle} onClick={handleContainerClick}>
-                <img {...image} alt={alt} className="otta-image-hotspots__image" style={imgStyle} draggable={false} />
+        <figure
+            ref={figure}
+            className={`${className} otta-hotspots not-prose`}
+            onKeyDown={(event) => {
+                if (event.key !== 'Escape' || open === null) return;
+                event.stopPropagation();
+                stage.current?.querySelectorAll<HTMLButtonElement>('.otta-hotspots__dot')[open]?.focus();
+                close();
+            }}
+        >
+            <div ref={stage} className="otta-hotspots__stage" data-open={spot ? '' : undefined}>
+                <div
+                    className="otta-hotspots__picture"
+                    data-fit={cover ? 'cover' : 'contain'}
+                    style={data?.height ? { height: data.height } : undefined}
+                    onClick={close}
+                >
+                    <img
+                        {...image}
+                        alt={data?.alt || ''}
+                        className="otta-hotspots__image"
+                        style={cover ? { objectPosition: positionToCSS(data?.imagePosition) } : undefined}
+                        draggable={false}
+                    />
+                </div>
 
-                {hotspots.map((hs, idx) => (
-                    <div
-                        key={hs.id || idx}
-                        className={`otta-image-hotspots__dot${activeId === hs.id ? ' otta-image-hotspots__dot--active' : ''}`}
-                        style={{ left: `${hs.x}%`, top: `${hs.y}%` }}
-                        role="button"
-                        aria-expanded={activeId === hs.id}
-                        aria-label={hs.title || `Hotspot ${idx + 1}`}
-                        tabIndex={0}
-                        onClick={() => handleDotClick(hs.id)}
-                        onKeyDown={(e) => {
-                            if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault();
-                                handleDotClick(hs.id);
-                            }
-                        }}
+                {spots.map((item, index) => (
+                    <button
+                        key={item.id || index}
+                        type="button"
+                        className="otta-hotspots__dot"
+                        style={{ left: `${item.x}%`, top: `${item.y}%` }}
+                        aria-expanded={open === index}
+                        aria-controls={open === index ? `${base}-note` : undefined}
+                        aria-label={`${index + 1}. ${nameOf(item, index)}`}
+                        onClick={() => toggle(index)}
                     >
-                        <span className="otta-image-hotspots__dot-number">{idx + 1}</span>
-
-                        {/* Tooltip */}
-                        {activeId === hs.id && (hs.title || hs.content) && (
-                            <div className="otta-image-hotspots__tooltip" role="tooltip">
-                                {hs.title && <strong className="otta-image-hotspots__tooltip-title">{hs.title}</strong>}
-                                {hs.content && <p className="otta-image-hotspots__tooltip-content">{hs.content}</p>}
-                            </div>
-                        )}
-                    </div>
+                        {index + 1}
+                    </button>
                 ))}
+
+                {spot && (spot.title || spot.content) && (
+                    <>
+                        <span
+                            key={`lead-${open}`}
+                            className="otta-hotspots__lead"
+                            data-side={side}
+                            style={at(spot)}
+                            aria-hidden="true"
+                        />
+                        <div
+                            key={`note-${open}`}
+                            id={`${base}-note`}
+                            className="otta-hotspots__note"
+                            data-side={side}
+                            style={at(spot)}
+                            role="status"
+                        >
+                            {spot.title && <strong className="otta-hotspots__title">{spot.title}</strong>}
+                            {spot.content && <p className="otta-hotspots__text">{spot.content}</p>}
+                        </div>
+                    </>
+                )}
             </div>
 
-            {caption && <figcaption className="otta-image-hotspots__caption">{caption}</figcaption>}
+            {spots.length > 1 && (
+                <ul className="otta-hotspots__key">
+                    {spots.map((item, index) => (
+                        <li key={item.id || index}>
+                            <button type="button" aria-pressed={open === index} onClick={() => toggle(index)}>
+                                <b>{index + 1}</b>
+                                {nameOf(item, index)}
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+            )}
+
+            {data?.caption && <figcaption className="otta-caption">{data.caption}</figcaption>}
         </figure>
     );
 };

@@ -120,7 +120,7 @@ export default class FaqTool implements BlockTool {
     private summary(): string {
         const n = this.savedItems().length;
         const style = this.data.style === 'flat' ? 'flat' : 'accordion';
-        return n === 0 ? style : `${n} ${n === 1 ? 'question' : 'questions'} · ${style}`;
+        return n === 0 ? style : `${n} ${n === 1 ? 'question' : 'questions'}, ${style}`;
     }
 
     private previewData(): Record<string, unknown> {

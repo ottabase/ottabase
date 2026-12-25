@@ -285,7 +285,7 @@ export default class ReviewTool implements BlockTool {
 
     private summary(): string {
         const rating = this.data.rating > 0 ? `${this.data.rating}/${this.data.maxStars}` : 'unrated';
-        return this.data.compact ? `${rating} · compact` : rating;
+        return this.data.compact ? `${rating}, compact` : rating;
     }
 
     private previewData(): Record<string, unknown> {

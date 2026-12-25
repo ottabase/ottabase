@@ -528,6 +528,70 @@ describe('Export Utilities', () => {
             expect(md).toContain('![Photo 2](https://example.com/2.jpg)');
         });
 
+        const one = (type: string, data: Record<string, unknown>) =>
+            exportToMarkdown({ time: 0, blocks: [{ id: '1', type, data }], version: '2.30.0' });
+
+        it('writes the columns of a layout one after the other', () => {
+            const column = (...blocks: Array<{ type: string; data: Record<string, unknown> }>) => ({
+                content: { time: 0, blocks, version: '2.30.0' },
+            });
+            expect(
+                one('layout', {
+                    preset: '1-1-1',
+                    columns: [
+                        column(
+                            { type: 'header', data: { text: 'Left', level: 2 } },
+                            { type: 'paragraph', data: { text: 'One <b>bold</b> word' } },
+                        ),
+                        { content: { blocks: [] } },
+                        column({ type: 'list', data: { style: 'unordered', items: ['a', 'b'] } }),
+                    ],
+                }),
+            ).toBe('## Left\n\nOne **bold** word\n\n- a\n- b');
+            expect(one('layout', { preset: '1-1' })).toBe('');
+        });
+
+        it('writes references as a numbered list, without the ones that have no address', () => {
+            expect(
+                one('references', {
+                    style: 'numbered',
+                    items: [
+                        {
+                            id: 'a',
+                            url: 'https://example.com/paper',
+                            title: 'On bread',
+                            authors: 'Rao, A.',
+                            year: '2024',
+                            accessedDate: '2026-01-02',
+                            note: 'The oven chapter',
+                        },
+                        { id: 'b', url: ' ' },
+                        { id: 'c', url: 'https://example.com/plain' },
+                    ],
+                }),
+            ).toBe(
+                '1. [On bread](https://example.com/paper). Rao, A. (2024), read 2026-01-02. The oven chapter\n' +
+                    '2. <https://example.com/plain>',
+            );
+            expect(one('references', {})).toBe('');
+        });
+
+        it('writes a link preview as its link and description', () => {
+            const link = 'https://example.com/bread';
+            expect(
+                one('linkTool', {
+                    link,
+                    meta: { title: 'Bread', description: 'How to bake', image: { url: '/x.png' } },
+                }),
+            ).toBe(`[Bread](${link})\n\nHow to bake`);
+            expect(one('linkTool', { link, meta: {} })).toBe(`<${link}>`);
+            expect(one('linkTool', {})).toBe('');
+        });
+
+        it('leaves out a library picker nobody used', () => {
+            expect(one('mediaLibrary', {})).toBe('');
+        });
+
         it('should handle unknown block types', () => {
             const data: OutputData = {
                 time: 0,

@@ -1,7 +1,9 @@
 import { type MediaKind, type MediaViewerItem } from '@ottabase/medialibrary';
 import { MediaPreview, useMediaLightboxRegistration } from '@ottabase/medialibrary/react';
 import type { FileSource } from '@ottabase/utils/media';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { IMAGE_SIZES, safeSource, sourceId, viewerUrls } from '../media';
+import { Icon } from '../parts';
 import type { BlockRenderer } from '../types';
 
 export type MediaGalleryLayoutPreset = 'grid-balanced' | 'grid-featured' | 'masonry' | 'filmstrip' | 'mosaic';
@@ -28,7 +30,7 @@ export interface MediaGalleryData {
 const normalizeItem = (item: MediaGalleryItem): MediaViewerItem | null => {
     const source = safeSource(item?.media);
     if (!source) return null;
-    const urls = viewerUrls(source);
+    const urls = viewerUrls(source, item.mediaKind || (item.mimeType?.startsWith('video/') ? 'video' : 'image'));
     const title = item.title || urls.url.substring(urls.url.lastIndexOf('/') + 1);
 
     return {
@@ -43,158 +45,221 @@ const normalizeItem = (item: MediaGalleryItem): MediaViewerItem | null => {
     };
 };
 
-const layoutClassByPreset: Record<MediaGalleryLayoutPreset, string> = {
-    'grid-balanced': 'md:grid-cols-2 lg:grid-cols-3',
-    'grid-featured': 'md:grid-cols-2 lg:grid-cols-4',
-    // True masonry: CSS columns so items in each column stack at natural image heights
-    masonry: 'sm:columns-2 lg:columns-3',
-    filmstrip:
-        'grid-flow-col auto-cols-[82%] sm:auto-cols-[56%] lg:auto-cols-[34%] overflow-x-auto snap-x snap-mandatory pb-2',
-    mosaic: 'md:grid-cols-3',
-};
+/** How many pictures go in each row, so that no row is a lone leftover beside a hole. */
+function rowsOf(count: number, layout: MediaGalleryLayoutPreset): number[] {
+    if (count <= 3) return [count];
+    // Four with a lead: the lead across the top, the other three under it
+    if (count === 4 && layout === 'grid-featured') return [1, 3];
+    const wanted = (row: number) => {
+        if (layout === 'grid-featured') return row === 0 ? 3 : 4;
+        if (layout === 'mosaic') return row % 2 === 0 ? 2 : 3;
+        return 3;
+    };
+    const rows: number[] = [];
+    let left = count;
+    while (left > 0) {
+        let take = Math.min(left, wanted(rows.length));
+        // One would be left on its own: leave it a neighbour, or take it in
+        if (left - take === 1) take += take > 2 ? -1 : 1;
+        rows.push(take);
+        left -= take;
+    }
+    return rows;
+}
 
-interface MediaGalleryItemCardProps {
+/** Each picture's width in twelfths. Every row adds up to twelve. */
+export function gallerySpans(count: number, layout: MediaGalleryLayoutPreset): number[] {
+    const mixed = layout === 'mosaic' || layout === 'grid-featured';
+    let pairs = 0;
+    return rowsOf(count, layout).flatMap((size, row) => {
+        if (size === 1) return [12];
+        // Wide and narrow, then narrow and wide
+        if (size === 2) return mixed ? (pairs++ % 2 === 0 ? [8, 4] : [4, 8]) : [6, 6];
+        if (size === 3) return mixed && row === 0 ? [6, 3, 3] : [4, 4, 4];
+        return [3, 3, 3, 3];
+    });
+}
+
+/** On a phone: pairs, and with an odd number the first picture takes a row to itself. */
+const phoneSpan = (count: number, index: number) => (count % 2 === 1 && index === 0 ? 12 : 6);
+
+const FILL =
+    '!border-0 !rounded-none h-full w-full [&_img]:!my-0 [&_img]:!h-full [&_img]:!w-full [&_img]:!object-cover [&_img]:block [&_video]:!my-0 [&_video]:!h-full [&_video]:!w-full [&_video]:!object-cover [&_video]:block';
+const NATURAL =
+    '!border-0 !rounded-none w-full [&_img]:!my-0 [&_img]:!h-auto [&_img]:!w-full [&_img]:block [&_video]:!my-0 [&_video]:!h-auto [&_video]:!w-full [&_video]:block';
+
+function Tile({
+    item,
+    index,
+    natural = false,
+    style,
+}: {
     item: MediaViewerItem;
     index: number;
-    layout: MediaGalleryLayoutPreset;
-}
-
-function getLayoutItemClass(layout: MediaGalleryLayoutPreset, index: number): string {
-    if (layout === 'grid-featured' && index === 0) {
-        return 'aspect-video md:col-span-2 lg:col-span-2';
-    }
-
-    // Items 1 and 2 share the same row as the featured tile at lg (4-col).
-    // aspect-auto removes the fixed ratio so CSS grid's default stretch aligns
-    // them to the row height set by the featured item.
-    if (layout === 'grid-featured' && (index === 1 || index === 2)) {
-        return 'aspect-[4/3] lg:aspect-auto';
-    }
-
-    if (layout === 'filmstrip') {
-        return 'aspect-video snap-start';
-    }
-
-    // masonry: no aspect ratio — natural image height determines item height
-    if (layout === 'masonry') {
-        return '';
-    }
-
-    if (layout === 'mosaic') {
-        // Item 0 (every 5th): wide featured tile spanning 2 cols.
-        if (index % 5 === 0) return 'aspect-[2.05/1] md:col-span-2';
-        // Item 1: companion tile beside the wide one. At md+ it stretches to
-        // match the wide tile's row height; at mobile it reverts to landscape.
-        if (index % 5 === 1) return 'aspect-[4/3] md:aspect-auto';
-        // Items 2-4: body row — all the same aspect for consistent row height.
-        return 'aspect-[4/3]';
-    }
-
-    return 'aspect-[4/3]';
-}
-
-function MediaGalleryItemCard({ item, index, layout }: MediaGalleryItemCardProps) {
-    const isMasonry = layout === 'masonry';
-    const { open: openLightbox, isEnabled: hasLightbox } = useMediaLightboxRegistration(
-        `media-gallery-${item.id || index}`,
-        item,
-    );
-    // Masonry items: break-inside-avoid + mb-3 for column gap; no fixed aspect ratio.
-    // All other layouts: aspect class from getLayoutItemClass.
-    const layoutItemClass = isMasonry ? 'break-inside-avoid mb-3' : getLayoutItemClass(layout, index);
-
-    return (
-        <div
-            className={`overflow-hidden rounded-lg bg-background ring-1 ring-border focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring ${layoutItemClass} ${hasLightbox ? 'cursor-pointer' : ''}`}
-            role={hasLightbox ? 'button' : 'presentation'}
-            tabIndex={hasLightbox ? 0 : -1}
-            onClick={() => {
-                if (hasLightbox) {
-                    openLightbox();
-                }
-            }}
-            onKeyDown={(event) => {
-                if (!hasLightbox) {
-                    return;
-                }
-                if (event.key === 'Enter' || event.key === ' ') {
-                    event.preventDefault();
-                    openLightbox();
-                }
-            }}
-        >
+    /** The picture's own height (masonry), rather than its frame's */
+    natural?: boolean;
+    style?: CSSProperties;
+}) {
+    const { open, isEnabled } = useMediaLightboxRegistration(`media-gallery-${item.id || index}`, item);
+    const inside = (
+        <>
             <MediaPreview
                 item={item}
                 mode="tile"
                 sizes={IMAGE_SIZES.galleryTile}
-                className={
-                    isMasonry
-                        ? // Natural image height: w-full, h-auto so images determine card height
-                          '!border-0 !rounded-none w-full [&_img]:!my-0 [&_img]:!h-auto [&_img]:!w-full [&_img]:!object-cover [&_img]:block [&_video]:!my-0 [&_video]:!h-auto [&_video]:!w-full [&_video]:block'
-                        : // Fixed-height tile: h-full fills the aspect-ratio container
-                          '!border-0 !rounded-none h-full w-full [&_img]:!my-0 [&_img]:!h-full [&_img]:!w-full [&_img]:!object-cover [&_img]:block [&_video]:!my-0 [&_video]:!h-full [&_video]:!w-full [&_video]:!object-cover [&_video]:block'
-                }
+                className={natural ? NATURAL : FILL}
                 fit="cover"
                 controls={false}
             />
-            {item.caption && (
-                <div className="border-t border-border/60 px-3 py-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                    {item.caption}
-                </div>
+            {item.caption && <span className="otta-gallery__note">{item.caption}</span>}
+        </>
+    );
+    return (
+        <div className="otta-gallery__tile" style={style}>
+            {isEnabled ? (
+                <button
+                    type="button"
+                    className="otta-gallery__open"
+                    aria-label={`Open ${item.caption || item.altText || `picture ${index + 1}`}`}
+                    onClick={() => open()}
+                >
+                    {inside}
+                </button>
+            ) : (
+                <div className="otta-gallery__open">{inside}</div>
             )}
         </div>
     );
 }
 
-const MediaGallery: BlockRenderer<MediaGalleryData> = ({ data, className = '' }) => {
-    if (!data) {
-        return <></>;
-    }
+/** One row pulled sideways, with a line under it that says how far along you are. */
+function Filmstrip({ label, children }: { label: string; children: ReactNode }) {
+    const strip = useRef<HTMLDivElement>(null);
+    const [place, setPlace] = useState({ at: 0, share: 1 });
 
-    const items = (data.items || []).map(normalizeItem).filter((item): item is MediaViewerItem => item !== null);
-    if (items.length === 0) {
-        return <></>;
-    }
+    const measure = useCallback(() => {
+        const el = strip.current;
+        if (!el || !el.scrollWidth) return;
+        const room = el.scrollWidth - el.clientWidth;
+        setPlace({ at: room > 0 ? Math.min(1, el.scrollLeft / room) : 0, share: el.clientWidth / el.scrollWidth });
+    }, []);
 
-    const layout = data.layout || 'grid-balanced';
-    const layoutClass = layoutClassByPreset[layout];
-    const hasTitle = Boolean(data.title);
-    const hasCaption = Boolean(data.caption);
-    const isFilmstrip = layout === 'filmstrip';
-    // Masonry uses CSS columns layout; filmstrip and all others use CSS grid
-    const isMasonry = layout === 'masonry';
-    const containerClass = isMasonry ? `gap-3 ${layoutClass}` : `grid grid-cols-1 gap-3 ${layoutClass}`;
+    useEffect(() => {
+        measure();
+        const el = strip.current;
+        if (!el || typeof ResizeObserver === 'undefined') return;
+        const sizes = new ResizeObserver(measure);
+        sizes.observe(el);
+        return () => sizes.disconnect();
+    }, [measure]);
+
+    const pull = (direction: 1 | -1) => {
+        const el = strip.current;
+        if (!el) return;
+        const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+        el.scrollBy({ left: direction * el.clientWidth * 0.8, behavior: calm ? 'auto' : 'smooth' });
+    };
 
     return (
-        <figure className={`${className} not-prose rounded-xl bg-muted/40 p-4`}>
-            {hasTitle && (
-                <h4 className="mb-3 text-[0.9375rem] font-semibold text-center text-foreground">{data.title}</h4>
+        <>
+            <div
+                ref={strip}
+                className="otta-gallery__strip grid grid-flow-col auto-cols-max gap-2 overflow-x-auto"
+                tabIndex={0}
+                role="group"
+                aria-label={label}
+                onScroll={measure}
+            >
+                {children}
+            </div>
+            {place.share < 0.995 && (
+                <div
+                    className="otta-gallery__reel"
+                    style={{ '--otta-at': place.at, '--otta-share': place.share } as CSSProperties}
+                >
+                    <span className="otta-gallery__track" aria-hidden="true" />
+                    <button
+                        type="button"
+                        className="otta-gallery__step"
+                        aria-label="Back along the strip"
+                        disabled={place.at <= 0.005}
+                        onClick={() => pull(-1)}
+                    >
+                        <Icon>
+                            <path d="M19 12H5M11 6l-6 6 6 6" />
+                        </Icon>
+                    </button>
+                    <button
+                        type="button"
+                        className="otta-gallery__step"
+                        aria-label="Further along the strip"
+                        disabled={place.at >= 0.995}
+                        onClick={() => pull(1)}
+                    >
+                        <Icon>
+                            <path d="M5 12h14M13 6l6 6-6 6" />
+                        </Icon>
+                    </button>
+                </div>
             )}
+        </>
+    );
+}
 
-            {/* Filmstrip: wrap in a positioned container so the right-edge fade stays fixed while items scroll */}
-            <div className={isFilmstrip ? 'relative' : undefined}>
-                <div className={containerClass}>
+const MediaGallery: BlockRenderer<MediaGalleryData> = ({ data, className = '' }) => {
+    const items = (data?.items || []).map(normalizeItem).filter((item): item is MediaViewerItem => item !== null);
+    if (items.length === 0) return null;
+
+    const layout = data.layout || 'grid-balanced';
+    const spans = gallerySpans(items.length, layout);
+    const key = (item: MediaViewerItem, index: number) => `${item.id}-${index}`;
+
+    return (
+        <figure className={`${className} otta-gallery not-prose`} data-layout={layout}>
+            {data.title && <p className="otta-gallery__title">{data.title}</p>}
+
+            {layout === 'filmstrip' ? (
+                <Filmstrip label={data.title || data.caption || 'Pictures'}>
                     {items.map((item, index) => (
-                        <MediaGalleryItemCard key={`${item.id}-${index}`} item={item} index={index} layout={layout} />
+                        <Tile
+                            key={key(item, index)}
+                            item={item}
+                            index={index}
+                            // Frames of one height, each as wide as its picture is
+                            style={{
+                                height: 'clamp(12rem, 46vw, 20rem)',
+                                aspectRatio: item.width && item.height ? `${item.width} / ${item.height}` : '3 / 2',
+                                maxWidth: '84vw',
+                                scrollSnapAlign: 'start',
+                            }}
+                        />
+                    ))}
+                </Filmstrip>
+            ) : layout === 'masonry' ? (
+                <div className="otta-gallery__columns">
+                    {items.map((item, index) => (
+                        <Tile key={key(item, index)} item={item} index={index} natural />
                     ))}
                 </div>
-
-                {/* Filmstrip affordance: right-edge gradient signals horizontal overflow */}
-                {isFilmstrip && (
-                    <>
-                        <div
-                            className="pointer-events-none absolute inset-y-0 right-0 w-10 bg-linear-to-l from-background to-transparent"
-                            aria-hidden="true"
+            ) : (
+                <div className="otta-gallery__rows" data-count={items.length}>
+                    {items.map((item, index) => (
+                        <Tile
+                            key={key(item, index)}
+                            item={item}
+                            index={index}
+                            style={
+                                {
+                                    '--otta-span': spans[index],
+                                    '--otta-span-sm': phoneSpan(items.length, index),
+                                } as CSSProperties
+                            }
                         />
-                    </>
-                )}
-            </div>
-
-            {hasCaption && (
-                <figcaption className="mt-3 text-center text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                    {data.caption}
-                </figcaption>
+                    ))}
+                </div>
             )}
+
+            {data.caption && <figcaption className="otta-caption">{data.caption}</figcaption>}
         </figure>
     );
 };

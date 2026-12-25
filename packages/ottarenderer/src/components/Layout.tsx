@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { BlockList } from '../scope';
 import type { Block, BlockRenderer } from '../types';
 
@@ -13,31 +14,38 @@ export interface LayoutData {
     columns?: LayoutColumnData[];
 }
 
-/** Preset → column widths in percent */
-const PRESET_WIDTHS: Record<LayoutPreset, number[]> = {
-    '1-1': [50, 50],
-    '1-3': [25, 75],
-    '3-1': [75, 25],
-    '1-2': [33, 67],
-    '2-1': [67, 33],
-    '1-1-1': [33, 33, 34],
+/** Preset → each column's share of the row. Shares, not percentages: the gap comes out of them first. */
+const PRESET_SHARES: Record<LayoutPreset, number[]> = {
+    '1-1': [1, 1],
+    '1-3': [1, 3],
+    '3-1': [3, 1],
+    '1-2': [1, 2],
+    '2-1': [2, 1],
+    '1-1-1': [1, 1, 1],
 };
 
 /**
  * Multi-column layout. Columns render through the enclosing OttaRenderer's scope, so nested blocks
- * use the same renderers and share the document's heading ids.
+ * use the same renderers and share the document's heading ids. On a narrow screen they stack.
  */
 const Layout: BlockRenderer<LayoutData> = ({ data }) => {
-    const preset = data?.preset && PRESET_WIDTHS[data.preset] ? data.preset : '1-1';
+    const preset = data?.preset && PRESET_SHARES[data.preset] ? data.preset : '1-1';
     const columns = data?.columns ?? [];
     if (!columns.length) return null;
-    const widths = PRESET_WIDTHS[preset];
+    const shares = PRESET_SHARES[preset];
+    const tracks = shares.map((share) => `minmax(0, ${share}fr)`).join(' ');
     return (
-        <div className="otta-layout not-prose" data-layout-preset={preset} data-col-count={widths.length} role="group">
-            {widths.map((width, idx) => {
+        <div
+            className="otta-layout not-prose"
+            data-layout-preset={preset}
+            data-col-count={shares.length}
+            role="group"
+            style={{ '--otta-columns': tracks } as CSSProperties}
+        >
+            {shares.map((_, idx) => {
                 const blocks = columns[idx]?.content?.blocks ?? [];
                 return (
-                    <div key={idx} className="otta-layout__column" style={{ flexBasis: `${width}%` }} data-col={idx}>
+                    <div key={idx} className="otta-layout__column" data-col={idx}>
                         {blocks.length > 0 ? (
                             <BlockList blocks={blocks} />
                         ) : (

@@ -42,9 +42,9 @@ describe('Testimonial Renderer', () => {
             expect(screen.getByText('Jane Doe')).toBeTruthy();
         });
 
-        it('should render role and company separated by ·', () => {
+        it('should render role and company as one phrase', () => {
             render(<Testimonial data={baseData} />);
-            expect(screen.getByText('CTO · Techcorp')).toBeTruthy();
+            expect(screen.getByText('CTO, Techcorp')).toBeTruthy();
         });
 
         it('should render the card wrapper with otta-testimonial-card class', () => {

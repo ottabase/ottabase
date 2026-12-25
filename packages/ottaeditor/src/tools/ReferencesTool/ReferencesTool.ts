@@ -174,7 +174,7 @@ export default class ReferencesTool implements BlockTool {
     private summary(): string {
         const n = this.save().items.length;
         const style = this.data.style === 'footnote' ? 'footnotes' : 'numbered';
-        return n === 0 ? style : `${n} ${n === 1 ? 'source' : 'sources'} · ${style}`;
+        return n === 0 ? style : `${n} ${n === 1 ? 'source' : 'sources'}, ${style}`;
     }
 
     private previewData(): Record<string, unknown> {

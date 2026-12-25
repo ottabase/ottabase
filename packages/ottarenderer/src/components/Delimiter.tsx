@@ -7,7 +7,7 @@ export interface DelimiterData {
     lineThickness?: number;
 }
 
-/** A section break: three quiet dots, a short dash, or a hairline of the chosen width. */
+/** A section break: the line with one loop in it, a short dash, or a hairline of the chosen width. */
 const Delimiter: BlockRenderer<DelimiterData> = ({ data }) => {
     const style = data?.style === 'dash' || data?.style === 'line' ? data.style : 'star';
     const width = style === 'line' && data?.lineWidth ? `${Math.min(100, Math.max(8, data.lineWidth))}%` : undefined;

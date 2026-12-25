@@ -1,7 +1,7 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { configureMedia } from '@ottabase/utils/media';
 import { describe, expect, it, vi } from 'vitest';
-import MediaGallery from './MediaGallery';
+import MediaGallery, { gallerySpans, type MediaGalleryLayoutPreset } from './MediaGallery';
 
 type PreviewItem = { mediaKind: string; title: string | null; previewUrl?: string; srcSet?: string | null };
 
@@ -83,29 +83,51 @@ describe('MediaGallery Renderer', () => {
         expect(figcaption?.textContent).toBe('Gallery caption');
     });
 
-    it('renders filmstrip scroll affordance (right-edge fade overlay)', () => {
-        const { container } = render(
-            <MediaGallery
-                data={{
-                    layout: 'filmstrip',
-                    items: [
-                        { media: 'https://cdn.example.com/a.jpg', title: 'A', mediaKind: 'image' },
-                        { media: 'https://cdn.example.com/b.jpg', title: 'B', mediaKind: 'image' },
-                    ],
-                }}
-            />,
-        );
+    it('says how far along the filmstrip you are, and moves it, only when it is longer than the page', () => {
+        const data = {
+            layout: 'filmstrip' as const,
+            title: 'Test strip',
+            items: ['a', 'b', 'c'].map((name) => ({
+                media: `https://cdn.example.com/${name}.jpg`,
+                title: name,
+                mediaKind: 'image' as const,
+            })),
+        };
+        const width = (name: 'scrollWidth' | 'clientWidth', value: number) =>
+            vi.spyOn(Element.prototype, name, 'get').mockReturnValue(value);
 
-        // Positioned wrapper should exist for filmstrip
-        const wrapper = container.querySelector('.relative');
-        expect(wrapper).toBeTruthy();
+        const whole = [width('scrollWidth', 600), width('clientWidth', 600)];
+        const { unmount } = render(<MediaGallery data={data} />);
+        expect(screen.getByRole('group', { name: 'Test strip' }).tabIndex).toBe(0);
+        expect(screen.queryByRole('button', { name: 'Further along the strip' })).toBeNull();
+        unmount();
+        whole.forEach((spy) => spy.mockRestore());
 
-        // Right-edge fade gradient overlay
-        const fade = wrapper?.querySelector('[aria-hidden="true"]');
-        expect(fade?.className).toContain('bg-linear-to-l');
+        const longer = [width('scrollWidth', 1800), width('clientWidth', 600)];
+        const scrollBy = vi.fn();
+        Element.prototype.scrollBy = scrollBy as never;
+        render(<MediaGallery data={data} />);
+        expect((screen.getByRole('button', { name: 'Back along the strip' }) as HTMLButtonElement).disabled).toBe(true);
+        fireEvent.click(screen.getByRole('button', { name: 'Further along the strip' }));
+        expect(scrollBy).toHaveBeenCalledWith(expect.objectContaining({ left: 480 }));
+        longer.forEach((spy) => spy.mockRestore());
+    });
 
-        // No scroll hint text (gradient provides the affordance)
-        expect(container.textContent).not.toContain('scroll');
+    it('fills every row, whatever the number of pictures', () => {
+        const layouts: MediaGalleryLayoutPreset[] = ['mosaic', 'grid-balanced', 'grid-featured'];
+        for (const layout of layouts) {
+            for (let count = 1; count <= 24; count++) {
+                const spans = gallerySpans(count, layout);
+                expect(spans, `${layout} ${count}`).toHaveLength(count);
+                let row = 0;
+                for (const span of spans) {
+                    row += span;
+                    expect(row, `${layout} ${count}`).toBeLessThanOrEqual(12);
+                    if (row === 12) row = 0;
+                }
+                expect(row, `${layout} with ${count} leaves a hole`).toBe(0);
+            }
+        }
     });
 
     it('passes through className prop', () => {

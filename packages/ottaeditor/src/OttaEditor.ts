@@ -1,6 +1,6 @@
 import EditorJS, { OutputData } from '@editorjs/editorjs';
 import { toolNames } from './blocks';
-import type { IOttaEditor, OttaEditorConfig, OttaEditorPlugin, OttaEditorTools } from './types';
+import type { IOttaEditor, OttaEditorConfig, OttaEditorPlugin, OttaEditorToolConfig, OttaEditorTools } from './types';
 import type { UndoRedoState } from './undo-redo';
 import { UndoRedoManager } from './undo-redo';
 
@@ -40,6 +40,15 @@ export class OttaEditor implements IOttaEditor {
                 config: plugin.config,
             };
         });
+
+        // The paragraph tool's own placeholder outranks Editor.js's, so the host's has to be handed to it
+        const paragraph = tools.paragraph as OttaEditorToolConfig | undefined;
+        if (this.config.placeholder && paragraph && typeof paragraph === 'object') {
+            tools.paragraph = {
+                ...paragraph,
+                config: { ...paragraph.config, placeholder: this.config.placeholder },
+            };
+        }
 
         // Initialize undo/redo manager
         this.undoRedoManager = new UndoRedoManager({
@@ -108,6 +117,11 @@ export class OttaEditor implements IOttaEditor {
         return typeof this.config.holder === 'string'
             ? document.getElementById(this.config.holder)
             : this.config.holder;
+    }
+
+    /** Whether `insertBlock(type)` works here: a plugin or the config brought the tool, or Editor.js has it itself. */
+    hasBlock(type: string): boolean {
+        return this.plugins.has(type) || Boolean(this.config.tools?.[type]) || type === 'paragraph';
     }
 
     /**

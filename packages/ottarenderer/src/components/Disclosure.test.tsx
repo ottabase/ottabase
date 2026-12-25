@@ -31,7 +31,7 @@ describe('Disclosure Renderer', () => {
     describe('AI Disclosure', () => {
         it('should render AI disclosure section for slight level', () => {
             render(<Disclosure data={{ aiEnabled: true, aiLevel: 'slight' }} />);
-            expect(screen.getByText('AI Content Notice')).toBeTruthy();
+            expect(screen.getByText('Made with AI')).toBeTruthy();
             expect(screen.getByText(/light editing/i)).toBeTruthy();
         });
 
@@ -65,7 +65,7 @@ describe('Disclosure Renderer', () => {
     describe('Sponsored Disclosure', () => {
         it('should render preset sponsored text', () => {
             render(<Disclosure data={{ sponsoredEnabled: true, sponsoredType: 'preset' }} />);
-            expect(screen.getByText('Sponsored Content')).toBeTruthy();
+            expect(screen.getByText('Sponsored')).toBeTruthy();
             expect(screen.getByText(PRESET_SPONSORED)).toBeTruthy();
         });
 
@@ -103,22 +103,22 @@ describe('Disclosure Renderer', () => {
                     }}
                 />,
             );
-            expect(screen.getByText('AI Content Notice')).toBeTruthy();
-            expect(screen.getByText('Sponsored Content')).toBeTruthy();
+            expect(screen.getByText('Made with AI')).toBeTruthy();
+            expect(screen.getByText('Sponsored')).toBeTruthy();
             // Combined header label
             expect(screen.getByText('Disclosures')).toBeTruthy();
         });
     });
 
     describe('Header Label', () => {
-        it('should show "AI Disclosure" when only AI is active', () => {
+        it('should show "AI disclosure" when only AI is active', () => {
             render(<Disclosure data={{ aiEnabled: true, aiLevel: 'slight' }} />);
-            expect(screen.getByText('AI Disclosure')).toBeTruthy();
+            expect(screen.getByText('AI disclosure')).toBeTruthy();
         });
 
-        it('should show "Sponsored Disclosure" when only sponsored is active', () => {
+        it('should show "Sponsored disclosure" when only sponsored is active', () => {
             render(<Disclosure data={{ sponsoredEnabled: true, sponsoredType: 'preset' }} />);
-            expect(screen.getByText('Sponsored Disclosure')).toBeTruthy();
+            expect(screen.getByText('Sponsored disclosure')).toBeTruthy();
         });
 
         it('should show "Disclosures" when both are active', () => {

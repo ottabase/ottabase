@@ -153,7 +153,7 @@ export default class TestimonialTool implements BlockTool {
 
     private summary(): string {
         const variant = VARIANTS.find((v) => v.value === this.data.variant)?.label ?? this.data.variant;
-        return this.data.rating > 0 ? `${variant} · ${this.data.rating}/5` : variant;
+        return this.data.rating > 0 ? `${variant}, ${this.data.rating}/5` : variant;
     }
 
     private previewData(): Record<string, unknown> {

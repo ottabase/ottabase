@@ -136,41 +136,30 @@ const Map: BlockRenderer<MapData> = ({ data, className = '' }) => {
 
     // Apply inversion only when dark theme is requested for providers without dark tiles (Google)
     const shouldInvert = theme === 'dark' && provider === 'gmaps';
-
-    const themeLabel =
-        provider === 'gmaps'
-            ? 'Google Maps'
-            : theme === 'satellite' || theme === 'terrain'
-              ? 'OpenStreetMap (Cycle)'
-              : 'OpenStreetMap';
+    const providerName = provider === 'gmaps' ? 'Google Maps' : 'OpenStreetMap';
+    const captionEl = caption && (
+        <figcaption className="otta-caption" itemProp="name">
+            {caption}
+        </figcaption>
+    );
 
     if (!embedUrl) {
         return (
             <figure className={`${className} otta-map not-prose`} itemScope itemType="https://schema.org/Map">
-                <div className="relative rounded-xl bg-muted/40 p-4 text-sm text-muted-foreground">
-                    <p className="mb-1 text-[0.9375rem] font-semibold text-foreground">Map preview unavailable</p>
-                    <p className="mb-3 leading-relaxed">
-                        The link could not be embedded safely. You can still open it in a new tab.
-                    </p>
+                <div className="otta-map__missing">
+                    <p>Map preview unavailable</p>
+                    <p>This link cannot be shown safely on the page. You can still open it in a new tab.</p>
                     <a
                         href={sanitizeUrl(url)}
                         target="_blank"
                         rel={linkRel(true)}
-                        className="inline-flex items-center gap-2 text-primary hover:underline"
+                        className="otta-link otta-map__open"
                         itemProp="url"
                     >
                         Open map
                     </a>
                 </div>
-
-                {caption && (
-                    <figcaption
-                        className="mt-2 text-center text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground"
-                        itemProp="name"
-                    >
-                        {caption}
-                    </figcaption>
-                )}
+                {captionEl}
             </figure>
         );
     }
@@ -178,40 +167,28 @@ const Map: BlockRenderer<MapData> = ({ data, className = '' }) => {
     return (
         <figure className={`${className} otta-map not-prose`} itemScope itemType="https://schema.org/Map">
             <div
-                className="relative rounded-xl overflow-hidden border border-border/60"
+                className="otta-map__frame"
                 style={shouldInvert ? { filter: 'invert(90%) hue-rotate(180deg)' } : undefined}
             >
                 <iframe
                     src={embedUrl}
                     width="100%"
                     height={height}
-                    style={{ display: 'block', border: 'none' }}
                     loading="lazy"
                     allowFullScreen
                     referrerPolicy="no-referrer-when-downgrade"
-                    title={caption || `${themeLabel} map`}
-                    aria-label={caption || `Interactive ${themeLabel} map`}
+                    title={caption || `${providerName} map`}
+                    aria-label={caption || `Interactive ${providerName} map`}
                     itemProp="url"
                 />
             </div>
-
-            {caption && (
-                <figcaption
-                    className="mt-2 text-center text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground"
-                    itemProp="name"
-                >
-                    {caption}
-                </figcaption>
-            )}
-
-            {/* Noscript fallback */}
-            <noscript>
-                <p className="text-sm text-muted-foreground">
-                    <a href={sanitizeUrl(url)} target="_blank" rel={linkRel(true)}>
-                        {caption || 'View map'}
-                    </a>
-                </p>
-            </noscript>
+            <div className="otta-map__foot">
+                {captionEl || <span />}
+                {/* A map in a column is a glimpse: this is the way to the whole of it, scripts or not */}
+                <a href={sanitizeUrl(url)} target="_blank" rel={linkRel(true)} className="otta-link otta-map__open">
+                    Open in {providerName}
+                </a>
+            </div>
         </figure>
     );
 };

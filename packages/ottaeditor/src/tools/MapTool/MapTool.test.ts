@@ -77,7 +77,7 @@ describe('MapTool', () => {
         fireEvent.input(screen.getByLabelText('Zoom'), { target: { value: '8' } });
         fireEvent.input(screen.getByLabelText('Caption'), { target: { value: 'HQ' } });
         expect(tool.save()).toMatchObject({ theme: 'terrain', height: 500, zoom: 8, caption: 'HQ' });
-        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('OpenStreetMap · 500px');
+        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('OpenStreetMap, 500px');
     });
 
     it('validates on the presence of a URL', () => {

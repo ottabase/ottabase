@@ -2,7 +2,7 @@
  * The block shell: the frame every custom block lives in.
  *
  *   ┌ oe-block ─────────────────────────────────────────────────────────┐
- *   │ [icon] Title · summary                        [ Edit | Preview ]  │  header
+ *   │ [icon] Title  summary                         [ Edit | Preview ]  │  header
  *   │ fields (edit mode)   or   the block as it will publish (preview)  │
  *   └───────────────────────────────────────────────────────────────────┘
  *
@@ -13,6 +13,7 @@
 import { OttaRenderer } from '@ottabase/ottarenderer';
 import { createRoot, type Root } from 'react-dom/client';
 import { blockMeta } from '../blocks';
+import type { IconName } from './icons';
 import { h, iconEl, segment } from './kit';
 
 export type ShellMode = 'edit' | 'preview';
@@ -20,6 +21,9 @@ export type ShellMode = 'edit' | 'preview';
 export interface BlockShellOptions {
     /** Editor.js block type; also the renderer key used for the preview */
     type: string;
+    /** What the header calls the block. Needed by a block of your own, which has no entry in `BLOCKS`. */
+    title?: string;
+    icon?: IconName;
     /** Start mode. Default: preview when `hasContent`, else edit. */
     mode?: ShellMode;
     hasContent?: boolean;
@@ -47,6 +51,7 @@ export class BlockShell {
         const meta = blockMeta(opts.type);
         this.type = opts.type;
         this.onModeChange = opts.onModeChange;
+        const icon = opts.icon ?? meta?.icon;
         const previewable = opts.previewable ?? true;
         this.mode = opts.mode ?? (previewable && opts.hasContent ? 'preview' : 'edit');
 
@@ -54,8 +59,8 @@ export class BlockShell {
         const title = h(
             'div',
             { className: 'oe-block__title' },
-            meta ? iconEl(meta.icon) : null,
-            h('span', { className: 'oe-block__name' }, meta?.title ?? opts.type),
+            icon ? iconEl(icon) : null,
+            h('span', { className: 'oe-block__name' }, opts.title ?? meta?.title ?? opts.type),
             this.summaryEl,
         );
         const modes = previewable

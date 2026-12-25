@@ -50,7 +50,7 @@ export default class CTATool implements BlockTool {
         this.api = api;
         this.config = config || {};
         this.data = {
-            text: data?.text || 'Get Started',
+            text: data?.text || 'Get started',
             url: data?.url || '',
             style: data?.style || this.config.defaultStyle || 'primary',
             alignment: data?.alignment || this.config.defaultAlignment || 'center',
@@ -121,7 +121,7 @@ export default class CTATool implements BlockTool {
 
     private summary(): string {
         const style = STYLES.find((s) => s.value === this.data.style)?.label ?? this.data.style;
-        return `${style} · ${this.data.alignment}`;
+        return `${style}, ${this.data.alignment}`;
     }
 
     private previewData(): Record<string, unknown> {

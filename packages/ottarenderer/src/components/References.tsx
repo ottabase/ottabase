@@ -21,7 +21,7 @@ export interface ReferencesData {
 
 // ─── Sub-component ───────────────────────────────────────────────────────────
 
-/** Renders a single reference entry in academic bibliography style. */
+/** One entry: what it is, then who wrote it and when, then why it is here. */
 function ReferenceEntry({
     item,
     index,
@@ -42,30 +42,22 @@ function ReferenceEntry({
                 {label}
             </span>
             <span className="otta-references-body">
-                {item.authors && <span className="otta-references-authors">{item.authors}</span>}
-                {item.year && <span className="otta-references-year"> ({item.year})</span>}
-                {(item.authors || item.year) && '. '}
-                {item.title ? (
-                    <a
-                        href={sanitizeUrl(item.url)}
-                        target="_blank"
-                        rel={linkRel(true)}
-                        className="otta-references-link"
-                    >
-                        {item.title}
-                    </a>
-                ) : (
-                    <a
-                        href={sanitizeUrl(item.url)}
-                        target="_blank"
-                        rel={linkRel(true)}
-                        className="otta-references-link"
-                    >
-                        {urlDisplay}
-                    </a>
+                <a href={sanitizeUrl(item.url)} target="_blank" rel={linkRel(true)} className="otta-references-link">
+                    {item.title || urlDisplay}
+                </a>
+                {(item.authors || item.year || item.accessedDate) && (
+                    <span className="otta-references-by">
+                        {item.authors && <span className="otta-references-authors">{item.authors}</span>}
+                        {item.year && <span className="otta-references-year"> ({item.year})</span>}
+                        {item.accessedDate && (
+                            <span className="otta-references-accessed">
+                                {item.authors || item.year ? ', read ' : 'Read '}
+                                {item.accessedDate}
+                            </span>
+                        )}
+                    </span>
                 )}
-                {item.accessedDate && <span className="otta-references-accessed"> (accessed {item.accessedDate})</span>}
-                {item.note && <span className="otta-references-note"> — {item.note}</span>}
+                {item.note && <span className="otta-references-note">{item.note}</span>}
             </span>
         </li>
     );
@@ -76,9 +68,8 @@ function ReferenceEntry({
 /**
  * References block renderer.
  *
- * Renders an academic-style bibliography list.
- * - `numbered` (default): renders `[1] Authors (Year). Title. URL`
- * - `footnote`: renders with superscript-style numbering
+ * - `numbered` (default): a ruled list, `[1]` in the margin
+ * - `footnote`: smaller and unruled, with plain numbers
  */
 const References: BlockRenderer<ReferencesData> = ({ data, className = '' }) => {
     const items = data?.items ?? [];

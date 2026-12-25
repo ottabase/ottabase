@@ -1,18 +1,14 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import MediaEmbed from './MediaEmbed';
 
-// Mock MediaPreview to avoid pulling in the full medialibrary
+// The viewer is @ottabase/medialibrary's own business; here a block only registers with it
+const lightbox = vi.hoisted(() => ({ open: vi.fn(), isEnabled: false, items: [] as unknown[] }));
 vi.mock('@ottabase/medialibrary/react', () => ({
-    MediaPreview: ({ item, mode }: { item: { mediaKind: string; title: string | null }; mode: string }) => (
-        <div data-testid="media-preview" data-kind={item.mediaKind} data-mode={mode}>
-            {item.title ?? 'untitled'}
-        </div>
-    ),
-    useMediaLightboxRegistration: () => ({
-        open: vi.fn(),
-        isEnabled: false,
-    }),
+    useMediaLightboxRegistration: (_id: string, item: unknown) => {
+        lightbox.items.push(item);
+        return { open: lightbox.open, isEnabled: lightbox.isEnabled };
+    },
 }));
 
 describe('MediaEmbed Renderer', () => {
@@ -29,26 +25,45 @@ describe('MediaEmbed Renderer', () => {
     });
 
     describe('Basic rendering', () => {
-        it('should render a figure with MediaPreview for video', () => {
-            render(
-                <MediaEmbed
-                    data={{
-                        media: 'https://cdn.example.com/clip.mp4',
-                        title: 'Demo Video',
-                        mediaKind: 'video',
-                        mimeType: 'video/mp4',
-                    }}
-                />,
-            );
+        const film = {
+            media: 'https://cdn.example.com/clip.mp4',
+            title: 'Demo Video',
+            mediaKind: 'video',
+            mimeType: 'video/mp4',
+        };
 
-            const preview = screen.getByTestId('media-preview');
-            expect(preview.getAttribute('data-kind')).toBe('video');
-            expect(preview.getAttribute('data-mode')).toBe('detail');
-            expect(preview.textContent).toBe('Demo Video');
+        it('shows a film as its own first frame with one named way to play it', () => {
+            const { container } = render(<MediaEmbed data={film} />);
+            const video = container.querySelector('video')!;
+            expect(container.querySelector('figure')!.dataset.kind).toBe('video');
+            // The file is never its own poster: a player given one draws an empty strip
+            expect(video.getAttribute('poster')).toBeNull();
+            expect(video.getAttribute('src')).toBe('https://cdn.example.com/clip.mp4#t=0.1');
+            expect(video.controls).toBe(false);
+            expect(screen.getByRole('button', { name: 'Play Demo Video' })).toBeTruthy();
+            expect(screen.getByText('Demo Video')).toBeTruthy();
         });
 
-        it('should render a figure with MediaPreview for audio', () => {
-            render(
+        it('hands over to the player once it is started', () => {
+            const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+            const { container } = render(<MediaEmbed data={film} />);
+            fireEvent.click(screen.getByRole('button', { name: 'Play Demo Video' }));
+            expect(play).toHaveBeenCalledTimes(1);
+            expect(container.querySelector('video')!.controls).toBe(true);
+            expect(screen.queryByRole('button', { name: 'Play Demo Video' })).toBeNull();
+            play.mockRestore();
+        });
+
+        it('offers the larger view of a film only where a viewer is there to open it', () => {
+            lightbox.isEnabled = true;
+            render(<MediaEmbed data={film} />);
+            fireEvent.click(screen.getByRole('button', { name: 'Open larger' }));
+            expect(lightbox.open).toHaveBeenCalledTimes(1);
+            lightbox.isEnabled = false;
+        });
+
+        it('gives sound its name and a player', () => {
+            const { container } = render(
                 <MediaEmbed
                     data={{
                         media: 'https://cdn.example.com/song.mp3',
@@ -58,16 +73,28 @@ describe('MediaEmbed Renderer', () => {
                     }}
                 />,
             );
-
-            const preview = screen.getByTestId('media-preview');
-            expect(preview.getAttribute('data-kind')).toBe('audio');
+            expect(screen.getByText('My Song')).toBeTruthy();
+            expect(container.querySelector('audio')!.getAttribute('src')).toBe('https://cdn.example.com/song.mp3');
         });
 
-        it('should default mediaKind to "other" when not provided', () => {
-            render(<MediaEmbed data={{ media: 'https://cdn.example.com/file.bin' }} />);
+        it('names a file, says what it is, and downloads it', () => {
+            render(<MediaEmbed data={{ media: 'https://cdn.example.com/guide.pdf', mediaKind: 'pdf' }} />);
+            expect(screen.getByText('guide.pdf')).toBeTruthy();
+            expect(screen.getByText('PDF document')).toBeTruthy();
+            const link = screen.getByRole('link', { name: 'Download' });
+            expect(link.getAttribute('href')).toBe('https://cdn.example.com/guide.pdf');
+            expect(link.hasAttribute('download')).toBe(true);
+        });
 
-            const preview = screen.getByTestId('media-preview');
-            expect(preview.getAttribute('data-kind')).toBe('other');
+        it('treats a kind nobody named as a file', () => {
+            render(<MediaEmbed data={{ media: 'https://cdn.example.com/file.bin' }} />);
+            expect(screen.getByText('File')).toBeTruthy();
+            expect(screen.getByRole('link', { name: 'Download' })).toBeTruthy();
+        });
+
+        it('draws nothing for an address that is not safe to load', () => {
+            const { container } = render(<MediaEmbed data={{ media: 'javascript:alert(1)', mediaKind: 'video' }} />);
+            expect(container.innerHTML).toBe('');
         });
     });
 
@@ -98,15 +125,6 @@ describe('MediaEmbed Renderer', () => {
     });
 
     describe('CSS classes', () => {
-        it('should have border on the figure element', () => {
-            const { container } = render(
-                <MediaEmbed data={{ media: 'https://cdn.example.com/clip.mp4', mediaKind: 'video' }} />,
-            );
-
-            const figure = container.querySelector('figure');
-            expect(figure?.className).toContain('border-border');
-        });
-
         it('should pass through className prop', () => {
             const { container } = render(
                 <MediaEmbed

@@ -1,17 +1,16 @@
-/* "From library" picker row */
+/* "From library": one line that asks for a file */
 
 .oe-picker {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 0.75rem;
-    margin: 0.5rem 0;
-    padding: 0.75rem 1rem;
-    border: 1px dashed hsl(var(--border));
-    border-radius: var(--oe-radius, calc(var(--radius) + 4px));
-    background: var(--oe-tint, hsl(var(--muted) / 0.4));
-    color: hsl(var(--muted-foreground));
+    padding: 0.75rem 0.75rem 0.75rem 1.125rem;
+    border: 1px dashed var(--oe-edge, hsl(var(--border)));
+    border-radius: var(--oe-radius, var(--radius));
+    background: var(--oe-surface, hsl(var(--background)));
     font-size: var(--text-sm, 0.875rem);
+    color: hsl(var(--muted-foreground));
 }
 
 .oe-picker__text {

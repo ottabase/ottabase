@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/ottaeditor",
     "version": "1.0.0",
-    "description": "A flexible EditorJS wrapper with easy plugin management for Ottabase applications",
+    "description": "The block editor, on Editor.js.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",
@@ -10,7 +10,8 @@
             "types": "./dist/index.d.ts",
             "import": "./dist/index.mjs",
             "require": "./dist/index.js"
-        }
+        },
+        "./styles.css": "./dist/index.css"
     },
     "files": [
         "dist",

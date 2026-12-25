@@ -61,22 +61,8 @@ const Faq: BlockRenderer<FaqData> = ({ data, className = '' }) => {
                             <details key={`${item.question}-${index}`} className="otta-faq-item" role="listitem">
                                 <summary className="otta-faq-question">
                                     <span className="otta-faq-question-text">{item.question}</span>
-                                    <span className="otta-faq-chevron" aria-hidden="true">
-                                        {/* CSS-only rotate chevron */}
-                                        <svg
-                                            xmlns="http://www.w3.org/2000/svg"
-                                            width="16"
-                                            height="16"
-                                            viewBox="0 0 24 24"
-                                            fill="none"
-                                            stroke="currentColor"
-                                            strokeWidth="2"
-                                            strokeLinecap="round"
-                                            strokeLinejoin="round"
-                                        >
-                                            <path d="m6 9 6 6 6-6" />
-                                        </svg>
-                                    </span>
+                                    {/* A plus whose upright folds down: drawn by the stylesheet */}
+                                    <span className="otta-faq-mark" aria-hidden="true" />
                                 </summary>
                                 {item.answer && <p className="otta-faq-answer">{item.answer}</p>}
                             </details>

@@ -19,6 +19,7 @@ import {
     type MediaSelection,
 } from '../../ui/kit';
 import { BlockShell } from '../../ui/shell';
+import './MediaGalleryTool.css';
 
 export type MediaGalleryLayoutPreset = 'grid-balanced' | 'grid-featured' | 'masonry' | 'filmstrip' | 'mosaic';
 
@@ -293,14 +294,14 @@ export default class MediaGalleryTool implements BlockTool {
         const atMax = n >= this.maxItems;
         if (this.countEl)
             this.countEl.textContent =
-                n === 0 ? '' : atMax ? `${n} / ${this.maxItems} · maximum reached` : `${n} / ${this.maxItems}`;
+                n === 0 ? '' : atMax ? `${n} / ${this.maxItems}, maximum reached` : `${n} / ${this.maxItems}`;
         if (this.addBtn) this.addBtn.disabled = atMax;
     }
 
     private summary() {
         const n = this.data.items.length;
         const layout = LAYOUTS.find((l) => l.value === this.data.layout)?.label ?? this.data.layout;
-        return `${n} ${n === 1 ? 'item' : 'items'} · ${layout}`;
+        return `${n} ${n === 1 ? 'item' : 'items'}, ${layout}`;
     }
 
     save(): MediaGalleryData {

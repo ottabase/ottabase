@@ -1,4 +1,5 @@
 import { Inline } from '../inline';
+import { Icon } from '../parts';
 import type { BlockRenderer } from '../types';
 
 export interface ChecklistItem {
@@ -6,21 +7,14 @@ export interface ChecklistItem {
     checked: boolean;
 }
 
-/** The read-only check box shared by Checklist and checklist-style List. */
+/** The read-only check shared by Checklist and checklist-style List. */
 export function CheckMark({ checked }: { checked: boolean }) {
     return (
         <span className="otta-check" data-checked={checked} aria-hidden="true">
             {checked && (
-                <svg
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                >
-                    <path d="m5 12 5 5L20 7" />
-                </svg>
+                <Icon strokeWidth="3.5">
+                    <path d="m5 12.5 4.5 4.5L19 7.5" />
+                </Icon>
             )}
         </span>
     );

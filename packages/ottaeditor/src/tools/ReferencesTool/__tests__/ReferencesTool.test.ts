@@ -73,7 +73,7 @@ describe('ReferencesTool', () => {
                 },
             ],
         });
-        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('2 sources · footnotes');
+        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('2 sources, footnotes');
     });
 
     it('edits through the kit: style, fields, add and reorder', () => {

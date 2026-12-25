@@ -1,41 +1,66 @@
 /**
  * @ottabase/ottarenderer — Stylesheet
  *
- * One typography contract for everything the renderer emits. Colours, radii, shadows, motion and
- * the type scale come from the design tokens (@ottabase/ui styles/ui.css, or a Brand Engine
- * theme); the `:where(:root)` block below only gives a themeless page sane defaults at zero
- * specificity, so any loaded theme wins.
+ * One typography contract for everything the renderer emits. Colours, radii, motion and the type
+ * scale come from the design tokens (@ottabase/ui styles/ui.css, or a Brand Engine theme); the
+ * `:where(:root)` block below only gives a themeless page sane defaults at zero specificity, so any
+ * loaded theme wins.
+ *
+ * One idea runs through the blocks: a single line, bent into what the block means. It loops once for a
+ * break, rises into a peak for a warning, runs down through the steps, scribbles over a spoiler, and is
+ * the thing you hold in a before/after. It is drawn when the block is read, once, and then it rests.
  *
  * Structure
  *   .ottarenderer                 root: body text, measure-agnostic (the host owns width)
  *   .otta-block / --<type>        one wrapper per block; owns vertical rhythm via --otta-flow
- *   .otta-<block>…                the block's own elements (BEM-ish, double underscore for parts)
+ *   .otta-<block>…                the block's own elements (double underscore for parts)
  *   .otta-link / -mark / …        inline marks produced from the editor's inline tools
  *   .ottarenderer--html           sanitized HTML (HtmlRenderer, raw block): bare tags get the same look
+ *
+ * The colours of reading (text, link, mark, code, list marker) are the app's reading tokens, `--reading-*`, which the docs
+ * and the legal pages use too. The fallbacks beside them are the same values, for a host that does not set them.
+ *
+ * Set by the host, on any ancestor. Never declared here, so the host's value is not shadowed:
+ *   --otta-measure   how wide text runs. Pictures, code and tables keep the full column. Default: the column.
+ *   --otta-bleed     how far a stretched picture or table may pass the column on each side. Default: 0.
  */
 
-:where(:root) {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
-    --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --border: 214.3 31.8% 91.4%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --primary: 222.2 47.4% 11.2%;
-    --primary-foreground: 210 40% 98%;
-    --destructive: 0 84.2% 60.2%;
-    --warning: 36 86% 50%;
-    --ring: 215 20.2% 65.1%;
-    --radius: 0.5rem;
-    --shadow-sm: 0 1px 3px 0 rgb(0 0 0 / 0.07), 0 1px 2px -1px rgb(0 0 0 / 0.07);
-    --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.07), 0 2px 4px -2px rgb(0 0 0 / 0.07);
-    --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.07), 0 4px 6px -4px rgb(0 0 0 / 0.07);
-    --shadow-xl: 0 20px 25px -5px rgb(0 0 0 / 0.09), 0 8px 10px -6px rgb(0 0 0 / 0.09);
-    --duration-fast: 100ms;
-    --duration-normal: 200ms;
-    --duration-slow: 400ms;
-    --ease: cubic-bezier(0.4, 0, 0.2, 1);
+/* In the kit's own layer, where its `:root` and `.dark` win by specificity. Outside a layer these would beat both. */
+@layer base {
+    :where(:root) {
+        --background: 150 14% 95.6%;
+        --foreground: 158 30% 7%;
+        --card: 0 0% 100%;
+        --card-foreground: 158 30% 7%;
+        --popover: 0 0% 100%;
+        --popover-foreground: 158 30% 7%;
+        --border: 150 13% 87%;
+        --input: 152 10% 73%;
+        --muted: 150 13% 93.2%;
+        --muted-foreground: 154 8% 36%;
+        --subtle-foreground: 155 13% 25%;
+        --faint-foreground: 152 6% 42%;
+        --secondary: 150 11% 89%;
+        --primary: 157 82% 26%;
+        --primary-foreground: 0 0% 100%;
+        --accent: 152 48% 91%;
+        --accent-foreground: 158 80% 19%;
+        --accent-line: 152 42% 75%;
+        --success: 156 74% 30%;
+        --warning: 42 82.1% 46.1%;
+        --warning-text: 39.1 100% 27.1%;
+        --warning-soft: 41.8 89.2% 92.7%;
+        --warning-line: 43.4 75.7% 77.5%;
+        --ring: 156 72% 35%;
+        --radius: 0.75rem;
+        --shadow-xs: 0 1px 2px rgb(12 22 18 / 0.07);
+        --shadow-md: 0 2px 6px -1px rgb(12 22 18 / 0.08), 0 16px 32px -10px rgb(12 22 18 / 0.18);
+        --duration-fast: 120ms;
+        --duration-normal: 200ms;
+        --duration-slow: 360ms;
+        --ease: cubic-bezier(0.16, 1, 0.3, 1);
+        --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
 }
 
 /* ======================================================================
@@ -45,57 +70,66 @@
 .ottarenderer {
     /* Body text: the brand type scale when a theme sets it, a readable long-form default otherwise */
     --otta-text: var(--text-base, 1rem);
-    --otta-leading: 1.75;
+    --otta-leading: 1.7;
     --otta-font: var(--font-body, var(--font-sans, ui-sans-serif, system-ui, -apple-system, sans-serif));
     --otta-font-heading: var(--font-heading, var(--otta-font));
     --otta-font-mono: var(--font-mono, ui-monospace, 'SF Mono', Menlo, Consolas, monospace);
 
     /* Vertical rhythm between blocks; headings open a section with more air above */
-    --otta-flow: 1.25rem;
-    --otta-flow-section: 2.5rem;
+    --otta-flow: 1.5rem;
+    --otta-flow-section: 3rem;
 
-    /* Radii follow the --radius family: outer surfaces, inner parts, chips */
+    /* Nested corners step down: panels, what sits in them, chips */
     --otta-radius: calc(var(--radius) + 4px);
-    --otta-radius-inner: var(--radius);
-    --otta-radius-chip: calc(var(--radius) - 2px);
+    --otta-radius-inner: calc(var(--radius) - 2px);
+    --otta-radius-chip: calc(var(--radius) - 6px);
 
-    /* The soft tint every resting surface uses, and the hairline that separates things */
-    --otta-tint: hsl(var(--muted) / 0.4);
-    --otta-tint-hover: hsl(var(--muted) / 0.7);
-    --otta-hairline: hsl(var(--border) / 0.6);
+    /* The hairline that divides, and the stronger line that is drawn */
+    --otta-hairline: hsl(var(--border));
+    --otta-stroke: hsl(var(--input, var(--border)));
 
-    /* Captions and labels: one micro-label recipe everywhere */
-    --otta-label-size: 0.6875rem;
+    /* Captions, bylines, small print */
+    --otta-label-size: 0.875rem;
 
-    --otta-transition: var(--duration-normal, 200ms) var(--ease, cubic-bezier(0.4, 0, 0.2, 1));
+    --otta-transition: var(--duration-normal, 200ms) var(--ease, ease);
 
     font-family: var(--otta-font);
     font-size: var(--otta-text);
     line-height: var(--otta-leading);
-    color: hsl(var(--foreground));
+    color: var(--reading-ink, hsl(var(--subtle-foreground, var(--foreground))));
     overflow-wrap: break-word;
     -webkit-font-smoothing: antialiased;
 }
 
-/* Size modifiers: footnotes and asides read smaller, a long-form theme can read larger */
+/* Size modifiers: footnotes and asides read smaller, an article reads larger */
 .ottarenderer--sm {
     --otta-text: var(--text-sm, 0.875rem);
     --otta-leading: 1.65;
     --otta-flow: 0.875rem;
     --otta-flow-section: 1.75rem;
+    --otta-label-size: 0.8125rem;
 }
 
 .ottarenderer--lg {
     --otta-text: var(--text-lg, 1.125rem);
-    --otta-leading: 1.8;
-    --otta-flow: 1.5rem;
-    --otta-flow-section: 3rem;
+    --otta-leading: 1.72;
+    --otta-flow: 1.625rem;
+    --otta-flow-section: 3.5rem;
 }
 
 .ottarenderer *,
 .ottarenderer *::before,
 .ottarenderer *::after {
     box-sizing: border-box;
+}
+
+.ottarenderer :where(b, strong) {
+    font-weight: 600;
+}
+
+/* Bold words stand out of the text, but not out of a link or of an item that is done */
+.ottarenderer :where(b, strong):not(:where(a, [data-checked='true']) *) {
+    color: hsl(var(--foreground));
 }
 
 .otta-sr-only {
@@ -111,13 +145,35 @@
 }
 
 /* ----------------------------------------------------------------------
- * Vertical rhythm: the block wrapper owns it, blocks never set outer margins
+ * Measure and vertical rhythm: the block wrapper owns both
  * -------------------------------------------------------------------- */
 
 .otta-block {
     display: block;
     clear: both;
     width: 100%;
+    max-width: var(--otta-measure, none);
+    margin-inline: auto;
+}
+
+/* What is looked at rather than read keeps the whole column */
+:is(
+    .otta-block--image,
+    .otta-block--advancedImage,
+    .otta-block--mediaGallery,
+    .otta-block--mediaEmbed,
+    .otta-block--embed,
+    .otta-block--beforeAfter,
+    .otta-block--imageHotspots,
+    .otta-block--map,
+    .otta-block--table,
+    .otta-block--code,
+    .otta-block--layout,
+    .otta-block--review,
+    .otta-block--injection
+),
+.otta-block:has(> .otta-testimonial-featured) {
+    max-width: none;
 }
 
 .otta-block + .otta-block {
@@ -130,153 +186,334 @@
 }
 
 .otta-block--header + .otta-block {
-    margin-top: 0.75rem;
+    margin-top: calc(var(--otta-flow) * 0.55);
+}
+
+/* Something with an edge of its own needs the heading a little further off than a line of text does */
+.otta-block--header
+    + .otta-block:not(
+        .otta-block--paragraph,
+        .otta-block--list,
+        .otta-block--header,
+        .otta-block--raw,
+        .otta-block--layout
+    ) {
+    margin-top: calc(var(--otta-flow) * 0.95);
 }
 
 /* Minor headings sit closer to what precedes them */
-.otta-block + .otta-block--header:has(.otta-heading--4),
-.otta-block + .otta-block--header:has(.otta-heading--5),
-.otta-block + .otta-block--header:has(.otta-heading--6) {
+.otta-block + .otta-block--header:has(.otta-heading--4, .otta-heading--5, .otta-heading--6) {
     margin-top: calc(var(--otta-flow) * 1.5);
 }
 
 /* Paragraph → paragraph reads as prose, a touch tighter than block → block */
 .otta-block--paragraph + .otta-block--paragraph {
-    margin-top: 1rem;
+    margin-top: calc(var(--otta-flow) * 0.78);
 }
 
-/* Media and cards breathe a little more */
-.otta-block + .otta-block--image,
-.otta-block + .otta-block--advancedImage,
-.otta-block + .otta-block--mediaGallery,
-.otta-block + .otta-block--mediaEmbed,
-.otta-block + .otta-block--embed,
-.otta-block + .otta-block--beforeAfter,
-.otta-block + .otta-block--imageHotspots,
-.otta-block + .otta-block--map,
-.otta-block + .otta-block--quote,
+/* Lists you work through, and the way on after them */
+:is(.otta-block--steps, .otta-block--faq, .otta-block--cta, .otta-block--disclosure, .otta-block--references)
+    + .otta-block:not(.otta-block--header),
+.otta-block:not(.otta-block--header)
+    + :is(.otta-block--steps, .otta-block--faq, .otta-block--disclosure, .otta-block--references) {
+    margin-top: calc(var(--otta-flow) * 1.6);
+}
+
+.otta-block--cta + .otta-block--cta {
+    margin-top: 0.75rem;
+}
+
+/* Things to look at breathe more than things to read */
+.otta-block:not(.otta-block--header)
+    + :is(
+        .otta-block--image,
+        .otta-block--advancedImage,
+        .otta-block--mediaGallery,
+        .otta-block--mediaEmbed,
+        .otta-block--embed,
+        .otta-block--beforeAfter,
+        .otta-block--imageHotspots,
+        .otta-block--map,
+        .otta-block--review,
+        .otta-block--testimonial,
+        .otta-block--quote,
+        .otta-block--table,
+        .otta-block--code
+    ),
+:is(
+        .otta-block--image,
+        .otta-block--advancedImage,
+        .otta-block--mediaGallery,
+        .otta-block--mediaEmbed,
+        .otta-block--embed,
+        .otta-block--beforeAfter,
+        .otta-block--imageHotspots,
+        .otta-block--map,
+        .otta-block--review,
+        .otta-block--testimonial,
+        .otta-block--quote,
+        .otta-block--table,
+        .otta-block--code
+    )
+    + .otta-block:not(.otta-block--header) {
+    margin-top: calc(var(--otta-flow) * 1.6);
+}
+
 .otta-block + .otta-block--delimiter,
-.otta-block--image + .otta-block,
-.otta-block--advancedImage + .otta-block,
-.otta-block--mediaGallery + .otta-block,
-.otta-block--mediaEmbed + .otta-block,
-.otta-block--embed + .otta-block,
-.otta-block--beforeAfter + .otta-block,
-.otta-block--imageHotspots + .otta-block,
-.otta-block--map + .otta-block,
-.otta-block--quote + .otta-block,
 .otta-block--delimiter + .otta-block {
-    margin-top: calc(var(--otta-flow) * 1.5);
+    margin-top: calc(var(--otta-flow) * 2);
+}
+
+/* The peak needs the room above it, whatever comes before. Doubled classes: it outranks the pairs above. */
+.otta-block.otta-block + .otta-block.otta-block--warning {
+    margin-top: calc(var(--otta-flow) * 1.35 + 2rem);
+}
+
+/* ======================================================================
+ * The line draws itself as it is read. Where the browser cannot tie an animation to the scroll,
+ * or the reader asked for less motion, it is simply there.
+ * ==================================================================== */
+
+@supports (animation-timeline: view()) {
+    @media (prefers-reduced-motion: no-preference) {
+        .otta-quote::before,
+        .ottarenderer--html blockquote::before,
+        .otta-delimiter--star::before,
+        .otta-delimiter--line {
+            animation: otta-pull linear both;
+            animation-timeline: view();
+            animation-range: entry 60% cover 34%;
+        }
+
+        .otta-mark {
+            animation: otta-swipe linear both;
+            animation-timeline: view();
+            animation-range: entry 100% cover 30%;
+        }
+
+        .otta-steps-line::after {
+            animation: otta-run linear both;
+            animation-timeline: view();
+            animation-range: cover 28% cover 62%;
+        }
+
+        .otta-steps-badge::after,
+        .otta-check[data-checked='true'] {
+            animation: otta-arrive linear both;
+            animation-timeline: view();
+        }
+
+        .otta-steps-badge::after {
+            animation-range: cover 30% cover 42%;
+        }
+
+        .otta-check[data-checked='true'] {
+            animation-range: cover 8% cover 20%;
+        }
+
+        .otta-check svg path {
+            animation: otta-stroke linear both;
+            animation-timeline: view();
+            animation-range: cover 14% cover 26%;
+        }
+    }
+}
+
+@keyframes otta-pull {
+    from {
+        clip-path: inset(-0.5rem 100% -0.5rem 0);
+    }
+    to {
+        clip-path: inset(-0.5rem -0.5rem -0.5rem 0);
+    }
+}
+
+@keyframes otta-swipe {
+    from {
+        background-size: 0 100%;
+    }
+}
+
+@keyframes otta-run {
+    from {
+        transform: scaleY(0);
+    }
+}
+
+@keyframes otta-arrive {
+    from {
+        opacity: 0;
+        transform: scale(0.6);
+    }
+}
+
+@keyframes otta-stroke {
+    from {
+        stroke-dasharray: 24;
+        stroke-dashoffset: 24;
+    }
+    to {
+        stroke-dasharray: 24;
+        stroke-dashoffset: 0;
+    }
 }
 
 /* ======================================================================
  * Inline marks — what the editor's inline tools become
  * ==================================================================== */
 
-.otta-link {
-    color: hsl(var(--primary));
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 0.15em;
-    text-decoration-color: hsl(var(--primary) / 0.4);
-    transition: text-decoration-color var(--otta-transition);
+/* A resting hairline, and a full line drawn over it from the left when the link is touched */
+.otta-link,
+.ottarenderer--html :where(a) {
+    color: var(--reading-link, hsl(var(--accent-foreground, var(--primary))));
+    text-decoration: none;
+    background-image:
+        linear-gradient(currentColor, currentColor),
+        linear-gradient(
+            var(--reading-link-line, hsl(var(--accent-line, var(--border)))),
+            var(--reading-link-line, hsl(var(--accent-line, var(--border))))
+        );
+    background-position:
+        0 100%,
+        0 100%;
+    background-repeat: no-repeat;
+    background-size:
+        0 1.5px,
+        100% 1.5px;
+    padding-bottom: 0.06em;
+    transition: background-size calc(var(--duration-normal, 200ms) * 1.5) var(--ease, ease);
 }
 
-.otta-link:hover {
-    text-decoration-color: currentColor;
+.otta-link:is(:hover, :focus-visible),
+.ottarenderer--html :where(a):is(:hover, :focus-visible) {
+    background-size:
+        100% 1.5px,
+        100% 1.5px;
 }
 
-.otta-link:focus-visible,
-.otta-heading__anchor:focus-visible,
-.otta-link-card:focus-visible,
-.otta-annotation:focus-visible {
+:is(
+    .otta-link,
+    .otta-heading__anchor,
+    .otta-link-card,
+    .otta-annotation,
+    .otta-spoiler,
+    .otta-image__link,
+    .otta-image__zoom,
+    .otta-gallery__open,
+    .otta-hotspots__dot,
+    .otta-compare__grip,
+    .otta-references-link,
+    .otta-faq-question,
+    .otta-cta a
+):focus-visible {
     outline: 2px solid hsl(var(--ring));
-    outline-offset: 2px;
-    border-radius: 2px;
+    outline-offset: 3px;
+    border-radius: 3px;
 }
 
-.otta-inline-code {
+.otta-inline-code,
+.ottarenderer--html :where(code) {
     font-family: var(--otta-font-mono);
     font-size: 0.875em;
-    padding: 0.1em 0.4em;
-    border-radius: var(--otta-radius-chip);
-    background: hsl(var(--muted));
+    font-variant-ligatures: none;
+    padding: 0.12em 0.3em;
+    border-radius: 0.3125rem;
+    background: var(--reading-code-fill, hsl(var(--muted)));
     color: hsl(var(--foreground));
-    box-shadow: inset 0 0 0 1px var(--otta-hairline);
     overflow-wrap: anywhere;
-}
-
-.otta-mark {
-    padding: 0.05em 0.25em;
-    margin: 0 -0.05em;
-    border-radius: var(--otta-radius-chip);
-    background: hsl(var(--warning) / 0.3);
-    color: inherit;
-    box-decoration-break: clone;
     -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
 }
 
-.otta-underline {
+/* A pen laid along the line, not a pill behind the words */
+.otta-mark,
+.ottarenderer--html :where(mark) {
+    color: inherit;
+    background-color: transparent;
+    background-image: linear-gradient(
+        to bottom,
+        transparent 18%,
+        hsl(var(--warning) / 0.38) 18%,
+        hsl(var(--warning) / 0.38) 88%,
+        transparent 88%
+    );
+    background-repeat: no-repeat;
+    background-size: 100% 100%;
+    padding: 0 0.12em;
+    margin: 0 -0.12em;
+    border-radius: 0.2em;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+
+.otta-underline,
+.ottarenderer--html :where(u) {
     text-decoration: underline;
-    text-underline-offset: 0.15em;
-    text-decoration-thickness: 1px;
+    text-decoration-color: hsl(var(--faint-foreground, var(--muted-foreground)));
+    text-underline-offset: 0.18em;
+    text-decoration-thickness: 1.5px;
 }
 
-/* Inline spoiler: blurred chip until revealed, then a faint chip so the reveal stays legible */
+.ottarenderer kbd {
+    font-family: var(--otta-font-mono);
+    font-size: 0.8em;
+    padding: 0.15em 0.45em;
+    border: 1px solid var(--otta-stroke);
+    border-bottom-width: 2px;
+    border-radius: var(--otta-radius-chip);
+    background: hsl(var(--card));
+}
+
+/* Inline spoiler: the words are scribbled over until they are pressed */
 .otta-spoiler {
     display: inline;
-    padding: 0.05em 0.3em;
+    padding: 0.08em 0.3em;
     margin: 0 -0.05em;
     border-radius: var(--otta-radius-chip);
     background: hsl(var(--muted));
     cursor: pointer;
-    box-decoration-break: clone;
     -webkit-box-decoration-break: clone;
-    transition: background var(--otta-transition);
-    outline: none;
+    box-decoration-break: clone;
+    transition: background-color var(--otta-transition);
 }
 
 .otta-spoiler__text {
-    filter: blur(0.3em);
+    color: transparent;
+    text-shadow: 0 0 0.55em hsl(var(--foreground) / 0.55);
+    text-decoration: line-through wavy hsl(var(--muted-foreground));
+    text-decoration-thickness: 2px;
+    text-decoration-skip-ink: none;
     user-select: none;
     -webkit-user-select: none;
-    transition: filter var(--duration-slow, 400ms) var(--ease, ease);
+    transition:
+        color var(--duration-slow, 360ms) var(--ease, ease),
+        text-shadow var(--duration-slow, 360ms) var(--ease, ease),
+        text-decoration-color var(--duration-slow, 360ms) var(--ease, ease);
 }
 
 .otta-spoiler:hover {
-    background: hsl(var(--muted-foreground) / 0.2);
+    background: hsl(var(--secondary));
 }
 
 .otta-spoiler[data-state='revealed'] {
-    background: hsl(var(--muted) / 0.6);
-    cursor: default;
+    background: hsl(var(--muted));
 }
 
 .otta-spoiler[data-state='revealed'] .otta-spoiler__text {
-    filter: none;
+    color: inherit;
+    text-shadow: 0 0 0 transparent;
+    text-decoration-color: transparent;
     user-select: text;
     -webkit-user-select: text;
 }
 
-.otta-spoiler:focus-visible {
-    outline: 2px solid hsl(var(--ring));
-    outline-offset: 2px;
-}
-
-print {
-    .otta-spoiler__text {
-        filter: none;
-    }
-}
-
-/* Annotation: a dotted underline, a note that opens above it */
+/* Annotation: a dotted line under the phrase, and the note it leads to */
 .otta-annotation {
     position: relative;
     cursor: help;
-    text-decoration: underline dotted hsl(var(--primary) / 0.7);
-    text-decoration-thickness: 1.5px;
-    text-underline-offset: 0.2em;
-    outline: none;
+    text-decoration: underline dotted hsl(var(--primary));
+    text-decoration-thickness: 2px;
+    text-underline-offset: 0.24em;
 }
 
 .otta-annotation[data-state='open'] {
@@ -285,62 +522,71 @@ print {
 
 .otta-annotation__note {
     position: absolute;
-    bottom: calc(100% + 0.5rem);
+    bottom: calc(100% + 0.625rem);
     left: 50%;
     transform: translateX(-50%);
     z-index: var(--z-popover, 40);
     display: flex;
     flex-direction: column;
     gap: 0.25rem;
-    min-width: 12rem;
-    max-width: min(20rem, 80vw);
-    padding: 0.625rem 0.75rem;
+    width: max-content;
+    max-width: min(19rem, 80vw);
+    padding: 0.75rem 0.875rem;
     border-radius: var(--otta-radius-inner);
     background: hsl(var(--popover, var(--background)));
     color: hsl(var(--popover-foreground, var(--foreground)));
-    border: 1px solid hsl(var(--border));
+    border: 1px solid var(--otta-hairline);
     box-shadow: var(--shadow-md);
-    font-size: 0.8125rem;
+    font-size: 0.875rem;
     line-height: 1.5;
     font-weight: 400;
-    text-align: left;
+    font-style: normal;
+    letter-spacing: normal;
+    text-align: start;
     text-decoration: none;
     white-space: normal;
     cursor: default;
 }
 
+/* The line that ties the note to its phrase */
 .otta-annotation__note::after {
     content: '';
     position: absolute;
     top: 100%;
     left: 50%;
-    transform: translateX(-50%);
-    border: 0.375rem solid transparent;
-    border-top-color: hsl(var(--border));
+    width: 1.5px;
+    height: 0.625rem;
+    background: hsl(var(--primary));
+}
+
+.otta-annotation__note[hidden] {
+    display: none;
 }
 
 .otta-annotation__title {
+    font-family: var(--otta-font-heading);
     font-weight: 600;
+    letter-spacing: -0.02em;
     color: hsl(var(--foreground));
 }
 
 .otta-annotation__text {
-    color: hsl(var(--muted-foreground));
+    color: hsl(var(--subtle-foreground, var(--muted-foreground)));
 }
 
 /* ======================================================================
- * Captions and labels — one recipe
+ * Captions — one recipe
  * ==================================================================== */
 
-.otta-caption {
-    margin: 0.625rem 0 0;
+.otta-caption,
+.ottarenderer--html :where(figcaption) {
+    margin: 0.75rem 0 0;
+    max-width: 74ch;
     font-size: var(--otta-label-size);
-    font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
     line-height: 1.5;
     color: hsl(var(--muted-foreground));
-    text-align: center;
+    text-align: start;
+    text-wrap: pretty;
 }
 
 /* ======================================================================
@@ -356,7 +602,7 @@ print {
 }
 
 /* ======================================================================
- * Heading — a type scale that reads as one family
+ * Heading — a type scale that reads as one family, set tighter as it grows
  * ==================================================================== */
 
 .otta-heading {
@@ -366,131 +612,158 @@ print {
     font-weight: 600;
     color: hsl(var(--foreground));
     text-wrap: balance;
-    scroll-margin-top: 5rem;
-    letter-spacing: var(--typography-heading-spacing, -0.02em);
+    /* The kit's scroll-padding on <html> already clears the header */
+    scroll-margin-top: 0.5rem;
+    letter-spacing: var(--typography-heading-spacing, -0.03em);
     text-transform: var(--typography-heading-transform, none);
 }
 
 .otta-heading--1 {
-    font-size: var(--text-4xl, 2.25rem);
-    line-height: 1.15;
-    font-weight: 700;
-    letter-spacing: var(--typography-heading-spacing, -0.03em);
+    font-size: var(--text-4xl, 2.5rem);
+    line-height: 1.08;
+    letter-spacing: var(--typography-heading-spacing, -0.045em);
 }
 
 .otta-heading--2 {
-    font-size: var(--text-3xl, 1.75rem);
-    line-height: 1.2;
-    font-weight: 700;
+    font-size: var(--text-3xl, 1.875rem);
+    line-height: 1.18;
+    letter-spacing: var(--typography-heading-spacing, -0.04em);
 }
 
 .otta-heading--3 {
-    font-size: var(--text-2xl, 1.375rem);
-    line-height: 1.3;
+    font-size: var(--text-2xl, 1.4375rem);
+    line-height: 1.28;
 }
 
 .otta-heading--4 {
-    font-size: var(--text-xl, 1.125rem);
+    font-size: var(--text-xl, 1.1875rem);
     line-height: 1.4;
-    letter-spacing: var(--typography-heading-spacing, -0.01em);
+    letter-spacing: var(--typography-heading-spacing, -0.025em);
 }
 
 .otta-heading--5,
 .otta-heading--6 {
     font-size: var(--text-base, 1rem);
     line-height: 1.5;
-    letter-spacing: var(--typography-heading-spacing, 0);
+    letter-spacing: var(--typography-heading-spacing, -0.015em);
 }
 
 .otta-heading--6 {
     color: hsl(var(--muted-foreground));
-    font-size: var(--otta-label-size);
-    font-weight: 500;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
 }
 
-/* The "#" that appears on hover; keyboard users always reach it */
+/* The "#" hangs in the margin; pressing it copies the link and ticks */
 .otta-heading__anchor {
-    margin-left: 0.35em;
-    text-decoration: none;
-    color: hsl(var(--muted-foreground));
+    position: absolute;
+    inset-inline-end: 100%;
+    top: 0;
+    padding-inline: 0.2em 0.35em;
+    color: hsl(var(--faint-foreground, var(--muted-foreground)));
     font-weight: 400;
     text-decoration: none;
     opacity: 0;
-    transition: opacity var(--otta-transition);
+    transition:
+        opacity var(--otta-transition),
+        color var(--otta-transition);
 }
 
 .otta-heading__anchor::after {
     content: '#';
 }
 
+.otta-heading__anchor[data-copied]::after {
+    content: '\2713';
+    color: hsl(var(--success, var(--primary)));
+}
+
 .otta-heading:hover .otta-heading__anchor,
-.otta-heading__anchor:focus-visible {
-    opacity: 0.7;
+.otta-heading__anchor:focus-visible,
+.otta-heading__anchor[data-copied] {
+    opacity: 1;
 }
 
 .otta-heading__anchor:hover {
-    opacity: 1;
     color: hsl(var(--primary));
 }
 
-@media (hover: none) {
+/* No margin to hang in: a phone, or a column of a row */
+@media (max-width: 40rem) {
     .otta-heading__anchor {
         display: none;
     }
 }
 
+.otta-layout .otta-heading__anchor {
+    display: none;
+}
+
 /* ======================================================================
- * Lists
+ * Lists — the marker is a short stroke of the same pen
  * ==================================================================== */
 
-.otta-list {
+.otta-list,
+.ottarenderer--html :where(ul, ol) {
     margin: 0;
-    padding-left: 1.5rem;
+    padding-inline-start: 1.375em;
 }
 
-.otta-list--unordered {
-    list-style: disc;
+/* An empty string rather than `none`: Safari keeps the list a list for screen readers */
+.otta-list--unordered,
+.ottarenderer--html :where(ul) {
+    list-style-type: '';
 }
 
-.otta-list--ordered {
+.otta-list--unordered > li,
+.ottarenderer--html :where(ul) > :where(li) {
+    position: relative;
+}
+
+.otta-list--unordered > li::before,
+.ottarenderer--html :where(ul) > :where(li)::before {
+    /* A dash of type, not a drawn box: it sits on the pixel the text sits on, so every one is as thin as the next */
+    content: '–';
+    position: absolute;
+    left: -1.25em;
+    color: var(--reading-marker, hsl(var(--faint-foreground, var(--muted-foreground))));
+}
+
+.otta-list--ordered,
+.ottarenderer--html :where(ol) {
     list-style: decimal;
+}
+
+.otta-list--ordered > li,
+.ottarenderer--html :where(ol) > :where(li) {
+    padding-inline-start: 0.25rem;
 }
 
 .otta-list--checklist,
 .otta-checklist {
     list-style: none;
-    padding-left: 0;
+    padding-inline-start: 0;
     margin: 0;
 }
 
 .otta-list__item {
     margin: 0;
-    padding-left: 0.25rem;
 }
 
 .otta-list__item + .otta-list__item,
-.otta-checklist__item + .otta-checklist__item {
-    margin-top: 0.375rem;
+.ottarenderer--html :where(li + li) {
+    margin-top: 0.5em;
 }
 
-.otta-list__item::marker {
+.otta-list__item::marker,
+.ottarenderer--html :where(li)::marker {
     color: hsl(var(--muted-foreground));
+    font-family: var(--otta-font-heading);
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
 }
 
-/* Nested levels: alternate bullet shapes, tighter spacing */
-.otta-list .otta-list {
-    margin-top: 0.375rem;
-}
-
-.otta-list--unordered .otta-list--unordered {
-    list-style: circle;
-}
-
-.otta-list--unordered .otta-list--unordered .otta-list--unordered {
-    list-style: square;
+.otta-list .otta-list,
+.ottarenderer--html :where(li > ul, li > ol) {
+    margin-top: 0.5em;
 }
 
 .otta-list--ordered .otta-list--ordered {
@@ -501,22 +774,38 @@ print {
     list-style: lower-roman;
 }
 
-/* Checklist: a read-only box, done items recede */
+.otta-list .otta-list .otta-list__item::marker {
+    color: hsl(var(--muted-foreground));
+    font-weight: 500;
+}
+
+/* Checklist: rows on hairlines; a done one is ticked and steps back */
 .otta-list--checklist > .otta-list__item,
 .otta-checklist__item {
     display: flex;
     align-items: flex-start;
-    gap: 0.625rem;
-    padding-left: 0;
+    gap: 0.75rem;
+    padding: 0.55em 0;
+}
+
+.otta-list--checklist > .otta-list__item + .otta-list__item,
+.otta-checklist__item + .otta-checklist__item {
+    margin-top: 0;
+    border-top: 1px solid var(--otta-hairline);
 }
 
 .otta-list--checklist .otta-list {
     flex-basis: 100%;
-    padding-left: 1.875rem;
+    margin-top: 0;
+    padding-inline-start: 2.125rem;
 }
 
 .otta-list--checklist > .otta-list__item {
     flex-wrap: wrap;
+}
+
+.otta-list--checklist .otta-list__text {
+    flex: 1;
 }
 
 .otta-check {
@@ -524,12 +813,11 @@ print {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.125rem;
-    height: 1.125rem;
-    margin-top: calc((var(--otta-text) * var(--otta-leading) - 1.125rem) / 2);
-    border-radius: var(--otta-radius-chip);
-    background: hsl(var(--background));
-    box-shadow: inset 0 0 0 1px hsl(var(--input, var(--border)));
+    width: 1.375rem;
+    height: 1.375rem;
+    margin-top: calc((var(--otta-text) * var(--otta-leading) - 1.375rem) / 2);
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px var(--otta-stroke);
     color: hsl(var(--primary-foreground));
 }
 
@@ -539,8 +827,8 @@ print {
 }
 
 .otta-check svg {
-    width: 0.75rem;
-    height: 0.75rem;
+    width: 0.8125rem;
+    height: 0.8125rem;
 }
 
 .otta-checklist__item[data-checked='true'] .otta-checklist__text,
@@ -549,211 +837,319 @@ print {
 }
 
 /* ======================================================================
- * Quote
+ * Quote — two strokes of the pen, then the words, set large
  * ==================================================================== */
 
-.otta-quote {
+.otta-quote,
+.ottarenderer--html :where(blockquote) {
     margin: 0;
-    padding: 0.25rem 0 0.25rem 1.5rem;
-    border-left: 3px solid hsl(var(--primary) / 0.5);
+    padding: 0.5rem 0;
 }
 
-.otta-quote[data-align='center'] {
-    padding: 1rem 0;
-    border-left: 0;
-    text-align: center;
+.otta-quote::before,
+.ottarenderer--html :where(blockquote)::before {
+    content: '';
+    display: block;
+    width: 2.875rem;
+    height: 2rem;
+    margin-bottom: 1.125rem;
+    background: hsl(var(--primary));
+    -webkit-mask: var(--otta-quote-mark) left center / contain no-repeat;
+    mask: var(--otta-quote-mark) left center / contain no-repeat;
 }
 
-.otta-quote[data-align='right'] {
-    padding: 0.25rem 1.5rem 0.25rem 0;
-    border-left: 0;
-    border-right: 3px solid hsl(var(--primary) / 0.5);
-    text-align: right;
+.ottarenderer {
+    --otta-quote-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 32' fill='none' stroke='%23000' stroke-width='5.5' stroke-linecap='round'%3E%3Cpath d='M17 3.5C9 7 4.5 13.5 4.5 21a6 6 0 1 0 6-6'/%3E%3Cpath d='M41 3.5C33 7 28.5 13.5 28.5 21a6 6 0 1 0 6-6'/%3E%3C/svg%3E");
+    --otta-loop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 176 44' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M2 40H70C90 40 101 33 101 23C101 13 95 4 88 4C81 4 75 13 75 23C75 33 86 40 106 40H174'/%3E%3C/svg%3E");
+    --otta-scribble: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 24' preserveAspectRatio='none' fill='none' stroke='%23000' stroke-width='1.7'%3E%3Cpath d='M-1 21.5H0C9.2 21.5 14 16.5 14 10.5C14 5.5 11 2.5 7.9 2.5C4.8 2.5 2 5.5 2 10.5C2 16.5 6.8 21.5 16 21.5H17'/%3E%3C/svg%3E");
 }
 
-.otta-quote__text {
-    margin: 0;
-    font-size: var(--text-xl, 1.25rem);
-    line-height: 1.5;
-    font-weight: 400;
-    letter-spacing: -0.01em;
+.otta-quote__text,
+.ottarenderer--html :where(blockquote) {
+    font-family: var(--otta-font-heading);
+    font-size: calc(var(--otta-text) * 1.5);
+    line-height: 1.36;
+    font-weight: 500;
+    letter-spacing: var(--typography-heading-spacing, -0.03em);
     color: hsl(var(--foreground));
     text-wrap: pretty;
 }
 
+.otta-quote__text {
+    margin: 0;
+}
+
 .otta-quote__caption {
-    margin-top: 0.75rem;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1.125rem;
     font-size: var(--otta-label-size);
-    font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
+    line-height: 1.5;
     color: hsl(var(--muted-foreground));
+}
+
+.otta-quote__caption::before {
+    content: '';
+    flex: 0 0 1.5rem;
+    height: 1.5px;
+    background: var(--otta-stroke);
 }
 
 .otta-quote__caption cite {
     font-style: normal;
 }
 
-.otta-quote__caption cite::before {
-    content: '— ';
+.otta-quote[data-align='center'] {
+    text-align: center;
+}
+
+.otta-quote[data-align='center']::before {
+    margin-inline: auto;
+}
+
+.otta-quote[data-align='center'] .otta-quote__text {
+    text-wrap: balance;
+}
+
+.otta-quote[data-align='center'] .otta-quote__caption {
+    justify-content: center;
+}
+
+.otta-quote[data-align='center'] .otta-quote__caption::after {
+    content: '';
+    flex: 0 0 1.5rem;
+    height: 1.5px;
+    background: var(--otta-stroke);
+}
+
+.otta-quote[data-align='right'] {
+    text-align: end;
+}
+
+.otta-quote[data-align='right']::before {
+    margin-inline-start: auto;
+}
+
+.otta-quote[data-align='right'] .otta-quote__caption {
+    flex-direction: row-reverse;
 }
 
 /* ======================================================================
- * Delimiter
+ * Delimiter — the line loops once, or it is short, or it is as wide as you say
  * ==================================================================== */
 
 .otta-delimiter {
-    margin: 0.5rem auto;
+    margin: 0 auto;
     border: 0;
     height: auto;
-    text-align: center;
     color: hsl(var(--muted-foreground));
-    line-height: 1;
 }
 
 .otta-delimiter--star::before {
-    content: '\2022\00a0\00a0\00a0\2022\00a0\00a0\00a0\2022';
-    display: inline-block;
-    font-size: 0.875rem;
-    letter-spacing: 0.05em;
-    opacity: 0.7;
+    content: '';
+    display: block;
+    width: 11rem;
+    height: 2.75rem;
+    margin: 0 auto;
+    background: var(--otta-stroke);
+    -webkit-mask: var(--otta-loop) center / contain no-repeat;
+    mask: var(--otta-loop) center / contain no-repeat;
 }
 
 .otta-delimiter--dash::before {
     content: '';
-    display: inline-block;
+    display: block;
     width: 3rem;
-    height: 2px;
-    border-radius: 999px;
-    background: hsl(var(--border));
+    height: 2.5px;
+    margin: 0.75rem auto;
+    border-radius: 3px;
+    background: hsl(var(--primary));
 }
 
 .otta-delimiter--line {
     width: 100%;
-    border-top: 1px solid hsl(var(--border));
+    border-top: 1px solid var(--otta-stroke);
 }
 
 /* ======================================================================
- * Table — the same recipe as @ottabase/ui-datatable
+ * Table — open on both sides, ruled by hairlines; the row and column you point at light up
  * ==================================================================== */
 
+/* As wide as its words need: at least the text, at most the column, and past that it scrolls in its own frame. Its lines
+   and its first column start on the text's own edge; the frame is wider by what a lit row passes them. */
 .otta-table-wrap {
-    width: 100%;
+    --otta-table-hang: 0.75rem;
+    width: max-content;
+    min-width: calc(min(100%, var(--otta-measure, 100%)) + 2 * var(--otta-table-hang));
+    max-width: calc(100% + 2 * var(--otta-table-hang));
+    position: relative;
+    left: 50%;
+    transform: translateX(-50%);
+    padding-inline: var(--otta-table-hang);
     overflow-x: auto;
-    border-radius: var(--otta-radius);
-    border: 1px solid var(--otta-hairline);
-    -webkit-overflow-scrolling: touch;
+    /* Says there is more to the side: a shade at the edge that hides once you are there */
+    background:
+        linear-gradient(to right, hsl(var(--otta-surface, var(--background))) 40%, transparent) left / 2.5rem 100%,
+        linear-gradient(to left, hsl(var(--otta-surface, var(--background))) 40%, transparent) right / 2.5rem 100%,
+        linear-gradient(to right, hsl(var(--foreground) / 0.12), transparent) left / 0.75rem 100%,
+        linear-gradient(to left, hsl(var(--foreground) / 0.12), transparent) right / 0.75rem 100%;
+    background-repeat: no-repeat;
+    background-attachment: local, local, scroll, scroll;
 }
 
-.otta-table {
+.otta-table,
+.ottarenderer--html :where(table) {
     width: 100%;
     min-width: 100%;
-    border-collapse: collapse;
-    font-size: var(--text-sm, 0.875rem);
+    border-block: 1px solid var(--otta-stroke);
+    /* Not collapsed: a cell of a collapsed table draws no shadow, and the ends of a lit row are one */
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: calc(var(--otta-text) * 0.9);
     line-height: 1.5;
-    text-align: left;
-    font-variant-numeric: tabular-nums;
+    text-align: start;
+    /* The kit sets every table in tabular figures. They widen the hyphen too, and "sign-in" comes apart. */
+    font-variant-numeric: normal;
 }
 
-.otta-table th,
-.otta-table td {
-    padding: 0.75rem 1rem;
+.otta-table :is(th, td),
+.ottarenderer--html :where(th, td) {
+    padding: 0.75rem 1.5rem 0.75rem 0;
     vertical-align: top;
+    text-align: start;
     border-bottom: 1px solid var(--otta-hairline);
-}
-
-.otta-table thead th {
-    background: var(--otta-tint);
-    font-size: var(--otta-label-size);
-    font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
-    white-space: nowrap;
-}
-
-.otta-table tbody tr:last-child td {
-    border-bottom: 0;
-}
-
-.otta-table tbody tr {
     transition: background-color var(--otta-transition);
 }
 
-.otta-table tbody tr:hover {
-    background: var(--otta-tint);
+.otta-table :is(th, td):last-child,
+.ottarenderer--html :where(th, td):last-child {
+    padding-inline-end: 0;
 }
 
-/* A stretched table breaks out of the column like a stretched image, same tiers */
+.otta-table :is(th, td)[data-numeric] {
+    text-align: end;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+
+.otta-table thead th,
+.ottarenderer--html :where(th) {
+    font-family: var(--otta-font-heading);
+    font-size: var(--otta-label-size);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: hsl(var(--foreground));
+    white-space: nowrap;
+    border-bottom: 1px solid var(--otta-stroke);
+}
+
+.otta-table tbody td {
+    color: hsl(var(--subtle-foreground, var(--foreground)));
+}
+
+.otta-table tbody td:first-child {
+    font-weight: 500;
+    color: hsl(var(--foreground));
+}
+
+.otta-table tbody tr:last-child td,
+.ottarenderer--html :where(tbody tr:last-child td) {
+    border-bottom: 0;
+}
+
+@media (hover: hover) {
+    .otta-table tbody tr:hover td,
+    .otta-table:has(:is(td, th):nth-child(1):hover) td:nth-child(1),
+    .otta-table:has(:is(td, th):nth-child(2):hover) td:nth-child(2),
+    .otta-table:has(:is(td, th):nth-child(3):hover) td:nth-child(3),
+    .otta-table:has(:is(td, th):nth-child(4):hover) td:nth-child(4),
+    .otta-table:has(:is(td, th):nth-child(5):hover) td:nth-child(5),
+    .otta-table:has(:is(td, th):nth-child(6):hover) td:nth-child(6),
+    .otta-table:has(:is(td, th):nth-child(7):hover) td:nth-child(7),
+    .otta-table:has(:is(td, th):nth-child(8):hover) td:nth-child(8) {
+        background-color: hsl(var(--muted));
+    }
+
+    .otta-table tbody tr td:hover {
+        color: hsl(var(--accent-foreground, var(--foreground)));
+    }
+
+    /* The words stand on the edge of the text; the light goes past them */
+    .otta-table tbody tr:hover td:first-child {
+        box-shadow: calc(-1 * var(--otta-table-hang)) 0 0 hsl(var(--muted));
+    }
+
+    .otta-table tbody tr:hover td:last-child {
+        box-shadow: var(--otta-table-hang) 0 0 hsl(var(--muted));
+    }
+}
+
+/* A stretched table passes the column by as much as the host allows, like a stretched image */
 .otta-table-wrap[data-stretched] {
-    width: calc(100% + 2rem);
-    margin-inline: -1rem;
-}
-
-@media (min-width: 1152px) {
-    .otta-table-wrap[data-stretched] {
-        width: calc(100% + 6rem);
-        margin-inline: -3rem;
-    }
-}
-
-@media (min-width: 1280px) {
-    .otta-table-wrap[data-stretched] {
-        width: calc(100% + 12rem);
-        margin-inline: -6rem;
-    }
+    width: calc(100% + 2 * var(--otta-bleed, 0px));
+    max-width: none;
 }
 
 /* ======================================================================
- * Warning — a status callout
+ * Warning — the edge of the notice rises into a peak
  * ==================================================================== */
 
 .otta-warning {
-    display: flex;
-    gap: 0.75rem;
-    align-items: flex-start;
-    padding: 1rem;
+    position: relative;
+    padding: 1.75rem 1.5rem 1.375rem;
+    border: 1.5px solid hsl(var(--warning));
     border-radius: var(--otta-radius);
-    background: hsl(var(--warning-soft, var(--warning) / 0.1));
-    border: 1px solid hsl(var(--warning-line, var(--warning) / 0.3));
+    background: hsl(var(--warning-soft));
 }
 
 .otta-warning__icon {
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 2rem;
-    height: 2rem;
-    border-radius: var(--otta-radius-inner);
-    background: hsl(var(--background));
+    position: absolute;
+    /* The peak's feet stand on the border; its own fill hides the stretch of border between them */
+    bottom: calc(100% - 1.4px);
+    left: 1.125rem;
+    width: 3.75rem;
+    height: 2.375rem;
     color: hsl(var(--warning));
-    box-shadow: 0 0 0 1px hsl(var(--warning) / 0.3);
 }
 
 .otta-warning__icon svg {
-    width: 1rem;
-    height: 1rem;
+    display: block;
+    width: 100%;
+    height: 100%;
+    overflow: visible;
+    fill: hsl(var(--warning-soft));
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.otta-warning__icon svg [data-mark] {
+    stroke: hsl(var(--warning-text, var(--warning)));
+    stroke-width: 2.5;
+    fill: none;
 }
 
 .otta-warning__body {
     min-width: 0;
-    padding-top: 0.25rem;
 }
 
 .otta-warning__title {
     margin: 0;
-    font-size: 0.9375rem;
+    font-family: var(--otta-font-heading);
+    font-size: calc(var(--otta-text) * 1.0625);
     font-weight: 600;
-    line-height: 1.5;
+    line-height: 1.4;
+    letter-spacing: -0.025em;
     color: hsl(var(--foreground));
 }
 
 .otta-warning__text {
     margin: 0;
-    font-size: var(--text-sm, 0.875rem);
-    line-height: 1.625;
-    color: hsl(var(--warning-text, var(--muted-foreground)));
+    font-size: calc(var(--otta-text) * 0.9375);
+    line-height: 1.6;
+    color: hsl(var(--subtle-foreground, var(--foreground)));
 }
 
 .otta-warning__title + .otta-warning__text {
@@ -761,29 +1157,57 @@ print {
 }
 
 /* ======================================================================
- * Code
+ * Code — the terminal, from @ottabase/ui-code-highlight
  * ==================================================================== */
 
-.otta-code {
-    font-size: var(--text-sm, 0.875rem);
+.otta-code .code-block-wrapper {
+    border-radius: var(--otta-radius);
+}
+
+/* The terminal is the frame: a host that outlines every <pre> must not draw a second one inside it */
+.otta-code .code-block-wrapper pre {
+    border: 0;
+    border-radius: 0;
 }
 
 /* ======================================================================
- * Embed — a lazy iframe in a frame that holds its ratio
+ * Frames — embeds, films, maps: a picture with a hairline edge
  * ==================================================================== */
 
-.otta-embed {
+.otta-embed,
+.otta-map,
+.otta-media {
     margin: 0;
 }
 
-.otta-embed__frame {
+.otta-embed__frame,
+.otta-map__frame,
+.otta-media__frame {
     position: relative;
     width: 100%;
-    max-height: 80vh;
     overflow: hidden;
     border-radius: var(--otta-radius);
-    background: var(--otta-tint);
-    box-shadow: inset 0 0 0 1px var(--otta-hairline);
+    background: hsl(var(--muted));
+}
+
+/* The edge sits over the content, so a pale film or map still ends somewhere */
+.otta-embed__frame::after,
+.otta-map__frame::after,
+.otta-media__frame::after,
+.otta-gallery__open::after,
+.otta-image__zoom::after,
+.otta-compare__stage::after,
+.otta-hotspots__picture::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px hsl(var(--foreground) / 0.1);
+    pointer-events: none;
+}
+
+.otta-embed__frame {
+    max-height: 80vh;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -797,50 +1221,338 @@ print {
     border: 0;
 }
 
+.otta-embed__fallback {
+    padding: 1.5rem;
+    max-width: 100%;
+    text-align: center;
+}
+
+.otta-map__frame iframe {
+    display: block;
+    width: 100%;
+    border: 0;
+}
+
+.otta-map__foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.25rem 1.5rem;
+    margin-top: 0.75rem;
+}
+
+.otta-map__foot .otta-caption {
+    margin: 0;
+}
+
+.otta-map__open {
+    font-size: var(--otta-label-size);
+}
+
+.otta-map__missing {
+    padding: 1.5rem;
+    border: 1px dashed var(--otta-stroke);
+    border-radius: var(--otta-radius);
+}
+
+.otta-map__missing p {
+    margin: 0 0 0.75rem;
+    font-size: var(--otta-label-size);
+    line-height: 1.55;
+    color: hsl(var(--muted-foreground));
+}
+
+.otta-map__missing p:first-child {
+    margin-bottom: 0.125rem;
+    font-family: var(--otta-font-heading);
+    font-size: 1rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: hsl(var(--foreground));
+}
+
+/* ----------------------------------------------------------------------
+ * Media embed — a film on a screen, sound on a strip, a file as a row
+ * -------------------------------------------------------------------- */
+
+.otta-media__frame--video {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: var(--otta-ratio, 16 / 9);
+    max-height: 80vh;
+    background: #0a0f0d;
+}
+
+.otta-media__frame--video video {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+}
+
+/* One press on the picture starts it; the browser's own controls take over from there */
+.otta-media__play {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1.25rem;
+    border: 0;
+    border-radius: inherit;
+    background: linear-gradient(to top, rgb(0 0 0 / 0.62), transparent 46%);
+    color: #fff;
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+}
+
+.otta-media__play:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: -4px;
+}
+
+.otta-media__play-title {
+    min-width: 0;
+    font-family: var(--otta-font-heading);
+    font-size: 1.0625rem;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.02em;
+}
+
+.otta-media__play-button {
+    flex: 0 0 auto;
+    order: -1;
+    display: grid;
+    place-items: center;
+    width: 3.5rem;
+    height: 3.5rem;
+    border-radius: 50%;
+    background: #fff;
+    color: #0a0f0d;
+    transition: transform var(--duration-normal, 200ms) var(--ease-spring, ease);
+}
+
+.otta-media__play-button svg {
+    width: 1.375rem;
+    height: 1.375rem;
+    margin-inline-start: 0.1875rem;
+}
+
+.otta-media__play:is(:hover, :focus-visible) .otta-media__play-button {
+    transform: scale(1.08);
+}
+
+.otta-media__play-label {
+    display: flex;
+    align-items: center;
+    gap: 0.875rem;
+    min-width: 0;
+}
+
+.otta-media__sound {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+    padding: 1.125rem 1.25rem 1.25rem;
+    border: 1px solid var(--otta-hairline);
+    border-radius: var(--otta-radius);
+}
+
+.otta-media__sound audio {
+    display: block;
+    width: 100%;
+    height: 2.5rem;
+}
+
+.otta-media__name {
+    margin: 0;
+    min-width: 0;
+    font-family: var(--otta-font-heading);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.02em;
+    color: hsl(var(--foreground));
+}
+
+.otta-media__kind {
+    display: block;
+    font-size: var(--otta-label-size);
+    line-height: 1.5;
+    color: hsl(var(--muted-foreground));
+}
+
+.otta-media__file {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.875rem 1rem;
+    padding: 1rem 1.125rem;
+    border: 1px solid var(--otta-hairline);
+    border-radius: var(--otta-radius);
+    transition: border-color var(--otta-transition);
+}
+
+.otta-media__file:hover {
+    border-color: var(--otta-stroke);
+}
+
+/* A sheet with its corner folded, and the file's letters on it */
+.otta-media__sheet {
+    position: relative;
+    flex: 0 0 auto;
+    display: flex;
+    align-items: flex-end;
+    justify-content: center;
+    width: 2.75rem;
+    height: 3.375rem;
+    padding-bottom: 0.4375rem;
+    color: hsl(var(--accent-foreground, var(--primary)));
+    font-family: var(--otta-font-mono);
+    font-size: 0.6875rem;
+    font-weight: 600;
+    line-height: 1;
+}
+
+.otta-media__sheet svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    fill: hsl(var(--accent, var(--muted)));
+    stroke: hsl(var(--accent-line, var(--border)));
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+}
+
+.otta-media__sheet span {
+    position: relative;
+}
+
+/* Where the name and the button do not both fit, the button goes under them */
+.otta-media__about {
+    flex: 1 1 11rem;
+    min-width: 0;
+}
+
+.otta-media__larger {
+    margin-inline-start: 0.625rem;
+    padding: 0;
+    border: 0;
+    background: linear-gradient(currentColor, currentColor) 0 100% / 100% 1px no-repeat;
+    color: hsl(var(--accent-foreground, var(--primary)));
+    font: inherit;
+    cursor: pointer;
+}
+
+.otta-media__actions {
+    display: flex;
+    flex: 0 0 auto;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.otta-media__action {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    height: 2.25rem;
+    padding: 0 0.875rem;
+    border: 1px solid var(--otta-hairline);
+    border-radius: var(--otta-radius-inner);
+    background: hsl(var(--card));
+    color: hsl(var(--foreground));
+    font: 500 0.875rem/1 var(--otta-font);
+    text-decoration: none;
+    box-shadow: var(--shadow-xs);
+    cursor: pointer;
+    transition: border-color var(--otta-transition);
+}
+
+.otta-media__action:hover {
+    border-color: var(--otta-stroke);
+}
+
+.otta-media__action svg {
+    width: 1rem;
+    height: 1rem;
+}
+
 /* ======================================================================
- * Link preview card
+ * Link preview — the page it leads to, title first
  * ==================================================================== */
 
 .otta-link-card {
     display: flex;
     align-items: stretch;
-    gap: 0;
     overflow: hidden;
+    border: 1px solid var(--otta-hairline);
     border-radius: var(--otta-radius);
-    background: var(--otta-tint);
+    background: hsl(var(--card));
     color: inherit;
     text-decoration: none;
-    transition: background-color var(--otta-transition);
+    transition: border-color var(--otta-transition);
 }
 
 .otta-link-card:hover {
-    background: var(--otta-tint-hover);
+    border-color: var(--otta-stroke);
 }
 
+/* The words set the card's height; the picture fills what they leave */
 .otta-link-card__image {
-    flex: 0 0 10rem;
-    width: 10rem;
-    object-fit: cover;
+    order: 1;
+    position: relative;
+    flex: 0 0 32%;
+    min-height: 9rem;
+    border-inline-start: 1px solid var(--otta-hairline);
+}
+
+.otta-link-card__image img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
     margin: 0;
+    object-fit: cover;
 }
 
 .otta-link-card__body {
     display: flex;
+    flex: 1;
     flex-direction: column;
     gap: 0.25rem;
     min-width: 0;
-    padding: 1rem 1.25rem;
+    padding: 1.125rem 1.25rem;
 }
 
 .otta-link-card__title {
-    font-size: 0.9375rem;
+    font-family: var(--otta-font-heading);
+    font-size: 1.0625rem;
     font-weight: 600;
-    line-height: 1.4;
+    line-height: 1.35;
+    letter-spacing: -0.025em;
     color: hsl(var(--foreground));
+    text-wrap: balance;
+}
+
+/* The title's own line is drawn when the card is touched */
+.otta-link-card__title > span {
+    background: linear-gradient(currentColor, currentColor) 0 100% / 0 1.5px no-repeat;
+    padding-bottom: 0.08em;
+    transition: background-size calc(var(--duration-normal, 200ms) * 1.8) var(--ease, ease);
+}
+
+.otta-link-card:is(:hover, :focus-visible) .otta-link-card__title > span {
+    background-size: 100% 1.5px;
 }
 
 .otta-link-card__description {
-    font-size: var(--text-sm, 0.875rem);
+    font-size: 0.9375rem;
     line-height: 1.5;
     color: hsl(var(--muted-foreground));
     display: -webkit-box;
@@ -850,12 +1562,24 @@ print {
 }
 
 .otta-link-card__host {
-    margin-top: 0.25rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    margin-top: auto;
+    padding-top: 0.75rem;
     font-size: var(--otta-label-size);
-    font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
+    line-height: 1.4;
+    color: hsl(var(--accent-foreground, var(--primary)));
+}
+
+.otta-link-card__host svg {
+    width: 0.875rem;
+    height: 0.875rem;
+    transition: transform var(--otta-transition);
+}
+
+.otta-link-card:hover .otta-link-card__host svg {
+    transform: translate(2px, -2px);
 }
 
 @media (max-width: 32rem) {
@@ -864,9 +1588,12 @@ print {
     }
 
     .otta-link-card__image {
+        order: 0;
         flex-basis: auto;
-        width: 100%;
+        min-height: 0;
         aspect-ratio: 2 / 1;
+        border-inline-start: 0;
+        border-bottom: 1px solid var(--otta-hairline);
     }
 }
 
@@ -875,38 +1602,39 @@ print {
  * ==================================================================== */
 
 .otta-layout {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
+    display: grid;
+    gap: 2rem;
     width: 100%;
+    /* A column is its own small page: its text runs to its edges and nothing passes them */
+    --otta-measure: none;
+    --otta-bleed: 0px;
 }
 
 @media (min-width: 40rem) {
     .otta-layout {
-        flex-direction: row;
-        gap: 1.5rem;
+        grid-template-columns: var(--otta-columns, 1fr 1fr);
+        gap: 2.5rem;
     }
 }
 
 .otta-layout__column {
     min-width: 0;
-    flex-grow: 0;
-    flex-shrink: 0;
-    overflow: hidden;
 }
 
-@media (max-width: 39.999rem) {
-    .otta-layout__column {
-        flex-basis: auto !important;
-    }
+.otta-layout .otta-heading--2 {
+    font-size: var(--text-2xl, 1.4375rem);
+    letter-spacing: var(--typography-heading-spacing, -0.03em);
+}
+
+.otta-layout .otta-heading--3 {
+    font-size: var(--text-xl, 1.1875rem);
 }
 
 .otta-layout__empty {
     height: 100%;
     min-height: 3rem;
     border-radius: var(--otta-radius-inner);
-    border: 1px dashed var(--otta-hairline);
-    background: hsl(var(--muted) / 0.3);
+    border: 1px dashed var(--otta-stroke);
 }
 
 /* ======================================================================
@@ -920,7 +1648,7 @@ print {
  */
 .otta-image {
     width: fit-content;
-    max-width: min(100%, 34rem);
+    max-width: min(100%, var(--otta-measure, 38rem));
     margin: 0 auto;
 }
 
@@ -931,247 +1659,1731 @@ print {
     border-radius: var(--otta-radius-inner);
 }
 
-.otta-image__img[data-zoom] {
+/* A tall picture stops before it is taller than the screen */
+.otta-image:not(.otta-image--featured, .otta-image--stretched) .otta-image__img {
+    max-height: min(82vh, 46rem);
+    width: auto;
+}
+
+.otta-image__link,
+.otta-image__zoom {
+    position: relative;
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    border-radius: var(--otta-radius-inner);
+    background: none;
+    font: inherit;
+}
+
+.otta-image__zoom {
     cursor: zoom-in;
 }
 
-.otta-image__link {
-    display: block;
-    border-radius: inherit;
+/* The corners of a viewfinder: this picture opens */
+.otta-image__zoom::before,
+.otta-gallery__open::before {
+    content: '';
+    position: absolute;
+    top: 0.875rem;
+    right: 0.875rem;
+    z-index: 1;
+    width: 2.25rem;
+    height: 2.25rem;
+    border-radius: 50%;
+    background:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6'/%3E%3C/svg%3E")
+            center / 1.125rem no-repeat,
+        rgb(0 0 0 / 0.62);
+    opacity: 0;
+    transform: scale(0.8);
+    transition:
+        opacity var(--otta-transition),
+        transform var(--duration-normal, 200ms) var(--ease-spring, ease);
+    pointer-events: none;
 }
 
-.otta-image__link:focus-visible {
-    outline: 2px solid hsl(var(--ring));
-    outline-offset: 2px;
+:is(.otta-image__zoom, .otta-gallery__open):is(:hover, :focus-visible)::before {
+    opacity: 1;
+    transform: scale(1);
 }
 
 .otta-image--aspect-16-9 .otta-image__img {
     aspect-ratio: 16 / 9;
+    width: 100% !important;
     object-fit: cover;
 }
 
 .otta-image--aspect-4-3 .otta-image__img {
     aspect-ratio: 4 / 3;
+    width: 100% !important;
     object-fit: cover;
 }
 
 .otta-image--aspect-1-1 .otta-image__img {
     aspect-ratio: 1 / 1;
+    width: 100% !important;
     object-fit: cover;
 }
 
-/* Hairline frame: the image runs edge to edge, the caption becomes a bar under it. */
+/* A mount: the picture sits inside a ruled edge, its caption in the margin below */
 .otta-image--with-border {
-    border: 1px solid var(--otta-hairline);
-    border-radius: var(--otta-radius);
-    overflow: hidden;
-}
-
-.otta-image--with-border .otta-image__img {
-    border-radius: 0;
-}
-
-.otta-image--with-border > .otta-caption {
-    margin: 0;
-    padding: 0.75rem 1rem;
-    background: var(--otta-tint);
-    border-top: 1px solid var(--otta-hairline);
-}
-
-/* Tint mat: a thin pad around the image, which keeps its own corners. */
-.otta-image--with-background {
     padding: 0.75rem;
-    background: var(--otta-tint);
+    border: 1px solid var(--otta-stroke);
+    border-radius: var(--otta-radius);
+    background: hsl(var(--card));
+}
+
+/* A tint behind it */
+.otta-image--with-background {
+    padding: 1.25rem;
+    background: hsl(var(--muted));
     border-radius: var(--otta-radius);
 }
 
-.otta-image--with-background .otta-image__img {
-    border-radius: var(--otta-radius-inner);
+.otta-image--with-background.otta-image--with-border {
+    background: hsl(var(--muted));
 }
 
-.otta-image--with-background > .otta-caption {
-    margin: 0;
-    padding: 0.625rem 0.25rem 0;
-    background: none;
-    border-top: 0;
+:is(.otta-image--with-border, .otta-image--with-background) > .otta-caption {
+    padding: 0 0.25rem 0.125rem;
 }
 
 /*
- * Featured: the lead image. Full reading column, outer radius, shadow, caption bar. Stretched is
- * the same card breaking out of the column symmetrically, by as much as the page is known to
- * have spare. `width` accounts for both negative margins so the box is not over-constrained; the
- * tiers are stepped by media query because 100vw includes the scrollbar. Thresholds are sized
- * for the worst case, a 48rem column beside a 14rem sidebar.
+ * Featured takes the whole column. Stretched is the same picture passing it on both sides, by as much as
+ * the host says it has room for (--otta-bleed), so it can never push a page sideways.
  */
 .otta-image--featured,
 .otta-image--stretched {
     width: 100%;
     max-width: none;
-    padding: 0;
-    overflow: hidden;
-    border-radius: var(--otta-radius);
-    box-shadow: var(--shadow-lg);
-}
-
-.otta-image--featured .otta-image__img,
-.otta-image--stretched .otta-image__img {
-    width: 100%;
-    max-width: none;
-    border-radius: 0;
-    object-fit: cover;
-}
-
-.otta-image--featured > .otta-caption,
-.otta-image--stretched > .otta-caption {
-    margin: 0;
-    padding: 0.875rem 1.5rem;
-    background: var(--otta-tint);
-    border-top: 1px solid var(--otta-hairline);
 }
 
 .otta-image--stretched {
-    width: calc(100% + 2rem);
-    margin-inline: -1rem;
+    width: calc(100% + 2 * var(--otta-bleed, 0px));
+    margin-inline: calc(-1 * var(--otta-bleed, 0px));
 }
 
-@media (min-width: 1152px) {
-    .otta-image--stretched {
-        width: calc(100% + 6rem);
-        margin-inline: -3rem;
+:is(.otta-image--featured, .otta-image--stretched) :is(.otta-image__link, .otta-image__zoom) {
+    width: 100%;
+    border-radius: var(--otta-radius);
+}
+
+:is(.otta-image--featured, .otta-image--stretched) .otta-image__img {
+    width: 100%;
+    border-radius: var(--otta-radius);
+    object-fit: cover;
+}
+
+/* ======================================================================
+ * Gallery — frames butted together like a contact sheet, no board behind them
+ * ==================================================================== */
+
+.otta-gallery {
+    margin: 0;
+}
+
+.otta-gallery__title {
+    margin: 0 0 0.875rem;
+    font-family: var(--otta-font-heading);
+    font-size: 1.1875rem;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.03em;
+    color: hsl(var(--foreground));
+}
+
+/* Rows of one height on a 12-column grid. Each frame's share comes from its place in the row, so a row is
+   always full and a last picture never leaves a hole beside it. */
+.otta-gallery__rows {
+    display: grid;
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    grid-auto-rows: clamp(9rem, 30vw, 15.5rem);
+    gap: 0.5rem;
+}
+
+.otta-gallery__rows > .otta-gallery__tile {
+    grid-column: span var(--otta-span-sm, 6);
+}
+
+@media (min-width: 40rem) {
+    .otta-gallery__rows > .otta-gallery__tile {
+        grid-column: span var(--otta-span, 4);
     }
 }
 
-@media (min-width: 1280px) {
-    .otta-image--stretched {
-        width: calc(100% + 12rem);
-        margin-inline: -6rem;
+.otta-gallery__rows[data-count='1'] {
+    grid-auto-rows: auto;
+}
+
+.otta-gallery__rows[data-count='1'] .otta-gallery__open {
+    aspect-ratio: 16 / 10;
+}
+
+.otta-gallery__columns {
+    columns: 2;
+    column-gap: 0.5rem;
+}
+
+@media (min-width: 48rem) {
+    .otta-gallery__columns {
+        columns: 3;
     }
 }
 
-@media (min-width: 1440px) {
-    .otta-image--stretched {
-        width: calc(100% + 24rem);
-        margin-inline: -12rem;
+.otta-gallery__columns > .otta-gallery__tile {
+    break-inside: avoid;
+    margin-bottom: 0.5rem;
+}
+
+.otta-gallery__tile {
+    position: relative;
+    min-width: 0;
+    min-height: 0;
+}
+
+.otta-gallery__open {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border: 0;
+    border-radius: var(--otta-radius-inner);
+    background: hsl(var(--muted));
+    font: inherit;
+    text-align: start;
+}
+
+button.otta-gallery__open {
+    cursor: zoom-in;
+}
+
+.otta-gallery__open :is(img, video) {
+    transition: transform calc(var(--duration-slow, 360ms) * 1.6) var(--ease, ease);
+}
+
+button.otta-gallery__open:hover :is(img, video) {
+    transform: scale(1.025);
+}
+
+/* What it is, on the picture, when you reach for it. Always there where there is no hover */
+.otta-gallery__note {
+    position: absolute;
+    inset: auto 0 0;
+    z-index: 1;
+    display: block;
+    padding: 2.25rem 0.875rem 0.75rem;
+    background: linear-gradient(to top, rgb(0 0 0 / 0.72), transparent);
+    color: #fff;
+    font-size: 0.875rem;
+    line-height: 1.4;
+    border-radius: 0 0 var(--otta-radius-inner) var(--otta-radius-inner);
+    pointer-events: none;
+}
+
+@media (hover: hover) {
+    .otta-gallery__note {
+        opacity: 0;
+        transform: translateY(0.25rem);
+        transition:
+            opacity var(--otta-transition),
+            transform var(--otta-transition);
     }
+
+    .otta-gallery__open:is(:hover, :focus-visible) .otta-gallery__note {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+/* Filmstrip: one row you pull sideways, with a line that says how far along it you are */
+.otta-gallery__strip {
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-x: contain;
+    scrollbar-width: none;
+}
+
+.otta-gallery__strip::-webkit-scrollbar {
+    display: none;
+}
+
+.otta-gallery__strip:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 3px;
+}
+
+.otta-gallery__reel {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin-top: 0.875rem;
+}
+
+.otta-gallery__track {
+    position: relative;
+    flex: 1;
+    height: 1.5px;
+    background: var(--otta-hairline);
+}
+
+.otta-gallery__track::after {
+    content: '';
+    position: absolute;
+    top: -0.5px;
+    left: calc(var(--otta-at, 0) * (100% - var(--otta-share, 0.3) * 100%));
+    width: calc(var(--otta-share, 0.3) * 100%);
+    height: 2.5px;
+    border-radius: 3px;
+    background: hsl(var(--primary));
+}
+
+.otta-gallery__step {
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border: 1px solid var(--otta-hairline);
+    border-radius: 50%;
+    background: hsl(var(--card));
+    color: hsl(var(--foreground));
+    cursor: pointer;
+    transition:
+        border-color var(--otta-transition),
+        opacity var(--otta-transition);
+}
+
+.otta-gallery__step:hover {
+    border-color: var(--otta-stroke);
+}
+
+.otta-gallery__step:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.otta-gallery__step svg {
+    width: 1rem;
+    height: 1rem;
+}
+
+/* ======================================================================
+ * Before and after — you hold the line
+ * ==================================================================== */
+
+.otta-compare {
+    margin: 0;
+}
+
+.otta-compare__stage {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--otta-radius);
+    background: hsl(var(--muted));
+    cursor: ew-resize;
+    user-select: none;
+    -webkit-user-select: none;
+    /* A finger moving down the page still scrolls it */
+    touch-action: pan-y;
+}
+
+.otta-compare__stage[data-orientation='vertical'] {
+    cursor: ns-resize;
+    touch-action: pan-x;
+}
+
+.otta-compare__after,
+.otta-compare__before img {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    pointer-events: none;
+}
+
+.otta-compare__before {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
+.otta-compare__stage[data-fit='cover'] :is(.otta-compare__after, .otta-compare__before img) {
+    height: 100%;
+    object-fit: cover;
+}
+
+/* --otta-at is the line's place, in percent */
+.otta-compare__before {
+    clip-path: inset(0 calc(100% - var(--otta-at) * 1%) 0 0);
+}
+
+.otta-compare__stage[data-orientation='vertical'] .otta-compare__before {
+    clip-path: inset(0 0 calc(100% - var(--otta-at) * 1%) 0);
+}
+
+.otta-compare__line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--otta-at) * 1%);
+    z-index: 2;
+    width: 2px;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.16);
+    transform: translateX(-50%);
+}
+
+.otta-compare__stage[data-orientation='vertical'] .otta-compare__line {
+    inset: calc(var(--otta-at) * 1%) 0 auto;
+    width: auto;
+    height: 2px;
+    transform: translateY(-50%);
+}
+
+/* Between presses the line glides; under a finger it does not lag */
+.otta-compare__stage:not([data-dragging]) :is(.otta-compare__before, .otta-compare__line) {
+    transition:
+        clip-path var(--duration-slow, 360ms) var(--ease, ease),
+        left var(--duration-slow, 360ms) var(--ease, ease),
+        top var(--duration-slow, 360ms) var(--ease, ease);
+}
+
+.otta-compare__grip {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 50%;
+    background: #fff;
+    color: #0a0f0d;
+    box-shadow:
+        0 0 0 1px rgb(0 0 0 / 0.16),
+        0 6px 18px -4px rgb(0 0 0 / 0.4);
+    transform: translate(-50%, -50%);
+    transition: transform var(--duration-normal, 200ms) var(--ease-spring, ease);
+}
+
+.otta-compare__grip:focus-visible {
+    border-radius: 50%;
+}
+
+.otta-compare__grip svg {
+    width: 1.375rem;
+    height: 1.375rem;
+}
+
+.otta-compare__stage[data-orientation='vertical'] .otta-compare__grip svg {
+    transform: rotate(90deg);
+}
+
+.otta-compare__stage:hover .otta-compare__grip {
+    transform: translate(-50%, -50%) scale(1.06);
+}
+
+.otta-compare__stage[data-dragging] .otta-compare__grip {
+    transform: translate(-50%, -50%) scale(0.92);
+}
+
+.otta-compare__label {
+    position: absolute;
+    top: 0.875rem;
+    z-index: 1;
+    max-width: 44%;
+    padding: 0.3125rem 0.6875rem;
+    border-radius: 999px;
+    background: rgb(0 0 0 / 0.62);
+    color: #fff;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 1.4;
+    pointer-events: none;
+    transition: opacity var(--otta-transition);
+}
+
+/* A label goes when its picture has: the line has passed it */
+.otta-compare__label[data-hidden] {
+    opacity: 0;
+}
+
+.otta-compare__label--before {
+    left: 0.875rem;
+}
+
+.otta-compare__label--after {
+    right: 0.875rem;
+}
+
+.otta-compare__stage[data-orientation='vertical'] .otta-compare__label--after {
+    top: auto;
+    right: auto;
+    bottom: 0.875rem;
+    left: 0.875rem;
+}
+
+/* ======================================================================
+ * Hotspots — numbered points, each on a line to its note
+ * ==================================================================== */
+
+.otta-hotspots {
+    margin: 0;
+}
+
+.otta-hotspots__stage {
+    position: relative;
+    z-index: 0;
+}
+
+.otta-hotspots__picture {
+    position: relative;
+    overflow: hidden;
+    border-radius: var(--otta-radius);
+    background: hsl(var(--muted));
+}
+
+.otta-hotspots__image {
+    display: block;
+    width: 100%;
+    height: auto;
+    margin: 0;
+    transition: filter var(--duration-slow, 360ms) var(--ease, ease);
+}
+
+.otta-hotspots__picture[data-fit='cover'] .otta-hotspots__image {
+    height: 100%;
+    object-fit: cover;
+}
+
+/* While a note is open the picture steps back a little */
+.otta-hotspots__stage[data-open] .otta-hotspots__image {
+    filter: brightness(0.82);
+}
+
+.otta-hotspots__dot {
+    position: absolute;
+    z-index: 2;
+    display: grid;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    margin: -1rem 0 0 -1rem;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: #fff;
+    color: #0a0f0d;
+    font: 600 0.875rem/1 var(--otta-font-heading);
+    font-variant-numeric: tabular-nums;
+    box-shadow:
+        0 0 0 1px rgb(0 0 0 / 0.16),
+        0 4px 12px -2px rgb(0 0 0 / 0.42);
+    cursor: pointer;
+    transition:
+        transform var(--duration-normal, 200ms) var(--ease-spring, ease),
+        background-color var(--otta-transition),
+        color var(--otta-transition),
+        opacity var(--otta-transition);
+}
+
+/* A larger target than the dot that shows */
+.otta-hotspots__dot::before {
+    content: '';
+    position: absolute;
+    inset: -0.375rem;
+    border-radius: 50%;
+}
+
+.otta-hotspots__dot:hover {
+    transform: scale(1.12);
+}
+
+.otta-hotspots__dot:focus-visible {
+    border-radius: 50%;
+}
+
+.otta-hotspots__dot[aria-expanded='true'] {
+    z-index: 4;
+    background: hsl(var(--primary));
+    color: hsl(var(--primary-foreground));
+    transform: scale(1.12);
+}
+
+.otta-hotspots__stage[data-open] .otta-hotspots__dot:not([aria-expanded='true']) {
+    opacity: 0.72;
+}
+
+/* The note leans the way the point leans, so it is never cut at an edge */
+.otta-hotspots__note {
+    position: absolute;
+    z-index: 3;
+    left: calc(var(--otta-x) * 1%);
+    width: max-content;
+    max-width: min(18rem, 72%);
+    padding: 0.875rem 1rem;
+    border: 1px solid var(--otta-hairline);
+    border-radius: calc(var(--otta-radius) - 4px);
+    background: hsl(var(--popover, var(--background)));
+    color: hsl(var(--popover-foreground, var(--foreground)));
+    box-shadow: var(--shadow-md);
+    transform: translateX(calc(var(--otta-x) * -1%));
+    animation: otta-note var(--duration-normal, 200ms) var(--ease, ease);
+}
+
+.otta-hotspots__note[data-side='below'] {
+    top: calc(var(--otta-y) * 1% + 2.5rem);
+}
+
+.otta-hotspots__note[data-side='above'] {
+    bottom: calc((100 - var(--otta-y)) * 1% + 2.5rem);
+}
+
+@keyframes otta-note {
+    from {
+        opacity: 0;
+    }
+}
+
+.otta-hotspots__lead {
+    position: absolute;
+    z-index: 3;
+    left: calc(var(--otta-x) * 1%);
+    width: 2px;
+    height: 1.5rem;
+    background: hsl(var(--primary));
+    transform: translateX(-50%);
+    animation: otta-run var(--duration-normal, 200ms) var(--ease, ease);
+}
+
+.otta-hotspots__lead[data-side='below'] {
+    top: calc(var(--otta-y) * 1% + 1rem);
+    transform-origin: top;
+}
+
+.otta-hotspots__lead[data-side='above'] {
+    bottom: calc((100 - var(--otta-y)) * 1% + 1rem);
+    transform-origin: bottom;
+}
+
+.otta-hotspots__title {
+    display: block;
+    font-family: var(--otta-font-heading);
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.02em;
+}
+
+.otta-hotspots__text {
+    margin: 0.1875rem 0 0;
+    font-size: 0.875rem;
+    line-height: 1.55;
+    color: hsl(var(--subtle-foreground, var(--muted-foreground)));
+}
+
+/* The key under the picture: the same points by name */
+.otta-hotspots__key {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.5rem;
+    margin: 0.75rem 0 0 -0.625rem;
+    padding: 0;
+    list-style: none;
+}
+
+.otta-hotspots__key button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.25rem;
+    padding: 0 0.625rem;
+    border: 0;
+    border-radius: var(--otta-radius-inner);
+    background: none;
+    color: hsl(var(--muted-foreground));
+    font: 500 0.875rem/1.3 var(--otta-font);
+    text-align: start;
+    cursor: pointer;
+    transition:
+        color var(--otta-transition),
+        background-color var(--otta-transition);
+}
+
+.otta-hotspots__key button:hover {
+    color: hsl(var(--foreground));
+}
+
+.otta-hotspots__key button[aria-pressed='true'] {
+    background: hsl(var(--accent, var(--muted)));
+    color: hsl(var(--accent-foreground, var(--foreground)));
+}
+
+.otta-hotspots__key b {
+    font-family: var(--otta-font-heading);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: hsl(var(--accent-foreground, var(--primary)));
+}
+
+/* ======================================================================
+ * Spoiler block — one line scribbled over the words, pulled away when asked
+ * ==================================================================== */
+
+.otta-hidden {
+    position: relative;
+}
+
+.otta-hidden__text {
+    position: relative;
+    width: fit-content;
+    max-width: 100%;
+    margin: 0;
+    white-space: pre-wrap;
+}
+
+.otta-hidden__words {
+    display: block;
+    transition:
+        filter var(--duration-slow, 360ms) var(--ease, ease),
+        opacity var(--duration-slow, 360ms) var(--ease, ease);
+}
+
+.otta-hidden[data-state='hidden'] .otta-hidden__words {
+    filter: blur(0.32em);
+    opacity: 0.45;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.otta-hidden__text::after {
+    content: '';
+    position: absolute;
+    inset: 0 -0.25rem;
+    background: hsl(var(--foreground) / 0.72);
+    -webkit-mask: var(--otta-scribble) left top / 1.02em calc(1em * var(--otta-leading)) round repeat;
+    mask: var(--otta-scribble) left top / 1.02em calc(1em * var(--otta-leading)) round repeat;
+    clip-path: inset(0);
+    transition: clip-path calc(var(--duration-slow, 360ms) * 2) cubic-bezier(0.65, 0, 0.2, 1);
+    pointer-events: none;
+}
+
+.otta-hidden[data-state='revealed'] .otta-hidden__text::after {
+    clip-path: inset(0 0 0 100%);
+}
+
+/* One button all along: it covers the words, then it is the small one after them */
+.otta-hidden__toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+    padding: 0.4375rem 0.875rem;
+    border: 1px solid var(--otta-hairline);
+    border-radius: var(--otta-radius-inner);
+    background: hsl(var(--card));
+    color: hsl(var(--foreground));
+    font: 500 0.875rem/1.3 var(--otta-font);
+    box-shadow: var(--shadow-xs);
+    cursor: pointer;
+    transition: border-color var(--otta-transition);
+}
+
+.otta-hidden__toggle:hover {
+    border-color: var(--otta-stroke);
+}
+
+/* Any part of the scribble is the button */
+.otta-hidden[data-state='hidden'] .otta-hidden__toggle::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+}
+
+.otta-hidden__toggle svg {
+    width: 1rem;
+    height: 1rem;
+}
+
+/* ======================================================================
+ * Review — the verdict first, then the reasons
+ * ==================================================================== */
+
+.otta-review {
+    overflow: hidden;
+    border: 1px solid var(--otta-hairline);
+    border-radius: var(--otta-radius);
+    background: hsl(var(--card));
+    color: hsl(var(--card-foreground, var(--foreground)));
+}
+
+.otta-review__image {
+    display: block;
+    width: 100%;
+    max-height: 26rem;
+    object-fit: cover;
+    border-bottom: 1px solid var(--otta-hairline);
+}
+
+.otta-review__body {
+    display: flex;
+    flex-direction: column;
+    gap: 1.25rem;
+    padding: 1.5rem;
+}
+
+@media (min-width: 40rem) {
+    .otta-review__body {
+        padding: 1.75rem 2rem 2rem;
+    }
+}
+
+/* In a narrow place the score goes under the title, against the same edge */
+.otta-review__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 0.75rem 1.5rem;
+}
+
+.otta-review__head > .otta-review__title {
+    flex: 1 1 14rem;
+}
+
+.otta-review__title {
+    margin: 0;
+    font-family: var(--otta-font-heading);
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: var(--typography-heading-spacing, -0.035em);
+    text-wrap: balance;
+}
+
+.otta-review__title a {
+    color: inherit;
+    text-decoration: none;
+    background: linear-gradient(currentColor, currentColor) 0 100% / 0 1.5px no-repeat;
+    transition: background-size calc(var(--duration-normal, 200ms) * 1.5) var(--ease, ease);
+}
+
+.otta-review__title a:is(:hover, :focus-visible) {
+    background-size: 100% 1.5px;
+}
+
+.otta-review__score {
+    flex: 0 0 auto;
+    margin: 0;
+    text-align: end;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.otta-review__number {
+    font-family: var(--otta-font-heading);
+    font-size: 2.75rem;
+    font-weight: 600;
+    line-height: 1;
+    letter-spacing: -0.06em;
+}
+
+.otta-review__of {
+    margin-inline-start: 0.375rem;
+    font-size: 0.875rem;
+    color: hsl(var(--muted-foreground));
+}
+
+.otta-review__stars,
+.otta-testimonial-stars {
+    display: inline-flex;
+    gap: 0.125rem;
+    color: hsl(var(--warning));
+}
+
+.otta-review__stars {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.5rem;
+}
+
+.otta-star {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
+.otta-star[data-fill='empty'] {
+    color: var(--otta-stroke);
+}
+
+/* The verdict is the sentence people came for */
+.otta-review__verdict {
+    margin: 0;
+    font-family: var(--otta-font-heading);
+    font-size: 1.1875rem;
+    font-weight: 500;
+    line-height: 1.4;
+    letter-spacing: -0.025em;
+    text-wrap: pretty;
+}
+
+.otta-review__label {
+    margin: 0 0 0.25rem;
+    font-family: var(--otta-font-heading);
+    font-size: var(--otta-label-size);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    line-height: 1.5;
+    color: hsl(var(--muted-foreground));
+}
+
+.otta-review__content {
+    margin: 0;
+    font-size: 1rem;
+    line-height: 1.65;
+    color: hsl(var(--subtle-foreground, var(--foreground)));
+}
+
+.otta-review__sides {
+    display: grid;
+    gap: 1.25rem 2.5rem;
+    padding-top: 1.25rem;
+    border-top: 1px solid var(--otta-hairline);
+}
+
+@media (min-width: 34rem) {
+    .otta-review__sides:has(> :nth-child(2)) {
+        grid-template-columns: 1fr 1fr;
+    }
+}
+
+.otta-review__sides ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.otta-review__sides li {
+    display: flex;
+    gap: 0.625rem;
+    padding: 0.25rem 0;
+    font-size: 0.9375rem;
+    line-height: 1.5;
+}
+
+.otta-review__sides li svg {
+    flex: 0 0 auto;
+    width: 1rem;
+    height: 1rem;
+    margin-top: 0.21875rem;
+}
+
+.otta-review__pros svg {
+    color: hsl(var(--success, var(--primary)));
+}
+
+.otta-review__cons svg {
+    color: hsl(var(--muted-foreground));
+}
+
+.otta-review__link {
+    align-self: flex-start;
+}
+
+/* Compact: one row, for a list of things tried */
+.otta-review--compact {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+}
+
+.otta-review--compact:not(:has(> .otta-review__stamp)) {
+    grid-template-columns: minmax(0, 1fr);
+}
+
+.otta-review__stamp {
+    display: block;
+    width: 6.5rem;
+    height: 100%;
+    min-height: 6.5rem;
+    object-fit: cover;
+    border-inline-end: 1px solid var(--otta-hairline);
+}
+
+.otta-review--compact .otta-review__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: center;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.625rem 1rem;
+    min-width: 0;
+    padding: 0.875rem 1.125rem;
+}
+
+.otta-review--compact .otta-review__about {
+    flex: 1 1 11rem;
+    min-width: 0;
+}
+
+.otta-review--compact .otta-review__title {
+    font-size: 1.0625rem;
+    line-height: 1.35;
+    letter-spacing: -0.025em;
+}
+
+.otta-review--compact .otta-review__content,
+.otta-review--compact .otta-review__verdict {
+    margin-top: 0.125rem;
+    font-family: var(--otta-font);
+    font-size: 0.875rem;
+    font-weight: 400;
+    line-height: 1.5;
+    letter-spacing: normal;
+    color: hsl(var(--muted-foreground));
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+.otta-review--compact .otta-review__number {
+    font-size: 1.625rem;
+}
+
+.otta-review--compact .otta-review__stars {
+    margin-top: 0.25rem;
+}
+
+.otta-review--compact .otta-star {
+    width: 0.8125rem;
+    height: 0.8125rem;
+}
+
+/* ======================================================================
+ * Steps — the line runs down through the numbers as you read
+ * ==================================================================== */
+
+.otta-steps [role='list'] {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.otta-steps-item {
+    display: grid;
+    grid-template-columns: 2.25rem minmax(0, 1fr);
+    gap: 1.125rem;
+    padding-bottom: 1.75rem;
+}
+
+.otta-steps-item:last-child {
+    padding-bottom: 0;
+}
+
+.otta-steps-rail {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.otta-steps-badge {
+    position: relative;
+    z-index: 0;
+    display: grid;
+    place-items: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    flex-shrink: 0;
+    border-radius: 50%;
+    color: hsl(var(--accent-foreground, var(--foreground)));
+    font-family: var(--otta-font-heading);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    box-shadow: inset 0 0 0 1.5px var(--otta-stroke);
+}
+
+.otta-steps-badge::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: 50%;
+    background: hsl(var(--accent, var(--muted)));
+    box-shadow: inset 0 0 0 1.5px hsl(var(--primary));
+}
+
+/* It stops at each number and goes on under it: the padding below the text belongs to the line too */
+.otta-steps-line {
+    position: relative;
+    width: 1.5px;
+    flex: 1;
+    margin-bottom: -1.75rem;
+    background: var(--otta-hairline);
+}
+
+.otta-steps-line::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: hsl(var(--primary));
+    transform-origin: top;
+}
+
+.otta-steps-content {
+    min-width: 0;
+}
+
+.otta-steps-title {
+    margin: 0;
+    padding-top: calc((2.25rem - 1.4em) / 2);
+    font-family: var(--otta-font-heading);
+    font-size: calc(var(--otta-text) * 1.0625);
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.025em;
+    color: hsl(var(--foreground));
+}
+
+.otta-steps-text {
+    margin: 0.125rem 0 0;
+    white-space: pre-line;
+    font-size: calc(var(--otta-text) * 0.9375);
+    line-height: 1.65;
+    color: hsl(var(--subtle-foreground, var(--muted-foreground)));
+}
+
+.otta-steps-text--no-title {
+    margin-top: 0;
+    padding-top: calc((2.25rem - 1.65em) / 2);
+}
+
+/* ======================================================================
+ * FAQ — questions on hairlines; the plus folds into a minus
+ * ==================================================================== */
+
+.otta-faq {
+    width: 100%;
+    interpolate-size: allow-keywords;
+}
+
+.otta-faq-item {
+    border-top: 1px solid var(--otta-hairline);
+}
+
+.otta-faq-item:last-child {
+    border-bottom: 1px solid var(--otta-hairline);
+}
+
+.otta-faq-question {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 1.25rem;
+    margin: 0;
+    padding: 1.125rem 0;
+    font-family: var(--otta-font-heading);
+    font-size: calc(var(--otta-text) * 1.0625);
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.025em;
+    color: hsl(var(--foreground));
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+}
+
+.otta-faq-question::-webkit-details-marker {
+    display: none;
+}
+
+.otta-faq-question:focus-visible {
+    border-radius: var(--otta-radius-inner);
+}
+
+.otta-faq-question-text {
+    flex: 1;
+    text-wrap: balance;
+}
+
+.otta-faq-mark {
+    position: relative;
+    flex: 0 0 auto;
+    width: 1.125rem;
+    height: 1.4em;
+    color: hsl(var(--muted-foreground));
+    transition: color var(--otta-transition);
+}
+
+.otta-faq-mark::before,
+.otta-faq-mark::after {
+    content: '';
+    position: absolute;
+    top: calc(50% - 1px);
+    left: 0;
+    width: 100%;
+    height: 2px;
+    border-radius: 2px;
+    background: currentColor;
+    transition: transform var(--duration-slow, 360ms) var(--ease, ease);
+}
+
+.otta-faq-mark::after {
+    transform: rotate(90deg);
+}
+
+.otta-faq-question:hover .otta-faq-mark,
+details[open] > .otta-faq-question .otta-faq-mark {
+    color: hsl(var(--primary));
+}
+
+details[open] > .otta-faq-question .otta-faq-mark::before {
+    transform: rotate(180deg);
+}
+
+details[open] > .otta-faq-question .otta-faq-mark::after {
+    transform: rotate(180deg);
+}
+
+.otta-faq-item::details-content {
+    block-size: 0;
+    overflow: clip;
+    transition:
+        block-size var(--duration-slow, 360ms) var(--ease, ease),
+        content-visibility var(--duration-slow, 360ms) allow-discrete;
+}
+
+.otta-faq-item[open]::details-content {
+    block-size: auto;
+}
+
+.otta-faq-answer {
+    margin: 0;
+    padding: 0 2.5rem 1.375rem 0;
+    font-size: calc(var(--otta-text) * 0.9375);
+    line-height: 1.65;
+    color: hsl(var(--subtle-foreground, var(--muted-foreground)));
+    white-space: pre-line;
+}
+
+/* Flat: nothing to open, so question and answer sit side by side where there is room */
+.otta-faq-question--flat {
+    cursor: default;
+    user-select: text;
+}
+
+.otta-faq-item--flat .otta-faq-answer {
+    padding-right: 0;
+}
+
+@media (min-width: 40rem) {
+    .otta-faq-item--flat {
+        display: grid;
+        grid-template-columns: 2fr 3fr;
+        gap: 2rem;
+    }
+
+    .otta-faq-item--flat .otta-faq-answer {
+        padding-top: 1.1875rem;
+    }
+}
+
+/* ======================================================================
+ * Testimonial
+ * ==================================================================== */
+
+.otta-testimonial {
+    width: 100%;
+    margin: 0;
+}
+
+.otta-testimonial-quote {
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.otta-testimonial-quote p {
+    margin: 0;
+    font-family: var(--otta-font-heading);
+    font-size: 1.25rem;
+    font-weight: 500;
+    line-height: 1.42;
+    letter-spacing: -0.028em;
+    text-wrap: pretty;
+}
+
+.otta-testimonial figcaption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.875rem 1.5rem;
+}
+
+.otta-testimonial-author {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-width: 0;
+}
+
+.otta-testimonial-avatar {
+    width: 2.75rem;
+    height: 2.75rem;
+    border-radius: 50%;
+    object-fit: cover;
+    flex-shrink: 0;
+}
+
+.otta-testimonial-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    line-height: 1.45;
+}
+
+.otta-testimonial-who {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.125rem 0.5rem;
+}
+
+.otta-testimonial-name {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    color: inherit;
+    text-decoration: none;
+}
+
+a.otta-testimonial-name {
+    background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat;
+    transition: background-size calc(var(--duration-normal, 200ms) * 1.5) var(--ease, ease);
+}
+
+a.otta-testimonial-name:is(:hover, :focus-visible) {
+    background-size: 100% 1px;
+}
+
+.otta-testimonial-sub {
+    font-size: 0.875rem;
+    color: hsl(var(--muted-foreground));
+}
+
+.otta-testimonial-verified {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    color: hsl(var(--accent-foreground, var(--primary)));
+}
+
+.otta-testimonial-verified svg {
+    width: 0.9375rem;
+    height: 0.9375rem;
+}
+
+.otta-testimonial-company-logo {
+    height: 1.5rem;
+    width: auto;
+    max-width: 7.5rem;
+    object-fit: contain;
+    opacity: 0.75;
+    filter: grayscale(1);
+    transition:
+        opacity var(--otta-transition),
+        filter var(--otta-transition);
+}
+
+.otta-testimonial:hover .otta-testimonial-company-logo {
+    opacity: 1;
+    filter: none;
+}
+
+/* Card */
+.otta-testimonial-card {
+    display: flex;
+    flex-direction: column;
+    gap: 1.125rem;
+    padding: 1.5rem 1.625rem 1.375rem;
+    border: 1px solid var(--otta-hairline);
+    border-radius: var(--otta-radius);
+    background: hsl(var(--card));
+    color: hsl(var(--card-foreground, var(--foreground)));
+}
+
+.otta-testimonial-card figcaption {
+    padding-top: 1.125rem;
+    border-top: 1px solid var(--otta-hairline);
+}
+
+/* Minimal: words and a name */
+.otta-testimonial-minimal {
+    display: flex;
+    flex-direction: column;
+    gap: 0.875rem;
+}
+
+.otta-testimonial-minimal figcaption {
+    justify-content: flex-start;
+}
+
+.otta-testimonial-minimal figcaption:not(:has(.otta-testimonial-avatar))::before {
+    content: '';
+    flex: 0 0 1.5rem;
+    height: 1.5px;
+    background: var(--otta-stroke);
+}
+
+/* Featured: a room of its own, in the brand's deepest shade */
+.otta-testimonial-featured {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 2rem;
+    overflow: hidden;
+    padding: 2rem 1.75rem;
+    border-radius: calc(var(--otta-radius) + 4px);
+    background: color-mix(in oklab, hsl(var(--primary)) 56%, #000);
+    color: #fff;
+}
+
+.dark .otta-testimonial-featured {
+    background: color-mix(in oklab, hsl(var(--primary)) 34%, #000);
+}
+
+@media (min-width: 40rem) {
+    .otta-testimonial-featured {
+        gap: 2.75rem;
+        padding: 2.75rem 3rem 2.5rem;
+    }
+}
+
+.otta-testimonial-featured .otta-testimonial-quote::before {
+    content: '';
+    display: block;
+    width: 3.75rem;
+    height: 2.625rem;
+    margin-bottom: 1.5rem;
+    background: color-mix(in oklab, hsl(var(--primary)) 45%, #fff);
+    -webkit-mask: var(--otta-quote-mark) left center / contain no-repeat;
+    mask: var(--otta-quote-mark) left center / contain no-repeat;
+}
+
+.otta-testimonial-quote--large p {
+    font-size: clamp(1.5rem, 1.1rem + 1.9vw, 2.125rem);
+    font-weight: 600;
+    line-height: 1.22;
+    letter-spacing: -0.042em;
+    text-wrap: balance;
+}
+
+.otta-testimonial-featured :is(.otta-testimonial-sub, .otta-testimonial-verified) {
+    color: rgb(255 255 255 / 0.78);
+}
+
+.otta-testimonial-featured .otta-testimonial-company-logo {
+    filter: grayscale(1) brightness(0) invert(1);
+}
+
+.otta-testimonial-featured .otta-star[data-fill='empty'] {
+    color: rgb(255 255 255 / 0.34);
+}
+
+.otta-testimonial-featured-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem 1.25rem;
+}
+
+/* Bubble: one line round the words, and down to who said them */
+.otta-testimonial-bubble .otta-testimonial-quote {
+    position: relative;
+    padding: 1.25rem 1.5rem;
+    border: 1.5px solid var(--otta-stroke);
+    border-radius: calc(var(--otta-radius) + 4px);
+    background: hsl(var(--card));
+    color: hsl(var(--card-foreground, var(--foreground)));
+}
+
+.otta-testimonial-bubble__tail {
+    position: absolute;
+    top: calc(100% - 2px);
+    left: 1.75rem;
+    width: 1.875rem;
+    height: 1.25rem;
+    fill: hsl(var(--card));
+    stroke: var(--otta-stroke);
+    stroke-width: 1.5;
+    stroke-linejoin: round;
+}
+
+.otta-testimonial-bubble figcaption {
+    margin-top: 1.625rem;
+    padding-inline-start: 0.5rem;
+}
+
+/* Side by side: who on the left, what on the right */
+.otta-testimonial-side {
+    display: grid;
+    gap: 1.25rem;
+    padding: 1.625rem 0;
+    border-block: 1px solid var(--otta-hairline);
+}
+
+@media (min-width: 36rem) {
+    .otta-testimonial-side {
+        grid-template-columns: 11rem minmax(0, 1fr);
+        gap: 2.25rem;
+    }
+
+    .otta-testimonial-side .otta-testimonial-author {
+        flex-direction: column;
+        align-items: flex-start;
+    }
+}
+
+.otta-testimonial-side-left {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.otta-testimonial-side .otta-testimonial-avatar {
+    width: 3.5rem;
+    height: 3.5rem;
+}
+
+.otta-testimonial-side-right {
+    display: flex;
+    flex-direction: column;
+    gap: 1.125rem;
+}
+
+/* ======================================================================
+ * Disclosure — the small print, set like a label on a jar
+ * ==================================================================== */
+
+.otta-disclosure {
+    border-block: 1px solid var(--otta-stroke);
+    padding: 1rem 0 0.25rem;
+}
+
+.otta-disclosure__title {
+    display: block;
+    margin: 0 0 0.75rem;
+    font-family: var(--otta-font-heading);
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 1.4;
+    letter-spacing: -0.02em;
+}
+
+.otta-disclosure__item {
+    display: grid;
+    gap: 0.25rem 1.5rem;
+    padding: 0.8125rem 0;
+    border-top: 1px solid var(--otta-hairline);
+    font-size: var(--otta-label-size);
+    line-height: 1.55;
+}
+
+@media (min-width: 34rem) {
+    .otta-disclosure__item {
+        grid-template-columns: 11rem minmax(0, 1fr);
+    }
+}
+
+.otta-disclosure__name {
+    font-weight: 500;
+    color: hsl(var(--foreground));
+}
+
+.otta-disclosure__item p {
+    margin: 0;
+    color: hsl(var(--muted-foreground));
+}
+
+/* How much of it a machine wrote, as a length */
+.otta-disclosure__share {
+    display: block;
+    position: relative;
+    width: 7.5rem;
+    max-width: 100%;
+    height: 3px;
+    margin-top: 0.5rem;
+    border-radius: 3px;
+    background: hsl(var(--secondary, var(--muted)));
+}
+
+.otta-disclosure__share::after {
+    content: '';
+    position: absolute;
+    inset: 0 auto 0 0;
+    width: calc(var(--otta-share) * 1%);
+    min-width: 3px;
+    border-radius: inherit;
+    background: hsl(var(--foreground));
+}
+
+/* ======================================================================
+ * References
+ * ==================================================================== */
+
+.otta-references-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+}
+
+.otta-references-item {
+    display: grid;
+    grid-template-columns: 2.25rem minmax(0, 1fr);
+    padding: 0.6875rem 0;
+    border-top: 1px solid var(--otta-hairline);
+    font-size: 0.9375rem;
+    line-height: 1.55;
+}
+
+.otta-references-item:last-child {
+    border-bottom: 1px solid var(--otta-hairline);
+}
+
+.otta-references-label {
+    font-family: var(--otta-font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.8;
+    font-variant-numeric: tabular-nums;
+    color: hsl(var(--accent-foreground, var(--primary)));
+}
+
+.otta-references--footnote .otta-references-item {
+    grid-template-columns: 1.375rem minmax(0, 1fr);
+    padding: 0.25rem 0;
+    border: 0;
+    font-size: 0.875rem;
+}
+
+.otta-references--footnote .otta-references-label {
+    font-size: 0.6875rem;
+    line-height: 1.6;
+}
+
+.otta-references-link {
+    font-weight: 500;
+    color: hsl(var(--foreground));
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    background: linear-gradient(currentColor, currentColor) 0 100% / 0 1px no-repeat;
+    transition: background-size calc(var(--duration-normal, 200ms) * 1.5) var(--ease, ease);
+}
+
+.otta-references-item:hover .otta-references-link,
+.otta-references-link:focus-visible {
+    background-size: 100% 1px;
+}
+
+:is(.otta-references-authors, .otta-references-year, .otta-references-accessed) {
+    color: hsl(var(--muted-foreground));
+}
+
+.otta-references-by,
+.otta-references-note {
+    display: block;
+    font-size: 0.875rem;
+    color: hsl(var(--muted-foreground));
 }
 
 /* ======================================================================
  * Sanitized HTML (HtmlRenderer, raw block) — bare tags get the same look
  * ==================================================================== */
 
-.ottarenderer--html :where(p, ul, ol, blockquote, pre, table, figure, hr) {
+.ottarenderer--html :where(p, pre, table, figure, hr) {
     margin: 0;
 }
 
 .ottarenderer--html > :where(* + *) {
-    margin-top: var(--otta-flow, 1.25rem);
-}
-
-.ottarenderer--html :where(li + li) {
-    margin-top: 0.375rem;
+    margin-top: var(--otta-flow, 1.5rem);
 }
 
 .ottarenderer--html :where(h1, h2, h3, h4, h5, h6) {
-    margin: var(--otta-flow-section, 2.5rem) 0 0.75rem;
+    margin: var(--otta-flow-section, 3rem) 0 calc(var(--otta-flow, 1.5rem) * 0.55);
     font-family: var(--otta-font-heading);
     font-weight: 600;
-    letter-spacing: -0.02em;
+    letter-spacing: var(--typography-heading-spacing, -0.03em);
     line-height: 1.25;
     text-wrap: balance;
 }
 
-.ottarenderer--html :where(h1, h2, h3, h4, h5, h6):first-child {
+.ottarenderer--html > :where(h1, h2, h3, h4, h5, h6):first-child {
+    margin-top: 0;
+}
+
+.ottarenderer--html > :where(h1, h2, h3, h4, h5, h6) + * {
     margin-top: 0;
 }
 
 .ottarenderer--html :where(h1) {
-    font-size: var(--text-4xl, 2.25rem);
-    font-weight: 700;
-    line-height: 1.15;
+    font-size: var(--text-4xl, 2.5rem);
+    line-height: 1.08;
+    letter-spacing: var(--typography-heading-spacing, -0.045em);
 }
+
 .ottarenderer--html :where(h2) {
-    font-size: var(--text-3xl, 1.75rem);
-    font-weight: 700;
-    line-height: 1.2;
+    font-size: var(--text-3xl, 1.875rem);
+    line-height: 1.18;
+    letter-spacing: var(--typography-heading-spacing, -0.04em);
 }
+
 .ottarenderer--html :where(h3) {
-    font-size: var(--text-2xl, 1.375rem);
+    font-size: var(--text-2xl, 1.4375rem);
 }
+
 .ottarenderer--html :where(h4) {
-    font-size: var(--text-xl, 1.125rem);
+    font-size: var(--text-xl, 1.1875rem);
 }
+
 .ottarenderer--html :where(h5, h6) {
     font-size: var(--text-base, 1rem);
 }
 
-.ottarenderer--html :where(a) {
-    color: hsl(var(--primary));
-    text-decoration: underline;
-    text-decoration-thickness: 1px;
-    text-underline-offset: 0.15em;
-    text-decoration-color: hsl(var(--primary) / 0.4);
-}
-
-.ottarenderer--html :where(a):hover {
-    text-decoration-color: currentColor;
-}
-
-.ottarenderer--html :where(ul, ol) {
-    padding-left: 1.5rem;
-}
-.ottarenderer--html :where(ul) {
-    list-style: disc;
-}
-.ottarenderer--html :where(ol) {
-    list-style: decimal;
-}
-.ottarenderer--html :where(li)::marker {
-    color: hsl(var(--muted-foreground));
-}
-
-.ottarenderer--html :where(blockquote) {
-    padding: 0.25rem 0 0.25rem 1.5rem;
-    border-left: 3px solid hsl(var(--primary) / 0.5);
-    font-size: var(--text-xl, 1.25rem);
-    line-height: 1.5;
-}
-
 .ottarenderer--html :where(hr) {
     border: 0;
-    border-top: 1px solid hsl(var(--border));
+    border-top: 1px solid var(--otta-stroke);
 }
 
-.ottarenderer--html :where(code) {
-    font-family: var(--otta-font-mono);
-    font-size: 0.875em;
-    padding: 0.1em 0.4em;
-    border-radius: var(--otta-radius-chip);
-    background: hsl(var(--muted));
-    box-shadow: inset 0 0 0 1px var(--otta-hairline);
-}
-
+/* A bare <pre> is still the terminal */
 .ottarenderer--html :where(pre) {
-    padding: 1rem 1.25rem;
+    padding: 1rem 1.125rem;
     overflow-x: auto;
     border-radius: var(--otta-radius);
-    background: hsl(var(--muted));
+    background: hsl(150 16.7% 7.1%);
+    color: hsl(142.5 16.7% 90.6%);
     font-family: var(--otta-font-mono);
-    font-size: var(--text-sm, 0.875rem);
-    line-height: 1.625;
+    font-size: 0.8125rem;
+    line-height: 1.65;
 }
 
 .ottarenderer--html :where(pre code) {
     padding: 0;
+    border: 0;
     background: none;
-    box-shadow: none;
-    font-size: inherit;
-}
-
-.ottarenderer--html :where(mark) {
-    padding: 0.05em 0.25em;
-    border-radius: var(--otta-radius-chip);
-    background: hsl(var(--warning) / 0.3);
     color: inherit;
+    font-size: inherit;
 }
 
 .ottarenderer--html :where(img, video) {
@@ -1181,836 +3393,42 @@ print {
     border-radius: var(--otta-radius-inner);
 }
 
-.ottarenderer--html :where(figcaption) {
-    margin-top: 0.625rem;
-    font-size: var(--otta-label-size);
-    font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
-    text-align: center;
-}
-
-.ottarenderer--html :where(table) {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--text-sm, 0.875rem);
-}
-
-.ottarenderer--html :where(th, td) {
-    padding: 0.75rem 1rem;
-    text-align: left;
-    border-bottom: 1px solid var(--otta-hairline);
-}
-
-.ottarenderer--html :where(th) {
-    font-size: var(--otta-label-size);
-    font-weight: 500;
-    letter-spacing: 0.025em;
-    text-transform: uppercase;
-    color: hsl(var(--muted-foreground));
-    background: var(--otta-tint);
-}
-
 /* ======================================================================
- * Reduced motion
+ * Reduced motion, and paper
  * ==================================================================== */
 
 @media (prefers-reduced-motion: reduce) {
     .ottarenderer,
-    .ottarenderer * {
+    .ottarenderer *,
+    .ottarenderer *::before,
+    .ottarenderer *::after {
         transition: none !important;
+        animation: none !important;
     }
 }
 
-/* ======================================================================
- * Block-specific styling (Review, Steps, FAQ, Testimonial, References,
- * Before/After, Image Hotspots). Each block owns its internals below;
- * outer rhythm is the wrapper's job above.
- * ==================================================================== */
-
-/* ======================================= */
-/* Review Block */
-/* ======================================= */
-
-.otta-review {
-    display: block;
-    clear: both;
-    width: 100%;
-}
-
-.otta-review img {
-    max-width: 100%;
-    height: auto;
-}
-
-.otta-review h3 {
-    margin-top: 0;
-}
-
-.otta-review ul {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-}
-
-/* ======================================= */
-/* Steps Block */
-/* ======================================= */
-
-.otta-steps {
-    display: block;
-    clear: both;
-    width: 100%;
-}
-
-.otta-steps [role='list'] {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-}
-
-/* Step item — two-column grid: rail | content */
-.otta-steps-item {
-    display: grid;
-    grid-template-columns: 2rem 1fr;
-    gap: 1rem;
-    padding-bottom: 1.5rem;
-}
-
-.otta-steps-item:last-child {
-    padding-bottom: 0;
-}
-
-/* Rail: badge + connecting line */
-.otta-steps-rail {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding-top: 0.125rem;
-}
-
-.otta-steps-badge {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 2rem;
-    height: 2rem;
-    flex-shrink: 0;
-    border-radius: var(--radius);
-    border: none;
-    background: hsl(var(--background));
-    color: hsl(var(--muted-foreground));
-    font-size: 0.75rem;
-    font-weight: 600;
-    line-height: 1;
-    box-shadow: 0 0 0 1px hsl(var(--border));
-}
-
-.otta-steps-line {
-    width: 1px;
-    flex: 1;
-    margin-top: 0.5rem;
-    background: hsl(var(--border) / 0.6);
-}
-
-/* Content: title + description */
-.otta-steps-content {
-    min-width: 0;
-    padding-top: 0.125rem;
-}
-
-.otta-steps-title {
-    margin: 0;
-    font-size: 0.9375rem;
-    font-weight: 600;
-    /* Unit-ed line height keeps the first line centered on the 2rem badge */
-    line-height: 2rem;
-    color: hsl(var(--foreground));
-}
-
-.otta-steps-text {
-    margin: 0.125rem 0 0;
-    white-space: pre-line;
-    font-size: 0.875rem;
-    line-height: 1.625;
-    color: hsl(var(--muted-foreground));
-}
-
-.otta-steps-text--no-title {
-    margin-top: 0.25rem;
-}
-
-/* ======================================= */
-/* FAQ Block                               */
-/* ======================================= */
-
-.otta-faq {
-    width: 100%;
-}
-
-/* Accordion wrapper */
-.otta-faq-accordion,
-.otta-faq-flat {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-}
-
-/* Individual item — soft-tint row */
-.otta-faq-item {
-    border-radius: var(--radius);
-    overflow: hidden;
-}
-
-/* Question — <summary> for accordion, <h3> for flat */
-.otta-faq-question {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 0.75rem;
-    padding: 1rem 1.25rem;
-    font-size: 0.9375rem;
-    font-weight: 600;
-    color: hsl(var(--foreground));
-    cursor: pointer;
-    list-style: none;
-    background: hsl(var(--muted) / 0.4);
-    transition: background-color var(--duration-normal) var(--ease);
-    user-select: none;
-}
-
-/* Hide default details marker in all browsers */
-.otta-faq-question::-webkit-details-marker {
-    display: none;
-}
-.otta-faq-question::marker {
-    display: none;
-}
-
-.otta-faq-question:hover {
-    background: hsl(var(--muted) / 0.7);
-}
-
-.otta-faq-question-text {
-    flex: 1;
-}
-
-/* Chevron in a small chip well — rotates when open */
-.otta-faq-chevron {
-    flex-shrink: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.75rem;
-    height: 1.75rem;
-    border-radius: calc(var(--radius) - 2px);
-    background: hsl(var(--background));
-    box-shadow: 0 0 0 1px hsl(var(--border));
-    color: hsl(var(--muted-foreground));
-    transition:
-        transform var(--duration-normal) var(--ease),
-        color var(--duration-normal) var(--ease);
-}
-
-.otta-faq-question:hover .otta-faq-chevron {
-    color: hsl(var(--foreground));
-}
-
-details[open] > .otta-faq-question .otta-faq-chevron {
-    transform: rotate(180deg);
-}
-
-/* Answer — plain panel under the tinted question row */
-.otta-faq-answer {
-    margin: 0;
-    padding: 1rem 1.25rem;
-    font-size: 0.875rem;
-    line-height: 1.625;
-    color: hsl(var(--muted-foreground));
-    background: hsl(var(--background));
-    white-space: pre-line;
-}
-
-/* Flat variant: question is an h3 — not interactive, so no hover deepen */
-.otta-faq-question--flat {
-    cursor: default;
-    margin: 0;
-    font-weight: 600;
-}
-
-.otta-faq-question--flat:hover {
-    background: hsl(var(--muted) / 0.4);
-}
-
-.otta-faq-item--flat {
-    padding: 0;
-}
-
-/* ======================================= */
-/* Testimonial Block                       */
-/* ======================================= */
-
-.otta-testimonial {
-    width: 100%;
-}
-
-/* ── Card variant ─────────────────────────────────────────────────────────── */
-
-.otta-testimonial-card {
-    background: hsl(var(--muted) / 0.4);
-    border: 1px solid transparent;
-    border-radius: calc(var(--radius) + 4px);
-    padding: 1.5rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-}
-
-/* ── Minimal variant ──────────────────────────────────────────────────────── */
-
-.otta-testimonial-minimal {
-    border-left: 4px solid hsl(var(--primary));
-    padding: 0.75rem 0 0.75rem 1.25rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-}
-
-/* ── Featured variant ─────────────────────────────────────────────────────── */
-
-.otta-testimonial-featured {
-    background: hsl(var(--muted) / 0.4);
-    border-radius: calc(var(--radius) + 4px);
-    padding: 1.5rem 2rem;
-    display: flex;
-    flex-direction: column;
-    gap: 1.25rem;
-    position: relative;
-}
-
-.otta-testimonial-featured-footer {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex-wrap: wrap;
-    gap: 0.75rem;
-}
-
-.otta-testimonial-featured-right {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    flex-wrap: wrap;
-}
-
-/* ── Quote ───────────────────────────────────────────────────────────────── */
-
-.otta-testimonial-quote {
-    margin: 0;
-    padding: 0;
-    border: none;
-}
-
-.otta-testimonial-quote p {
-    margin: 0;
-    font-size: 1rem;
-    line-height: 1.625;
-    color: hsl(var(--foreground));
-    font-style: italic;
-}
-
-.otta-testimonial-quote--large p {
-    font-size: 1.25rem;
-}
-
-/* Large open-quote decoration for featured */
-.otta-testimonial-featured .otta-testimonial-quote::before {
-    content: '\201C';
-    display: block;
-    font-size: 4rem;
-    line-height: 0.75;
-    color: hsl(var(--primary) / 0.25);
-    font-family: Georgia, serif;
-    margin-bottom: 0.5rem;
-}
-
-/* ── Author attribution ───────────────────────────────────────────────────── */
-
-.otta-testimonial-author {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-}
-
-.otta-testimonial-author--compact {
-    gap: 0.5rem;
-}
-
-.otta-testimonial-avatar {
-    width: 2.5rem;
-    height: 2.5rem;
-    border-radius: 50%;
-    object-fit: cover;
-    flex-shrink: 0;
-}
-
-.otta-testimonial-meta {
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-}
-
-.otta-testimonial-name {
-    font-size: 0.875rem;
-    font-weight: 600;
-    color: hsl(var(--foreground));
-}
-
-.otta-testimonial-sub {
-    font-size: 0.75rem;
-    color: hsl(var(--muted-foreground));
-}
-
-/* ── Company logo ─────────────────────────────────────────────────────────── */
-
-.otta-testimonial-company-logo {
-    height: 1.5rem;
-    width: auto;
-    max-width: 7.5rem;
-    object-fit: contain;
-    opacity: 0.7;
-    filter: grayscale(1);
-}
-
-/* ── Stars ────────────────────────────────────────────────────────────────── */
-
-.otta-testimonial-stars {
-    display: flex;
-    align-items: center;
-    gap: 0.125rem;
-}
-
-.otta-testimonial-star--filled {
-    color: hsl(var(--warning));
-}
-
-.otta-testimonial-star--empty {
-    color: hsl(var(--muted-foreground) / 0.4);
-}
-
-/* ── References ───────────────────────────────────────────────────────────── */
-
-.otta-references-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 0.625rem;
-}
-
-.otta-references-item {
-    display: flex;
-    gap: 0.625rem;
-    font-size: 0.875rem;
-    line-height: 1.625;
-}
-
-/* Index marker as a micro-chip */
-.otta-references-label {
-    flex-shrink: 0;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 1.5rem;
-    height: 1.5rem;
-    padding: 0 0.375rem;
-    border-radius: calc(var(--radius) - 2px);
-    background: hsl(var(--background));
-    box-shadow: 0 0 0 1px hsl(var(--border));
-    font-size: 0.6875rem;
-    font-weight: 500;
-    color: hsl(var(--muted-foreground));
-}
-
-.otta-references--footnote .otta-references-label {
-    min-width: 1.25rem;
-    height: 1.25rem;
-    padding: 0 0.25rem;
-    font-size: 0.625rem;
-}
-
-.otta-references-body {
-    flex: 1;
-}
-
-.otta-references-authors {
-    font-style: italic;
-}
-
-.otta-references-link {
-    color: hsl(var(--primary));
-    text-decoration: underline;
-    text-underline-offset: 2px;
-    word-break: break-all;
-}
-
-.otta-references-link:hover {
-    opacity: 0.8;
-}
-
-.otta-references-note {
-    color: hsl(var(--muted-foreground));
-    font-size: 0.75rem;
-}
-
-.otta-references-accessed {
-    color: hsl(var(--muted-foreground));
-    font-size: 0.75rem;
-}
-
-/* ── Testimonial: quote-bubble variant ──────────────────────────────────── */
-
-.otta-testimonial-bubble {
-    border: 1px solid transparent;
-    border-radius: calc(var(--radius) + 4px);
-    padding: 1.25rem 1.5rem;
-    position: relative;
-    background: hsl(var(--muted) / 0.4);
-}
-
-/* Tail matches the tinted surface; flush with the bubble edge so the
-   translucent fill never double-stacks */
-.otta-testimonial-bubble::after {
-    content: '';
-    position: absolute;
-    bottom: -0.75rem;
-    left: 2rem;
-    border: 0.375rem solid transparent;
-    border-top-color: hsl(var(--muted) / 0.4);
-}
-
-.otta-testimonial-bubble .otta-testimonial-author {
-    margin-top: 1rem;
-}
-
-/* ── Testimonial: side-by-side variant ──────────────────────────────────── */
-
-.otta-testimonial-side {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 1.5rem;
-    align-items: start;
-    padding: 1.25rem 0;
-    border-top: 1px solid hsl(var(--border) / 0.6);
-    border-bottom: 1px solid hsl(var(--border) / 0.6);
-}
-
-.otta-testimonial-side .otta-testimonial-side-left {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.5rem;
-    min-width: 7.5rem;
-    text-align: center;
-}
-
-.otta-testimonial-side .otta-testimonial-side-right {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-}
-
-.otta-testimonial-side .otta-testimonial-quote {
-    margin: 0;
-}
-
-/* ── Testimonial: verified badge ─────────────────────────────────────────── */
-
-.otta-testimonial-verified {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.1875rem;
-    font-size: 0.6875rem;
-    font-weight: 500;
-    color: hsl(var(--primary));
-    background: hsl(var(--primary) / 0.1);
-    border-radius: 9999px;
-    padding: 0.125rem 0.375rem;
-    margin-left: 0.25rem;
-    vertical-align: middle;
-}
-
-/* ======================================= */
-/* Before / After Slider                   */
-/* ======================================= */
-
-.otta-before-after__container {
-    position: relative;
-    min-height: 12.5rem;
-    overflow: hidden;
-    border-radius: var(--radius);
-    border: 1px solid hsl(var(--border) / 0.6);
-    cursor: ew-resize;
-    user-select: none;
-    touch-action: none;
-    background: hsl(var(--muted) / 0.4);
-}
-
-.otta-before-after__container--vertical {
-    cursor: ns-resize;
-}
-
-/* Cover mode: images fill container */
-.otta-before-after__container--cover .otta-before-after__after {
-    height: 100%;
-    object-fit: cover;
-}
-
-/* After image: base layer */
-.otta-before-after__after {
-    display: block;
-    width: 100%;
-    height: auto;
-    margin: 0; /* Reset prose styles */
-    pointer-events: none;
-}
-
-/* Before image: clipped overlay */
-.otta-before-after__before {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    overflow: hidden;
-    pointer-events: none;
-}
-
-.otta-before-after__before img {
-    display: block;
-    width: 100%;
-    /* Contain mode (default): match the after image's natural rendering so both
-       images appear at the same scale and alignment. */
-    height: auto;
-    margin: 0; /* Reset prose styles */
-}
-
-/* Cover mode: before image must fill the fixed-height container like the after image */
-.otta-before-after__container--cover .otta-before-after__before img {
-    height: 100%;
-    object-fit: cover;
-}
-
-/* Labels — micro-label chips on a soft scrim */
-.otta-before-after__label {
-    position: absolute;
-    padding: 0.25rem 0.5rem;
-    border-radius: calc(var(--radius) - 2px);
-    font-size: 0.6875rem;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.025em;
-    color: hsl(var(--foreground));
-    background: hsl(var(--background) / 0.7);
-    box-shadow: 0 0 0 1px hsl(var(--border) / 0.6);
-    pointer-events: none;
-    z-index: 5;
-    backdrop-filter: blur(4px);
-}
-
-.otta-before-after__label--before {
-    top: 0.75rem;
-    left: 0.75rem;
-}
-
-.otta-before-after__label--after {
-    top: 0.75rem;
-    right: 0.75rem;
-}
-
-.otta-before-after__container--vertical .otta-before-after__label--before {
-    top: 0.75rem;
-    left: 0.75rem;
-}
-
-.otta-before-after__container--vertical .otta-before-after__label--after {
-    top: auto;
-    bottom: 0.75rem;
-    left: 0.75rem;
-    right: auto;
-}
-
-/* Drag handle */
-.otta-before-after__handle {
-    position: absolute;
-    background: hsl(var(--primary));
-    z-index: 10;
-    cursor: grab;
-    transition: box-shadow var(--duration-normal) var(--ease);
-}
-
-.otta-before-after__handle::before {
-    content: '';
-    position: absolute;
-    width: 1.75rem;
-    height: 1.75rem;
-    border-radius: 50%;
-    background: hsl(var(--primary));
-    border: 3px solid hsl(var(--primary-foreground));
-    box-shadow: var(--shadow-md);
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-}
-
-.otta-before-after__handle:hover {
-    box-shadow: 0 0 0 0.25rem hsl(var(--primary) / 0.3);
-}
-
-.otta-before-after__handle:active {
-    cursor: grabbing;
-}
-
-.otta-before-after__caption {
-    margin-top: 0.5rem;
-    font-size: 0.6875rem;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.025em;
-    color: hsl(var(--muted-foreground));
-    text-align: center;
-}
-
-/* ======================================= */
-/* Image Hotspots                          */
-/* ======================================= */
-
-.otta-image-hotspots__container {
-    position: relative;
-    display: inline-block;
-    width: 100%;
-    min-height: 12.5rem;
-    border-radius: var(--radius);
-    overflow: hidden;
-    border: 1px solid hsl(var(--border) / 0.6);
-}
-
-/* Cover mode: image fills container height */
-.otta-image-hotspots__container--cover .otta-image-hotspots__image {
-    height: 100%;
-    object-fit: cover;
-}
-
-.otta-image-hotspots__image {
-    display: block;
-    width: 100%;
-    height: auto;
-    margin: 0; /* Reset prose styles */
-    pointer-events: none;
-    user-select: none;
-}
-
-/* Hotspot dot */
-.otta-image-hotspots__dot {
-    position: absolute;
-    width: 1.75rem;
-    height: 1.75rem;
-    border-radius: 50%;
-    background: hsl(var(--primary));
-    border: 3px solid hsl(var(--primary-foreground));
-    box-shadow: var(--shadow-md);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    cursor: pointer;
-    transform: translate(-50%, -50%);
-    z-index: 10;
-    transition: box-shadow var(--duration-normal) var(--ease);
-}
-
-.otta-image-hotspots__dot:hover {
-    box-shadow: 0 0 0 0.25rem hsl(var(--primary) / 0.3);
-}
-
-.otta-image-hotspots__dot--active {
-    box-shadow: 0 0 0 0.375rem hsl(var(--primary) / 0.35);
-    z-index: 15;
-}
-
-.otta-image-hotspots__dot:focus-visible {
-    outline: 2px solid hsl(var(--ring));
-    outline-offset: 2px;
-}
-
-.otta-image-hotspots__dot-number {
-    font-size: 0.75rem;
-    font-weight: 600;
-    color: hsl(var(--primary-foreground));
-    line-height: 1;
-    user-select: none;
-}
-
-/* Tooltip */
-.otta-image-hotspots__tooltip {
-    position: absolute;
-    top: calc(100% + 0.625rem);
-    left: 50%;
-    transform: translateX(-50%);
-    min-width: 12.5rem;
-    max-width: 18.75rem;
-    background: hsl(var(--background));
-    border: 1px solid hsl(var(--border));
-    border-radius: var(--radius);
-    padding: 0.75rem;
-    box-shadow: var(--shadow-md);
-    z-index: 20;
-    text-align: left;
-}
-
-/* Arrow */
-.otta-image-hotspots__tooltip::before {
-    content: '';
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    border: 0.375rem solid transparent;
-    border-bottom-color: hsl(var(--border));
-}
-
-.otta-image-hotspots__tooltip::after {
-    content: '';
-    position: absolute;
-    bottom: 100%;
-    left: 50%;
-    transform: translateX(-50%);
-    border: 0.3125rem solid transparent;
-    border-bottom-color: hsl(var(--background));
-}
-
-.otta-image-hotspots__tooltip-title {
-    display: block;
-    font-weight: 600;
-    font-size: 0.875rem;
-    color: hsl(var(--foreground));
-    margin-bottom: 0.25rem;
-}
-
-.otta-image-hotspots__tooltip-content {
-    font-size: 0.75rem;
-    color: hsl(var(--muted-foreground));
-    line-height: 1.5;
-    margin: 0;
-}
-
-.otta-image-hotspots__caption {
-    margin-top: 0.5rem;
-    font-size: 0.6875rem;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.025em;
-    color: hsl(var(--muted-foreground));
-    text-align: center;
+@media print {
+    .ottarenderer *,
+    .ottarenderer *::before,
+    .ottarenderer *::after {
+        animation: none !important;
+    }
+
+    .otta-spoiler__text {
+        color: inherit;
+        text-shadow: none;
+        text-decoration: none;
+    }
+
+    .otta-hidden .otta-hidden__words {
+        filter: none;
+        opacity: 1;
+    }
+
+    .otta-hidden__text::after,
+    .otta-hidden__toggle,
+    .otta-heading__anchor,
+    .otta-gallery__reel {
+        display: none;
+    }
 }

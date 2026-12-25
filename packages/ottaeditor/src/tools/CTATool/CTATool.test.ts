@@ -28,7 +28,7 @@ describe('CTATool', () => {
 
     it('starts from defaults and config', () => {
         expect(mount().tool.save()).toEqual({
-            text: 'Get Started',
+            text: 'Get started',
             url: '',
             style: 'primary',
             alignment: 'center',
@@ -82,7 +82,7 @@ describe('CTATool', () => {
             openInNewTab: true,
             icon: '',
         });
-        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('Outline · right');
+        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('Outline, right');
         expect(
             within(screen.getByRole('radiogroup', { name: 'Alignment' }))
                 .getByRole('radio', { name: 'Right' })

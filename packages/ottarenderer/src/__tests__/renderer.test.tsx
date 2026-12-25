@@ -217,7 +217,7 @@ describe('standard blocks', () => {
             expect(img.getAttribute('srcset')).toBe(
                 `${stem}/thumb.webp 160w, ${stem}/card.webp 640w, ${stem}/full.webp 1600w`,
             );
-            expect(img.getAttribute('sizes')).toBe('(min-width: 34rem) 34rem, 100vw');
+            expect(img.getAttribute('sizes')).toBe('(min-width: 38rem) 38rem, 100vw');
             expect(img.getAttribute('width')).toBe('2400');
             expect(img.getAttribute('height')).toBe('1600');
             expect(img.getAttribute('loading')).toBe('lazy');

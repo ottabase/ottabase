@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/ottarenderer",
     "version": "1.0.0",
-    "description": "Editor.js block + sanitized HTML renderer for @ottabase/ottaeditor content, styled by the Ottabase design tokens.",
+    "description": "What the editor wrote, as a page.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

@@ -243,7 +243,7 @@ export default class ImageHotspotsTool implements BlockTool {
             h(
                 'div',
                 { className: 'oe-hotspots__hint' },
-                atMax ? `Maximum of ${this.maxHotspots} hotspots` : 'Click to add a hotspot · drag to move',
+                atMax ? `Maximum of ${this.maxHotspots} hotspots` : 'Click to add a hotspot, drag one to move it',
             ),
         );
         this.data.hotspots.forEach((hs, i) => canvas.append(this.dot(hs, i)));

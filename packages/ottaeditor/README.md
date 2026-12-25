@@ -1,157 +1,138 @@
 # @ottabase/ottaeditor
 
-Editor.js, wired for Ottabase: one plugin list, undo/redo, JSON and Markdown export, and twenty custom blocks that edit
-in a shared kit and preview through `@ottabase/ottarenderer`, so the editor shows exactly what the reader will get.
-
-## Why it looks the way it does
-
-- **The canvas is the page.** The editor loads the renderer's stylesheet and maps Editor.js's native blocks (heading,
-  text, list, quote, callout, table, divider) onto the same typography, so a heading in the editor is the heading on the
-  published post. No `prose` wrapper, no card around the editor.
-- **Custom blocks edit in a kit and preview for real.** Every block sits in a `BlockShell`: a quiet header naming the
-  block with a one-line summary and an **Edit / Preview** switch. Edit mode is fields built from one kit (same inputs,
-  segments, switches, sortable rows and media pickers in all twenty blocks). Preview mounts the renderer on the block's
-  own data: the exact published block, in the brand's colours. An empty block opens in Edit, a filled one in Preview,
-  and clicking a preview enters Edit.
-- **Edit mode has three surface levels.** The block is a card (`--card`, a step lighter than the page), the header and
-  list rows are a muted tint, and inputs and chips sit on the card colour again with a firm edge. List numbers use the
-  accent colour, and a focused block takes a ring-tinted border.
-- **Blocks are organised, named and described once.** `BLOCKS` is the registry: title, description, group, icon. The
-  toolbox order, the `BlockPalette`, the shell headers and the renamed Editor.js tools ("Warning" reads "Callout") all
-  come from it.
-
-## Quick start
+This package is the block editor for posts and pages: headings, text and pictures, and also steps, galleries, reviews
+and more. Use it wherever someone writes more than a paragraph. It builds on [Editor.js](https://editorjs.io), and
+[`@ottabase/ottarenderer`](../ottarenderer/README.md) shows the result, so the editor looks like the published page.
 
 ```tsx
-import { BlockPalette, useOttaEditor } from '@ottabase/ottaeditor';
+import {
+    BlockPalette,
+    MediaLibraryTool,
+    useOttaEditor,
+    type BlockToolConstructable,
+    type OutputData,
+} from '@ottabase/ottaeditor';
+import { Button } from '@ottabase/ui';
 
-function PostEditor() {
-    const editor = useOttaEditor({ defaultPlugins: 'all', placeholder: 'Start writing…' });
+const library = [{ name: 'mediaLibrary', tool: MediaLibraryTool as unknown as BlockToolConstructable }];
+
+export function PostEditor({ content, onSave }: { content?: OutputData; onSave: (data: OutputData) => void }) {
+    const editor = useOttaEditor({
+        data: content,
+        placeholder: 'Start writing, or press / for a block',
+        additionalPlugins: library,
+    });
+
+    async function save() {
+        const data = await editor.save();
+        if (data) onSave(data);
+    }
+
     return (
         <>
-            <div
-                ref={editor.editorRef}
-                className="min-h-[400px] rounded-xl border border-border/60 bg-background py-3"
-            />
+            <div ref={editor.editorRef} />
             <BlockPalette editor={editor.editor} />
+            <Button onClick={save} disabled={!editor.isReady}>
+                Save
+            </Button>
         </>
     );
 }
 ```
 
-Mount the holder bare: the wrapper adds the `ottaeditor` class, which carries the typography and toolbar chrome. The
-styles ship inside the package entry (`import '@ottabase/ottaeditor'` loads them); an app that resolves the package to
-`dist` imports `@ottabase/ottaeditor/dist/index.css` once. Code blocks also want
-`@ottabase/ui-code-highlight/styles.css`.
+Store what `save()` gives you as JSON, and pass it to the renderer. The web app writes blog posts with it, and the demo
+is at `/demo/ottaeditor`.
 
-### `useOttaEditor(options)`
+To install it, add `"@ottabase/ottaeditor": "workspace:*"` to your app. The styles come with it when your app compiles
+the workspace source, as the web app does. Otherwise import `@ottabase/ottaeditor/styles.css`. For code blocks, import
+`@ottabase/ui-code-highlight/styles.css` too. Leave the `div` bare: no `prose` class and no card around it.
 
-| Option                                                                             | Type                 | Description                                                      |
-| ---------------------------------------------------------------------------------- | -------------------- | ---------------------------------------------------------------- |
-| `defaultPlugins`                                                                   | `'all' \| string[]`  | Which built-in plugins to load (names in `DEFAULT_PLUGIN_NAMES`) |
-| `additionalPlugins`                                                                | `OttaEditorPlugin[]` | Your own tools, appended                                         |
-| `plugins`                                                                          | `OttaEditorPlugin[]` | Replace the whole list                                           |
-| `data`                                                                             | `OutputData`         | Initial content                                                  |
-| `placeholder`, `minHeight`, `readOnly`, `autofocus`, `i18n`, `onChange`, `onReady` |                      | Passed to Editor.js                                              |
+> [!NOTE]
+>
+> The block `mediaLibrary` does not load by itself, because it needs the picker of the web app. Add it as above, or
+> leave it out: `BlockPalette` offers only the blocks the editor has loaded. See
+> [`@ottabase/medialibrary`](../medialibrary/README.md#let-someone-pick-a-file).
 
-Returns `editorRef`, `editor`, `isReady`, `hasUnsavedChanges`, `save()`, `render(data)`, `clear()`, `undo()`, `redo()`,
-`canUndo`, `canRedo`, `exportJSON()`, `exportMarkdown()`, `toggleReadOnly()`. The `OttaEditor` instance also has
-`insertBlock(type, data?)`, which the palette uses.
+## The hook
 
-### `BlockPalette`
+| Option                                                      | What it does                                                                            |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `data`                                                      | The content to start with                                                               |
+| `defaultPlugins`                                            | `'all'`, or a list of names from `DEFAULT_PLUGIN_NAMES`. Everything if you leave it out |
+| `additionalPlugins`                                         | More blocks, as `{ name, tool, config }`                                                |
+| `plugins`                                                   | Replaces the whole list                                                                 |
+| `placeholder`, `minHeight`, `readOnly`, `autofocus`, `i18n` | As in Editor.js                                                                         |
+| `onReady`, `onChange`                                       | When it has loaded, and after each change                                               |
+| `enableOnMount`                                             | `false` waits with loading                                                              |
 
-Every block, grouped and searchable, with a one-line description. Render it in a popover, sheet or sidebar; clicking an
-entry inserts the block after the current one. Props: `editor`, `available` (restrict to these types), `hideGroups`,
-`onInsert`, `searchable`.
+| It returns                               | What it is                                                                    |
+| ---------------------------------------- | ----------------------------------------------------------------------------- |
+| `editorRef`                              | Put it on the element                                                         |
+| `editor`                                 | The editor itself, with `insertBlock(type, data)`. `null` until it has loaded |
+| `isReady`, `hasUnsavedChanges`           | Where it stands                                                               |
+| `save()`, `render(data)`, `clear()`      | Get, replace or empty the content                                             |
+| `undo()`, `redo()`, `canUndo`, `canRedo` | History. Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y work too, with Cmd on a Mac          |
+| `toggleReadOnly()`                       | Switch between writing and reading                                            |
+| `exportJSON()`, `exportMarkdown()`       | The content as text                                                           |
 
-## Blocks
+The options are read once, when the editor loads. To show other content later, call `render(data)`.
 
-Editor.js tools, renamed to the registry's names:
+`BlockPalette` lists the blocks in groups, with a search. Limit it with `available` or `hideGroups`. `onInsert(type)`
+tells you which one was chosen.
 
-| Type        | Shown as     | Notes                                 |
-| ----------- | ------------ | ------------------------------------- |
-| `paragraph` | Text         |                                       |
-| `header`    | Heading      | Levels 1 to 6                         |
-| `list`      | List         | Bulleted or numbered, nests           |
-| `checklist` | Checklist    |                                       |
-| `quote`     | Quote        | Text and attribution                  |
-| `warning`   | Callout      |                                       |
-| `delimiter` | Divider      |                                       |
-| `table`     | Table        | Optional header row                   |
-| `embed`     | Embed        | YouTube, Vimeo, X, CodePen and others |
-| `linkTool`  | Link preview | Needs a `/api/link-preview` endpoint  |
+## The blocks
 
-Ottabase blocks, each with a renderer in `@ottabase/ottarenderer`:
+| Type            | People see     | What it is                                                         |
+| --------------- | -------------- | ------------------------------------------------------------------ |
+| `paragraph`     | Text           | A paragraph                                                        |
+| `header`        | Heading        | Levels 1 to 6                                                      |
+| `list`          | List           | Bulleted or numbered, with lists inside                            |
+| `checklist`     | Checklist      | Things to do, done or not                                          |
+| `quote`         | Quote          | Words and who said them                                            |
+| `warning`       | Callout        | A note the reader should not miss                                  |
+| `spoiler`       | Spoiler        | Hidden until the reader clicks                                     |
+| `delimiter`     | Divider        | A break between parts                                              |
+| `image`         | Image          | Uploaded, linked or from the library, with caption, link and shape |
+| `mediaLibrary`  | From library   | Picks any file and adds the block that fits it                     |
+| `mediaGallery`  | Gallery        | Several pictures in one of five layouts                            |
+| `mediaEmbed`    | Video & files  | Video, sound, a PDF or another document                            |
+| `beforeAfter`   | Before / after | Two pictures under a line to drag                                  |
+| `imageHotspots` | Hotspots       | A picture with numbered notes                                      |
+| `layout`        | Columns        | Two or three columns, each an editor of its own                    |
+| `table`         | Table          | With or without a heading row                                      |
+| `embed`         | Embed          | YouTube, Vimeo, X, CodePen and others                              |
+| `linkTool`      | Link preview   | A card for an address. See [Limits](#limits)                       |
+| `map`           | Map            | Google Maps or OpenStreetMap                                       |
+| `code`          | Code           | With colours, line numbers and marked lines                        |
+| `raw`           | HTML           | Your own HTML. Anything unsafe is removed when you save            |
+| `cta`           | Button         | A link that asks for a click                                       |
+| `steps`         | Steps          | A numbered list with titles                                        |
+| `faq`           | FAQ            | Questions and answers                                              |
+| `testimonial`   | Testimonial    | What a customer said, in one of five styles                        |
+| `review`        | Review         | Stars, pros, cons and a verdict                                    |
+| `references`    | References     | Numbered sources or footnotes                                      |
+| `disclosure`    | Disclosure     | A note about AI use or a sponsor                                   |
 
-| Group      | Type            | Shown as       | What you edit                                                                                                     |
-| ---------- | --------------- | -------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Text       | `spoiler`       | Spoiler        | Text that stays blurred until clicked                                                                             |
-| Media      | `image`         | Image          | Upload, paste a URL or pick from the library; caption, alt, link, border, background, stretched, featured, aspect |
-| Media      | `mediaLibrary`  | From library   | Picks any upload and inserts the right block (image or video & files)                                             |
-| Media      | `mediaGallery`  | Gallery        | Items from the library, five layouts, per-item caption and alt                                                    |
-| Media      | `mediaEmbed`    | Video & files  | Video, audio, PDF or document with a player                                                                       |
-| Media      | `beforeAfter`   | Before / after | Two images, orientation, start position, fit and focal points                                                     |
-| Media      | `imageHotspots` | Hotspots       | Click the image to drop markers, drag them, write each note                                                       |
-| Layout     | `layout`        | Columns        | Six presets; each column is its own editor                                                                        |
-| Embeds     | `map`           | Map            | Google Maps or OpenStreetMap URL, theme, height, zoom                                                             |
-| Embeds     | `code`          | Code           | Language, line numbers, wrapping, highlighted lines, collapsing                                                   |
-| Embeds     | `raw`           | HTML           | Raw markup, sanitised on save                                                                                     |
-| Engagement | `cta`           | Button         | Label, link, four styles, alignment, new tab                                                                      |
-| Engagement | `steps`         | Steps          | Reorderable title + description rows                                                                              |
-| Engagement | `faq`           | FAQ            | Reorderable question + answer rows, accordion or flat                                                             |
-| Trust      | `testimonial`   | Testimonial    | Quote, author, avatar, logo, rating, five variants, verified, source                                              |
-| Trust      | `review`        | Review         | Image, rating, pros and cons, verdict, link, compact                                                              |
-| Trust      | `references`    | References     | Numbered or footnote sources                                                                                      |
-| Trust      | `disclosure`    | Disclosure     | AI-use level and sponsorship notice                                                                               |
+In running text there are bold, italic, underline, marker, code and link, and two of our own: an **annotation**, which
+shows a note when the reader points at the words, and a **spoiler** for a few words (Ctrl+Shift+H).
 
-Inline tools: bold, italic, underline, marker, inline code, link, **annotation** (select text, add a title and a note;
-the renderer shows it on hover) and **inline spoiler** (`inlineSpoiler`: select words and press the eye-off button or
-Ctrl/Cmd+Shift+H; the editor keeps them readable on a hatched chip, readers see them blurred until they click). Both
-inline tools wrap text in `<span>` and share one sanitize rule (`SHARED_SPAN_SANITIZE`), because Editor.js merges span
-rules across inline tools and two different ones would overwrite each other. Markdown export writes spoilers as
-`||text||`.
+The larger blocks have an Edit and a Preview side. Preview is the renderer itself.
 
-### Images
+## Pictures in the content
 
-Every image a block stores is a `FileSource` from `@ottabase/utils/media`. An upload or a library pick stores its
-`StoredFile` (`{ key, width?, height?, variants? }`); a typed address stores the trimmed string. Content never keeps a
-stored file's URL: the renderer builds it, with `srcSet` over the renditions, from the base set by `configureMedia`. A
-private file (a pick whose `file` is `null`, an upload that is not public) is refused with a short status line, because
-content cannot embed it.
+A picture from an upload or the library is stored as `{ key, width, height, variants }`, and an address someone typed as
+a string. The addresses are made when the page is shown, so content survives a change of the files domain. Private files
+are refused, because anyone may read the page.
 
-| Block           | Stores                                                             |
-| --------------- | ------------------------------------------------------------------ |
-| `image`         | `image`, plus caption, alt, link and the display options           |
-| `beforeAfter`   | `before`, `after`                                                  |
-| `imageHotspots` | `image`                                                            |
-| `mediaEmbed`    | `media`, `mimeType`, `mediaKind`                                   |
-| `mediaGallery`  | `items[]` of `{ media, title, caption, alt, mimeType, mediaKind }` |
-| `review`        | `image`                                                            |
-| `testimonial`   | `authorAvatar`, `companyLogo`                                      |
+`AdvancedImageTool` uploads to `/api/files` with the purpose `media`, up to 10 MB. Change that in its `config` with
+`uploadEndpoint`, `purpose` and `maxFileSize`.
 
-```ts
-// What an image block saves after a library pick
-const block = {
-    type: 'image',
-    data: {
-        image: {
-            key: 'app/media/0123456789abcdef0123456789abcdef.jpg',
-            width: 2400,
-            height: 1600,
-            variants: ['thumb', 'card', 'full'],
-        },
-        alt: 'The harbour at dawn',
-        caption: '',
-    },
-};
-```
+## Write a block of your own
 
-## Writing your own block
-
-```ts
+```typescript
 import { BlockShell, kit, type BlockTool, type BlockToolConstructorOptions } from '@ottabase/ottaeditor';
 
-export default class NoteTool implements BlockTool {
+export class NoteTool implements BlockTool {
     private data: { text: string };
     private shell: BlockShell | null = null;
 
@@ -164,16 +145,14 @@ export default class NoteTool implements BlockTool {
     }
 
     render() {
-        // previewable: false when there is no renderer for the block; otherwise call shell.preview(data)
-        const shell = new BlockShell({ type: 'note', previewable: false, summary: `${this.data.text.length} chars` });
-        this.shell = shell;
-        shell.fields.append(
+        this.shell = new BlockShell({ type: 'note', title: 'Note', icon: 'text', previewable: false });
+        this.shell.fields.append(
             kit.field({
                 label: 'Note',
-                control: kit.textarea({ value: this.data.text, onInput: (v) => (this.data.text = v) }),
+                control: kit.textarea({ value: this.data.text, onInput: (text) => (this.data.text = text) }),
             }),
         );
-        return shell.element;
+        return this.shell.element;
     }
 
     save() {
@@ -186,31 +165,37 @@ export default class NoteTool implements BlockTool {
 }
 ```
 
-The kit (`kit.*`): `field`, `row`, `stack`, `sectionLabel`, `textInput`, `textarea`, `select`, `segment`, `toggle`,
-`checkbox`, `range`, `stars`, `button`, `iconButton`, `addButton`, `positionGrid`, `confirmInline`, `mediaInput` (URL
-input with a library button whose value is a `FileSource`: a pick gives its `file`, a typed address the trimmed string;
-the host answers `media-library-open` events with a `MediaSelection`, see `MediaLibraryPickerBridge` in otta-web),
-`sortableList` (drag handle, arrows, remove with inline confirmation), plus `h` and `iconEl`. Register a block type in
-your own `BLOCKS`-style metadata if you want it in the palette; `blockMeta(type)` is what the shell reads.
+1. Add it with `additionalPlugins: [{ name: 'note', tool: NoteTool }]`. It appears in the menu of the editor. The
+   palette lists only the blocks above.
+2. Give the renderer a component for `note`, as [`@ottabase/ottarenderer`](../ottarenderer/README.md) shows. Without
+   one, readers see nothing.
 
-## Theming
+`kit` has the fields the other blocks use:
 
-Everything reads the design tokens (`--background`, `--primary`, `--radius`, `--duration-*`, the type scale) through
-`hsl(var(--x))`; there are no fixed colours. Kit classes are `oe-*`, the canvas is `.ottaeditor`, the shell is
-`.oe-block` with `data-block` and `data-mode`, the palette is `[data-slot="block-palette"]`. Editor.js's own chrome
-(toolbars, popovers, selection, the table tool) is restyled in `src/styles/ottaeditor.css`.
+| For                  | Use                                                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------------------- |
+| Text and choices     | `textInput`, `textarea`, `select`, `segment`, `toggle`, `checkbox`, `range`, `stars`, `positionGrid` |
+| Pictures             | `mediaInput`: an address, or a pick from the library                                                 |
+| Lists people reorder | `sortableList`                                                                                       |
+| Buttons              | `button`, `iconButton`, `addButton`, `confirmInline`                                                 |
+| Arranging them       | `field`, `row`, `stack`, `sectionLabel`                                                              |
 
-## Export
+## Fit it to your page
 
-`exportToJSON(data)` pretty-prints Editor.js output; `exportToMarkdown(data)` converts every block type it knows,
-keeping inline bold, italic, links, code and marks. A stored image exports as its original's URL (`fileUrl`, absolute
-where the configured base is), never a WebP rendition, so the Markdown works anywhere.
+It takes its colours, corners and type from the app's theme. If your article page has another measure, set these on the
+element or above it:
 
-## Testing
+| Variable                    | What it sets                                  |
+| --------------------------- | --------------------------------------------- |
+| `--oe-text`, `--oe-leading` | The size of the words, and their line height  |
+| `--oe-flow`, `--oe-section` | The space between blocks, and above a heading |
+| `--oe-end`                  | The room under the last block                 |
 
-```bash
-pnpm --filter @ottabase/ottaeditor test
-```
+## Limits
 
-Each block has a test that mounts it, drives the kit controls by role and label, and asserts `save()` and `validate()`;
-the core suite covers the wrapper, undo/redo and export.
+- **Link preview does not load by itself.** It needs a route that fetches whatever address someone types, and the web
+  app has none: a Worker cannot tell that a public name leads to a private address. With a route of your own, add
+  `{ name: 'linkTool', tool: LinkTool, config: { endpoint } }` to `additionalPlugins`.
+- **Markdown does not carry everything.** Columns come one after the other, and a block of your own becomes a comment
+  such as `<!-- unknown block: note -->`. Keep the JSON as the original.
+- A block inside a column can be text, a heading, a list, a checklist, a table, code, a divider, a picture or a gallery.

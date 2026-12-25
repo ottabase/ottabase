@@ -130,6 +130,8 @@ export function textarea(opts: {
         rows: opts.rows ?? 3,
         'aria-label': opts.ariaLabel,
         spellcheck: opts.mono ? false : undefined,
+        // Source is typed in the terminal's dark room, whatever the page's theme
+        'data-brand-scope': opts.mono ? 'terminal' : undefined,
     });
     if (opts.onInput) el.addEventListener('input', () => opts.onInput!(el.value));
     return el;

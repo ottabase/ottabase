@@ -9,6 +9,7 @@ export interface StepsData {
     items?: StepItem[];
 }
 
+/** A sequence on one line. The line is drawn down through the numbers as the reader reaches them. */
 const Steps: BlockRenderer<StepsData> = ({ data, className = '' }) => {
     const items = (data?.items || [])
         .map((item) => ({
@@ -31,7 +32,7 @@ const Steps: BlockRenderer<StepsData> = ({ data, className = '' }) => {
                         role="listitem"
                         data-step-index={index + 1}
                     >
-                        {/* Rail: badge + connecting line */}
+                        {/* Rail: number + the line on to the next one */}
                         <div className="otta-steps-rail" aria-hidden="true">
                             <div className="otta-steps-badge">{index + 1}</div>
                             {index < items.length - 1 ? <div className="otta-steps-line" /> : null}
@@ -41,7 +42,8 @@ const Steps: BlockRenderer<StepsData> = ({ data, className = '' }) => {
                         <article className="otta-steps-content">
                             {item.title ? <h3 className="otta-steps-title">{item.title}</h3> : null}
                             {item.content ? (
-                                /* Textarea content is plain text; the stylesheet's pre-line keeps its line breaks */
+                                /* Typed into a plain textarea, so it is text and never markup: "<Button>" in a step
+                                   means those letters. The stylesheet's pre-line keeps its line breaks. */
                                 <p className={`otta-steps-text${item.title ? '' : ' otta-steps-text--no-title'}`}>
                                     {item.content}
                                 </p>

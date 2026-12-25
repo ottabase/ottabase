@@ -87,7 +87,7 @@ describe('CodeTool', () => {
             collapsible: true,
             collapsibleThreshold: 20,
         });
-        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('python · 3 lines');
+        expect(element.querySelector('.oe-block__summary')?.textContent).toBe('python, 3 lines');
         fireEvent.input(screen.getByLabelText('Max height'), { target: { value: 'tall' } });
         fireEvent.input(screen.getByLabelText('Highlight lines'), { target: { value: 'x-y' } });
         expect(tool.save()).toMatchObject({ maxHeight: '', highlightLines: '' });
