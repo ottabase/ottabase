@@ -1,6 +1,7 @@
 /**
- * /security: everything about how this person signs in. The password, two-factor sign-in (an
- * authenticator app, recovery codes) and passkeys, plus a way to the signed-in devices.
+ * /security: everything about how this person signs in, as a short checklist on one line. The headline is the verdict;
+ * under it the password, an authenticator app, passkeys, recovery codes and the way to the signed-in devices. The line is
+ * solid past what is in place and dashed past what is missing.
  * Changing a factor needs a recent sign-in (the server answers REAUTH_REQUIRED otherwise); the
  * page says so up front and offers to sign in again. "Two-factor on" means an authenticator app
  * OR at least one passkey, so the last of either is what an organization's policy protects.
@@ -8,6 +9,7 @@
 import { QrCode } from '@/components/auth/QrCode';
 import { SixDigitCode } from '@/components/auth/SixDigitCode';
 import { InlineName } from '@/components/InlineName';
+import { RelativeTime } from '@/components/RelativeTime';
 import { SettingsPage } from '@/components/SettingsPage';
 import { useSession } from '@/lib/auth';
 import {
@@ -28,22 +30,31 @@ import {
     Alert,
     AlertDescription,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
     ConfirmDialog,
     CopyButton,
+    LoadFailed,
     Skeleton,
     StatusChip,
+    cn,
     toast,
 } from '@ottabase/ui';
 import { formatDateForUser } from '@ottabase/utils/timezone';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { Download, Info, KeyRound, MonitorSmartphone, ShieldAlert, Smartphone, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { PasswordCard } from './PasswordCard';
+import {
+    Download,
+    Fingerprint,
+    Info,
+    KeyRound,
+    LifeBuoy,
+    LockKeyhole,
+    MonitorSmartphone,
+    ShieldAlert,
+    Smartphone,
+    Trash2,
+    type LucideIcon,
+} from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { ChangePassword } from './PasswordCard';
 
 type Setup = { secret: string; uri: string } | null;
 type Pending = null | 'disable' | 'regenerate' | { remove: PasskeySummary };
@@ -67,73 +78,124 @@ function RecoveryCodes({ codes, onDone }: { codes: string[]; onDone: () => void 
     };
 
     return (
-        <section
-            role="region"
-            aria-labelledby="recovery-codes-title"
-            className="space-y-4 rounded-lg border border-border bg-muted/30 p-4"
-        >
-            <div className="space-y-1">
+        <section role="region" aria-labelledby="recovery-codes-title" className="flex flex-col gap-4">
+            <div className="flex flex-col gap-1">
                 <h2
                     id="recovery-codes-title"
                     ref={heading}
                     tabIndex={-1}
-                    className="text-[0.9375rem] font-semibold outline-hidden"
+                    className="text-lg font-semibold tracking-[-0.025em] outline-hidden"
                 >
                     Save your recovery codes
                 </h2>
-                <p className="text-sm text-muted-foreground">
-                    Each code signs you in once when you cannot use your authenticator app or a passkey. You will not
-                    see them again.
+                <p className="max-w-[62ch] text-sm leading-relaxed text-muted-foreground">
+                    Each one signs you in once when you cannot use your authenticator app or a passkey. This is the only
+                    time they are shown.
                 </p>
             </div>
-            <ul className="grid gap-x-6 gap-y-1.5 font-mono text-sm sm:grid-cols-2">
-                {codes.map((code) => (
-                    <li key={code}>{code}</li>
-                ))}
-            </ul>
-            <div className="flex flex-wrap gap-2">
-                <CopyButton value={text} label="recovery codes" notify variant="outline" size="sm">
-                    Copy
-                </CopyButton>
-                <Button variant="outline" size="sm" onClick={download}>
-                    <Download className="h-4 w-4" />
-                    Download
-                </Button>
-                <Button size="sm" onClick={onDone}>
-                    I have saved them
-                </Button>
+            {/* The terminal: these are for copying, not for reading */}
+            <div
+                data-brand-scope="terminal"
+                className="overflow-hidden rounded-xl border bg-background font-mono text-foreground"
+            >
+                <div className="flex items-center justify-between gap-3 border-b py-1.5 pl-4 pr-2">
+                    <span className="truncate text-xs text-muted-foreground">recovery-codes.txt</span>
+                    <span className="flex shrink-0 items-center font-sans">
+                        <CopyButton value={text} label="recovery codes" notify>
+                            Copy
+                        </CopyButton>
+                        <Button variant="ghost" size="sm" onClick={download}>
+                            <Download className="draw-line size-3.5" />
+                            Download
+                        </Button>
+                    </span>
+                </div>
+                <ol className="grid gap-x-8 gap-y-2 p-4 text-sm tabular-nums sm:grid-cols-2 sm:p-5 sm:text-[0.9375rem]">
+                    {codes.map((code, index) => (
+                        <li key={code} className="flex gap-4">
+                            <span aria-hidden="true" className="w-5 select-none text-right text-muted-foreground">
+                                {index + 1}
+                            </span>
+                            <span>{code}</span>
+                        </li>
+                    ))}
+                </ol>
             </div>
+            <Button className="w-fit" onClick={onDone}>
+                I have saved them
+            </Button>
         </section>
     );
 }
 
-/** One line of a settings card: an icon, a title, a sentence, and what can be done. */
-function Row({
+/** In place, missing, or neither: something with nothing to complete. */
+type StepState = 'done' | 'missing' | 'plain';
+
+/** One thing on the line: its mark, what it is, what can be done, and whatever belongs under it. */
+function Step({
     icon: Icon,
+    state,
     title,
-    children,
+    chip,
+    description,
     action,
+    last = false,
+    children,
 }: {
-    icon: typeof KeyRound;
-    title: ReactNode;
-    children?: ReactNode;
+    icon: LucideIcon;
+    state: StepState;
+    title: string;
+    chip?: ReactNode;
+    description: ReactNode;
     action?: ReactNode;
+    last?: boolean;
+    children?: ReactNode;
 }) {
     return (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 py-4 first:pt-0 last:pb-0">
-            <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <div className="min-w-0 flex-1">
-                <div className="text-sm font-medium">{title}</div>
-                {children && <div className="text-sm text-muted-foreground">{children}</div>}
+        <li className="relative flex gap-4 pb-10 last:pb-0 sm:gap-5">
+            {!last && (
+                <span
+                    aria-hidden="true"
+                    className={cn(
+                        'absolute bottom-1.5 left-[calc(1.25rem-1px)] top-[2.875rem] border-l-2 transition-colors duration-slow ease-theme',
+                        state === 'done' ? 'border-success' : 'border-input',
+                        state === 'missing' && 'border-dashed',
+                    )}
+                />
+            )}
+            <span
+                aria-hidden="true"
+                className={cn(
+                    'flex size-10 shrink-0 items-center justify-center rounded-full border-2 transition-colors duration-slow ease-theme',
+                    state === 'done' && 'border-success bg-success-soft text-success-text',
+                    state === 'missing' && 'border-dashed border-input text-muted-foreground',
+                    state === 'plain' && 'border-input text-subtle-foreground',
+                )}
+            >
+                <Icon className="size-[1.125rem]" />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-4 pt-1.5">
+                <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
+                    <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+                        <h2 className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-base font-semibold leading-snug tracking-[-0.02em]">
+                            {title}
+                            {chip && <span className="inline-flex tracking-normal">{chip}</span>}
+                        </h2>
+                        <p className="max-w-[56ch] text-sm leading-relaxed text-muted-foreground">{description}</p>
+                    </div>
+                    {action && <div className="shrink-0">{action}</div>}
+                </div>
+                {children}
             </div>
-            {action}
-        </div>
+        </li>
     );
 }
 
 const Muted = ({ children }: { children: ReactNode }) => (
     <span className="text-sm text-muted-foreground">{children}</span>
 );
+
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export function SecurityPage() {
     const navigate = useNavigate();
@@ -148,6 +210,7 @@ export function SecurityPage() {
     const [confirm, setConfirm] = useState<Pending>(null);
     const codeInput = useRef<HTMLInputElement>(null);
     const checking = useRef(false);
+    const [confirming, setConfirming] = useState(false);
 
     /**
      * Show a failure. A stale session re-reads (the alert at the top then says what to do).
@@ -184,9 +247,11 @@ export function SecurityPage() {
     const finishSetup = async (value: string) => {
         if (checking.current) return;
         checking.current = true;
+        setConfirming(true);
         setSetupError(null);
         const result = await confirmTotpSetup(value);
         checking.current = false;
+        setConfirming(false);
         if (!result.success) {
             setCode('');
             codeInput.current?.focus();
@@ -200,7 +265,7 @@ export function SecurityPage() {
         }
         setSetup(null);
         if (result.recoveryCodes?.length) setCodes(result.recoveryCodes);
-        toast.success('Authenticator app is on');
+        toast.success('Your authenticator app is on');
         await afterChange();
     };
 
@@ -213,7 +278,7 @@ export function SecurityPage() {
             const result = await disableTotp();
             if (result.success) {
                 setCodes(null);
-                toast.success('Authenticator app is off');
+                toast.success('Your authenticator app is off');
             } else failed(result);
         } else if (action === 'regenerate') {
             const result = await regenerateRecoveryCodes();
@@ -246,26 +311,29 @@ export function SecurityPage() {
         setRenaming(passkey.id);
         const result = await renamePasskey(passkey.id, name);
         setRenaming(null);
-        if (result.success) await reload();
-        else failed(result);
+        if (!result.success) {
+            failed(result);
+            // The field opens again with what was typed
+            throw new Error(result.error);
+        }
+        await reload();
     };
 
     if (!factors) {
         return (
-            <SettingsPage title="Security" description="Your password, two-factor sign-in and passkeys.">
+            <SettingsPage title="Security" description="How you sign in, and what else has to agree.">
                 {loadError && !loading ? (
-                    <Alert variant="destructive">
-                        <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-                            <span>{loadError}</span>
-                            <Button size="sm" variant="outline" onClick={() => void reload()}>
-                                Try again
-                            </Button>
-                        </AlertDescription>
-                    </Alert>
+                    <LoadFailed what="Your sign-in settings" reason={loadError} onRetry={() => void reload()} />
                 ) : (
-                    <div className="space-y-6" aria-busy="true">
-                        {[0, 1, 2].map((index) => (
-                            <Skeleton key={index} className="h-36 rounded-xl" />
+                    <div className="flex flex-col gap-10" aria-busy="true" aria-label="Loading">
+                        {[0, 1, 2, 3].map((index) => (
+                            <div key={index} className="flex gap-5">
+                                <Skeleton className="size-10 shrink-0 rounded-full" />
+                                <div className="flex flex-1 flex-col gap-2.5 pt-2">
+                                    <Skeleton className="h-4 w-40" />
+                                    <Skeleton className="h-4 w-3/4" />
+                                </div>
+                            </div>
                         ))}
                     </div>
                 )}
@@ -281,239 +349,244 @@ export function SecurityPage() {
     const lastFactorKept = requiredNow && (twoFactor.totp ? 1 : 0) + twoFactor.passkeys <= 1;
     // While new recovery codes are on screen, nothing else competes with saving them.
     const showingCodes = codes !== null;
-    const locked = !factors.recentSignIn || busy || showingCodes;
+    // What the server would refuse is not offered: the line at the top says what to do first.
+    const stale = !factors.recentSignIn;
+    const locked = stale || busy || showingCodes;
     const confined = user?.twoFactorSetupRequired === true;
 
+    // A second step that is missing is dashed only while there is none at all: one of the two is enough.
+    const missing: StepState = twoFactor.enabled ? 'plain' : 'missing';
+    const codesLeft = twoFactor.recoveryCodesLeft;
+    const lowOnCodes = twoFactor.enabled && codesLeft <= 2;
+
+    const secondSteps = [
+        twoFactor.totp && 'your authenticator app',
+        twoFactor.passkeys > 0 && (twoFactor.passkeys === 1 ? 'your passkey' : 'one of your passkeys'),
+    ].filter((step) => step !== false);
+    const verdict = twoFactor.enabled
+        ? {
+              title: 'Two steps protect your account',
+              // A passkey signs in alone (it is something you have, opened by something you are), so "only one of the two
+              // stays out" is true of an account without one.
+              text: twoFactor.passkeys
+                  ? `After a password, a link or a social sign-in, ${secondSteps.join(' or ')} has to agree. A passkey on its own does both steps.`
+                  : `After you sign in, ${secondSteps.join(' or ') || 'a second step'} has to agree. Somebody with only one of the two stays out.`,
+          }
+        : {
+              title: 'One step protects your account',
+              text: `Whoever gets past it is in. An authenticator app${factors.passkeysAvailable ? ' or a passkey' : ''} adds a second, and takes about a minute.`,
+          };
+
     return (
-        <SettingsPage title="Security" description="Your password, two-factor sign-in and passkeys.">
-            {confined && !twoFactor.enabled && (
-                <Alert variant="warning">
-                    <ShieldAlert />
-                    <AlertDescription>
-                        Your organization requires two-factor sign-in. Turn it on below to get back to work.
-                    </AlertDescription>
-                </Alert>
-            )}
+        <SettingsPage title={verdict.title} description={verdict.text}>
+            {(confined && !twoFactor.enabled) || requiredLater || stale ? (
+                <div className="flex flex-col gap-3">
+                    {confined && !twoFactor.enabled && (
+                        <Alert variant="warning">
+                            <ShieldAlert />
+                            <AlertDescription>
+                                Your organization requires a second step. Turn one on below to get back to work.
+                            </AlertDescription>
+                        </Alert>
+                    )}
 
-            {requiredLater && twoFactor.requiredFrom !== null && (
-                <Alert variant="info" role="status">
-                    <Info />
-                    <AlertDescription>
-                        Two-factor sign-in will be required from {formatDateForUser(twoFactor.requiredFrom)}.
-                    </AlertDescription>
-                </Alert>
-            )}
+                    {requiredLater && twoFactor.requiredFrom !== null && (
+                        <Alert variant="info" role="status">
+                            <Info />
+                            <AlertDescription>
+                                Two-factor sign-in will be required from {formatDateForUser(twoFactor.requiredFrom)}.
+                            </AlertDescription>
+                        </Alert>
+                    )}
 
-            {!factors.recentSignIn && (
-                <Alert variant="info" role="status">
-                    <Info />
-                    <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-                        <span>To change these, sign in again first.</span>
-                        <Button size="sm" variant="outline" onClick={() => void signInAgain()}>
-                            Sign in again
-                        </Button>
-                    </AlertDescription>
-                </Alert>
-            )}
+                    {stale && (
+                        <Alert variant="info" role="status">
+                            <Info className="self-center" />
+                            <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                                <span>To add or remove a second step, sign in again first.</span>
+                                <Button size="sm" variant="outline" onClick={() => void signInAgain()}>
+                                    Sign in again
+                                </Button>
+                            </AlertDescription>
+                        </Alert>
+                    )}
+                </div>
+            ) : null}
 
             {codes && <RecoveryCodes codes={codes} onDone={() => setCodes(null)} />}
 
-            <PasswordCard />
+            <ol className={cn('flex flex-col', codes && 'border-t pt-8')}>
+                <Step
+                    icon={LockKeyhole}
+                    state="plain"
+                    title="Password"
+                    description="The first step, unless you sign in with Google, a link or a passkey."
+                    action={<ChangePassword />}
+                />
 
-            <Card>
-                <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-                    <div className="space-y-1.5">
-                        <CardTitle>Two-factor sign-in</CardTitle>
-                        <CardDescription>
-                            Asked for after your password, an email link or a social sign-in.
-                        </CardDescription>
-                    </div>
-                    <StatusChip tone={twoFactor.enabled ? 'green' : 'smoke'}>
-                        {twoFactor.enabled ? 'On' : 'Off'}
-                    </StatusChip>
-                </CardHeader>
-                <CardContent className="divide-y divide-border">
-                    <Row
-                        icon={Smartphone}
-                        title="Authenticator app"
-                        action={
-                            setup || showingCodes ? null : twoFactor.totp ? (
-                                lastFactorKept ? (
-                                    <Muted>{REQUIRED_BY_ORG}</Muted>
-                                ) : (
-                                    <Button
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={locked}
-                                        onClick={() => setConfirm('disable')}
-                                    >
-                                        Turn off
-                                    </Button>
-                                )
-                            ) : (
-                                <Button size="sm" disabled={locked} onClick={() => void beginSetup()}>
-                                    Set up
-                                </Button>
-                            )
-                        }
-                    >
-                        {twoFactor.totp
-                            ? 'On. A six-digit code from the app on your phone.'
-                            : 'A six-digit code from an app on your phone.'}
-                    </Row>
-
+                <Step
+                    icon={Smartphone}
+                    state={twoFactor.totp ? 'done' : missing}
+                    title="Authenticator app"
+                    chip={
+                        <StatusChip tone={twoFactor.totp ? 'green' : 'smoke'}>
+                            {twoFactor.totp ? 'On' : 'Off'}
+                        </StatusChip>
+                    }
+                    description="A six-digit code from an app on your phone, asked for after your password, an email link or a social sign-in."
+                    action={
+                        setup || showingCodes ? null : twoFactor.totp && lastFactorKept ? (
+                            <Muted>{REQUIRED_BY_ORG}</Muted>
+                        ) : stale ? null : twoFactor.totp ? (
+                            <Button variant="outline" size="sm" disabled={locked} onClick={() => setConfirm('disable')}>
+                                Turn off
+                            </Button>
+                        ) : (
+                            <Button
+                                size="sm"
+                                variant={twoFactor.enabled ? 'outline' : 'default'}
+                                disabled={locked}
+                                onClick={() => void beginSetup()}
+                            >
+                                Set up
+                            </Button>
+                        )
+                    }
+                >
                     {setup && (
-                        <div className="grid gap-6 py-4 sm:grid-cols-[auto_1fr]">
-                            <div className="flex flex-col items-start gap-2">
-                                <QrCode value={setup.uri} label="QR code for your authenticator app" />
-                                {/* On a phone the app is on this device: open it instead of scanning. */}
-                                <a
-                                    href={setup.uri}
-                                    className="text-sm font-medium text-primary hover:underline md:hidden"
-                                >
-                                    Open in authenticator app
-                                </a>
-                            </div>
-                            <div className="space-y-4">
-                                <div className="space-y-1.5">
-                                    <p className="text-sm font-medium">1. Scan the code with your authenticator app</p>
-                                    <p className="text-sm text-muted-foreground">Or type this key in by hand:</p>
-                                    <div className="flex items-center gap-2">
-                                        <code className="break-all rounded bg-muted px-2 py-1 font-mono text-xs">
-                                            {setup.secret.replace(/(.{4})/g, '$1 ').trim()}
-                                        </code>
-                                        <CopyButton
-                                            value={setup.secret}
-                                            label="setup key"
-                                            size="icon"
-                                            variant="ghost"
-                                        />
-                                    </div>
-                                </div>
-                                <div className="space-y-2">
-                                    <p className="text-sm font-medium">2. Enter the code it shows</p>
-                                    <SixDigitCode
-                                        value={code}
-                                        onChange={setCode}
-                                        onComplete={(value) => void finishSetup(value)}
-                                        inputRef={codeInput}
-                                        errorId={setupError ? 'setup-code-error' : undefined}
-                                        autoFocus
-                                    />
-                                    {setupError && (
-                                        <p id="setup-code-error" role="alert" className="text-sm text-destructive">
-                                            {setupError}
-                                        </p>
-                                    )}
-                                </div>
-                                <Button variant="ghost" size="sm" onClick={() => setSetup(null)}>
-                                    Cancel
-                                </Button>
-                            </div>
-                        </div>
+                        <TotpSetup
+                            setup={setup}
+                            code={code}
+                            onCode={(value) => {
+                                setCode(value);
+                                if (value) setSetupError(null);
+                            }}
+                            onComplete={(value) => void finishSetup(value)}
+                            checking={confirming}
+                            error={setupError}
+                            inputRef={codeInput}
+                            onCancel={() => setSetup(null)}
+                        />
                     )}
+                </Step>
 
-                    {twoFactor.enabled && (
-                        <Row
-                            icon={KeyRound}
-                            title="Recovery codes"
-                            action={
-                                showingCodes ? null : (
-                                    <Button
-                                        variant="outline"
-                                        size="sm"
-                                        disabled={locked}
-                                        onClick={() => setConfirm('regenerate')}
-                                    >
-                                        New codes
-                                    </Button>
-                                )
-                            }
-                        >
-                            {twoFactor.recoveryCodesLeft === 1
-                                ? '1 code left.'
-                                : `${twoFactor.recoveryCodesLeft} codes left.`}{' '}
-                            Each one works once, when you cannot use your app or a passkey.
-                        </Row>
+                <Step
+                    icon={Fingerprint}
+                    // Not missing where the site cannot do them
+                    state={factors.passkeys.length > 0 ? 'done' : factors.passkeysAvailable ? missing : 'plain'}
+                    title="Passkeys"
+                    chip={
+                        factors.passkeys.length > 0 ? (
+                            <StatusChip tone="green">
+                                {plural(factors.passkeys.length, 'passkey', 'passkeys')}
+                            </StatusChip>
+                        ) : undefined
+                    }
+                    description="Your fingerprint, face or device PIN. A passkey signs you in on its own, and counts as the second step."
+                    action={
+                        !factors.passkeysAvailable || !isPasskeySupported() || showingCodes || stale ? null : (
+                            <Button variant="outline" size="sm" disabled={locked} onClick={() => void newPasskey()}>
+                                Add a passkey
+                            </Button>
+                        )
+                    }
+                >
+                    {!factors.passkeysAvailable ? (
+                        <Muted>
+                            They need a real address: a domain over https, or localhost. This site has neither.
+                        </Muted>
+                    ) : (
+                        !isPasskeySupported() && <Muted>This browser cannot do passkeys. Try another one.</Muted>
                     )}
-                </CardContent>
-            </Card>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle>Passkeys</CardTitle>
-                    <CardDescription>
-                        Sign in with your fingerprint, face or device PIN. A passkey is also a second step on its own.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
                     {factors.passkeys.length > 0 && (
-                        <ul className="divide-y divide-border">
+                        <ul className="divide-y border-y">
                             {factors.passkeys.map((passkey) => (
-                                <li key={passkey.id} className="flex items-center gap-3 py-3 first:pt-0">
-                                    <KeyRound className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                                    <div className="min-w-0 flex-1">
+                                <li key={passkey.id} className="flex items-center gap-3 py-2.5">
+                                    <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                                    <div className="min-w-0 flex-1 pl-2">
                                         <InlineName
                                             value={passkey.name}
                                             placeholder="Passkey"
                                             label="Passkey name"
                                             disabled={locked}
                                             pending={renaming === passkey.id}
-                                            onSave={(name) => void rename(passkey, name)}
+                                            onSave={(name) => rename(passkey, name)}
                                         />
-                                        <p className="text-xs text-muted-foreground">
-                                            Added {formatDateForUser(passkey.createdAt, 'date')} ·{' '}
-                                            {passkey.lastUsedAt
-                                                ? `last used ${formatDateForUser(passkey.lastUsedAt, 'date')}`
-                                                : 'never used'}
+                                        <p className="text-[0.8125rem] text-muted-foreground">
+                                            Added <RelativeTime value={passkey.createdAt} />,{' '}
+                                            {passkey.lastUsedAt ? (
+                                                <>
+                                                    used <RelativeTime value={passkey.lastUsedAt} />
+                                                </>
+                                            ) : (
+                                                'not used yet'
+                                            )}
                                         </p>
                                     </div>
                                     {lastFactorKept && !twoFactor.totp ? (
                                         <Muted>{REQUIRED_BY_ORG}</Muted>
-                                    ) : (
+                                    ) : stale ? null : (
                                         <Button
                                             variant="ghost"
-                                            size="icon"
+                                            size="icon-sm"
                                             aria-label={`Remove ${passkey.name}`}
                                             disabled={locked}
                                             onClick={() => setConfirm({ remove: passkey })}
                                         >
-                                            <Trash2 className="h-4 w-4" />
+                                            <Trash2 className="draw-line" />
                                         </Button>
                                     )}
                                 </li>
                             ))}
                         </ul>
                     )}
-                    {!factors.passkeysAvailable ? (
-                        <Muted>Passkeys are not available on this site.</Muted>
-                    ) : !isPasskeySupported() ? (
-                        <Muted>This browser does not support passkeys.</Muted>
-                    ) : showingCodes ? null : (
-                        <Button variant="outline" size="sm" disabled={locked} onClick={() => void newPasskey()}>
-                            Add a passkey
-                        </Button>
-                    )}
-                </CardContent>
-            </Card>
+                </Step>
 
-            {!confined && (
-                <Card>
-                    <CardContent className="pt-6">
-                        <Row
-                            icon={MonitorSmartphone}
-                            title="Signed-in devices"
-                            action={
-                                <Button variant="outline" size="sm" asChild>
-                                    <Link to="/sessions">Review</Link>
+                {twoFactor.enabled && (
+                    <Step
+                        icon={LifeBuoy}
+                        state={lowOnCodes ? 'missing' : 'done'}
+                        title="Recovery codes"
+                        chip={
+                            <StatusChip tone={lowOnCodes ? 'amber' : 'green'}>
+                                {codesLeft === 0 ? 'None left' : `${codesLeft} left`}
+                            </StatusChip>
+                        }
+                        description={
+                            lowOnCodes
+                                ? 'Make new ones before these run out. Each works once, when you cannot use your app or a passkey.'
+                                : 'Each one works once, when you cannot use your app or a passkey. Keep them somewhere other than your phone.'
+                        }
+                        action={
+                            showingCodes || stale ? null : (
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    disabled={locked}
+                                    onClick={() => setConfirm('regenerate')}
+                                >
+                                    New codes
                                 </Button>
-                            }
-                        >
-                            See where you are signed in, and sign out of the ones you do not know.
-                        </Row>
-                    </CardContent>
-                </Card>
-            )}
+                            )
+                        }
+                    />
+                )}
+
+                {!confined && (
+                    <Step
+                        icon={MonitorSmartphone}
+                        state="plain"
+                        last
+                        title="Signed-in devices"
+                        description="See where you are signed in, and sign out of the ones you do not know."
+                        action={
+                            <Button variant="outline" size="sm" asChild>
+                                <Link to="/sessions">Review</Link>
+                            </Button>
+                        }
+                    />
+                )}
+            </ol>
 
             <ConfirmDialog
                 open={confirm !== null}
@@ -539,5 +612,83 @@ export function SecurityPage() {
                 onConfirm={() => void runConfirmed()}
             />
         </SettingsPage>
+    );
+}
+
+/** Pairing an authenticator app: scan, or type the key, then prove it with the first code. */
+function TotpSetup({
+    setup,
+    code,
+    onCode,
+    onComplete,
+    checking,
+    error,
+    inputRef,
+    onCancel,
+}: {
+    setup: { secret: string; uri: string };
+    code: string;
+    onCode: (value: string) => void;
+    onComplete: (value: string) => void;
+    checking: boolean;
+    error: string | null;
+    inputRef: Ref<HTMLInputElement>;
+    onCancel: () => void;
+}) {
+    return (
+        <div className="flex flex-col gap-6 rounded-xl border bg-background p-5 sm:flex-row sm:gap-8 sm:p-6">
+            <div className="flex shrink-0 flex-col items-start gap-3">
+                <QrCode value={setup.uri} label="QR code for your authenticator app" />
+                {/* On a phone the app is on this device: open it instead of scanning. */}
+                <a
+                    href={setup.uri}
+                    className="rounded-sm text-sm font-medium text-foreground underline decoration-input underline-offset-4 md:hidden"
+                >
+                    Open in authenticator app
+                </a>
+            </div>
+            <ol className="flex min-w-0 flex-1 flex-col gap-6">
+                <li className="flex flex-col gap-1.5">
+                    <h3 className="text-sm font-semibold">1. Scan the square</h3>
+                    <p className="text-sm leading-relaxed text-muted-foreground">
+                        Add an account in Google Authenticator, 1Password, Authy or another app, and point it here.
+                    </p>
+                    <details className="group text-sm">
+                        <summary className="w-fit cursor-pointer rounded-sm font-medium text-muted-foreground hover:text-foreground">
+                            Cannot scan it?
+                        </summary>
+                        <div className="mt-2 flex flex-col gap-1.5">
+                            <span className="text-muted-foreground">Type this key into the app instead:</span>
+                            <span className="inline-flex w-fit max-w-full items-center gap-1 rounded-md border bg-card pl-2.5">
+                                <code className="break-all py-1.5 font-mono text-[0.8125rem]">
+                                    {setup.secret.replace(/(.{4})/g, '$1 ').trim()}
+                                </code>
+                                <CopyButton value={setup.secret} label="setup key" className="size-8 shrink-0" />
+                            </span>
+                        </div>
+                    </details>
+                </li>
+                <li className="flex flex-col gap-2.5">
+                    <h3 className="text-sm font-semibold">2. Type the code it shows</h3>
+                    <SixDigitCode
+                        value={code}
+                        onChange={onCode}
+                        onComplete={onComplete}
+                        inputRef={inputRef}
+                        errorId={error ? 'setup-code-error' : undefined}
+                        busy={checking}
+                        autoFocus
+                    />
+                    {error && (
+                        <p id="setup-code-error" role="alert" className="text-sm text-destructive-text">
+                            {error}
+                        </p>
+                    )}
+                </li>
+                <Button variant="ghost" size="sm" className="-ml-3 w-fit" onClick={onCancel}>
+                    Cancel
+                </Button>
+            </ol>
+        </div>
     );
 }

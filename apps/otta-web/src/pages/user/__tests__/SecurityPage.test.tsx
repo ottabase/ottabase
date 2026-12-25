@@ -92,13 +92,15 @@ describe('SecurityPage', () => {
         h.api.isPasskeySupported.mockReturnValue(true);
     });
 
-    it('locks every change until the person signs in again', () => {
+    it('offers no change the server would refuse until the person signs in again', () => {
         h.factors.current = factors({ recentSignIn: false, twoFactor: { enabled: false, totp: false } });
         render(<SecurityPage />);
 
-        expect(screen.getByText('To change these, sign in again first.')).toBeTruthy();
-        expect((screen.getByRole('button', { name: 'Set up' }) as HTMLButtonElement).disabled).toBe(true);
-        expect((screen.getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement).disabled).toBe(true);
+        expect(screen.getByText('To add or remove a second step, sign in again first.')).toBeTruthy();
+        expect(screen.queryByRole('button', { name: 'Set up' })).toBeNull();
+        expect(screen.queryByRole('button', { name: 'Add a passkey' })).toBeNull();
+        // The password asks for the current one, so it needs no fresh sign-in
+        expect(screen.getByRole('button', { name: 'Change password' })).toBeTruthy();
     });
 
     it('"Sign in again" remembers /security, then signs out', async () => {

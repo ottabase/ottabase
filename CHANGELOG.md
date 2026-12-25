@@ -34,6 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       fallback; it now shows "This page broke" with a way to try again (`components/BrokenPage`), and an unknown address
       keeps the area it is in. Pages about one record put its name at the end of the trail (`hooks/usePageName`).
     - **The organization switcher can be searched** and lists up to 100 organizations; it stopped at 15.
+    - **Account pages save as you go.** Name, picture and region save themselves, security opens with a verdict,
+      `/forgot-password` is a page, and revoking, disconnecting and deleting ask first.
     - **Everything outside the app follows**: setup draws the mark one confirmed step at a time, the operator, lockdown
       and short-link pages share its look, the three landing themes are new, every mail is one table layout with a real
       button and a dark version, and social images carry a large title.

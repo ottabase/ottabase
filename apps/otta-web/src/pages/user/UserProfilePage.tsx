@@ -1,46 +1,38 @@
 /**
- * User Profile Page
- *
- * Current user account management
- * GitHub-like minimal UI with dark mode support
+ * /profile: who you are to the app, and what you let act for you. Every part saves itself and says so beside its heading;
+ * there is no Save button to miss. How you sign in is on /security.
  */
-
-import { useRBACToast } from '@/hooks/useToast';
-import { api } from '@/lib/api';
+import { InlineName } from '@/components/InlineName';
+import { initials } from '@/components/Person';
+import { RelativeTime } from '@/components/RelativeTime';
+import { SettingsPage } from '@/components/SettingsPage';
+import { api, isApiError } from '@/lib/api';
 import { useSession, type User as SessionUser } from '@/lib/auth';
+import { requestEmailVerification } from '@/lib/auth-api';
 import { MEDIA_LIBRARY_ENABLED } from '@/ottabase/config';
 import { PACKAGES_ENABLED } from '@/ottabase/config'; // otta:only ottaai mcp oauth-server
-import { requestEmailVerification } from '@/lib/auth-api';
-import { SettingsPage } from '@/components/SettingsPage';
-import { AgentAccessCard } from './AgentAccessCard'; // otta:only mcp
-import { ConnectedAppsCard } from './ConnectedAppsCard'; // otta:only oauth-server
-import { AiPersonalProviders } from './AiPersonalProviders'; // otta:only ottaai
-import { LanguageRegionCard } from './LanguageRegionCard';
 import {
-    Avatar,
-    AvatarFallback,
-    AvatarImage,
-    Badge,
+    Alert,
+    AlertDescription,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-    ConfirmDialog,
     CopyButton,
-    Dialog,
-    DialogContent,
-    DialogTitle,
-    Input,
-    Label,
-    Separator,
+    DataList,
+    DataListItem,
+    DataListLabel,
+    DataListValue,
+    PageSection,
+    Skeleton,
+    StatusChip,
 } from '@ottabase/ui';
-import { IconExternalLink, IconPencil, IconTrash } from '@tabler/icons-react';
+import { formatDateForUser } from '@ottabase/utils/timezone';
 import { Link } from '@tanstack/react-router';
-import { Calendar, Check, Loader2, Mail, User } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
-import { AvatarEditModal } from './AvatarEditModal';
+import { AgentAccessCard } from './AgentAccessCard'; // otta:only mcp
+import { AiPersonalProviders } from './AiPersonalProviders'; // otta:only ottaai
+import { ConnectedAppsCard } from './ConnectedAppsCard'; // otta:only oauth-server
+import { LanguageRegionCard } from './LanguageRegionCard';
+import { ProfileAvatar } from './ProfileAvatar';
+import { SavedMark, useSaved } from './SavedMark';
 
 interface LinkedAccountRecord {
     provider: string;
@@ -61,617 +53,172 @@ interface UserProfileRecord {
     linkedAccounts?: LinkedAccountRecord[];
 }
 
-type SessionProfileUpdate = Partial<
-    Pick<
-        UserProfileRecord,
-        'name' | 'email' | 'image' | 'timezone' | 'locale' | 'emailVerified' | 'createdAt' | 'updatedAt'
-    >
->;
+/** The other ways this account signs in. "Did not load" is not "none". */
+type LinkedAccounts = LinkedAccountRecord[] | 'loading' | 'failed';
 
-function getSessionTimezone(user: SessionUser | null): string {
-    const timezone: unknown = user?.timezone;
-    return typeof timezone === 'string' ? timezone : '';
-}
+/** What a person can change here, one at a time. */
+type ProfileChange = { name: string } | { timezone: string | null } | { locale: string | null };
 
-function getSessionLocale(user: SessionUser | null): string {
-    const locale: unknown = user?.locale;
-    return typeof locale === 'string' ? locale : '';
-}
+/** The parts of a stored profile the session keeps a copy of. */
+const SESSION_FIELDS = [
+    'name',
+    'email',
+    'image',
+    'timezone',
+    'locale',
+    'emailVerified',
+    'createdAt',
+    'updatedAt',
+] as const;
 
-function normalize(value: string): string {
-    return value.trim();
+const NAME_MAX_LENGTH = 120;
+const PROVIDER_NAMES: Record<string, string> = {
+    google: 'Google',
+    github: 'GitHub',
+    discord: 'Discord',
+    'azure-ad': 'Microsoft',
+    auth0: 'Auth0',
+};
+
+const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
+const deviceTimezone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+const deviceLocale = () => navigator.language || 'en-US';
+
+/** What the server says is wrong with one field, else its message. */
+function reasonFor(error: unknown, field: string): string {
+    if (!isApiError(error)) return 'It was not saved. Try again.';
+    return error.fieldErrors?.[field]?.[0] ?? error.message;
 }
 
 export function UserProfilePage() {
     const { user, updateUser, refreshSession } = useSession();
-    const toast = useRBACToast();
-    const sessionTimezone = getSessionTimezone(user);
-    const sessionLocale = getSessionLocale(user);
+    const [linkedAccounts, setLinkedAccounts] = useState<LinkedAccounts>('loading');
+    // The choice on screen while (and after) it is saved; until then what the session or this device says
+    const [region, setRegion] = useState<{ locale?: string; timezone?: string }>({});
+    const [regionErrors, setRegionErrors] = useState<{ locale?: string; timezone?: string }>({});
+    const [nameError, setNameError] = useState<string | null>(null);
+    const nameSaved = useSaved();
+    const [regionField, setRegionField] = useState<'locale' | 'timezone'>('locale');
+    const regionSaved = useSaved();
+    const userId = user?.id;
 
-    const [formData, setFormData] = useState({
-        name: user?.name || '',
-        email: user?.email || '',
-        timezone: sessionTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-        locale: sessionLocale || navigator.language || 'en-US',
-    });
+    const locale = region.locale ?? (asText(user?.locale) || deviceLocale());
+    const timezone = region.timezone ?? (asText(user?.timezone) || deviceTimezone());
 
-    const [linkedAccounts, setLinkedAccounts] = useState<LinkedAccountRecord[]>([]);
-    const [isAccountsLoading, setIsAccountsLoading] = useState(true);
-    const [avatarModalOpen, setAvatarModalOpen] = useState(false);
-    const [avatarPreviewOpen, setAvatarPreviewOpen] = useState(false);
-    const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
-    const [isRemovingAvatar, setIsRemovingAvatar] = useState(false);
-
-    const [isSaving, setIsSaving] = useState(false);
-    const [hasChanges, setHasChanges] = useState(false);
-    const [verificationStatus, setVerificationStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
-    const [verificationError, setVerificationError] = useState<string | null>(null);
-
-    const computeHasChanges = useCallback(
-        (next: { name: string; email: string; timezone: string; locale: string }) => {
-            const currentName = normalize(user?.name ?? '');
-            const currentEmail = normalize(user?.email ?? '');
-            return (
-                normalize(next.name) !== currentName ||
-                normalize(next.email) !== currentEmail ||
-                normalize(next.timezone) !== sessionTimezone ||
-                normalize(next.locale) !== sessionLocale
-            );
-        },
-        [sessionLocale, sessionTimezone, user?.email, user?.name],
-    );
-
+    // The session is a snapshot; the profile has the linked accounts, and the preferences as they are stored.
     useEffect(() => {
-        if (user) {
-            setFormData({
-                name: user.name || '',
-                email: user.email || '',
-                timezone: sessionTimezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-                locale: sessionLocale || navigator.language || 'en-US',
-            });
-            setHasChanges(false);
-        }
-    }, [sessionLocale, sessionTimezone, user]);
-
-    // Fetch full profile (including timezone) - the session may not include DB-only fields
-    useEffect(() => {
-        if (!user?.id) return;
+        if (!userId) return;
         let cancelled = false;
-
-        async function loadProfile() {
-            setIsAccountsLoading(true);
-            try {
-                const data = await api<UserProfileRecord>('/api/users/me');
-                if (!cancelled && data) {
-                    setLinkedAccounts(data?.linkedAccounts || []);
-                    const tz = data.timezone?.trim() || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-                    const loc = data.locale?.trim() || navigator.language || 'en-US';
-                    setFormData((prev) => ({
-                        ...prev,
-                        name: data.name ?? prev.name,
-                        email: data.email ?? prev.email,
-                        timezone: tz,
-                        locale: loc,
-                    }));
-                    // Sync session so computeHasChanges and future visits have the preferences
-                    updateUser({ timezone: tz, locale: loc } satisfies Partial<SessionUser>);
-                }
-            } catch (error) {
+        api<UserProfileRecord>('/api/users/me')
+            .then((profile) => {
+                if (cancelled || !profile) return;
+                setLinkedAccounts(profile.linkedAccounts ?? []);
+                const stored: Partial<SessionUser> = {};
+                if (profile.timezone) stored.timezone = profile.timezone;
+                if (profile.locale) stored.locale = profile.locale;
+                if (Object.keys(stored).length > 0) updateUser(stored);
+            })
+            .catch((error) => {
                 console.error('Failed to load profile', error);
-            } finally {
-                if (!cancelled) {
-                    setIsAccountsLoading(false);
-                }
-            }
-        }
-
-        loadProfile();
-
+                if (!cancelled) setLinkedAccounts('failed');
+            });
         return () => {
             cancelled = true;
         };
-    }, [updateUser, user?.id]);
+    }, [updateUser, userId]);
 
-    const userInitials = user?.name
-        ? user.name
-              .split(' ')
-              .filter((n) => n.length > 0)
-              .map((n) => n[0])
-              .join('')
-              .toUpperCase()
-        : user?.email?.[0]?.toUpperCase() || '?';
-
-    const handleChange = (field: 'name' | 'email' | 'timezone' | 'locale', value: string) => {
-        setFormData((prev) => {
-            const next = { ...prev, [field]: value };
-            setHasChanges(computeHasChanges(next));
-            return next;
-        });
-    };
-
-    const handleSave = async () => {
-        setIsSaving(true);
-        try {
-            if (!user?.id) {
-                toast.error('Profile unavailable', 'Please log in again.');
-                return;
-            }
-
-            const trimmedName = normalize(formData.name);
-            const trimmedEmail = normalize(formData.email);
-            const trimmedTimezone = normalize(formData.timezone);
-            const trimmedLocale = normalize(formData.locale);
-
-            if (!trimmedName) {
-                toast.error('Name is required', 'Please enter your full name.');
-                return;
-            }
-
-            const updates: { name?: string; timezone?: string | null; locale?: string | null } = {};
-
-            if (trimmedName !== normalize(user.name ?? '')) {
-                updates.name = trimmedName;
-            }
-
-            if (trimmedEmail !== normalize(user.email ?? '')) {
-                toast.warning('Email changes are disabled', 'Contact support to update your login email.');
-                setFormData((prev) => ({ ...prev, email: user.email ?? '' }));
-                setHasChanges(
-                    computeHasChanges({
-                        name: trimmedName,
-                        email: user.email ?? '',
-                        timezone: formData.timezone,
-                        locale: formData.locale,
-                    }),
-                );
-                return;
-            }
-
-            if (trimmedTimezone !== sessionTimezone) {
-                updates.timezone = trimmedTimezone || null;
-            }
-
-            if (trimmedLocale !== sessionLocale) {
-                updates.locale = trimmedLocale || null;
-            }
-
-            if (Object.keys(updates).length === 0) {
-                toast.info('No changes to save');
-                setHasChanges(false);
-                return;
-            }
-
-            const updatedUser = await api<UserProfileRecord>('/api/users/me', {
-                method: 'PATCH',
-                body: updates,
-            });
-
-            const safeUpdates: SessionProfileUpdate = {};
-            if (updatedUser.name !== undefined) safeUpdates.name = updatedUser.name;
-            if (updatedUser.email !== undefined) safeUpdates.email = updatedUser.email;
-            if (updatedUser.image !== undefined) safeUpdates.image = updatedUser.image;
-            if (updatedUser.timezone !== undefined) safeUpdates.timezone = updatedUser.timezone;
-            if (updatedUser.locale !== undefined) safeUpdates.locale = updatedUser.locale;
-            if (updatedUser.emailVerified !== undefined) safeUpdates.emailVerified = updatedUser.emailVerified;
-            if (updatedUser.createdAt !== undefined) safeUpdates.createdAt = updatedUser.createdAt;
-            if (updatedUser.updatedAt !== undefined) safeUpdates.updatedAt = updatedUser.updatedAt;
-
-            // The session snapshot carries timezone and locale, so the app-level sync in
-            // lib/auth.ts pushes them into the Intl formatters and i18n on the next render.
-            if (Object.keys(safeUpdates).length > 0) {
-                updateUser(safeUpdates satisfies Partial<SessionUser>);
-            }
-
-            setFormData({
-                name: updatedUser.name ?? user.name ?? '',
-                email: updatedUser.email ?? user.email ?? '',
-                timezone: updatedUser.timezone ?? formData.timezone,
-                locale: updatedUser.locale ?? formData.locale,
-            });
-            if (updatedUser.linkedAccounts) {
-                setLinkedAccounts(updatedUser.linkedAccounts);
-            }
+    /** Store one change. The answer goes into the session, which lib/auth.ts hands to the formatters and to i18n. */
+    const store = useCallback(
+        async (change: ProfileChange) => {
+            const stored = await api<UserProfileRecord>('/api/users/me', { method: 'PATCH', body: change });
+            const snapshot = Object.fromEntries(
+                SESSION_FIELDS.filter((field) => stored[field] !== undefined).map((field) => [field, stored[field]]),
+            );
+            updateUser(snapshot as Partial<SessionUser>);
+            if (stored.linkedAccounts) setLinkedAccounts(stored.linkedAccounts);
             await refreshSession();
-            setHasChanges(false);
-            toast.success('Profile updated', 'Your profile has been updated successfully');
-        } catch (error) {
-            toast.error('Update failed', 'Failed to update profile');
-        } finally {
-            setIsSaving(false);
-        }
+        },
+        [updateUser, refreshSession],
+    );
+
+    const saveName = (name: string) => {
+        setNameError(null);
+        return nameSaved.run(
+            () => store({ name }),
+            (error) => {
+                setNameError(reasonFor(error, 'name'));
+                // The name field opens again with what was typed
+                throw error;
+            },
+        );
     };
 
-    const handleResendVerification = async () => {
-        if (!user?.email) {
-            toast.error('Email required', 'Please add an email address first.');
-            return;
-        }
-
-        setVerificationStatus('sending');
-        setVerificationError(null);
-
-        try {
-            const result = await requestEmailVerification(user.email);
-            if (!result.success) {
-                throw new Error(result.error || 'Failed to send verification email');
-            }
-            setVerificationStatus('sent');
-            toast.success('Verification sent', 'Check your inbox for the verification link.');
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to send verification email';
-            setVerificationError(message);
-            toast.error('Verification failed', message);
-            setVerificationStatus('idle');
-        }
+    const saveRegion = (field: 'locale' | 'timezone', value: string) => {
+        const before = region[field];
+        setRegionField(field);
+        setRegion((prev) => ({ ...prev, [field]: value }));
+        setRegionErrors((prev) => ({ ...prev, [field]: undefined }));
+        void regionSaved.run(
+            () => store({ [field]: value || null } as ProfileChange),
+            (error) => {
+                // Not stored: show again what is
+                setRegion((prev) => ({ ...prev, [field]: before }));
+                setRegionErrors((prev) => ({ ...prev, [field]: reasonFor(error, field) }));
+            },
+        );
     };
 
-    if (!user) {
-        return null;
-    }
+    if (!user) return null;
 
     return (
         <SettingsPage
             title="Profile"
-            description="Your name, picture and preferences. Password, two-factor and passkeys are under Security."
-            actions={
-                MEDIA_LIBRARY_ENABLED && (
-                    <Button variant="outline" size="sm" asChild>
-                        <Link to="/media-library">Open My Uploads</Link>
-                    </Button>
-                )
-            }
+            description="Your picture, your name and how the app writes to you. Changes save themselves."
         >
-            {/* Profile Info */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                        <User className="h-4 w-4 text-muted-foreground" />
-                        Public Profile
-                    </CardTitle>
-                    <CardDescription>Your profile information visible to others</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-6">
-                    {/* Avatar with edit pencil */}
-                    <div className="flex items-center gap-4">
-                        <div className="relative group">
-                            {user.image ? (
-                                <button
-                                    type="button"
-                                    onClick={() => setAvatarPreviewOpen(true)}
-                                    className="rounded-full focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
-                                    aria-label="View profile picture"
-                                >
-                                    <Avatar className="h-20 w-20 cursor-pointer ring-1 ring-border ring-offset-2 ring-offset-background transition-opacity duration-normal hover:opacity-90">
-                                        <AvatarImage src={user.image} />
-                                        <AvatarFallback className="text-lg">{userInitials}</AvatarFallback>
-                                    </Avatar>
-                                </button>
-                            ) : (
-                                <Avatar className="h-20 w-20 ring-1 ring-border ring-offset-2 ring-offset-background">
-                                    <AvatarImage src={undefined} />
-                                    <AvatarFallback className="text-lg">{userInitials}</AvatarFallback>
-                                </Avatar>
-                            )}
-                            <button
-                                type="button"
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    setAvatarModalOpen(true);
-                                }}
-                                className="absolute bottom-0 right-0 flex h-7 w-7 items-center justify-center rounded-full border-2 border-background bg-background text-muted-foreground shadow-sm ring-1 ring-border transition-colors duration-normal hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
-                                aria-label="Edit profile picture"
-                            >
-                                <IconPencil className="h-3.5 w-3.5" />
-                            </button>
-                        </div>
-                        <div className="space-y-2">
-                            <h3 className="text-[0.9375rem] font-semibold">{formData.name || 'No name set'}</h3>
-                            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                                <Mail className="h-4 w-4" />
-                                {formData.email}
-                            </div>
-                        </div>
-                    </div>
-
-                    <AvatarEditModal
-                        open={avatarModalOpen}
-                        onOpenChange={setAvatarModalOpen}
-                        hasImage={!!user.image}
-                        currentImageUrl={user.image ?? undefined}
-                        onSuccess={(imageUrl) => {
-                            updateUser({ image: imageUrl });
-                            if (refreshSession) refreshSession();
-                            toast.success('Profile picture updated', 'Your avatar has been updated.');
-                        }}
-                        onRemove={(imageUrl) => {
-                            updateUser({ image: imageUrl });
-                            if (refreshSession) refreshSession();
-                            toast.success('Profile picture removed', 'Your avatar has been removed.');
-                        }}
-                        onError={(msg) => toast.error('Avatar update failed', msg)}
-                    />
-
-                    {/* Avatar preview modal - shows image large when clicking existing avatar */}
-                    <Dialog open={avatarPreviewOpen} onOpenChange={setAvatarPreviewOpen}>
-                        <DialogContent className="max-w-2xl p-4 sm:p-6">
-                            <DialogTitle className="sr-only">Profile picture</DialogTitle>
-                            <div className="flex flex-col items-center gap-4">
-                                <img
-                                    src={user.image || ''}
-                                    alt="Profile picture"
-                                    className="max-h-[70vh] w-auto max-w-full rounded-full object-contain"
-                                />
-                                <div className="flex flex-wrap items-center justify-center gap-2">
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        className="text-muted-foreground hover:text-foreground"
-                                        onClick={() => window.open(user.image || '', '_blank', 'noopener,noreferrer')}
-                                    >
-                                        <IconExternalLink className="mr-2 h-4 w-4" />
-                                        Open in new tab
-                                    </Button>
-                                    <Button
-                                        type="button"
-                                        variant="ghost"
-                                        size="sm"
-                                        className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                                        onClick={() => setRemoveConfirmOpen(true)}
-                                    >
-                                        <IconTrash className="mr-2 h-4 w-4" />
-                                        Remove profile picture
-                                    </Button>
-                                </div>
-                            </div>
-                        </DialogContent>
-                    </Dialog>
-
-                    {/* Remove profile picture confirmation */}
-                    <ConfirmDialog
-                        open={removeConfirmOpen}
-                        onOpenChange={setRemoveConfirmOpen}
-                        title="Remove profile picture?"
-                        description="Are you sure you want to remove your profile picture? You can add a new one anytime."
-                        tone="destructive"
-                        secondaryActionText="Cancel"
-                        primaryActionText={
-                            isRemovingAvatar ? (
-                                <>
-                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                    Removing...
-                                </>
-                            ) : (
-                                'Remove'
-                            )
-                        }
-                        onConfirm={async (e) => {
-                            e.preventDefault();
-                            setIsRemovingAvatar(true);
-                            try {
-                                await api('/api/users/me', {
-                                    method: 'PATCH',
-                                    body: { image: null },
-                                });
-                                updateUser({ image: null });
-                                if (refreshSession) refreshSession();
-                                setAvatarPreviewOpen(false);
-                                setRemoveConfirmOpen(false);
-                                toast.success('Profile picture removed', 'Your avatar has been removed.');
-                            } catch (err) {
-                                setRemoveConfirmOpen(false);
-                                toast.error('Remove failed', 'Failed to remove profile picture');
-                            } finally {
-                                setIsRemovingAvatar(false);
-                            }
-                        }}
-                        confirmProps={{ disabled: isRemovingAvatar }}
-                        cancelProps={{ disabled: isRemovingAvatar }}
-                    />
-
-                    <Separator />
-
-                    {/* Name */}
-                    <div className="space-y-2">
-                        <Label htmlFor="name">Full Name</Label>
-                        <Input
-                            id="name"
-                            value={formData.name}
-                            onChange={(e) => handleChange('name', e.target.value)}
-                            placeholder="Enter your full name"
-                            disabled={isSaving}
+            <div className="flex flex-col gap-5 sm:flex-row sm:items-center sm:gap-7">
+                <ProfileAvatar
+                    image={user.image}
+                    initials={initials(user)}
+                    onChange={(image) => {
+                        updateUser({ image });
+                        void refreshSession();
+                    }}
+                />
+                <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-3">
+                        <InlineName
+                            value={user.name || null}
+                            placeholder="Add your name"
+                            label="Your name"
+                            maxLength={NAME_MAX_LENGTH}
+                            pending={nameSaved.state === 'saving'}
+                            onSave={saveName}
+                            className="font-heading text-2xl font-semibold tracking-[-0.035em] sm:text-3xl"
                         />
+                        <SavedMark state={nameSaved.state === 'saving' ? 'idle' : nameSaved.state} />
                     </div>
-
-                    {/* Email */}
-                    <div className="space-y-2">
-                        <Label htmlFor="email">Email Address</Label>
-                        <Input
-                            id="email"
-                            type="email"
-                            value={formData.email}
-                            onChange={(e) => handleChange('email', e.target.value)}
-                            disabled
-                            readOnly
-                        />
-                        <p className="text-sm text-muted-foreground">
-                            Your email is used for login and notifications. Email changes require verification and are
-                            disabled for now.
-                        </p>
-                    </div>
-
-                    {/* Save Button */}
-                    {hasChanges && (
-                        <div className="pt-2">
-                            <Button onClick={handleSave} disabled={isSaving} className="w-full sm:w-auto">
-                                {isSaving ? (
-                                    <>
-                                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                        Saving...
-                                    </>
-                                ) : (
-                                    <>
-                                        <Check className="mr-2 h-4 w-4" />
-                                        Save Changes
-                                    </>
-                                )}
-                            </Button>
-                        </div>
-                    )}
-                </CardContent>
-            </Card>
-
-            {/* Language and region (shares the profile card's save button) */}
-            <LanguageRegionCard
-                locale={formData.locale}
-                timezone={formData.timezone}
-                onChange={handleChange}
-                disabled={isSaving}
-            />
-            {hasChanges && (
-                <div className="-mt-4">
-                    <Button onClick={handleSave} disabled={isSaving} className="w-full sm:w-auto">
-                        {isSaving ? (
-                            <>
-                                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                Saving...
-                            </>
-                        ) : (
-                            <>
-                                <Check className="mr-2 h-4 w-4" />
-                                Save Changes
-                            </>
-                        )}
-                    </Button>
-                </div>
-            )}
-
-            {/* Account Info */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Account Information</CardTitle>
-                    <CardDescription>Your account details and status</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    {/* User ID */}
-                    <div className="space-y-2">
-                        <Label>User ID</Label>
-                        <div className="flex items-center gap-2">
-                            <code className="flex-1 rounded-lg bg-background px-3 py-2 text-sm ring-1 ring-border">
-                                {user.id}
-                            </code>
-                            <CopyButton value={user.id} label="user ID" notify variant="outline">
-                                Copy
-                            </CopyButton>
-                        </div>
-                    </div>
-
-                    {/* Email Verified */}
-                    <div className="space-y-2">
-                        <Label>Email Status</Label>
-                        <div>
-                            {user.emailVerified ? (
-                                <Badge
-                                    variant="outline"
-                                    className="gap-1 rounded-full border-transparent bg-background text-success ring-1 ring-border"
-                                >
-                                    <Check className="h-3 w-3" />
-                                    Verified
-                                </Badge>
-                            ) : (
-                                <Badge
-                                    variant="outline"
-                                    className="rounded-full border-transparent bg-background text-muted-foreground ring-1 ring-border"
-                                >
-                                    Not Verified
-                                </Badge>
-                            )}
-                        </div>
-                    </div>
-                    {!user.emailVerified && (
-                        <div className="space-y-2">
-                            <p className="text-sm text-muted-foreground">
-                                Verify your email to unlock all account features.
-                            </p>
-                            {verificationError && (
-                                <p className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                                    {verificationError}
-                                </p>
-                            )}
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={handleResendVerification}
-                                disabled={verificationStatus === 'sending'}
-                            >
-                                {verificationStatus === 'sending' ? 'Sending...' : 'Resend verification email'}
-                            </Button>
-                            {verificationStatus === 'sent' && (
-                                <p className="text-xs font-medium text-success">Verification email sent.</p>
-                            )}
-                        </div>
-                    )}
-
-                    {/* Account Created */}
-                    <div className="space-y-2">
-                        <Label className="flex items-center gap-2">
-                            <Calendar className="h-4 w-4" />
-                            Member Since
-                        </Label>
-                        <p className="text-sm text-muted-foreground">
-                            {user.createdAt
-                                ? new Date(user.createdAt).toLocaleString(undefined, {
-                                      year: 'numeric',
-                                      month: 'short',
-                                      day: 'numeric',
-                                      hour: 'numeric',
-                                      minute: '2-digit',
-                                  })
-                                : 'Unknown'}
-                        </p>
-                    </div>
-                </CardContent>
-            </Card>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Linked Providers</CardTitle>
-                    <CardDescription>Sign-in methods associated with this account</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-3">
-                    {isAccountsLoading ? (
-                        <p className="text-sm text-muted-foreground">Loading linked providers...</p>
-                    ) : linkedAccounts.length === 0 ? (
-                        <p className="text-sm text-muted-foreground">
-                            Only credential-based (email/password) sign-in is available.
+                    {/* The reason takes the place of the line, so nothing moves */}
+                    {nameError ? (
+                        <p role="alert" className="text-sm text-destructive-text">
+                            {nameError}
                         </p>
                     ) : (
-                        <div className="flex flex-wrap gap-2">
-                            {linkedAccounts.map((account) => (
-                                <div
-                                    key={`${account.provider}-${account.createdAt || 'unknown'}`}
-                                    className="flex flex-col gap-1 rounded-lg bg-background px-3 py-2 ring-1 ring-border"
-                                >
-                                    <span className="text-[0.9375rem] font-semibold">{account.provider}</span>
-                                    <span className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        {account.type}
-                                    </span>
-                                    {account.createdAt && (
-                                        <span className="text-xs text-muted-foreground">
-                                            Connected{' '}
-                                            {new Date(account.createdAt).toLocaleDateString(undefined, {
-                                                year: 'numeric',
-                                                month: 'short',
-                                                day: 'numeric',
-                                            })}
-                                        </span>
-                                    )}
-                                </div>
-                            ))}
-                        </div>
+                        <p className="text-sm text-muted-foreground">
+                            Others see your name and picture beside what you write and do.
+                        </p>
                     )}
-                </CardContent>
-            </Card>
+                </div>
+            </div>
+
+            <EmailSection email={user.email ?? ''} verified={Boolean(user.emailVerified)} accounts={linkedAccounts} />
+
+            <LanguageRegionCard
+                locale={locale}
+                timezone={timezone}
+                onChange={saveRegion}
+                saved={{ field: regionField, state: regionSaved.state }}
+                errors={regionErrors}
+            />
 
             {/* otta:begin ottaai */}
             {/* AI providers — personal keys. Dormant unless the ottaai package is enabled. */}
@@ -687,6 +234,148 @@ export function UserProfilePage() {
             {/* Connected apps: the AI apps this person allowed with "Connect", and disconnecting them. */}
             {PACKAGES_ENABLED['oauth-server'] ? <ConnectedAppsCard /> : null}
             {/* otta:end oauth-server */}
+
+            <PageSection split title="Your account" description="For support, and for finding what is yours.">
+                <DataList>
+                    <DataListItem className="items-center">
+                        <DataListLabel>User ID</DataListLabel>
+                        <DataListValue className="flex min-w-0 items-center gap-1">
+                            <code className="truncate font-mono text-[0.8125rem]">{user.id}</code>
+                            <CopyButton value={user.id} label="user ID" className="size-8" />
+                        </DataListValue>
+                    </DataListItem>
+                    <DataListItem>
+                        <DataListLabel>Member since</DataListLabel>
+                        <DataListValue>
+                            {user.createdAt ? formatDateForUser(user.createdAt, 'date') : 'Not known'}
+                        </DataListValue>
+                    </DataListItem>
+                    {MEDIA_LIBRARY_ENABLED && (
+                        <DataListItem>
+                            <DataListLabel>Your files</DataListLabel>
+                            <DataListValue>
+                                <Link to="/media-library" className="link-line rounded-sm font-medium">
+                                    Open the media library
+                                </Link>
+                            </DataListValue>
+                        </DataListItem>
+                    )}
+                </DataList>
+            </PageSection>
         </SettingsPage>
+    );
+}
+
+/** The address, whether it is verified, and the other ways this account signs in. */
+function EmailSection({ email, verified, accounts }: { email: string; verified: boolean; accounts: LinkedAccounts }) {
+    const [status, setStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
+    const [error, setError] = useState<string | null>(null);
+
+    const sendLink = async () => {
+        setStatus('sending');
+        setError(null);
+        const result = await requestEmailVerification(email).catch((failure: unknown) => ({
+            success: false,
+            error: failure instanceof Error ? failure.message : undefined,
+        }));
+        if (result.success) setStatus('sent');
+        else {
+            setStatus('idle');
+            setError(result.error || 'The link was not sent. Try again.');
+        }
+    };
+
+    return (
+        <PageSection
+            split
+            title="Email and sign-in"
+            description={
+                <>
+                    Password, two-factor and passkeys are on the{' '}
+                    <Link
+                        to="/security"
+                        className="rounded-sm font-medium text-foreground underline decoration-input underline-offset-4"
+                    >
+                        security page
+                    </Link>
+                    .
+                </>
+            }
+        >
+            <div className="flex flex-col gap-5">
+                <div className="flex flex-col gap-1.5">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <span className="min-w-0 break-all text-[0.9375rem] font-medium">{email}</span>
+                        {verified ? (
+                            <span className="text-sm text-muted-foreground">Verified</span>
+                        ) : (
+                            <StatusChip tone="amber">Not verified</StatusChip>
+                        )}
+                    </div>
+                    <p className="text-sm text-muted-foreground">
+                        You sign in with it, and mail from the app goes there. It cannot be changed here yet.
+                    </p>
+                </div>
+
+                {!verified && (
+                    <Alert variant="warning">
+                        <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+                            <span role="status">
+                                {status === 'sent'
+                                    ? 'A link is on its way. Open it to verify this address.'
+                                    : 'Verify this address to use everything the app has.'}
+                            </span>
+                            {status !== 'sent' && (
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    loading={status === 'sending'}
+                                    onClick={() => void sendLink()}
+                                >
+                                    Send me the link
+                                </Button>
+                            )}
+                        </AlertDescription>
+                    </Alert>
+                )}
+                {error && (
+                    <p role="alert" className="text-sm text-destructive-text">
+                        {error}
+                    </p>
+                )}
+
+                {accounts === 'loading' ? (
+                    <Skeleton className="h-5 w-64" aria-label="Loading linked accounts" />
+                ) : accounts === 'failed' ? (
+                    <p className="text-sm text-destructive-text">
+                        The accounts linked to it did not load. Reload the page to see them.
+                    </p>
+                ) : accounts.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No Google, GitHub or other account is linked to it.</p>
+                ) : (
+                    <ul className="divide-y border-y">
+                        {accounts.map((account) => (
+                            <li
+                                key={`${account.provider}-${account.createdAt ?? ''}`}
+                                className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 py-2.5 text-sm"
+                            >
+                                <span className="font-medium">
+                                    {PROVIDER_NAMES[account.provider] ?? account.provider}
+                                </span>
+                                <span className="text-muted-foreground">
+                                    {account.createdAt ? (
+                                        <>
+                                            Linked <RelativeTime value={account.createdAt} />
+                                        </>
+                                    ) : (
+                                        'Linked'
+                                    )}
+                                </span>
+                            </li>
+                        ))}
+                    </ul>
+                )}
+            </div>
+        </PageSection>
     );
 }

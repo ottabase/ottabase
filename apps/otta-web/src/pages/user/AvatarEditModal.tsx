@@ -1,14 +1,10 @@
 /**
- * Avatar Edit Modal
- * Shows cropper directly – drop or click the empty stage, or Replace from the toolbar.
- * Supports pre-loading the current avatar (URL, base64, or blob).
+ * Choosing and cropping a picture. The cropper owns the whole surface: an empty stage takes a drop or a click, and the
+ * current picture (or a file dropped on the avatar) is there from the start.
  */
-
 import { api } from '@/lib/api';
-import { Cropper } from '@ottabase/ui-cropper';
 import {
     Button,
-    ConfirmDialog,
     Dialog,
     DialogContent,
     DialogDescription,
@@ -16,39 +12,34 @@ import {
     DialogHeader,
     DialogTitle,
 } from '@ottabase/ui';
-import { IconLoader2, IconTrash } from '@tabler/icons-react';
-import { useEffect, useRef, useState } from 'react';
-// Styles are imported once at the app level or here
+import { Cropper } from '@ottabase/ui-cropper';
 import '@ottabase/ui-cropper/styles.css';
+import { useEffect, useRef, useState } from 'react';
 
 interface AvatarEditModalProps {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     onSuccess: (imageUrl: string) => void;
-    onRemove?: (image: string | null) => void;
     onError?: (message: string) => void;
-    /** When true, shows "Remove current photo" option */
-    hasImage?: boolean;
-    /** Current avatar URL/base64 – pre-loaded into cropper when modal opens */
+    /** Current avatar URL, loaded into the cropper when the modal opens. */
     currentImageUrl?: string | null;
+    /** A file to start with instead of the current picture. */
+    file?: File | null;
 }
 
 export function AvatarEditModal({
     open,
     onOpenChange,
     onSuccess,
-    onRemove,
     onError,
-    hasImage,
     currentImageUrl,
+    file,
 }: AvatarEditModalProps) {
     const containerRef = useRef<HTMLDivElement>(null);
     const cropperRef = useRef<Cropper | null>(null);
-    /** Tracks whether the user has loaded any image (via file picker or pre-load) */
+    /** Whether any image is in the cropper (picked, dropped or loaded at the start) */
     const [hasLoadedImage, setHasLoadedImage] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
-    const [isRemoving, setIsRemoving] = useState(false);
-    const [removeConfirmOpen, setRemoveConfirmOpen] = useState(false);
 
     // Mount cropper when modal opens; destroy on close
     useEffect(() => {
@@ -74,10 +65,8 @@ export function AvatarEditModal({
                 onImageLoad: () => setHasLoadedImage(true),
             });
 
-            // Pre-load current avatar if available
-            if (currentImageUrl) {
-                cropperRef.current.loadFromUrl(currentImageUrl);
-            }
+            if (file) cropperRef.current.loadFromFile(file);
+            else if (currentImageUrl) cropperRef.current.loadFromUrl(currentImageUrl);
         });
 
         return () => {
@@ -85,26 +74,7 @@ export function AvatarEditModal({
             cropperRef.current?.destroy();
             cropperRef.current = null;
         };
-    }, [open, currentImageUrl]);
-
-    const handleRemove = async () => {
-        if (!hasImage || !onRemove) return;
-        setIsRemoving(true);
-        try {
-            // The uploaded file is deleted; `image` falls back to the OAuth provider's picture, if any.
-            const res = await api<{ image?: string | null }>('/api/users/me/avatar', { method: 'DELETE' });
-            // Close dialogs first, then notify parent
-            setRemoveConfirmOpen(false);
-            onRemove(res?.image ?? null);
-            onOpenChange(false);
-        } catch (err) {
-            console.error('Avatar remove failed:', err);
-            setRemoveConfirmOpen(false);
-            onError?.(err instanceof Error ? err.message : 'Failed to remove profile picture');
-        } finally {
-            setIsRemoving(false);
-        }
-    };
+    }, [open, currentImageUrl, file]);
 
     const handleSave = async () => {
         const cropper = cropperRef.current;
@@ -114,10 +84,8 @@ export function AvatarEditModal({
         try {
             // PNG for circular crop (transparent corners); JPEG would render them black
             const blob = await cropper.getBlob('image/png');
-            const file = new File([blob], 'avatar.png', { type: 'image/png' });
-
             const formData = new FormData();
-            formData.append('file', file);
+            formData.append('file', new File([blob], 'avatar.png', { type: 'image/png' }));
 
             // One request: the server stores the file (a new key every time), points the account
             // at it, deletes the previous avatar and answers the URL every view now shows.
@@ -125,104 +93,37 @@ export function AvatarEditModal({
                 method: 'PUT',
                 body: formData,
             });
-            if (!res?.success || !res.image) {
-                throw new Error('Upload failed');
-            }
+            if (!res?.success || !res.image) throw new Error('The upload did not finish. Try again.');
             onSuccess(res.image);
-
             onOpenChange(false);
         } catch (err) {
-            console.error('Avatar upload failed:', err);
-            onError?.(err instanceof Error ? err.message : 'Failed to update profile picture');
-            throw err;
+            // The dialog stays open with the crop as it was, so trying again costs one press
+            onError?.(err instanceof Error ? err.message : 'Try again.');
         } finally {
             setIsUploading(false);
         }
     };
 
     return (
-        <>
-            <Dialog open={open} onOpenChange={onOpenChange}>
-                <DialogContent className="sm:max-w-md">
-                    <DialogHeader>
-                        <DialogTitle>Edit profile picture</DialogTitle>
-                        <DialogDescription>
-                            {currentImageUrl
-                                ? 'Re-crop or choose a new image for your avatar.'
-                                : 'Choose an image and crop it for your avatar.'}
-                        </DialogDescription>
-                    </DialogHeader>
+        <Dialog open={open} onOpenChange={(next) => !isUploading && onOpenChange(next)}>
+            <DialogContent className="sm:max-w-md">
+                <DialogHeader>
+                    <DialogTitle>{currentImageUrl || file ? 'Change your picture' : 'Add a picture'}</DialogTitle>
+                    <DialogDescription>Drag to move it, zoom until the circle fits.</DialogDescription>
+                </DialogHeader>
 
-                    <div className="space-y-4">
-                        {/* The cropper owns its complete upload and editing surface. */}
-                        <div ref={containerRef} />
+                {/* The cropper owns its complete upload and editing surface. */}
+                <div ref={containerRef} />
 
-                        {hasImage && (
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                                onClick={() => setRemoveConfirmOpen(true)}
-                                disabled={isRemoving}
-                            >
-                                {isRemoving ? (
-                                    <>
-                                        <IconLoader2 className="mr-2 h-4 w-4 animate-spin" />
-                                        Removing...
-                                    </>
-                                ) : (
-                                    <>
-                                        <IconTrash className="mr-2 h-4 w-4" />
-                                        Remove current photo
-                                    </>
-                                )}
-                            </Button>
-                        )}
-                    </div>
-
-                    <DialogFooter>
-                        <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isUploading}>
-                            Cancel
-                        </Button>
-                        <Button onClick={handleSave} disabled={!hasLoadedImage || isUploading}>
-                            {isUploading ? (
-                                <>
-                                    <IconLoader2 className="mr-2 h-4 w-4 animate-spin" />
-                                    Saving...
-                                </>
-                            ) : (
-                                'Save'
-                            )}
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
-
-            <ConfirmDialog
-                open={removeConfirmOpen}
-                onOpenChange={setRemoveConfirmOpen}
-                title="Remove profile picture?"
-                description="Are you sure you want to remove your profile picture? You can add a new one anytime."
-                tone="destructive"
-                secondaryActionText="Cancel"
-                primaryActionText={
-                    isRemoving ? (
-                        <>
-                            <IconLoader2 className="mr-2 h-4 w-4 animate-spin" />
-                            Removing...
-                        </>
-                    ) : (
-                        'Remove'
-                    )
-                }
-                onConfirm={(e) => {
-                    e.preventDefault();
-                    handleRemove();
-                }}
-                confirmProps={{ disabled: isRemoving }}
-                cancelProps={{ disabled: isRemoving }}
-            />
-        </>
+                <DialogFooter>
+                    <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isUploading}>
+                        Cancel
+                    </Button>
+                    <Button onClick={() => void handleSave()} disabled={!hasLoadedImage} loading={isUploading}>
+                        Save picture
+                    </Button>
+                </DialogFooter>
+            </DialogContent>
+        </Dialog>
     );
 }

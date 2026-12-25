@@ -28,8 +28,10 @@ export function AiPersonalProviders() {
         <AiProvisioningProvider basePath="/api/ai" request={aiRequest}>
             <AiProviderSettings
                 allowOrgScope={false}
+                // Its own hairline, as the sections around it have. On this prop, so a dormant deployment draws none
+                className="border-t pt-8"
                 title="AI provider"
-                description="Bring your own key to run AI features on your own provider account, with your own model. Your key pays for your usage."
+                description="Use your own provider account and model for the AI features here. Your key pays for what you use."
             />
         </AiProvisioningProvider>
     );

@@ -7,22 +7,27 @@
 // shows and asks. Either answer ends with the browser sent back to the client.
 // ============================================================
 
+import { AppMark } from '@/components/AppMark';
+import { AuthFrame } from '@/components/auth/AuthFrame';
 import { api, isApiError } from '@/lib/api';
+import { useSession } from '@/lib/auth';
 import { getCsrfToken } from '@/lib/auth-api';
 import { APP_NAME } from '@/ottabase/config';
 import {
+    Alert,
+    AlertDescription,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
     Checkbox,
+    Field,
+    FieldLabel,
     Label,
     NativeSelect,
     NativeSelectOption,
+    Skeleton,
 } from '@ottabase/ui';
-import { useEffect, useMemo, useState } from 'react';
+import { Link } from '@tanstack/react-router';
+import { BadgeCheck, Check, ShieldQuestion, TriangleAlert, X } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 
 interface ConsentRequest {
     client: { id: string; name: string; host: string | null; kind: 'metadata-document' | 'registered' };
@@ -40,6 +45,17 @@ interface Refusal {
 }
 
 type Answer = { data: ConsentRequest | { refused: Refusal } };
+
+/**
+ * What a grant never opens, whatever is ticked: a token reaches the records an app lists for agents (`agentModels` in
+ * ottabase/packages/mcp.ts), inside one organization, with the person's own permissions there. Every route about signing in
+ * takes a browser session only.
+ */
+const NEVER = [
+    'See or change your password, two-factor or sessions',
+    'Open the records of another organization of yours',
+    'Do anything there that you could not do yourself',
+];
 
 const leave = (to: string) => window.location.assign(to);
 
@@ -63,7 +79,9 @@ export function OAuthConsentPage() {
     const [error, setError] = useState<string | null>(null);
     const [organizationId, setOrganizationId] = useState('');
     const [granted, setGranted] = useState<string[]>([]);
-    const [sending, setSending] = useState(false);
+    const [sending, setSending] = useState<'allow' | 'deny' | null>(null);
+    const [aboutToAllow, setAboutToAllow] = useState(false);
+    const { user } = useSession();
 
     useEffect(() => {
         api<Answer>(`/api/oauth/authorize/request?${query.toString()}`)
@@ -79,11 +97,11 @@ export function OAuthConsentPage() {
                 const names = data.scopes.map((scope) => scope.name);
                 setGranted(required.length ? required : names.includes('read') ? ['read'] : names);
             })
-            .catch((err) => setError(isApiError(err) ? err.message : 'This request could not be read'));
+            .catch((err) => setError(isApiError(err) ? err.message : 'The request could not be read.'));
     }, [query]);
 
     const decide = async (approve: boolean) => {
-        setSending(true);
+        setSending(approve ? 'allow' : 'deny');
         setError(null);
         try {
             const { data } = await api<{ data: { redirectTo: string } }>('/api/oauth/authorize', {
@@ -98,130 +116,239 @@ export function OAuthConsentPage() {
             });
             leave(data.redirectTo);
         } catch (err) {
-            setError(isApiError(err) ? err.message : 'The answer could not be sent');
-            setSending(false);
+            setError(isApiError(err) ? err.message : 'Your answer was not sent. Try again.');
+            setSending(null);
         }
     };
 
     if (isFramed()) {
         return (
-            <div className="flex min-h-[70vh] items-center justify-center px-4 py-10">
-                <Card className="w-full max-w-md">
-                    <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                        This page cannot run inside another page. Open it in its own tab.
-                    </CardContent>
-                </Card>
-            </div>
+            <AuthFrame
+                title="Open this in its own tab"
+                description="This page cannot run inside another page. You could not be sure what you agree to."
+            >
+                {null}
+            </AuthFrame>
         );
     }
 
+    if (refused) {
+        return (
+            <AuthFrame title="This connection cannot go ahead" description={refused.message}>
+                <p className="text-[0.9375rem] leading-relaxed text-muted-foreground">
+                    Nothing was shared. Close this page, or go back to{' '}
+                    <strong className="font-medium text-foreground">{refused.returnHost}</strong>, which asked for the
+                    connection.
+                </p>
+                <Button
+                    variant="outline"
+                    size="lg"
+                    className="w-full text-[0.9375rem]"
+                    onClick={() => leave(refused.returnTo)}
+                >
+                    Back to {refused.returnHost}
+                </Button>
+            </AuthFrame>
+        );
+    }
+
+    if (!request) {
+        // "client_id is required": true, and no use to the person reading it. Whoever made the app can use it, so it stays.
+        const incomplete = /^\w+ is required/.test(error ?? '');
+        return error ? (
+            <AuthFrame
+                title="This request cannot be read"
+                description={incomplete ? 'The app that sent you left something out.' : error}
+            >
+                <p className="text-[0.9375rem] leading-relaxed text-muted-foreground">
+                    Nothing was shared. Start the connection again from that app. If it fails once more, tell the people
+                    who make it{incomplete ? ' what is missing:' : '.'}
+                    {incomplete && (
+                        <code className="mt-2 block font-mono text-[0.8125rem] text-foreground">{error}</code>
+                    )}
+                </p>
+                <Button asChild variant="outline" size="lg" className="w-full text-[0.9375rem]">
+                    <Link to="/">Back home</Link>
+                </Button>
+            </AuthFrame>
+        ) : (
+            <AuthFrame title="Reading the request" description="One moment.">
+                <div className="flex flex-col gap-4" aria-busy="true" aria-label="Loading">
+                    <Skeleton className="h-12" />
+                    <Skeleton className="h-24" />
+                    <Skeleton className="h-11" />
+                </div>
+            </AuthFrame>
+        );
+    }
+
+    const { client, scopes, organizations } = request;
     return (
-        <div className="flex min-h-[70vh] items-center justify-center px-4 py-10">
-            <Card className="w-full max-w-md">
-                {refused ? (
-                    <>
-                        <CardHeader>
-                            <CardTitle>This connection request cannot go ahead</CardTitle>
-                            <CardDescription>{refused.message}</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <p className="text-sm text-muted-foreground">
-                                Nothing was shared. You can close this page, or go back to{' '}
-                                <strong>{refused.returnHost}</strong>, which asked for the connection.
-                            </p>
-                            <div className="flex justify-end">
-                                <Button variant="outline" onClick={() => leave(refused.returnTo)}>
-                                    Back to {refused.returnHost}
-                                </Button>
-                            </div>
-                        </CardContent>
-                    </>
-                ) : !request ? (
-                    <CardContent className="py-10 text-center text-sm text-muted-foreground">
-                        {error ?? 'Reading the request...'}
-                    </CardContent>
-                ) : (
-                    <>
-                        <CardHeader>
-                            <CardTitle>
-                                Connect {request.client.name} to {APP_NAME}?
-                            </CardTitle>
-                            <CardDescription>
-                                {request.client.host
-                                    ? `${request.client.host} vouches for this name. `
-                                    : 'This app registered itself; its name is not verified. '}
-                                After you agree, it is sent back to <strong>{request.redirectHost}</strong>.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-5">
-                            {request.loopbackRedirect ? (
-                                <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-sm">
-                                    It returns to a program on this computer. Agree only if you just started the
-                                    connection yourself.
-                                </p>
-                            ) : null}
+        <AuthFrame
+            title={`Connect ${client.name}?`}
+            description={`It would act as you in ${APP_NAME}.`}
+            footer={user?.email ? <>You are signed in as {user.email}.</> : undefined}
+        >
+            <div className="flex flex-col gap-3">
+                {/* Who asks, and what for: two things and the line that would join them */}
+                <div aria-hidden="true" className="flex items-center">
+                    <span className="flex size-12 shrink-0 items-center justify-center rounded-xl border bg-card font-heading text-lg font-semibold shadow-xs">
+                        {client.name.trim().charAt(0).toUpperCase() || '?'}
+                    </span>
+                    <span className="relative flex-1 border-t-2 border-dashed border-input">
+                        <span
+                            className="absolute -top-0.5 left-0 h-0.5 w-full origin-left scale-x-0 bg-primary transition-transform duration-slow ease-theme data-[joined]:scale-x-100"
+                            data-joined={aboutToAllow || sending === 'allow' || undefined}
+                        />
+                    </span>
+                    <span className="flex size-12 shrink-0 items-center justify-center rounded-xl border bg-card shadow-xs">
+                        <AppMark />
+                    </span>
+                </div>
+                <p className="flex items-start gap-2 text-sm leading-relaxed text-muted-foreground">
+                    {client.host ? (
+                        <BadgeCheck className="mt-0.5 size-4 shrink-0 text-success-text" aria-hidden="true" />
+                    ) : (
+                        <ShieldQuestion className="mt-0.5 size-4 shrink-0 text-warning-text" aria-hidden="true" />
+                    )}
+                    <span className="min-w-0 break-words">
+                        {client.host ? (
+                            <>
+                                <strong className="font-medium text-foreground">{client.host}</strong> vouches for this
+                                name.
+                            </>
+                        ) : (
+                            'This app registered itself. Its name is not verified.'
+                        )}{' '}
+                        Your answer goes to{' '}
+                        <strong className="font-medium text-foreground">{request.redirectHost}</strong>.
+                    </span>
+                </p>
+            </div>
 
-                            <div className="space-y-2">
-                                <p className="text-sm font-medium">It may</p>
-                                {request.scopes.map((scope) => (
-                                    <div key={scope.name} className="flex items-start gap-2">
-                                        <Checkbox
-                                            id={`scope-${scope.name}`}
-                                            checked={scope.required || granted.includes(scope.name)}
-                                            // A required scope is granted whatever is sent; unticking it
-                                            // here would only misstate what the Allow click does.
-                                            disabled={scope.required}
-                                            onCheckedChange={(on) =>
-                                                setGranted((prev) =>
-                                                    on === true
-                                                        ? [...prev, scope.name]
-                                                        : prev.filter((name) => name !== scope.name),
-                                                )
-                                            }
-                                        />
-                                        <Label htmlFor={`scope-${scope.name}`} className="text-sm font-normal">
-                                            {scope.description}
-                                        </Label>
-                                    </div>
-                                ))}
-                            </div>
+            {request.loopbackRedirect && (
+                <Alert variant="warning">
+                    <TriangleAlert />
+                    <AlertDescription>
+                        It returns to a program on this computer. Allow it only if you just started the connection
+                        yourself.
+                    </AlertDescription>
+                </Alert>
+            )}
 
-                            <div className="space-y-2">
-                                <Label htmlFor="oauth-organization">In</Label>
-                                <NativeSelect
-                                    id="oauth-organization"
-                                    value={organizationId}
-                                    onChange={(event) => setOrganizationId(event.target.value)}
-                                >
-                                    {request.organizations.map((org) => (
-                                        <NativeSelectOption key={org.id} value={org.id}>
-                                            {org.name}
-                                        </NativeSelectOption>
-                                    ))}
-                                </NativeSelect>
-                                <p className="text-xs text-muted-foreground">
-                                    It acts as you there, with your permissions. Disconnect it any time from your
-                                    profile.
-                                </p>
-                            </div>
+            <div className="flex flex-col gap-5 border-t pt-5">
+                <Said title="It may">
+                    {scopes.map((scope) =>
+                        scope.required ? (
+                            // A required scope is granted whatever is sent, so there is nothing here to untick
+                            <Line key={scope.name} icon={<Check className="size-4 text-success-text" />}>
+                                {scope.description}
+                            </Line>
+                        ) : (
+                            <li key={scope.name} className="flex items-start gap-2.5">
+                                <Checkbox
+                                    id={`scope-${scope.name}`}
+                                    checked={granted.includes(scope.name)}
+                                    disabled={sending !== null}
+                                    onCheckedChange={(on) =>
+                                        setGranted((prev) =>
+                                            on === true
+                                                ? [...prev, scope.name]
+                                                : prev.filter((name) => name !== scope.name),
+                                        )
+                                    }
+                                    className="mt-0.5"
+                                />
+                                <Label htmlFor={`scope-${scope.name}`} className="text-sm font-normal leading-relaxed">
+                                    {scope.description}
+                                </Label>
+                            </li>
+                        ),
+                    )}
+                </Said>
+                <Said title="It can never">
+                    {NEVER.map((text) => (
+                        <Line key={text} icon={<X className="size-4 text-faint-foreground" />}>
+                            <span className="text-muted-foreground">{text}</span>
+                        </Line>
+                    ))}
+                </Said>
+            </div>
 
-                            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            <Field className="gap-1.5">
+                <FieldLabel htmlFor="oauth-organization">In this organization</FieldLabel>
+                <NativeSelect
+                    id="oauth-organization"
+                    value={organizationId}
+                    disabled={sending !== null}
+                    onChange={(event) => setOrganizationId(event.target.value)}
+                    className="h-11 w-full"
+                >
+                    {organizations.map((org) => (
+                        <NativeSelectOption key={org.id} value={org.id}>
+                            {org.name}
+                        </NativeSelectOption>
+                    ))}
+                </NativeSelect>
+            </Field>
 
-                            <div className="flex justify-end gap-2">
-                                <Button variant="outline" disabled={sending} onClick={() => decide(false)}>
-                                    Deny
-                                </Button>
-                                <Button
-                                    disabled={sending || !organizationId || !granted.length}
-                                    onClick={() => decide(true)}
-                                >
-                                    Allow
-                                </Button>
-                            </div>
-                        </CardContent>
-                    </>
-                )}
-            </Card>
+            {error && (
+                <p role="alert" className="text-sm text-destructive-text">
+                    {error}
+                </p>
+            )}
+
+            <div className="flex flex-col gap-3">
+                <div className="grid grid-cols-2 gap-2.5">
+                    <Button
+                        variant="outline"
+                        size="lg"
+                        className="text-[0.9375rem]"
+                        loading={sending === 'deny'}
+                        disabled={sending !== null}
+                        onClick={() => void decide(false)}
+                    >
+                        Deny
+                    </Button>
+                    <Button
+                        size="lg"
+                        className="text-[0.9375rem]"
+                        loading={sending === 'allow'}
+                        disabled={sending !== null || !organizationId || !granted.length}
+                        // The line above closes while the hand is on it: this is the button that joins the two
+                        onPointerEnter={() => setAboutToAllow(true)}
+                        onPointerLeave={() => setAboutToAllow(false)}
+                        onFocus={() => setAboutToAllow(true)}
+                        onBlur={() => setAboutToAllow(false)}
+                        onClick={() => void decide(true)}
+                    >
+                        Allow
+                    </Button>
+                </div>
+                <p className="text-[0.8125rem] leading-relaxed text-muted-foreground">
+                    You can disconnect it at any time from your profile.
+                </p>
+            </div>
+        </AuthFrame>
+    );
+}
+
+function Said({ title, children }: { title: string; children: ReactNode }) {
+    return (
+        <div className="flex flex-col gap-2.5">
+            <h2 className="text-sm font-semibold">{title}</h2>
+            <ul className="flex flex-col gap-2 text-sm leading-relaxed">{children}</ul>
         </div>
+    );
+}
+
+function Line({ icon, children }: { icon: ReactNode; children: ReactNode }) {
+    return (
+        <li className="flex items-start gap-2.5">
+            <span aria-hidden="true" className="mt-0.5 shrink-0">
+                {icon}
+            </span>
+            {children}
+        </li>
     );
 }

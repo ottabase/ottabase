@@ -1,33 +1,20 @@
 /**
- * /sessions: every device signed in to this account. One card per session, newest first, with
- * an inline-editable name, device and location, the expiry countdown, and Sign out / Revoke.
- * Ids are opaque server HMACs; the server only ever touches the caller's own sessions.
+ * /sessions: every device signed in to this account, as a list of things you recognise. This one first, then the others,
+ * newest first: a name you can give it, the device, where it is, since when, and one press to sign it out (or all of the
+ * others). Ids are opaque server HMACs; the server only ever touches the caller's own sessions.
  */
 import { InlineName } from '@/components/InlineName';
+import { RelativeTime } from '@/components/RelativeTime';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
 import { SettingsPage } from '@/components/SettingsPage';
 import { useSession } from '@/lib/auth';
+import type { SessionSummary } from '@ottabase/auth/backend';
 import { useEndpointMutation, useEndpointQuery } from '@ottabase/ottaorm/client';
 import { listSessions, renameSession, revokeOtherSessions, revokeSession } from '../../../ottabase/endpoints/sessions';
-import {
-    Alert,
-    AlertDescription,
-    Button,
-    Card,
-    CardContent,
-    CardHeader,
-    ConfirmDialog,
-    DataList,
-    DataListItem,
-    DataListLabel,
-    DataListValue,
-    Skeleton,
-    StatusChip,
-    toast,
-} from '@ottabase/ui';
-import { formatDateForUser } from '@ottabase/utils/timezone';
+import { Button, ConfirmDialog, LiveDot, Skeleton, cn, toast } from '@ottabase/ui';
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
-import { CalendarClock, CheckCircle2, Clock, LogOut, MapPin, MonitorSmartphone } from 'lucide-react';
+import { Laptop, LogOut, MonitorSmartphone, Smartphone, Tablet, type LucideIcon } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 const SESSIONS_KEY = ['me', 'sessions'];
@@ -44,9 +31,12 @@ export function expiresIn(expiresAt: number, now = Date.now()): string {
     return `Expires in ${days} day${days === 1 ? '' : 's'}`;
 }
 
-/** Default names count down so the newest session has the highest number. */
-function defaultName(index: number, total: number): string {
-    return `Session ${total - index}`;
+/** The shape of the thing, from what the browser said about itself. */
+function deviceIcon(device: string | null): LucideIcon {
+    if (!device) return MonitorSmartphone;
+    if (/ipad|tablet/i.test(device)) return Tablet;
+    if (/iphone|android|mobile|phone/i.test(device)) return Smartphone;
+    return Laptop;
 }
 
 export function SessionsPage() {
@@ -56,13 +46,21 @@ export function SessionsPage() {
     const [confirm, setConfirm] = useState<{ kind: 'signout' | 'revoke' | 'others'; id?: string } | null>(null);
 
     // Typed by the shared declarations in ottabase/endpoints/sessions.ts, which the Worker serves.
-    const sessions = useEndpointQuery(listSessions, {}, { queryKey: SESSIONS_KEY, select: (r) => r.sessions });
+    const sessions = useEndpointQuery(
+        listSessions,
+        {},
+        {
+            queryKey: SESSIONS_KEY,
+            select: (r) => r.sessions,
+            queryOptions: { meta: { errorPresentation: 'inline' } },
+        },
+    );
     const invalidate = () => queryClient.invalidateQueries({ queryKey: SESSIONS_KEY });
 
     const rename = useEndpointMutation(renameSession, {
         mutationOptions: {
             onSuccess: () => invalidate(),
-            onError: (error) => toast.error(error.message || 'Could not rename the session'),
+            onError: (error) => toast.error('The name was not saved', { description: error.message }),
         },
     });
 
@@ -74,10 +72,10 @@ export function SessionsPage() {
                     void navigate({ to: '/' });
                     return;
                 }
-                toast.success('Session revoked');
+                toast.success('Signed out there');
                 invalidate();
             },
-            onError: (error) => toast.error(error.message || 'Could not revoke the session'),
+            onError: (error) => toast.error('It is still signed in', { description: error.message }),
         },
     });
 
@@ -86,130 +84,135 @@ export function SessionsPage() {
             onSuccess: ({ revoked }) => {
                 toast.success(
                     revoked === 0
-                        ? 'No other sessions'
-                        : `Signed out ${revoked} other session${revoked === 1 ? '' : 's'}`,
+                        ? 'You were not signed in anywhere else'
+                        : `Signed out of ${revoked} other ${revoked === 1 ? 'place' : 'places'}`,
                 );
                 invalidate();
             },
-            onError: (error) => toast.error(error.message || 'Could not sign out other sessions'),
+            onError: (error) => toast.error('The others are still signed in', { description: error.message }),
         },
     });
 
-    const list = sessions.data ?? [];
-    const others = useMemo(() => list.filter((s) => !s.current).length, [list]);
+    const { here, others } = useMemo(() => {
+        const list = sessions.data ?? [];
+        return { here: list.find((entry) => entry.current), others: list.filter((entry) => !entry.current) };
+    }, [sessions.data]);
 
+    const row = (session: SessionSummary) => {
+        const Icon = deviceIcon(session.device);
+        const device = session.device ?? 'A browser we do not know';
+        const ending = revoke.isPending && revoke.variables?.params.id === session.id;
+        return (
+            <li
+                key={session.id}
+                className={cn(
+                    'flex items-start gap-3 py-5 transition-opacity duration-normal ease-theme',
+                    (ending || (!session.current && revokeOthers.isPending)) && 'opacity-50',
+                )}
+            >
+                <span
+                    aria-hidden="true"
+                    className={cn(
+                        'flex size-11 shrink-0 items-center justify-center rounded-lg border bg-background text-muted-foreground',
+                        session.current && 'border-accent-line bg-accent text-accent-foreground',
+                    )}
+                >
+                    <Icon className="size-5" />
+                </span>
+                <div className="flex min-w-0 flex-1 flex-col gap-x-8 gap-y-1 pl-2 md:flex-row md:justify-between">
+                    <div className="flex min-w-0 flex-col items-start">
+                        <InlineName
+                            value={session.name}
+                            placeholder={device}
+                            label="Name of this device"
+                            onSave={(name) => rename.mutateAsync({ params: { id: session.id }, input: { name } })}
+                            disabled={rename.isPending}
+                            pending={rename.isPending && rename.variables?.params.id === session.id}
+                            className="text-[0.9375rem] font-semibold"
+                        />
+                        <span className="max-w-full break-words text-sm text-muted-foreground md:truncate">
+                            {/* A named device still says what it is */}
+                            {[session.name && device, session.geo].filter(Boolean).join(', ') || 'Place not known'}
+                            {session.ip && <span className="ml-2 font-mono text-[0.8125rem]">{session.ip}</span>}
+                        </span>
+                    </div>
+                    <div className="flex shrink-0 flex-col text-sm md:items-end md:pt-1 md:text-right">
+                        {session.current ? (
+                            <span className="inline-flex items-center gap-2 font-medium text-success-text">
+                                <LiveDot />
+                                This device
+                            </span>
+                        ) : (
+                            <span>
+                                Signed in <RelativeTime value={session.createdAt} />
+                            </span>
+                        )}
+                        <span className="text-muted-foreground">{expiresIn(session.expiresAt)}</span>
+                    </div>
+                </div>
+                <Button
+                    variant="outline"
+                    size="sm"
+                    className="mt-1 shrink-0"
+                    loading={ending}
+                    disabled={revoke.isPending}
+                    onClick={() => setConfirm({ kind: session.current ? 'signout' : 'revoke', id: session.id })}
+                >
+                    Sign out
+                </Button>
+            </li>
+        );
+    };
+
+    const count = others.length;
     return (
         <SettingsPage
             title="Sessions"
-            description="Every device and browser signed in to your account."
-            actions={
-                <Button
-                    variant="outline"
-                    disabled={others === 0 || revokeOthers.isPending}
-                    onClick={() => setConfirm({ kind: 'others' })}
-                >
-                    <LogOut className="mr-2 h-4 w-4" />
-                    Sign out all other sessions
-                </Button>
+            description={
+                !here
+                    ? 'Where you are signed in.'
+                    : count === 0
+                      ? 'You are signed in here, and nowhere else.'
+                      : `You are signed in here and in ${count} other ${count === 1 ? 'place' : 'places'}. Sign out of any you do not recognise.`
             }
         >
             {sessions.isPending ? (
-                <div className="grid gap-4 sm:grid-cols-2" aria-busy="true">
-                    {[...Array(2)].map((_, i) => (
-                        <Skeleton key={i} className="h-44 rounded-xl" />
+                <div className="flex flex-col divide-y border-y" aria-busy="true" aria-label="Loading">
+                    {[0, 1, 2].map((index) => (
+                        <div key={index} className="flex items-center gap-6 py-5">
+                            <Skeleton className="size-11 shrink-0 rounded-lg" />
+                            <div className="flex flex-1 flex-col gap-2.5">
+                                <Skeleton className="h-4 w-40" />
+                                <Skeleton className="h-4 w-56" />
+                            </div>
+                        </div>
                     ))}
                 </div>
             ) : sessions.isError ? (
-                <Alert variant="destructive">
-                    <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
-                        <span>{sessions.error.message || 'Could not load your sessions.'}</span>
-                        <Button size="sm" variant="outline" onClick={() => void sessions.refetch()}>
-                            Try again
-                        </Button>
-                    </AlertDescription>
-                </Alert>
+                <ApiErrorDisplay what="Your sessions" error={sessions.error} onRetry={() => void sessions.refetch()} />
             ) : (
-                <div className="grid gap-4 sm:grid-cols-2">
-                    {list.map((session, index) => (
-                        <Card key={session.id} className={session.current ? 'border-success/40' : undefined}>
-                            <CardHeader className="flex flex-row items-start justify-between gap-2 pb-3">
-                                <div className="flex min-w-0 items-center gap-2">
-                                    {session.current ? (
-                                        <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
-                                    ) : (
-                                        <Clock className="h-4 w-4 shrink-0 text-primary" />
-                                    )}
-                                    <InlineName
-                                        value={session.name}
-                                        placeholder={defaultName(index, list.length)}
-                                        label="Session name"
-                                        onSave={(name) =>
-                                            rename.mutate({ params: { id: session.id }, input: { name } })
-                                        }
-                                        disabled={rename.isPending}
-                                        pending={rename.isPending && rename.variables?.params.id === session.id}
-                                    />
-                                </div>
-                                {session.current && <StatusChip tone="green">Current</StatusChip>}
-                            </CardHeader>
-                            <CardContent className="space-y-3">
-                                {/* Icons are the visible labels; each carries its name for screen readers */}
-                                <DataList className="gap-x-2">
-                                    <DataListItem className="items-center">
-                                        <DataListLabel className="flex">
-                                            <MonitorSmartphone aria-hidden="true" />
-                                            <span className="sr-only">Device</span>
-                                        </DataListLabel>
-                                        <DataListValue className="truncate">
-                                            {session.device ?? 'Unknown device'}
-                                        </DataListValue>
-                                    </DataListItem>
-                                    {(session.geo || session.ip) && (
-                                        <DataListItem className="items-center">
-                                            <DataListLabel className="flex">
-                                                <MapPin aria-hidden="true" />
-                                                <span className="sr-only">Location</span>
-                                            </DataListLabel>
-                                            <DataListValue className="truncate text-muted-foreground">
-                                                {[session.geo, session.ip].filter(Boolean).join(' · ')}
-                                            </DataListValue>
-                                        </DataListItem>
-                                    )}
-                                    <DataListItem className="items-center">
-                                        <DataListLabel className="flex">
-                                            <CalendarClock aria-hidden="true" />
-                                            <span className="sr-only">Signed in</span>
-                                        </DataListLabel>
-                                        <DataListValue className="flex items-center justify-between gap-2 text-muted-foreground">
-                                            <span title={new Date(session.createdAt).toISOString()}>
-                                                Signed in {formatDateForUser(session.createdAt, 'date')}
-                                            </span>
-                                            <span className="text-success">{expiresIn(session.expiresAt)}</span>
-                                        </DataListValue>
-                                    </DataListItem>
-                                </DataList>
-                                {session.current ? (
-                                    <Button
-                                        variant="destructive"
-                                        className="w-full"
-                                        onClick={() => setConfirm({ kind: 'signout', id: session.id })}
-                                    >
-                                        Sign out
-                                    </Button>
-                                ) : (
-                                    <Button
-                                        variant="outline"
-                                        className="w-full"
-                                        disabled={revoke.isPending}
-                                        onClick={() => setConfirm({ kind: 'revoke', id: session.id })}
-                                    >
-                                        Revoke
-                                    </Button>
-                                )}
-                            </CardContent>
-                        </Card>
-                    ))}
-                </div>
+                <>
+                    {here && <ul className="border-y">{row(here)}</ul>}
+                    {count > 0 && (
+                        <section aria-labelledby="other-sessions" className="flex flex-col gap-3">
+                            <div className="flex flex-wrap items-center justify-between gap-3">
+                                <h2 id="other-sessions" className="text-lg font-semibold tracking-[-0.025em]">
+                                    Everywhere else
+                                </h2>
+                                <Button
+                                    variant="outline"
+                                    size="sm"
+                                    loading={revokeOthers.isPending}
+                                    onClick={() => setConfirm({ kind: 'others' })}
+                                >
+                                    <LogOut className="draw-line" />
+                                    {count === 1 ? 'Sign it out' : `Sign out all ${count}`}
+                                </Button>
+                            </div>
+                            <ul className="divide-y border-y">{others.map(row)}</ul>
+                        </section>
+                    )}
+                </>
             )}
 
             <ConfirmDialog
@@ -218,19 +221,19 @@ export function SessionsPage() {
                 tone="destructive"
                 title={
                     confirm?.kind === 'signout'
-                        ? 'Sign out'
+                        ? 'Sign out here?'
                         : confirm?.kind === 'others'
-                          ? 'Sign out other sessions'
-                          : 'Revoke session'
+                          ? 'Sign out everywhere else?'
+                          : 'Sign out there?'
                 }
                 description={
                     confirm?.kind === 'signout'
-                        ? 'Are you sure you want to sign out? You will be redirected to the home page.'
+                        ? 'You go back to the home page. Your other devices stay signed in.'
                         : confirm?.kind === 'others'
-                          ? `Every session except this one will be signed out (${others}). This action cannot be undone.`
-                          : 'Are you sure you want to revoke this session? This action cannot be undone.'
+                          ? `${count} ${count === 1 ? 'device has' : 'devices have'} to sign in again. This one stays signed in.`
+                          : 'That device has to sign in again. If you do not know it, change your password too.'
                 }
-                confirmLabel={confirm?.kind === 'revoke' ? 'Revoke' : 'Sign out'}
+                confirmLabel={confirm?.kind === 'others' && count > 1 ? `Sign out ${count} devices` : 'Sign out'}
                 onConfirm={() => {
                     const action = confirm;
                     setConfirm(null);

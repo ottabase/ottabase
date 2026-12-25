@@ -1,18 +1,61 @@
 /**
- * The frame for the person's own settings pages (/profile, /security, /sessions): one width,
- * one header, and a side nav between them (a row of tabs on small screens).
+ * The person's own pages. `AccountArea` is the frame (one rail for /profile, /security, /sessions, their uploads and any
+ * package page that belongs to a person); it stays mounted while they move between them. `SettingsPage` is one page of it:
+ * a head and its sections.
  */
+import { RailHeading, RailLink, RailList, SectionShell } from '@/components/SectionShell';
 import { useSession } from '@/lib/auth';
+import { useAccountLinks } from '@/ottabase/components/layout/AccountMenu';
 import { PageHeader } from '@ottabase/ui';
-import { Link } from '@tanstack/react-router';
-import { LockKeyhole, MonitorSmartphone, UserRound } from 'lucide-react';
+import { useLocation } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
 
-const SECTIONS = [
-    { to: '/profile', label: 'Profile', icon: UserRound },
-    { to: '/security', label: 'Security', icon: LockKeyhole },
-    { to: '/sessions', label: 'Sessions', icon: MonitorSmartphone },
-] as const;
+/** The pages about the account itself; every other link in the menu's first group is something the person has. */
+const ACCOUNT_PATHS = ['/profile', '/security', '/sessions'];
+
+export function AccountArea({ children }: { children: ReactNode }) {
+    const { pathname } = useLocation();
+    const { user } = useSession();
+    const [own = []] = useAccountLinks();
+    // While a two-factor policy confines the session, only /security opens: leave the others out.
+    const links = user?.twoFactorSetupRequired ? own.filter((link) => link.to === '/security') : own;
+    const isCurrent = (to: string) => pathname === to || pathname.startsWith(`${to}/`);
+    const page = links.find((link) => isCurrent(link.to))?.label;
+    const groups = [
+        { label: 'Account', links: links.filter((link) => ACCOUNT_PATHS.includes(link.to)) },
+        { label: 'Yours', links: links.filter((link) => !ACCOUNT_PATHS.includes(link.to)) },
+    ].filter((group) => group.links.length > 0);
+
+    return (
+        <SectionShell
+            label="Your account"
+            current={page ?? 'Account'}
+            trail={[{ label: 'Your account' }, ...(page ? [{ label: page }] : [])]}
+            rail={(onNavigate) => (
+                <RailList>
+                    {groups.map((group) => (
+                        <div key={group.label} className="flex flex-col gap-px">
+                            <RailHeading>{group.label}</RailHeading>
+                            {group.links.map((link) => (
+                                <RailLink
+                                    key={link.to}
+                                    to={link.to}
+                                    current={isCurrent(link.to)}
+                                    icon={link.icon}
+                                    onNavigate={onNavigate}
+                                >
+                                    {link.label}
+                                </RailLink>
+                            ))}
+                        </div>
+                    ))}
+                </RailList>
+            )}
+        >
+            {children}
+        </SectionShell>
+    );
+}
 
 export function SettingsPage({
     title,
@@ -25,29 +68,10 @@ export function SettingsPage({
     actions?: ReactNode;
     children: ReactNode;
 }) {
-    // While a two-factor policy confines the session, only /security opens: leave the others out.
-    const { user } = useSession();
-    const sections = user?.twoFactorSetupRequired ? SECTIONS.filter((s) => s.to === '/security') : SECTIONS;
-
     return (
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-8 md:flex-row md:gap-10">
-            <nav aria-label="Account settings" className="flex gap-1 overflow-x-auto md:w-44 md:shrink-0 md:flex-col">
-                {sections.map(({ to, label, icon: Icon }) => (
-                    <Link
-                        key={to}
-                        to={to}
-                        className="flex shrink-0 items-center gap-2 rounded-md px-3 py-2 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
-                        activeProps={{ className: 'bg-muted font-medium text-foreground', 'aria-current': 'page' }}
-                    >
-                        <Icon className="h-4 w-4" aria-hidden="true" />
-                        {label}
-                    </Link>
-                ))}
-            </nav>
-            <div className="flex min-w-0 flex-1 flex-col gap-6">
-                <PageHeader title={title} description={description} actions={actions} />
-                {children}
-            </div>
+        <div className="flex w-full max-w-3xl flex-col gap-8 pb-12">
+            <PageHeader title={title} description={description} actions={actions} />
+            {children}
         </div>
     );
 }
