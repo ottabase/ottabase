@@ -7,6 +7,7 @@ import {
     createInboundEmailHandler,
     createMemorySuppressionStore,
     createPostmasterPackage,
+    createPostmasterRouter,
     createProviderEventRecorder,
     createSuppressions,
     createUnsubscribe,
@@ -519,12 +520,15 @@ describe('routes and package', () => {
         expect(
             (
                 await router.handle(
-                    post('/ses/sesSecret', { Type: 'SubscriptionConfirmation', SubscribeURL: 'https://sns/confirm' }),
+                    post('/ses/sesSecret', {
+                        Type: 'SubscriptionConfirmation',
+                        SubscribeURL: 'https://sns.eu-west-1.amazonaws.com/?Action=ConfirmSubscription',
+                    }),
                     {},
                 )
             )?.status,
         ).toBe(200);
-        expect(fetchImpl).toHaveBeenCalledWith('https://sns/confirm');
+        expect(fetchImpl).toHaveBeenCalledWith('https://sns.eu-west-1.amazonaws.com/?Action=ConfirmSubscription');
         await router.handle(
             post('/ses/sesSecret', {
                 Type: 'Notification',
@@ -538,12 +542,65 @@ describe('routes and package', () => {
         expect(await suppressions.isSuppressed('app', 'angry@x.test')).toBe(true);
     });
 
-    it('an unsubscribe link records the list suppression for the token, GET or one-click POST', async () => {
+    it('refuses SES events when nothing proves who sent them', async () => {
+        const suppressions = createSuppressions(createMemorySuppressionStore());
+        const fetchImpl = vi.fn(async () => new Response('ok'));
+        const router = createPostmasterRouter({
+            appId: () => 'app',
+            suppressions,
+            ses: { pathSecret: () => undefined },
+            fetchImpl,
+        });
+        const post = (path: string, body: unknown) =>
+            router.handle(new Request(`https://app.test${path}`, { method: 'POST', body: JSON.stringify(body) }), {});
+        const bounce = {
+            Type: 'Notification',
+            Message: JSON.stringify({
+                notificationType: 'Bounce',
+                bounce: { bounceType: 'Permanent', bouncedRecipients: [{ emailAddress: 'victim@x.test' }] },
+            }),
+        };
+        expect((await post('/ses', bounce))?.status).toBe(503);
+        expect((await post('/ses/guess', bounce))?.status).toBe(503);
+        expect(await suppressions.isSuppressed('app', 'victim@x.test')).toBe(false);
+    });
+
+    it.each([
+        'https://evil.test/x',
+        'http://sns.eu-west-1.amazonaws.com/',
+        'https://sns.eu-west-1.amazonaws.com.evil.test/',
+        'nonsense',
+    ])('never visits %s to confirm a subscription', async (address) => {
+        const { router, fetchImpl } = build();
+        const response = await router.handle(
+            new Request('https://app.test/api/email/hooks/ses/sesSecret', {
+                method: 'POST',
+                body: JSON.stringify({ Type: 'SubscriptionConfirmation', SubscribeURL: address }),
+            }),
+            {},
+        );
+        expect(response?.status).toBe(400);
+        expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it('opening an unsubscribe link asks, and changes nothing: a mail scanner opens every link', async () => {
+        const { router, suppressions, unsubscribe } = build();
+        const link = await unsubscribe.link({ appId: 'app', address: 'tired@x.test', list: '<b>news</b>' });
+        const page = await (await router.handle(new Request(link), {}))!.text();
+        expect(page).toContain('Stop these emails?');
+        expect(page).toContain('<form method="post">');
+        expect(page).toContain('t…@x.test');
+        expect(page).not.toContain('tired@x.test');
+        expect(page).not.toContain('<b>news');
+        expect(await suppressions.isSuppressed('app', 'tired@x.test', '<b>news</b>')).toBe(false);
+    });
+
+    it('an unsubscribe POST, from the page or a one-click mail app, records the list of the token', async () => {
         const { router, suppressions, unsubscribe, onUnsubscribe } = build();
         const link = await unsubscribe.link({ appId: 'app', address: 'tired@x.test', list: 'newsletter' });
         const response = await router.handle(new Request(link, { method: 'POST' }), {});
         expect(response?.status).toBe(200);
-        expect(await response?.text()).toContain('unsubscribed from newsletter');
+        expect(await response?.text()).toMatch(/You are unsubscribed[\s\S]*newsletter emails/);
         expect(await suppressions.isSuppressed('app', 'tired@x.test', 'newsletter')).toBe(true);
         expect(await suppressions.isSuppressed('app', 'tired@x.test', 'other-list')).toBe(false);
         expect(onUnsubscribe).toHaveBeenCalledTimes(1);

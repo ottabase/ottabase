@@ -12,6 +12,16 @@ export interface TemplateContent {
     /** Overrides the template body; omit to use the template's own. */
     body?: string;
     footer?: string;
+    /** Overrides the template's preheader; see `EmailTemplate.preheader`. */
+    preheader?: string;
+}
+
+/** Whose mail it is. Each is also a variable of the same name, and a mail's own variable wins. */
+export interface EmailBrand {
+    brandName?: string;
+    logoUrl?: string;
+    /** `#rgb` or `#rrggbb`. */
+    primaryColorHex?: string;
 }
 
 export interface EmailTemplate {
@@ -21,6 +31,17 @@ export interface EmailTemplate {
     header?: string;
     body?: string;
     footer?: string;
+    /**
+     * The line an inbox shows after the subject, hidden in the open mail. Text, not HTML. Without one the
+     * start of the body is used, so the inbox never repeats the heading.
+     */
+    preheader?: string;
+    /**
+     * How the layout draws its one action. The first paragraph of the body that holds nothing but a link
+     * is rendered through this, with `{{{href}}}` and `{{{label}}}`. A template with a layout of its own
+     * and no `button` keeps the link as it is.
+     */
+    button?: string;
     text?: string;
 }
 

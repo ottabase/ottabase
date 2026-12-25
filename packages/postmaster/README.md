@@ -1,171 +1,193 @@
 # @ottabase/postmaster
 
-The half of email that is not sending: inbound mail for Cloudflare Email Routing, a suppression list, signed one-click
-unsubscribe, and bounces and complaints from Resend, SES and Cloudflare Email Service, as one Ottabase package.
-`@ottabase/email` stays what it is: templates and senders.
+Handles the mail that you do not send: messages that people write to your app, addresses that bounced, complaints, and
+people who no longer want your newsletter. Reach for it when your app should read mail, or before you mail a list.
 
-A support inbox needs mail to arrive. A newsletter needs an unsubscribe link that mail clients honour and a list of
-addresses that must never be mailed again. Both need to hear about bounces. This is that plumbing.
+To write and send mail, use [`@ottabase/email`](../email/README.md).
 
 ## Install
 
 ```bash
-pnpm add @ottabase/postmaster
+pnpm otta add postmaster my-app
 ```
+
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/postmaster.ts` and the
+line in the package list. Then [run the migrations](../kernel/README.md#install-packages-in-an-app) to create its table.
+otta-web and the `saas` preset already have it.
+
+Set these as secrets for what you use:
+
+| Secret                        | For                                                                                     |
+| ----------------------------- | --------------------------------------------------------------------------------------- |
+| `EMAIL_UNSUBSCRIBE_SECRET`    | Links to unsubscribe. 16 characters or more. Never change it, or old links stop working |
+| `EMAIL_RESEND_WEBHOOK_SECRET` | Bounces from Resend. Resend shows it: `whsec_…`                                         |
+| `EMAIL_SES_WEBHOOK_SECRET`    | Bounces from Amazon SES. You make it up                                                 |
+
+A route whose secret is missing answers 503, so nobody can report an address as dead in your name.
+
+## Quick example
+
+Before you write to a list, let the package take out those who should not get it, and add the link to unsubscribe:
 
 ```typescript
-// apps/otta-web/ottabase/packages/postmaster.ts
-import {
-    createPostmasterPackage,
-    createSuppressions,
-    createUnsubscribe,
-    createInboundEmailHandler,
-} from '@ottabase/postmaster';
+import { suppressions, unsubscribeFor } from '../../ottabase/packages/postmaster';
+import type { Mailer, SendEmailInput } from '@ottabase/email';
 
-export const suppressions = createSuppressions(); // reads the email_suppressions table
-// Secret and public URL live in env, so links are minted per env (memoise in real code).
-const unsubscribeFor = (env: CloudflareEnv) =>
-    env.EMAIL_UNSUBSCRIBE_SECRET
-        ? createUnsubscribe({
-              secret: env.EMAIL_UNSUBSCRIBE_SECRET,
-              url: `${env.AUTH_URL}/api/email/hooks/unsubscribe`,
-          })
-        : null;
-
-export const postmasterPackage = createPostmasterPackage<CloudflareEnv>({
-    appId: (env) => getOttabaseConfig(env).appId,
-    suppressions,
-    unsubscribe: unsubscribeFor,
-    resend: { webhookSecret: (env) => env.EMAIL_RESEND_WEBHOOK_SECRET },
-    ses: { pathSecret: (env) => env.EMAIL_SES_WEBHOOK_SECRET },
-    onProviderEvent: (event, env) => events.emit(env, 'email.provider', event),
-    onUnsubscribe: (entry, env) => events.emit(env, 'email.unsubscribed', entry),
-});
-
-// The Worker's email() export: parsed mail onto the bus, for whichever package wants it.
-export const handleInboundEmail = createInboundEmailHandler<CloudflareEnv>({
-    accept: ['support@acme.test'],
-    onMessage: (mail, env) => events.emit(env, 'email.inbound', mail),
-});
-```
-
-List `postmasterPackage` in `ottabase/packages.ts`; add `email: handleInboundEmail` to the Worker's default export;
-point Email Routing at the Worker. The `email_suppressions` table, its model and policy, and the routes under
-`/api/email/hooks` are installed.
-
-## Inbound
-
-`parseInboundEmail(message)` turns what Email Routing streams into plain data: envelope from/to, parsed from/to/cc,
-subject, text and HTML bodies, message ids, headers, attachments (as `ArrayBuffer`s) and the `+tag` of a plus address
-(`support+t0k3n@…` → `t0k3n`, the natural way to thread replies back to a ticket). `createInboundEmailHandler` wraps it
-for the Worker: unknown mailboxes are rejected at SMTP time, oversize or unparseable mail is rejected with a reason, and
-your `onMessage` receives the parsed message. Parsing is `postal-mime`.
-
-Every attachment arrives with its bytes and its `size`, calendar invitations included. The parser decodes a calendar
-part (`text/calendar`, `application/ics`) as text, so its bytes are UTF-8 with LF line endings and may differ in length
-from the part as it was sent.
-
-`headers` keeps the first occurrence of each header (lowercased): every server prepends, so the topmost copy is the
-receiving server's and a copy the sender wrote lower down never replaces it. `edgeHeaders` holds only the headers above
-the topmost `Received` line, which only the receiving server can have written (empty when there is no `Received` line).
-Read an authentication verdict from there, never from `headers`:
-
-```typescript
-import { passesDmarc } from '@ottabase/postmaster';
-
-// true only when the receiving server's own verdict (ARC-Authentication-Results, else Authentication-Results)
-// says dmarc=pass with header.from = the From address's domain.
-const trusted = passesDmarc(mail.edgeHeaders, 'mx.cloudflare.net', mail.from?.address);
-```
-
-`mx.cloudflare.net` is Cloudflare Email Routing's authserv-id; behind another inbound server, pass the id its verdict
-header starts with. No verdict, another server's verdict, `dmarc=none`, a softfail or another domain all return `false`.
-
-## Suppression
-
-```typescript
-await suppressions.suppress(appId, 'bounced@example.org', 'bounce', { source: 'resend' }); // list '*': never again
-await suppressions.suppress(appId, 'tired@example.org', 'unsubscribe', { list: 'newsletter' });
-await suppressions.isSuppressed(appId, 'tired@example.org', 'newsletter'); // true; '*' entries apply to every list
-
-const mailer = suppressions.guard(resendMailer, appId, 'newsletter'); // drops suppressed recipients before sending
-```
-
-Hard bounces and complaints from the webhooks are recorded as `*` suppressions automatically.
-
-`email_suppressions` is indexed for both lookups a sender makes: `(app_id, list, address)` (unique) for the send-time
-check of an address against `*` and one list, and `(app_id, address)` for one address across every list (a person's
-timeline).
-
-## Unsubscribe
-
-```typescript
-const message = await unsubscribe.withHeaders({ from, to, subject, html }, { appId, address: to, list: 'newsletter' });
-// List-Unsubscribe: <mailto:…>, <https://…/unsubscribe?token=…>
-// List-Unsubscribe-Post: List-Unsubscribe=One-Click
-```
-
-Tokens are HMAC-signed and stateless: no table to look up, and a link in a year-old mail still works while the secret
-does. `unsubscribe` on the package can be a function of env, since the secret and the public URL live there. The route
-accepts `GET` (a person clicking) and `POST` (a mail client's one-click button).
-
-## Webhooks
-
-| Route               | Provider | Verification                                                                                                                   |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /resend`      | Resend   | Svix signature (`svix-id`, `svix-timestamp`, `svix-signature`) with the `whsec_` secret, five-minute window                    |
-| `POST /ses/:secret` | SES/SNS  | A path secret you choose, plus an optional `verify` hook for the SNS signature; subscription confirmations are visited for you |
-
-Every event reaches `onProviderEvent` after suppression is recorded, so a lifecycle-email package can react to a
-delivery and a dashboard can count bounces.
-
-## Cloudflare Email Service events
-
-Cloudflare has no bounce webhook. It publishes what became of each message it sent (`delivered`, `deferred`, `bounced`,
-`failed`, `rejected`, `complained`) to a Queue through an **event subscription**, and whichever Worker consumes that
-queue receives them as messages. Two functions turn that into the same thing a webhook does:
-
-```ts
-import { createProviderEventRecorder, isCloudflareEmailEvent, parseCloudflareEmailEvent } from '@ottabase/postmaster';
-
-const record = createProviderEventRecorder<Env>({ appId, suppressions, onProviderEvent });
-
-// In the Worker's queue() handler, before the messages are treated as jobs:
-if (isCloudflareEmailEvent(message.body)) {
-    await record(env, parseCloudflareEmailEvent(message.body)!); // hard bounce or complaint: a '*' suppression
-    message.ack();
+export async function sendNews(env: CloudflareEnv, mailer: Mailer, to: string) {
+    const list = suppressions.guard(mailer, 'my-app', 'newsletter');
+    const mail: SendEmailInput = { from: 'news@acme.example', to, subject: 'What is new', html: '<p>…</p>' };
+    const unsubscribe = unsubscribeFor(env);
+    if (!unsubscribe) throw new Error('Set EMAIL_UNSUBSCRIBE_SECRET');
+    return list.send(await unsubscribe.withHeaders(mail, { appId: 'my-app', address: to, list: 'newsletter' }));
 }
 ```
 
-otta-web does this already: `withProviderEvents` in `ottabase/packages/postmaster.ts` wraps its `queue()` handler, so
-events and the app's own jobs can share the one queue. What is left to you is the subscription, one per sending domain
-and per environment, to the queue that environment's Worker consumes (`ottabase-queue` in production,
-`ottabase-queue-staging` and so on: see `queues.consumers` in `wrangler.jsonc`):
+Mail apps then show their own button to unsubscribe. For a link in the text, use `await unsubscribe.link(claims)`. Send
+one mail to each person, because the link is theirs.
+
+When everybody was taken out, nothing is sent, and the result has the error `SUPPRESSED`.
+
+Do not do this for mail that somebody asked for, such as a new password.
+
+## Keep a list of who not to write to
+
+```typescript
+import { suppressions } from '../../ottabase/packages/postmaster';
+
+await suppressions.suppress('my-app', 'ada@example.com', 'manual');
+await suppressions.suppress('my-app', 'bob@example.com', 'unsubscribe', { list: 'newsletter' });
+const blocked = await suppressions.isSuppressed('my-app', 'bob@example.com', 'newsletter');
+console.log(blocked);
+```
+
+Without a `list` it means every list. `unsuppress` takes an address off again, and `list` shows them.
+
+A hard bounce or a complaint is put on every list by itself. A soft bounce, such as a full mailbox, is not.
+
+## Hear about bounces
+
+Tell your provider where to report:
+
+| Provider   | What to do                                                                                                        |
+| ---------- | ----------------------------------------------------------------------------------------------------------------- |
+| Resend     | Add a webhook to `https://app.example.com/api/email/hooks/resend`                                                 |
+| Amazon SES | Add an SNS subscription to `https://app.example.com/api/email/hooks/ses/<your secret>`. It is confirmed by itself |
+| Cloudflare | Subscribe the app's queue to the events, as below                                                                 |
+
+Each report then goes over the [bus](../events/README.md) as `email.provider`.
+
+### Cloudflare Email Service
+
+Cloudflare has no webhook. It puts the events on a queue. otta-web reads them from the queue that it has for its own
+jobs, so one command for each domain you send from, and for each environment, is enough:
 
 ```bash
 npx wrangler queues subscription create ottabase-queue \
-    --source email.sending --zone-id <ZONE_ID> --domain yourdomain.com \
+    --source email.sending --zone-id <ZONE_ID> --domain acme.example \
     --events message.bounced,message.complained
 ```
 
-or Queues → your queue → Subscriptions → Subscribe to events in the dashboard. `--zone-id` and `--domain` are what
-wrangler requires for the `email.sending` source (Cloudflare's guide shows them only as source-specific options; check
-`wrangler queues subscription create --help` on your version). Add `message.delivered` only if something reads
-deliveries: it is one message per mail sent.
+Take the queue's name from `queues.consumers` in `wrangler.jsonc`. You can also do it in the dashboard, on the queue's
+page under Subscriptions. Add `message.delivered` only if something reads it, since it is one event for each mail.
 
-An event that fails to record is retried up to the consumer's `max_retries` (3 by default) and then dropped with the
-error logged. Give the consumer a `dead_letter_queue` to keep those.
+An event that cannot be recorded is tried again, and then lost. Give the queue a `dead_letter_queue` to keep it.
 
-Only a `bounced` event that says `bounce.type: 'hard'` suppresses. Cloudflare also reports `bounced` when retries of a
-temporary failure run out, and a full mailbox is not a dead address. Cloudflare keeps a suppression list of its own for
-the mail it sends; recording the event here is what stops your **other** provider (the one that sends campaigns) from
-mailing the same dead address.
+In a Worker of your own, do what `withProviderEvents` does in otta-web's composition:
 
-## Design notes
+```typescript
+import { createProviderEventRecorder, createSuppressions } from '@ottabase/postmaster';
+import { isCloudflareEmailEvent, parseCloudflareEmailEvent } from '@ottabase/postmaster';
 
-- **One table, three meanings.** `list = '*'` is "never, for anything"; a list name is one unsubscribe. A lookup for a
-  list checks both.
-- **Soft bounces are reported, not suppressed.** A full mailbox is not a dead address.
-- **Verification is where it can be done.** Resend's signature is checked here; SNS needs its certificate fetched, which
-  is the host's call, so that route takes a path secret and a `verify` hook. A Cloudflare event needs none: it comes off
-  your own queue, which only your account can write to.
+const record = createProviderEventRecorder<CloudflareEnv>({
+    appId: () => 'my-app',
+    suppressions: createSuppressions(),
+});
+
+export async function readEvent(env: CloudflareEnv, message: Message) {
+    const event = isCloudflareEmailEvent(message.body) ? parseCloudflareEmailEvent(message.body) : null;
+    if (!event) return false;
+    await record(env, event);
+    message.ack();
+    return true;
+}
+```
+
+## Read mail that comes in
+
+In Cloudflare, under Email Routing, send an address to your Worker. Each mail then arrives on the bus. List a subscriber
+in the `events` of a [manifest](../events/README.md):
+
+```typescript
+import type { Subscription } from '@ottabase/events';
+import type { InboundEmail } from '@ottabase/postmaster';
+
+export const readMail: Subscription<CloudflareEnv, InboundEmail> = {
+    event: 'email.inbound',
+    name: 'support:file-mail',
+    handler: async ({ payload }) => {
+        console.log(payload.from?.address, payload.subject, payload.text, payload.attachments.length);
+    },
+};
+```
+
+To know what a reply is about, put a code into the address: a mail to `support+t0k3n@acme.example` has the `tag`
+`t0k3n`.
+
+Anybody can write any name as the sender. Before you act on who it is from, ask Cloudflare's own check:
+
+```typescript
+import { passesDmarc, type InboundEmail } from '@ottabase/postmaster';
+
+export const isGenuine = (mail: InboundEmail) => passesDmarc(mail.edgeHeaders, 'mx.cloudflare.net', mail.from?.address);
+```
+
+Always give it `edgeHeaders`. The sender can write anything into `headers`, but not into these.
+
+otta-web takes every address that is routed to it. To refuse some, pass `accept: ['support@acme.example']` to
+`createInboundEmailHandler`; the sender then hears that there is no such mailbox.
+
+## Reference
+
+### Entry points
+
+`@ottabase/postmaster` has everything.
+
+### Options of `createPostmasterPackage`
+
+| Option            | Meaning                                                                   | Default            |
+| ----------------- | ------------------------------------------------------------------------- | ------------------ |
+| `appId`           | Whose list it is                                                          | Required           |
+| `suppressions`    | From `createSuppressions()`                                               | Required           |
+| `unsubscribe`     | From `createUnsubscribe({ secret, url, mailto })`, or a function of `env` | No such route      |
+| `resend`          | `webhookSecret`                                                           | No such route      |
+| `ses`             | `pathSecret`, and `verify` to check the signature of SNS                  | No such route      |
+| `onProviderEvent` | A report came in, and the address is already on the list                  | None               |
+| `onUnsubscribe`   | Somebody used a link                                                      | None               |
+| `basePath`        | Where the routes are                                                      | `/api/email/hooks` |
+
+### Tables
+
+`email_suppressions`
+
+### Routes
+
+Under `/api/email/hooks`:
+
+| Route               | Checked by                                             |
+| ------------------- | ------------------------------------------------------ |
+| `POST /resend`      | The signature, at most five minutes old                |
+| `POST /ses/:secret` | The secret in the address                              |
+| `GET /unsubscribe`  | The signature in the link. It asks and changes nothing |
+| `POST /unsubscribe` | The signature in the link                              |
+
+### Events
+
+otta-web sends `email.inbound`, `email.provider` and `email.unsubscribed`.
+
+## Limits
+
+- A mail over 25 MB is refused. So is one whose `onMessage` throws. In otta-web a subscriber that throws does not refuse
+  it.
+- Opening the link shows a page with a button, and only the button unsubscribes: mail filters open every link. The
+  button that a mail app shows itself works at once.
+- `guard` looks at `to` only, not at `cc` and `bcc`.

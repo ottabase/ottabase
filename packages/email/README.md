@@ -1,335 +1,194 @@
 # @ottabase/email
 
-Edge-friendly email templating + mailer helpers for Ottabase.
+Writes mail from templates that hold in Outlook, Gmail and Apple Mail, from 320 pixels up, in light and dark, and sends
+it through Cloudflare, Amazon SES, Resend or SMTP. Reach for it for every mail your app sends.
 
-## Features
+Two neighbours: [`@ottabase/postmaster`](../postmaster/README.md) handles bounces, unsubscribing and mail that comes in,
+and [`@ottabase/notifications`](../notifications/README.md) sends one message by mail and on the open page.
 
-- Header/body/footer templates with a small, edge-safe syntax
-- Template registry + rendering helpers
-- Mailer abstraction for providers
-- Two mail streams, transactional and bulk, each resolved to a provider that may carry it
-- Cloudflare Email Service provider (the Worker's `send_email` binding, transactional mail only)
-- Resend provider (fetch-based, edge-safe)
-- AWS SES provider (HTTP API, edge-safe)
-- Dev email trap provider for local workflows
+## Install
 
-## Installation
+Every app made from the `web` template has it. For another app:
 
 ```bash
-pnpm add @ottabase/email
+pnpm --filter ./apps/my-app add "@ottabase/email@workspace:*"
 ```
 
-## Quick Start
+On your machine, an app from the template keeps the mails instead of sending them, under Admin > Infrastructure > Dev
+mail. In production it needs a provider: see [choose a provider](#choose-a-provider).
 
-```ts
-import { sendTemplatedEmail } from '@ottabase/email';
-import { resolveMailer } from '@ottabase/email/resolve';
+## Quick example
 
-const { mailer, from, error } = await resolveMailer(env); // the transactional provider, from env
-if (!mailer) throw new Error(error);
+```typescript
+import { sendTemplatedEmail } from '@ottabase/email/mailer';
+import { resolveAppMailer } from '../lib/email-provider';
 
-await sendTemplatedEmail(mailer, {
-    from,
-    to: 'user@example.com',
-    template: 'default',
-    subject: 'Welcome',
-    content: { header: 'Welcome', body: '<p>Thanks for joining.</p>' },
-});
-```
+export async function sendWelcome(env: CloudflareEnv, to: string, name: string) {
+    const { mailer, from, error } = await resolveAppMailer(env);
+    if (!mailer) throw new Error(error ?? 'No mail provider');
 
-A provider can also be built by hand (`createResendMailer({ apiKey })` and the others below) when you do not want the
-env to decide.
-
-## Mail streams
-
-Mail leaves an app on one of two streams, and each stream resolves to its own provider:
-
-| Stream          | What it is                                                              | Examples                                                                         |
-| --------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `transactional` | One message to one person because of something they did or must know    | Sign-in link, password reset, invite, receipt, ticket reply, opt-in confirmation |
-| `bulk`          | One message to many people, or mail sent on a schedule to win attention | Campaign, newsletter issue, lifecycle sequence, status page post to subscribers  |
-
-The split exists because providers differ in what they accept. Cloudflare Email Service carries transactional mail only;
-SES, Resend and SMTP carry both. Sending a newsletter through a transactional-only provider risks the account every
-sign-in link depends on, so **the bulk stream never resolves to Cloudflare**: not by default, and not when asked for by
-name.
-
-```ts
-import { resolveMailer } from '@ottabase/email/resolve';
-
-const transactional = await resolveMailer(env); // default stream
-const bulk = await resolveMailer(env, { stream: 'bulk' }); // { mailer: null, error } when nothing may carry it
-```
-
-What a mail is decides its stream, not what triggered it: an onboarding sequence that starts when someone signs up is
-still bulk mail.
-
-### Which provider a stream uses
-
-| Provider                  | Streams       | Configured by                                      |
-| ------------------------- | ------------- | -------------------------------------------------- |
-| Dev trap (`dev-trap`)     | both          | `DEV_EMAIL_TRAP_ENABLED` and the `OBCF_KV` binding |
-| Cloudflare (`cloudflare`) | transactional | the `OBCF_EMAIL` `send_email` binding              |
-| AWS SES (`ses`)           | both          | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`       |
-| Resend (`resend`)         | both          | `EMAIL_RESEND_API_KEY`                             |
-| SMTP (`nodemailer`)       | both          | `EMAIL_SERVER` (Node hosts only, not Workers)      |
-
-In order, for each stream:
-
-1. A provider named for the call (`resolveMailer(env, { provider: 'ses' })`, the admin's test send).
-2. The dev trap, when it is on. It wins over the env picks, so a production `.env` copied to a laptop mails nobody.
-3. The provider the env names: `EMAIL_PROVIDER` for transactional, `EMAIL_BULK_PROVIDER` for bulk.
-4. The first configured provider in the table that may carry the stream. SMTP is last: it needs Node, so a Worker with
-   SMTP and an HTTP provider both set uses the HTTP one.
-
-A named provider is never swapped for another (the dev trap, which delivers nothing, is the one exception). Named but
-not configured, misspelt, or not allowed on the stream (`EMAIL_BULK_PROVIDER=cloudflare`) answers
-`{ mailer: null, error }` with the reason: falling back would send mail somewhere nobody chose.
-
-`from` in the result is the stream's sender: `EMAIL_FROM`, or `EMAIL_BULK_FROM` for bulk mail when it is set. With two
-providers, each must have its sender's domain verified, and a subdomain for bulk mail keeps a newsletter complaint away
-from the reputation sign-in links depend on.
-
-The rule itself is `pickEmailProvider(env, { stream, provider })` in `@ottabase/email/streams`: a pure function that
-only reads plain values off the env, safe in a browser bundle. `EMAIL_PROVIDERS` there lists each provider's label,
-streams and requirements. `@ottabase/auth` sends sign-in links through the same resolver.
-
-`resolveMailer` lives on its own entry, `@ottabase/email/resolve`, and is not re-exported from the package root: it
-holds the lazy import of the Node-only SMTP provider, and the root is imported by browser code.
-
-### Addresses and tags
-
-The Resend, SES and SMTP mailers build every address through one `formatAddress`: `{ email, name }` becomes
-`Name <email>`, and a name holding a comma, `<`, `@` or another RFC 5322 special is quoted, so `Acme, Inc.` stays one
-recipient and a name cannot add one. Line breaks and control characters never reach a header. The `email` half must be
-exactly one mailbox: anything else (`a@b.com>, evil@c.com`) fails the send with `{ success: false }` instead of being
-sent. A plain string address is passed through with its line breaks removed.
-
-`tags` are plain strings. Resend needs a name and a value, both limited to letters, digits, `_` and `-`: a tag `kind:id`
-is sent as name `kind`, value `id`; a bare tag as a flag (`value: "true"`); any other character becomes `-`.
-
-### App-level Templates
-
-Apps can define templates under `src/email/templates` and register them at runtime.
-
-Example (Vite app):
-
-```ts
-// src/email/templates/minimalist.ts
-import type { EmailTemplate } from '@ottabase/email';
-
-export const minimalistTemplate: EmailTemplate = {
-    name: 'minimalist',
-    subject: '{{subject}}',
-    layout: '...',
-    header: '{{header}}',
-    body: '{{{body}}}',
-    footer: '{{{footer}}}',
-};
-
-// src/email/templates/index.ts
-import { registerEmailTemplate } from '@ottabase/email';
-import { minimalistTemplate } from './minimalist';
-
-export function registerAppEmailTemplates() {
-    registerEmailTemplate(minimalistTemplate);
+    const sent = await sendTemplatedEmail(mailer, {
+        from,
+        to,
+        template: 'default',
+        subject: 'Welcome, {{name}}',
+        variables: { name, url: 'https://app.example.com/start' },
+        content: {
+            header: 'Welcome',
+            body: '<p>Hi {{name}}, your account is ready.</p><p><a href="{{url}}">Start here</a></p>',
+        },
+    });
+    if (!sent.success) throw new Error(sent.error);
 }
 ```
 
-Then call `registerAppEmailTemplates()` before rendering or sending emails (for example in your Cloudflare worker or
-demo page).
+- A paragraph with nothing but a link in it becomes the button of the mail. Only the first one does.
+- Whatever a person typed goes into `variables`, never into the text itself.
+- A refusal does not throw. Look at `success`.
 
-```ts
-import { createResendMailer } from '@ottabase/email/providers/resend';
-import { sendTemplatedEmail } from '@ottabase/email/mailer';
+`resolveAppMailer` is otta-web's own, and puts the app's [brand](#show-your-brand) on the mail. In another app, use
+`resolveMailer` from `@ottabase/email/resolve`.
 
-const mailer = createResendMailer({ apiKey: env.EMAIL_RESEND_API_KEY });
+To answer the request first and send afterwards, dispatch the job `send-email` with `to`, `subject` and `body` to the
+[queue](../queue/README.md).
 
-await sendTemplatedEmail(mailer, {
-    from: 'Acme <hello@acme.com>',
-    to: 'user@example.com',
-    template: 'default',
-    subject: 'Welcome, {{name}}',
-    variables: { name: 'Ada' },
-    content: {
-        header: 'Welcome to Acme',
-        body: '<p>Hi {{name}}, thanks for joining!</p>',
-        footer: '<p>— The Acme Team</p>',
-    },
-});
+## Choose a provider
+
+| Provider   | Set                                                                         | Carries                |
+| ---------- | --------------------------------------------------------------------------- | ---------------------- |
+| Cloudflare | The binding `OBCF_EMAIL`                                                    | Single mails only      |
+| Amazon SES | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, and `AWS_REGION`              | Single mails and lists |
+| Resend     | `EMAIL_RESEND_API_KEY`                                                      | Single mails and lists |
+| SMTP       | `EMAIL_SERVER`, such as `smtp://localhost:2525`. In Node only, not a Worker | Single mails and lists |
+
+Set `EMAIL_FROM` as well, to an address on a domain that the provider has verified.
+
+- For Cloudflare, follow [the guide](../../docs/CLOUDFLARE_CONFIGURATION_GUIDE.md#send-mail-through-cloudflare).
+- For SES, the user in AWS needs the permission `ses:SendEmail`.
+
+Admin > Infrastructure > Email shows which one is in use, and sends a test.
+
+With several, the first in the table that is set and may carry the mail is taken. Name one with `EMAIL_PROVIDER`, or for
+a single call with `{ provider: 'ses' }`. A named one is never swapped for another: if it is not set up, sending fails
+and says why.
+
+## Mail many people
+
+Mail to a list, or on a schedule, is another stream. Say so:
+
+```typescript
+import { resolveMailer } from '@ottabase/email/resolve';
+
+const { mailer, from, error } = await resolveMailer(env, { stream: 'bulk' });
+if (!mailer) throw new Error(error);
 ```
 
-## Template syntax
+It never goes through Cloudflare, which does not allow it: your sign-in links depend on that account. What counts is
+what the mail is, not what set it off. A series that begins when somebody signs up is `bulk` too.
 
-| Write                           | Gets                                                          |
-| ------------------------------- | ------------------------------------------------------------- |
-| `{{name}}`, `{{user.name}}`     | The value, HTML-escaped (as written in the subject and text)  |
-| `{{{name}}}`                    | The value as it is: only for HTML your own code built         |
-| `{{#if name}}…{{else}}…{{/if}}` | A branch. `''`, `0`, `false`, a missing value, `[]` are false |
+`EMAIL_BULK_PROVIDER` names the provider for it, and `EMAIL_BULK_FROM` the sender. Use a subdomain there, so that
+complaints about a newsletter do not harm your other mail. Before you send,
+[take out those who do not want it](../postmaster/README.md#quick-example).
 
-That is all of it. Anything else (`{{#each}}`, helpers, partials) throws, so a template can never mail its own source.
-The syntax is small on purpose: Workers refuse code generated from strings, so an engine that compiles templates cannot
-run where mail is sent.
+## Write a template
 
-`subject`, `content` and a template's sections are **template source**; `variables` are **values**. Put anything a
-person typed (a name, an organization) in `variables`, never into the source string: a value is written out once and
-never read as template.
-
-In the built-in `default` template, `variables.header` is text, and `variables.body` and `variables.footer` are HTML. A
-`layout` of your own takes the rendered sections as `{{{header}}}`, `{{{body}}}` and `{{{footer}}}`.
-
-## Templates
-
-The default template uses a simple header/body/footer layout. You can register custom templates:
-
-```ts
+```typescript
 import { registerEmailTemplate } from '@ottabase/email/templates';
 
 registerEmailTemplate({
-    name: 'login',
-    subject: 'Your login link',
-    body: '<p>Click <a href="{{url}}">here</a> to sign in.</p>',
-    footer: '<p>This link expires in {{minutes}} minutes.</p>',
+    name: 'receipt',
+    subject: 'Your receipt for {{plan}}',
+    header: 'Thank you',
+    body: '<p>You paid {{amount}} for {{plan}}.</p>{{#if url}}<p><a href="{{url}}">See the invoice</a></p>{{/if}}',
+    footer: '<p>Questions? Answer this mail.</p>',
 });
 ```
 
-A registered template renders with its own sections, so `content` is optional. Any `content` field you pass (`header`,
-`body`, `footer`) overrides that one section only:
+Send it with `template: 'receipt'` and the `variables`. A `content` of the mail replaces single parts of it.
 
-```ts
-await sendTemplatedEmail(mailer, {
-    from: 'Acme <hello@acme.com>',
-    to: 'user@example.com',
-    template: 'login',
-    variables: { url: 'https://acme.com/magic/abc', minutes: 15 },
-});
+In otta-web, put it in `src/email/templates` and list it in `index.ts` there. `minimalist` is there already: a letter,
+without a card around it. Call `registerAppEmailTemplates()` before you send.
+
+| Write                           | Get                                                                          |
+| ------------------------------- | ---------------------------------------------------------------------------- |
+| `{{name}}`, `{{user.name}}`     | The value, safe in HTML                                                      |
+| `{{{name}}}`                    | The value as it is. Only for HTML that your own code made                    |
+| `{{#if name}}…{{else}}…{{/if}}` | One or the other. Empty, `0`, `false`, missing and an empty list count as no |
+
+Anything else throws, so a mail can never show its own code.
+
+| Part             | Meaning                                                                                                                                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `subject`        | The subject                                                                                                                                                               |
+| `header`         | The heading                                                                                                                                                               |
+| `body`, `footer` | HTML                                                                                                                                                                      |
+| `preheader`      | The line that an inbox shows after the subject. Without it, the beginning of the body                                                                                     |
+| `text`           | The mail without HTML. Without it, it is made from the HTML, with the addresses of the links                                                                              |
+| `layout`         | All the HTML around, with `{{{header}}}`, `{{{body}}}` and `{{{footer}}}` in it. Replaces the design. `{{onPrimaryColorHex}}` is the colour of text on the brand's colour |
+| `button`         | How the button looks in your own `layout`, with `{{{href}}}` and `{{{label}}}`, or `DEFAULT_EMAIL_BUTTON`. Without it, a link there stays a link                          |
+
+## Show your brand
+
+In otta-web the name, the email logo and the colour come from the
+[brand kit](../brand-engine/README.md#what-a-kit-fills-in). There is nothing to do.
+
+In another app, set them once, where you register your templates:
+
+```typescript
+import { setEmailBrand } from '@ottabase/email';
+
+setEmailBrand({ brandName: 'Acme', logoUrl: 'https://acme.example/logo.png', primaryColorHex: '#0c7951' });
 ```
 
-## Cloudflare Email Service
+A mail can have its own: put the same names into its `variables`. The logo stands in place of the name. The colour must
+be written with a `#`, and the text on the button turns light or dark by itself.
 
-Sends through a Worker's `send_email` binding: no API key and no third party. **Transactional mail only**: Cloudflare
-does not accept marketing or bulk mail, and the resolver never hands it any.
+## Catch mail while you work
 
-```jsonc
-// wrangler.jsonc (and again in each env.* block you deploy: bindings are not inherited)
-"send_email": [{ "name": "OBCF_EMAIL" }],
-```
+`DEV_EMAIL_TRAP_ENABLED` keeps every mail in KV and sends none, even when a real provider is set. So a copy of your
+production settings cannot write to your customers. The last 50 are kept, or as many as `DEV_EMAIL_TRAP_MAX_EMAILS`
+says.
 
-```ts
-import { createCloudflareMailer } from '@ottabase/email/providers/cloudflare';
+## Reference
 
-const mailer = createCloudflareMailer({ binding: env.OBCF_EMAIL });
-await mailer.send({ from: 'noreply@yourdomain.com', to: 'user@example.com', subject: 'Hello', html: '<p>Hi</p>' });
-```
+### Entry points
 
-**Setup:**
+| Import                        | Holds                                                                                                        |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `@ottabase/email`             | All but `resolveMailer` and SMTP. Safe in a browser                                                          |
+| `@ottabase/email/mailer`      | `sendTemplatedEmail`                                                                                         |
+| `@ottabase/email/resolve`     | `resolveMailer`                                                                                              |
+| `@ottabase/email/templates`   | `registerEmailTemplate`, `getEmailTemplate`, `listEmailTemplates`                                            |
+| `@ottabase/email/render`      | `renderEmail`, which gives `subject`, `html` and `text` without sending, `setEmailBrand` and `getEmailBrand` |
+| `@ottabase/email/streams`     | `pickEmailProvider`, `EMAIL_PROVIDERS`                                                                       |
+| `@ottabase/email/providers/…` | `cloudflare`, `ses`, `resend`, `nodemailer` and `dev-trap`                                                   |
 
-1. Onboard the sending domain under Email Sending in the Cloudflare dashboard. The domain must use Cloudflare DNS;
-   Cloudflare adds the SPF, DKIM and bounce records itself.
-2. Add the binding above and set `EMAIL_FROM` to an address on that domain.
-3. Sending to anyone but your account's verified addresses needs the Workers Paid plan.
+### Make a mailer by hand
 
-**What differs from the HTTP providers:**
+| Function                                                    | Takes                                      |
+| ----------------------------------------------------------- | ------------------------------------------ |
+| `createCloudflareMailer({ binding })`                       | `env.OBCF_EMAIL`                           |
+| `createSESMailer({ accessKeyId, secretAccessKey, region })` | `region` is `us-east-1` if you say nothing |
+| `createResendMailer({ apiKey })`                            |                                            |
+| `createNodemailerMailer({ server })`                        | The address of an SMTP server              |
+| `createDevEmailTrapMailer({ store })`                       | `createKvEmailTrapStore(env.OBCF_KV)`      |
 
-- **Headers are an allowlist**, and one disallowed header fails the whole send. The mailer drops the headers Cloudflare
-  writes itself (`Message-ID`, `Date`, `MIME-Version` and the like: Cloudflare sets its own Message-ID) and moves a
-  `Reply-To` header to the `replyTo` field. Threading headers (`In-Reply-To`, `References`), list headers
-  (`List-Unsubscribe`) and any `X-` header pass. Anything else is passed on too, so a header Cloudflare refuses is a
-  visible error and not a silent drop.
-- **No tags.** `tags` on the send input is ignored.
-- **A refusal has a code.** The binding throws (`E_SENDER_DOMAIN_NOT_AVAILABLE`, `E_RECIPIENT_SUPPRESSED`,
-  `E_DAILY_LIMIT_EXCEEDED`, ...); the mailer reports it as `{ success: false, error: '<code>: <message>' }` like every
-  other provider's.
-- **Bounces and complaints arrive on a queue**, not a webhook. `@ottabase/postmaster` reads them.
-- **Local development** logs the mail instead of sending it (`wrangler dev` simulates the binding).
+A mailer has `send({ from, to, subject, html, text, cc, bcc, replyTo, headers, tags })`, and gives
+`{ success, id, error }`. An address is a text, or `{ email, name }`. Use the second for names that people typed: a
+comma or a bracket in one cannot add a recipient.
 
-## AWS SES
+### Environment
 
-Use AWS SES HTTP API (works in Cloudflare Workers):
+| Name                                                  | For                                                             |
+| ----------------------------------------------------- | --------------------------------------------------------------- |
+| `EMAIL_FROM`, `EMAIL_BULK_FROM`                       | The senders. Bulk mail takes the first when the second is empty |
+| `EMAIL_PROVIDER`, `EMAIL_BULK_PROVIDER`               | `cloudflare`, `ses`, `resend`, `nodemailer` or `dev-trap`       |
+| `DEV_EMAIL_TRAP_ENABLED`, `DEV_EMAIL_TRAP_MAX_EMAILS` | The trap                                                        |
 
-```ts
-import { createSESMailer } from '@ottabase/email/providers/ses';
-import { sendTemplatedEmail } from '@ottabase/email/mailer';
+## Limits
 
-const mailer = createSESMailer({
-    accessKeyId: env.AWS_ACCESS_KEY_ID,
-    secretAccessKey: env.AWS_SECRET_ACCESS_KEY,
-    region: 'us-east-1', // optional, defaults to us-east-1
-});
-
-await sendTemplatedEmail(mailer, {
-    from: 'noreply@example.com',
-    to: 'user@example.com',
-    template: 'default',
-    subject: 'Welcome',
-    variables: { name: 'User' },
-    content: {
-        header: 'Welcome',
-        body: '<p>Hello {{name}}!</p>',
-    },
-});
-```
-
-**Setup:**
-
-1. Create AWS IAM user with `ses:SendEmail` permission
-2. Add credentials to your Cloudflare Worker environment:
-    - `AWS_ACCESS_KEY_ID`
-    - `AWS_SECRET_ACCESS_KEY`
-    - `AWS_REGION` (optional, defaults to us-east-1)
-3. Verify your sending domain/email in SES console
-
-**Note:** SES uses HTTP API (not SMTP), so it works perfectly in Cloudflare Workers without any Node.js dependencies.
-Requests go to the SES v2 `SendEmail` endpoint (`POST /v2/email/outbound-emails`, SigV4-signed); `headers` on the send
-input become real email headers (`Content.Simple.Headers`), not SES `EmailTags`.
-
-## Nodemailer (SMTP)
-
-Use SMTP in Node environments:
-
-```ts
-import { createNodemailerMailer } from '@ottabase/email/providers/nodemailer';
-import { sendTemplatedEmail } from '@ottabase/email/mailer';
-
-const mailer = createNodemailerMailer({
-    server: 'smtp://localhost:2525',
-});
-
-await sendTemplatedEmail(mailer, {
-    from: 'Local <hello@local.test>',
-    to: 'test@example.com',
-    template: 'default',
-    subject: 'SMTP test',
-    variables: { name: 'Local' },
-    content: {
-        header: 'SMTP delivery',
-        body: '<p>Sent via local SMTP.</p>',
-    },
-});
-```
-
-## Dev Email Trap
-
-Use the built-in dev trap to capture emails in KV during local development without forwarding them to a real SMTP or API
-provider.
-
-```ts
-import { createDevEmailTrapMailer, createKvEmailTrapStore } from '@ottabase/email/providers/dev-trap';
-
-const store = createKvEmailTrapStore(env.OBCF_KV, {
-    prefix: 'dev-email-trap:',
-    maxEntries: 50,
-});
-
-const mailer = createDevEmailTrapMailer({ store });
-
-await mailer.send({
-    from: 'noreply@example.com',
-    to: 'user@example.com',
-    subject: 'Local sign-in link',
-    html: '<p>Use this magic link in local development.</p>',
-});
-```
-
-The captured messages include subject, recipients, rendered HTML/text, and a short preview so an admin UI can list and
-inspect them.
+- Cloudflare refuses a mail with a header that it does not know. On your machine it only writes a line to the log. A
+  refusal begins with its code, such as `E_RECIPIENT_SUPPRESSED`.
+- `tags` reach Resend only. There `kind:id` becomes a name and a value, and characters that Resend does not allow become
+  `-`.
+- There are no loops in templates. Make the HTML of a list in your code, and pass it with three braces.

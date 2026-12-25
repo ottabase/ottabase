@@ -1,9 +1,11 @@
 import { Router } from '@ottabase/ottarouter';
 import { errorResponse } from '@ottabase/utils/http-errors';
+import { timingSafeEqual } from '@ottabase/utils/hmac-signature';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import type { Suppressions } from './suppression';
 import type { Awaitable, ProviderEvent, SuppressionEntry } from './types';
 import type { Unsubscribe } from './unsubscribe';
+import { unsubscribePage } from './unsubscribe-page';
 import { parseResendEvent, verifyResendSignature } from './webhooks/resend';
 import { parseSesNotification } from './webhooks/ses';
 
@@ -22,8 +24,9 @@ export interface PostmasterRouterOptions<Env> extends PostmasterHooks<Env> {
     /** Resend webhook signing secret (`whsec_…`). Without it the Resend route is not mounted. */
     resend?: { webhookSecret: (env: Env) => string | undefined };
     /**
-     * SES via SNS. `verify` checks the SNS signature (the host fetches SNS's certificate);
-     * without it, protect the route another way (`pathSecret`, Cloudflare Access).
+     * SES via SNS. `pathSecret` is the last part of the address SNS is told, `verify` checks the SNS signature (the
+     * host fetches SNS's certificate). One of them has to answer: with neither, the route says 503, because anybody
+     * could report any address as dead.
      */
     ses?: {
         pathSecret?: (env: Env) => string | undefined;
@@ -66,10 +69,21 @@ export function createProviderEventRecorder<Env>(
     };
 }
 
+/** The body names the address to visit, so only Amazon's own SNS hosts are. */
+function isSnsAddress(address: string): boolean {
+    try {
+        const url = new URL(address);
+        return url.protocol === 'https:' && /^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$/.test(url.host);
+    } catch {
+        return false;
+    }
+}
+
 /**
  * `POST /resend` and `POST /ses/:secret?` record hard bounces and complaints as `*`
- * suppressions and hand every event to the host. `GET|POST /unsubscribe?token=` records an
- * unsubscribe for the token's list; POST is what one-click clients send. Cloudflare Email
+ * suppressions and hand every event to the host. `GET /unsubscribe?token=` shows a page that asks
+ * and changes nothing, since mail scanners open every link; `POST` records the unsubscribe for the
+ * token's list. The page's button and one-click mail apps both send it. Cloudflare Email
  * Service has no webhook: its events come off a queue (`parseCloudflareEmailEvent`) and go
  * through the same `createProviderEventRecorder`.
  */
@@ -102,7 +116,12 @@ export function createPostmasterRouter<Env>(options: PostmasterRouterOptions<Env
     if (options.ses) {
         const handleSes = async (c: { req: Request; env: Env; params: Record<string, string> }) => {
             const expected = options.ses!.pathSecret?.(c.env);
-            if (expected && c.params.secret !== expected) return errorResponse('Not found', 404, { code: 'NOT_FOUND' });
+            if (!expected && !options.ses!.verify) {
+                return errorResponse('SES webhooks are not configured', 503, { code: 'NOT_CONFIGURED' });
+            }
+            if (expected && !timingSafeEqual(c.params.secret ?? '', expected)) {
+                return errorResponse('Not found', 404, { code: 'NOT_FOUND' });
+            }
             let payload: unknown;
             try {
                 payload = await c.req.json();
@@ -114,6 +133,9 @@ export function createPostmasterRouter<Env>(options: PostmasterRouterOptions<Env
             }
             const parsed = parseSesNotification(payload);
             if (parsed.kind === 'subscribe') {
+                if (!isSnsAddress(parsed.subscribeUrl)) {
+                    return errorResponse('Not an SNS confirmation address', 400, { code: 'VALIDATION_ERROR' });
+                }
                 await doFetch(parsed.subscribeUrl);
                 return jsonResponse({ data: { subscribed: parsed.topicArn } });
             }
@@ -126,26 +148,22 @@ export function createPostmasterRouter<Env>(options: PostmasterRouterOptions<Env
     }
 
     if (options.unsubscribe) {
-        const unsubscribe = async (c: { url: URL; env: Env }) => {
+        const unsubscribe = async (c: { url: URL; env: Env }, confirmed: boolean) => {
             const minter =
                 typeof options.unsubscribe === 'function' ? options.unsubscribe(c.env) : options.unsubscribe!;
             if (!minter) return errorResponse('Unsubscribe links are not configured', 503, { code: 'NOT_CONFIGURED' });
             const claims = await minter.verify(c.url.searchParams.get('token'));
-            if (!claims) return errorResponse('This unsubscribe link is not valid', 400, { code: 'VALIDATION_ERROR' });
-            if (claims.appId !== options.appId(c.env))
-                return errorResponse('This unsubscribe link is not valid', 400, { code: 'VALIDATION_ERROR' });
+            if (!claims || claims.appId !== options.appId(c.env)) return unsubscribePage({ state: 'invalid' });
+            if (!confirmed) return unsubscribePage({ state: 'ask', address: claims.address, list: claims.list });
             const entry = await options.suppressions.suppress(claims.appId, claims.address, 'unsubscribe', {
                 list: claims.list,
                 source: 'link',
             });
             await options.onUnsubscribe?.(entry, c.env);
-            return new Response(`You have been unsubscribed${claims.list === '*' ? '' : ` from ${claims.list}`}.`, {
-                status: 200,
-                headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' },
-            });
+            return unsubscribePage({ state: 'done', address: claims.address, list: claims.list });
         };
-        router.get('/unsubscribe', (c) => unsubscribe({ url: c.url, env: c.env }));
-        router.post('/unsubscribe', (c) => unsubscribe({ url: c.url, env: c.env }));
+        router.get('/unsubscribe', (c) => unsubscribe({ url: c.url, env: c.env }, false));
+        router.post('/unsubscribe', (c) => unsubscribe({ url: c.url, env: c.env }, true));
     }
 
     return router;

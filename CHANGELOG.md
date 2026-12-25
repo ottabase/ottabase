@@ -19,6 +19,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       `PageSection`, `StatGroup`, `RollingNumber`, `Card interactive`, `TableRow interactive`, `Kbd live`, checks that
       draw themselves, a one-line spinner, and a theme switch that opens the new theme from the button where the browser
       can.
+- **Security: the Amazon SES webhook needs its secret.** Without `EMAIL_SES_WEBHOOK_SECRET`, `POST /api/email/hooks/ses`
+  accepted anybody: it could mark any address as dead and make the Worker open any address. It now answers 503, and a
+  subscription is confirmed on Amazon's own hosts only.
+- **An unsubscribe link asks first.** Opening it unsubscribed at once, so a mail filter did too. It now shows a page
+  with a button; one-click unsubscribe in mail apps works as before.
 - **A filter on a field that does not exist is refused** (400 `INVALID_QUERY`, `UnknownFieldError` in code). It was
   skipped, so a typing mistake returned every row.
 - **Seven theme presets are new** (`default`, `neo`, `crisp`, `funky`, `artisan`, `midnight`, `rose`), with every colour
@@ -56,6 +61,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Links to the next and previous page keep the search, filter and order**, and a page size over the limit gives the
   limit instead of the default.
 - **`toUTC` leaves text that names its own zone alone** (`2026-01-15T14:30:00Z`).
+- **Mails keep their links in plain text.** The text part dropped every address, so verify and reset mails had none.
+  `renderEmail` takes a `preheader`, and sign-in mails say how many minutes the link works.
 - **`RealtimeClient.disconnect()` stays disconnected.** The closing socket's own event used to start a reconnect, and
   two calls to `connect()` opened two sockets.
 - **The auth client passes on the server's reason**: `code` and `fieldErrors` on refused sign-in, sign-up and magic

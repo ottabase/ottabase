@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/email",
     "version": "1.0.0",
-    "description": "Email templating + mailer utilities for Ottabase (edge-friendly).",
+    "description": "Mail through Cloudflare, Resend, Amazon SES or SMTP.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

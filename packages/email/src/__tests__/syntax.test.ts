@@ -87,7 +87,7 @@ describe('email template syntax', () => {
             subject: 's',
             variables: { header: '<b>h</b>', body: '<p>b</p>', footer: '<p>f</p>' },
         });
-        expect(mail.html).toContain('<div class="email-header">&lt;b&gt;h&lt;/b&gt;</div>');
-        expect(mail.html).toContain('<div class="email-footer"><p>f</p></div>');
+        expect(mail.html).toMatch(/<h1 class="email-header"[^>]*>&lt;b&gt;h&lt;\/b&gt;<\/h1>/);
+        expect(mail.html).toMatch(/<div class="email-footer"[^>]*><p>f<\/p><\/div>/);
     });
 });
