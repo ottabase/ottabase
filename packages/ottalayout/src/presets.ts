@@ -40,22 +40,22 @@ export const HOMEPAGE_LAYOUT: LayoutPreset = {
         contentWidth: 'full',
         footer: true,
         density: 'comfy',
-        headerSticky: false,
+        headerSticky: true,
     },
 };
 
-/** Standard application shell – topbar + sidebar, fluid width */
+/**
+ * Standard application shell: one header line that carries the app's links. An area with pages of its own (admin, a
+ * docs section) brings its rail with it, so there is never a second list of links beside it.
+ */
 export const APP_SHELL_LAYOUT: LayoutPreset = {
     config: {
         header: 'topbar',
-        navigation: 'sidebar',
+        navigation: 'topbar',
         contentWidth: 'lg',
-        footer: false,
+        footer: true,
         density: 'comfy',
         headerSticky: true,
-        sidebarWidth: 'standard',
-        sidebarCollapsible: true,
-        sidebarPosition: 'left',
     },
 };
 
@@ -69,8 +69,6 @@ export const DOCS_LAYOUT: LayoutPreset = {
         density: 'compact',
         headerSticky: true,
         sidebarWidth: 'narrow',
-        sidebarCollapsible: false,
-        sidebarPosition: 'left',
     },
 };
 
@@ -111,7 +109,7 @@ export const LANDING_LAYOUT: LayoutPreset = {
     },
 };
 
-/** Data-dense dashboard – compact, wide content, collapsible thin sidebar */
+/** Data-dense dashboard – compact, wide content, thin sidebar */
 export const DASHBOARD_LAYOUT: LayoutPreset = {
     config: {
         header: 'topbar',
@@ -121,8 +119,6 @@ export const DASHBOARD_LAYOUT: LayoutPreset = {
         density: 'compact',
         headerSticky: true,
         sidebarWidth: 'narrow',
-        sidebarCollapsible: true,
-        sidebarPosition: 'left',
         containerPadding: 'sm',
     },
 };
@@ -137,8 +133,6 @@ export const SETTINGS_LAYOUT: LayoutPreset = {
         density: 'comfy',
         headerSticky: true,
         sidebarWidth: 'narrow',
-        sidebarCollapsible: false,
-        sidebarPosition: 'left',
     },
 };
 

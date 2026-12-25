@@ -13,7 +13,8 @@
 
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
+import { useBeforePaint } from './useBeforePaint';
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -141,14 +142,14 @@ export function SlotContent({ name, children }: SlotContentProps) {
     // Keep ref in sync for the effect cleanup
     childrenRef.current = children;
 
-    // Register on mount, clear on unmount
-    useEffect(() => {
+    // Register on mount, clear on unmount. Before paint, so a filled slot never pops in a frame late.
+    useBeforePaint(() => {
         setSlot(name, childrenRef.current);
         return () => clearSlot(name);
     }, [name, setSlot, clearSlot]);
 
     // Update slot when children change (re-renders from parent)
-    useEffect(() => {
+    useBeforePaint(() => {
         setSlot(name, children);
     }, [name, children, setSlot]);
 

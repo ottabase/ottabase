@@ -1,133 +1,150 @@
 # @ottabase/ottamenu
 
-Pure menu types, renderers, and tree utilities for Ottabase — 6 built-in render types, zero persistence.
+Draws a menu: as a line in a header, a wide panel with pictures, a list at the side, or links in a footer. Reach for it
+when you place a menu that somebody edits in the admin, or have a list of links of your own.
 
-> **Architecture**: ottamenu is a pure package (no ORM, no database). Menu models, schema, and CRUD handlers live in
-> `@ottabase/brand-engine`. The package root `@ottabase/ottamenu` is **headless** — it exports only framework-agnostic
-> types (`MenuItemDto`, `MenuRenderType`, `MenuWithItemsDto`) and the pure `buildItemTree` tree utility, so it stays
-> import-safe in non-React (edge/worker) contexts. Every rendered React component (`MenuRenderer`, `renderMenu`,
-> `MenuSlotRenderer`, and the six standalone renderers) is isolated behind the `@ottabase/ottamenu/render` subpath, and
-> `react` / `@tanstack/react-router` are **optional peer dependencies** needed only when you import from `/render`.
+You make menus under Admin > Appearance > Menus. They are stored by
+[`@ottabase/brand-engine`](../brand-engine/README.md). For the frame around the page, see
+[`@ottabase/ottalayout`](../ottalayout/README.md).
 
-## Render Types
+## Install
 
-| Type       | Description                                      | Use Case                                |
-| ---------- | ------------------------------------------------ | --------------------------------------- |
-| `sidebar`  | Vertical link list with nested indentation       | App sidebars, settings nav              |
-| `flyout`   | Compact popover-style dropdown                   | Context menus, quick actions            |
-| `mega`     | Multi-column dropdown with images & descriptions | Site headers (Anthropic / GitHub style) |
-| `navbar`   | Horizontal nav bar with single-column dropdowns  | Top navigation bars                     |
-| `dropdown` | Simple single-column list with optional images   | Action menus, compact dropdowns         |
-| `footer`   | Multi-column footer layout                       | Site footers                            |
+Every app made from the `web` template has it. To use it in a package of your own, add
+`"@ottabase/ottamenu": "workspace:*"` to its dependencies. The components also need React, TanStack Router and
+`@ottabase/ui`.
 
-## Features
-
-- **6 renderers**: Sidebar, flyout, mega, navbar, dropdown, footer
-- **Nested items**: Multi-level nesting via `parentId`, auto-built into tree with `buildItemTree()`
-- **Images & descriptions**: Items support `image`, `description`, `tooltip`, `newTab`. `image` is a `FileSource` from
-  `@ottabase/utils/media`: an uploaded file's `StoredFile` (shown as its thumb rendition) or an outside address,
-  sanitized before it reaches `src`. The brand menus API refuses anything else.
-- **Auth filtering**: `authRequired` items hidden when user is not authenticated
-- **Active state**: Automatic active-link highlighting via pathname matching
-- **Menu slots**: `MenuSlotRenderer` renders menus assigned to named layout slots via brand API data
-
-## Quick Start
-
-Renderers live on the `/render` subpath; the menu types stay on the headless root.
+## Quick example
 
 ```tsx
-import { renderMenu } from '@ottabase/ottamenu/render';
 import type { MenuItemDto } from '@ottabase/ottamenu';
-
-const items: MenuItemDto[] = [
-    { id: '1', menuId: 'm1', name: 'Home', link: '/' },
-    { id: '2', menuId: 'm1', name: 'About', link: '/about' },
-];
-
-// Render as mega menu
-const nav = renderMenu({ items }, 'mega', {
-    isAuthenticated: true,
-    pathname: '/about',
-});
-```
-
-Or use the component form:
-
-```tsx
 import { MenuRenderer } from '@ottabase/ottamenu/render';
 
-<MenuRenderer menu={{ items }} type="mega" options={{ isAuthenticated: true, pathname: '/about' }} />;
+const items: MenuItemDto[] = [
+    { id: '1', menuId: 'main', name: 'Product', link: '#' },
+    { id: '2', menuId: 'main', parentId: '1', name: 'Pricing', link: '/pricing', description: 'Three plans' },
+    { id: '3', menuId: 'main', name: 'Account', link: '/account', authRequired: true },
+];
+
+export function HeaderMenu({ pathname, signedIn }: { pathname: string; signedIn: boolean }) {
+    return <MenuRenderer menu={{ items }} type="mega" options={{ pathname, isAuthenticated: signedIn }} />;
+}
 ```
 
-## Individual Renderers
+The list is flat: `parentId` puts an item under another one. An item with `authRequired` is hidden from visitors, with
+everything under it.
 
-Each renderer is also exported standalone:
+## Choose how it looks
+
+| Type       | What it draws                                                                 |
+| ---------- | ----------------------------------------------------------------------------- |
+| `navbar`   | A line for a header. An item with children opens one column                   |
+| `mega`     | A line for a header. Children open in columns, with pictures and descriptions |
+| `flyout`   | A line for a header. Levels open beside each other, for a menu that goes deep |
+| `sidebar`  | A list for a side or a drawer. Groups fold                                    |
+| `dropdown` | An open panel. Put it behind a button of your own                             |
+| `footer`   | A quiet line of links that wraps. Shows the top level only                    |
+
+### In a header
+
+`navbar`, `mega` and `flyout` behave alike:
+
+- What does not fit goes under "More", which is marked when the current page is in it. Give the menu a box that can
+  shrink, such as `min-w-0 flex-1`.
+- An item with children opens its panel, and its own page is the first link in it. Without a page of its own, give it
+  the link `#`.
+- Resting the pointer on it opens it, and a press keeps it open. On a phone, a tap opens and closes it.
+- On the keyboard, `Down` goes into the panel and through it, `Left` and `Right` move along the line, `Tab` goes from
+  the last link of a panel to the next item, and `Escape` closes it.
+
+### At the side
+
+A menu of up to 12 items shows all of them. A longer one opens the branch you are in and folds the rest. What somebody
+folds or opens stays that way. A folded group is marked when the current page is in it.
+
+### Which item is marked
+
+One item is marked as the current page: its own link, or else the closest one above. On `/docs/api/users` that is "API",
+or "Docs" when the menu has no "API".
+
+## Menu slot renderer
+
+A layout has named places for menus, and the admin puts menus into them. Draw such a place:
 
 ```tsx
-import {
-    SidebarMenuRenderer,
-    FlyoutMenuRenderer,
-    MegaMenuRenderer,
-    NavbarMenuRenderer,
-    DropdownMenuRenderer,
-    FooterMenuRenderer,
-} from '@ottabase/ottamenu/render';
+import { useBrand } from '@ottabase/brand-engine-react';
+import { MenuSlotRenderer, type ResolvedMenuSlotData } from '@ottabase/ottamenu/render';
 
-<MegaMenuRenderer items={items} pathname="/products" />
-<FooterMenuRenderer items={footerItems} pathname="/" />
+export function Footer({ pathname }: { pathname: string }) {
+    const { config } = useBrand();
+    return (
+        <MenuSlotRenderer
+            slot="footer-nav"
+            menuSlots={config?.menuSlots as Record<string, ResolvedMenuSlotData[]> | undefined}
+            options={{ pathname, label: 'Footer' }}
+            fallback={<a href="/legal">Legal</a>}
+        />
+    );
+}
 ```
 
-## Tree Utilities
+The menus come with the brand, so nothing more is loaded.
 
-Build a nested tree from a flat `MenuItemDto[]` list:
+| Prop         | Meaning                                      |
+| ------------ | -------------------------------------------- |
+| `slot`       | The name of the place                        |
+| `menuSlots`  | All places with their menus, from `useBrand` |
+| `options`    | See [options](#options)                      |
+| `renderType` | Another look than the admin chose            |
+| `fallback`   | Shown when the place is empty                |
+| `className`  | Puts a `div` with this class around it       |
 
-```ts
-import { buildItemTree } from '@ottabase/ottamenu';
-import type { MenuItemTreeNode } from '@ottabase/ottamenu';
+## Work with the list
 
-const tree: MenuItemTreeNode[] = buildItemTree(items);
-// Each node has { ...item, children: MenuItemTreeNode[] }
+These need no React:
+
+```typescript
+import { buildItemTree, currentItemId, visibleItems, type MenuItemDto } from '@ottabase/ottamenu';
+
+export function menuFor(items: MenuItemDto[], pathname: string, signedIn: boolean) {
+    const shown = visibleItems(items, signedIn);
+    return { tree: buildItemTree(shown), current: currentItemId(shown, pathname) };
+}
 ```
 
-## Menu Slot Renderer
+## Reference
 
-Render menus assigned to named layout slots. Works with resolved data from the `GET /api/brand` response — no extra
-fetch needed.
+### Entry points
 
-```tsx
-import { MenuSlotRenderer } from '@ottabase/ottamenu/render';
+| Import                      | Holds                                                                                             |
+| --------------------------- | ------------------------------------------------------------------------------------------------- |
+| `@ottabase/ottamenu`        | The types, `buildItemTree`, `visibleItems`, `currentItemId`, `holdsItem`, `isPlaceholderLink`     |
+| `@ottabase/ottamenu/render` | `MenuRenderer`, `MenuSlotRenderer`, `renderMenu`, `MenuItemLink`, and one component for each look |
 
-<MenuSlotRenderer
-    slot="header-nav"
-    menuSlots={brandConfig.menuSlots}
-    options={{ isAuthenticated: true, pathname: location.pathname }}
-/>
+`renderMenu(menu, type, options)` is `MenuRenderer` as a function. The components for one look are `NavbarMenuRenderer`,
+`MegaMenuRenderer`, `FlyoutMenuRenderer`, `SidebarMenuRenderer`, `DropdownMenuRenderer` and `FooterMenuRenderer`. They
+draw every item you give them, so use `visibleItems` first.
 
-// Override render type:
-<MenuSlotRenderer slot="sidebar-nav" menuSlots={brandConfig.menuSlots} renderType="sidebar" />
+### Fields of an item
 
-// Fallback when no menu is assigned:
-<MenuSlotRenderer slot="user-menu" menuSlots={brandConfig.menuSlots} fallback={<DefaultUserMenu />} />
-```
+| Field                          | Meaning                                                                                                   |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `id`, `menuId`, `name`, `link` | Required. The link `#` makes a label                                                                      |
+| `parentId`, `sortOrder`        | Where it is. Items with the same number go by name                                                        |
+| `description`                  | One line about it, shown in panels                                                                        |
+| `image`                        | A small picture, shown everywhere but in `footer`: a [stored file](../ottaupload/README.md) or an address |
+| `tooltip`, `newTab`            | A hint, and whether it opens a new tab                                                                    |
+| `authRequired`                 | Hidden from visitors                                                                                      |
 
-| Prop         | Type                                     | Description                                      |
-| ------------ | ---------------------------------------- | ------------------------------------------------ |
-| `slot`       | `string`                                 | Slot name (e.g. `'header-nav'`, `'sidebar-nav'`) |
-| `menuSlots`  | `Record<string, ResolvedMenuSlotData[]>` | From `brandConfig.menuSlots`                     |
-| `options`    | `RenderMenuOptions`                      | Auth state, pathname for active highlighting     |
-| `renderType` | `MenuRenderType`                         | Override the assignment's render type            |
-| `className`  | `string`                                 | Wrapper div class (only added when set)          |
-| `fallback`   | `ReactNode`                              | Shown when no menu assigned to this slot         |
+### Options
 
-## Exports
+| Option            | Meaning                                                                   |
+| ----------------- | ------------------------------------------------------------------------- |
+| `pathname`        | The page you are on                                                       |
+| `isAuthenticated` | Shows the items for members                                               |
+| `label`           | Names the menu for screen readers. Give one when a page has several       |
+| `moreLabel`       | Another word for "More"                                                   |
+| `expanded`        | Shows what a panel holds in the page itself, for print or a small preview |
 
-| Path                        | Contents                                                                                                                                                                                          |
-| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@ottabase/ottamenu`        | **Headless** (no React): types (`MenuItemDto`, `MenuRenderType`, `MenuWithItemsDto`), `buildItemTree` + `MenuItemTreeNode`                                                                        |
-| `@ottabase/ottamenu/render` | **All React UI**: `MenuRenderer`, `renderMenu`, `MenuSlotRenderer`, `MenuItemLink`, the six standalone renderers, and render types (`MenuForRender`, `RenderMenuOptions`, `ResolvedMenuSlotData`) |
+## Limits
 
-`react` and `@tanstack/react-router` are optional peer dependencies — only required when importing from
-`@ottabase/ottamenu/render`. Importing the headless root pulls in no framework.
-
-Menu persistence (models, schema, CRUD handlers) is in `@ottabase/brand-engine`. See
-[brand-engine README](../brand-engine/README.md).
+- Hiding an item is not protection. The page behind it must check who is asking.

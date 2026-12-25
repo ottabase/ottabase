@@ -1,206 +1,160 @@
 # @ottabase/ottalayout
 
-Layout system for Ottabase — types, presets, path resolver, validators, utility classes, and React slots.
+Describes the frame around a page: which header, where the navigation goes, how wide the content is, whether there is a
+footer. Reach for it when a page needs another frame, or wants to put something into the frame it has.
 
-## Installation
+It holds the words and the rules. The frame itself is drawn by your app, and chosen for each address by
+[`@ottabase/brand-engine-react`](../brand-engine-react/README.md).
 
-```bash
-pnpm add @ottabase/ottalayout
-```
+## Install
 
-## Exports
+Every app made from the `web` template has it. To use it in a package of your own, add
+`"@ottabase/ottalayout": "workspace:*"` to its dependencies.
 
-| Entry point                  | Description                                             |
-| ---------------------------- | ------------------------------------------------------- |
-| `@ottabase/ottalayout`       | Pure logic: types, presets, resolver, validators, utils |
-| `@ottabase/ottalayout/react` | React API: slots, layout meta context                   |
+## Quick example
 
-## Quick Start
-
-### Layout Config
-
-Every layout is described by a single `LayoutConfig` object:
-
-```typescript
-import type { LayoutConfig } from '@ottabase/ottalayout';
-
-const myLayout: LayoutConfig = {
-    header: 'topbar',
-    navigation: 'sidebar',
-    contentWidth: 'lg', // 'xs' | 'sm' | 'md' | 'lg' | 'xl' | 'full'
-    footer: true,
-    density: 'comfy',
-    // Optional extended fields:
-    headerSticky: true,
-    sidebarWidth: 'standard',
-    sidebarPosition: 'left',
-    containerPadding: 'md',
-    centerContent: false,
-    floatingAccount: false, // an avatar button when there is no header, sidebar or drawer
-};
-```
-
-The signed-in account menu goes in the first chrome a layout has: the header, else the sidebar, else the drawer, else
-the floating button. `accountPlacement(config)` returns which, or `null` when signed-in users get none (the `minimal`
-and `fullscreen` presets, built for embeds and kiosks).
-
-### Built-in Presets
-
-10 ready-made configs for common page types:
-
-```typescript
-import { LAYOUT_PRESETS, APP_SHELL_LAYOUT, DOCS_LAYOUT } from '@ottabase/ottalayout';
-
-// All presets: homepage, app-shell, docs, minimal, auth, landing,
-//              dashboard, settings, marketing, fullscreen
-
-const config = APP_SHELL_LAYOUT.config;
-// → { header: 'topbar', navigation: 'sidebar', contentWidth: 'lg', ... }
-```
-
-### Path Resolver
-
-Match URL paths to layouts using wildcard patterns (`*` = one segment, `**` = any depth):
-
-```typescript
-import { resolveLayoutForPath } from '@ottabase/ottalayout';
-import type { RouteMapping } from '@ottabase/ottalayout';
-
-const mappings: RouteMapping[] = [
-    { pathPattern: '/admin/**', layoutPresetId: 'app-shell', priority: 10 },
-    { pathPattern: '/docs/**', layoutPresetId: 'docs', priority: 10 },
-    { pathPattern: '/**', layoutPresetId: 'homepage', priority: 0 },
-];
-
-const config = resolveLayoutForPath('/admin/users', mappings);
-// → APP_SHELL_LAYOUT.config
-```
-
-### Validators & Merge
-
-Safely merge partial/untrusted configs with defaults:
-
-```typescript
-import { mergeLayoutConfig, isValidLayoutConfig, isValidPathPattern } from '@ottabase/ottalayout';
-
-const safe = mergeLayoutConfig({ header: 'topbar', contentWidth: 'invalid' as any });
-// → fills valid fields, defaults invalid ones
-
-isValidLayoutConfig(safe); // true
-isValidPathPattern('/blog/**'); // true
-```
-
-### Utility Classes
-
-Tailwind-friendly class helpers for layout dimensions:
-
-```typescript
-import { contentWidthClass, densityPadding, sidebarWidthClass } from '@ottabase/ottalayout';
-
-contentWidthClass('lg'); // 'max-w-7xl'
-densityPadding('compact'); // 'py-4'
-sidebarWidthClass('wide'); // 'w-80'
-```
-
-### React: Slots
-
-Named slots let pages inject content into layout regions (header actions, sidebar widgets, etc.):
+A page asks for its own frame:
 
 ```tsx
-import { LayoutSlotsProvider, LayoutSlot, SlotContent } from '@ottabase/ottalayout/react';
+import { useLayoutMeta } from '@ottabase/ottalayout/react';
 
-// In your layout shell:
-function AppLayout({ children }) {
-    return (
-        <LayoutSlotsProvider>
-            <header>
-                <LayoutSlot name="header-actions" />
-            </header>
-            <main>{children}</main>
-        </LayoutSlotsProvider>
-    );
+export function CheckoutPage() {
+    useLayoutMeta({ navigation: 'none', footer: false, contentWidth: 'sm' });
+    return <h1>Checkout</h1>;
 }
+```
 
-// In any page:
-function DashboardPage() {
+It is there before the page is painted, and gone when the person leaves.
+
+## Choose a layout for an address
+
+Without code: under Admin > Appearance > Layouts, a rule ties a path to a layout. These come with Ottabase:
+
+| Layout       | Header    | Navigation | Width  | For                                           |
+| ------------ | --------- | ---------- | ------ | --------------------------------------------- |
+| `app-shell`  | `topbar`  | `topbar`   | `lg`   | Most pages. The default                       |
+| `homepage`   | `minimal` | `topbar`   | `full` | A front page or a blog                        |
+| `landing`    | `topbar`  | `topbar`   | `full` | Selling, with room to breathe                 |
+| `marketing`  | `topbar`  | `topbar`   | `lg`   | Pages around it                               |
+| `docs`       | `topbar`  | `sidebar`  | `md`   | Reading, with a list beside it                |
+| `dashboard`  | `topbar`  | `sidebar`  | `xl`   | Many numbers. No footer                       |
+| `settings`   | `topbar`  | `sidebar`  | `md`   | Forms. No footer                              |
+| `auth`       | `minimal` | `none`     | `xs`   | Signing in, centred. No footer                |
+| `minimal`    | `none`    | `none`     | `full` | Embeds. No footer                             |
+| `fullscreen` | `none`    | `none`     | `full` | A tool that takes the whole window. No footer |
+
+## The fields of a layout
+
+| Field              | Values                                                                   | Default    |
+| ------------------ | ------------------------------------------------------------------------ | ---------- |
+| `header`           | `topbar`, `minimal`, `sidebar` (without links) or `none`                 | `topbar`   |
+| `navigation`       | `sidebar`, `topbar`, `drawer` or `none`                                  | `sidebar`  |
+| `contentWidth`     | `xs`, `sm`, `md`, `lg`, `xl` or `full`                                   | `lg`       |
+| `footer`           | `true` or `false`                                                        | `true`     |
+| `density`          | `compact`, `comfy` or `spacious`: the room above and below               | `comfy`    |
+| `headerSticky`     | Whether the header stays while you scroll                                | `true`     |
+| `sidebarWidth`     | `narrow`, `standard` or `wide`                                           | `standard` |
+| `containerPadding` | `none`, `sm`, `md` or `lg`. `none` is edge to edge, also above and below | `md`       |
+| `centerContent`    | Puts the content in the middle                                           | `false`    |
+| `floatingAccount`  | A round account button, for a layout with nothing else to hold it        | `false`    |
+
+The account menu goes into the first of these that the layout has: header, sidebar, drawer, floating button.
+`accountPlacement(config)` tells you which. On `minimal` and `fullscreen` there is none, so nobody can sign out there.
+
+## Put something into the frame
+
+A page can fill a place that the frame keeps free:
+
+```tsx
+import { SlotContent } from '@ottabase/ottalayout/react';
+
+export function OrdersPage() {
     return (
         <>
-            <SlotContent name="header-actions">
+            <SlotContent name="toolbar">
                 <button>Export</button>
             </SlotContent>
-            <h1>Dashboard</h1>
+            <h1>Orders</h1>
         </>
     );
 }
 ```
 
-### React: Layout Meta
+otta-web has `announcement`, `breadcrumbs`, `toolbar` and `sidebar-right`. In your own frame, write
+`<LayoutSlot name="…" />` where the content should go, with any name you like and a `fallback` if you want one.
 
-Pages can declare layout hints (title, breadcrumbs) via context:
+## Put menus in the frame
+
+You make menus under Admin > Appearance > Menus and say where they go:
+
+| Slot          | Where                                                                  |
+| ------------- | ---------------------------------------------------------------------- |
+| `header-nav`  | The header. Empty, it shows the app's own links                        |
+| `sidebar-nav` | The side, on layouts with `navigation: 'sidebar'`                      |
+| `mobile-nav`  | Behind the menu button on a phone. Empty, it repeats the header's menu |
+| `footer-nav`  | The footer. A menu here replaces all of it                             |
+| `user-menu`   | Only where your own code draws it                                      |
+| `admin-nav`   | Only where your own code draws it                                      |
+
+Below 768 pixels the links in a header are hidden, and a menu button takes their place. A layout with
+`header: 'sidebar'` has that button only when `header-nav` has a menu, and one with `navigation: 'drawer'` has it at
+every width.
+
+A slot can have any name. Draw it with [`MenuSlotRenderer`](../ottamenu/README.md#menu-slot-renderer) from
+`@ottabase/ottamenu`.
+
+## Build a frame
 
 ```tsx
-import { LayoutMetaProvider, useLayoutMeta } from '@ottabase/ottalayout/react';
+import { containerPaddingClass, contentWidthClass, densityPadding, type LayoutConfig } from '@ottabase/ottalayout';
+import { LayoutSlot } from '@ottabase/ottalayout/react';
+import type { ReactNode } from 'react';
 
-// Wrap your app:
-<LayoutMetaProvider>
-    <App />
-</LayoutMetaProvider>;
-
-// In a page — set meta:
-const { setMeta } = useLayoutMeta();
-setMeta({ title: 'Settings', breadcrumbs: ['Home', 'Settings'] });
-
-// In the layout shell — read meta:
-const { meta } = useLayoutMeta();
-// → { title: 'Settings', breadcrumbs: ['Home', 'Settings'] }
+export function Frame({ config, children }: { config: LayoutConfig; children: ReactNode }) {
+    return (
+        <main
+            className={[
+                contentWidthClass(config.contentWidth),
+                densityPadding(config.density),
+                containerPaddingClass(config.containerPadding),
+            ].join(' ')}
+        >
+            <LayoutSlot name="toolbar" />
+            {children}
+        </main>
+    );
+}
 ```
 
-### Menu Slots
+Give it to `LayoutResolver` as `layoutComponent`. otta-web's is
+`apps/otta-web/src/ottabase/components/ConfigurableLayout.tsx`.
 
-Named positions in the layout where menus can be dynamically bound. Slot assignments are stored in the database via
-`@ottabase/brand-engine` and returned in the `GET /api/brand` response.
+## Reference
 
-6 built-in slot names:
+### Entry points
 
-| Slot          | Description                    |
-| ------------- | ------------------------------ |
-| `header-nav`  | Main navigation in the header  |
-| `sidebar-nav` | Sidebar navigation             |
-| `footer-nav`  | Footer links                   |
-| `mobile-nav`  | Mobile drawer / hamburger menu |
-| `user-menu`   | User account dropdown          |
-| `admin-nav`   | Admin-only navigation          |
+| Import                       | Holds                                                                                     |
+| ---------------------------- | ----------------------------------------------------------------------------------------- |
+| `@ottabase/ottalayout`       | The types, the layouts, matching, checking and the class helpers. No React                |
+| `@ottabase/ottalayout/react` | `useLayoutMeta`, `SlotContent`, `LayoutSlot`, `LayoutMetaProvider`, `LayoutSlotsProvider` |
 
-Custom slot names (any string) are also supported for app-specific zones.
+### Functions
 
-**On a phone.** Header links are hidden below 768 px. In otta-web a layout with `navigation: 'topbar'` then shows a menu
-button at the start of its header, which opens the drawer. The drawer lists the `mobile-nav` menu when one is bound,
-else the `header-nav` menu, else the app's default links, so a phone always reaches what the desktop header shows.
-`header: 'sidebar'` shows no default links, so there it has the button only when a `header-nav` menu is bound.
-`navigation: 'drawer'` shows the same button at every width; `navigation: 'sidebar'` has its own strip.
+| Function                                                                            | Does                                                            |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `resolveLayoutForPath(path, rules)`                                                 | The id of the layout, or null                                   |
+| `resolveRouteForPath(path, rules)`                                                  | The id of the layout and of the brand kit                       |
+| `mergeLayoutConfig(partial, defaults)`                                              | Fills in what is missing, and replaces values that do not exist |
+| `isValidLayoutConfig(value)`, `isValidPathPattern(text)`                            | Check something you were given                                  |
+| `contentWidthClass`, `densityPadding`, `sidebarWidthClass`, `containerPaddingClass` | The Tailwind classes for a value                                |
+| `accountPlacement(config)`                                                          | Where the account menu goes                                     |
 
-```typescript
-import { BUILT_IN_MENU_SLOTS, type BuiltInMenuSlotName, type MenuSlotConfig } from '@ottabase/ottalayout';
+`LAYOUT_PRESETS['docs'].config` is the layout from the table above. A rule is
+`{ pathPattern, layoutTemplateId, priority }`: `*` stands for one part of a path, `**` for any number, and the highest
+priority wins.
 
-// Enumerate all built-in slots
-BUILT_IN_MENU_SLOTS.forEach((slot) => console.log(slot));
+## Limits
 
-// Describe a slot assignment
-const config: MenuSlotConfig = {
-    slotName: 'header-nav',
-    menuId: 'menu-abc-123',
-    renderType: 'mega',
-    sortOrder: 0,
-};
-```
-
-To render menus in slots, use `<MenuSlotRenderer>` from `@ottabase/ottamenu` (see
-[ottamenu README](../ottamenu/README.md#menu-slot-renderer)).
-
-## Integration
-
-`@ottabase/ottalayout` provides the **pure logic**. For runtime layout rendering, use with:
-
-- **`@ottabase/brand-engine`** — stores route mappings, layout templates, and **menu slot assignments** per app/tenant
-- **`@ottabase/brand-engine-react`** — `<LayoutResolver>` component that reads mappings and renders the active layout
-- **`@ottabase/ottamenu`** — `<MenuSlotRenderer>` component that renders menus assigned to layout slots
+- The sidebar is on the left and always open.
+- `containerMaxWidth`, `sidebarWidthCss` and `sidebarIconWidthCss` count only in a theme. `mergeLayoutConfig` drops
+  them.

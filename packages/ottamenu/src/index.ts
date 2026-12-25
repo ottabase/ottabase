@@ -9,5 +9,5 @@
 export type { MenuItemDto, MenuRenderType, MenuWithItemsDto } from './types';
 
 // Tree utilities (pure functions, no DB dependency)
-export { buildItemTree } from './treeUtils';
+export { buildItemTree, currentItemId, holdsItem, isPlaceholderLink, visibleItems } from './treeUtils';
 export type { MenuItemTreeNode } from './treeUtils';

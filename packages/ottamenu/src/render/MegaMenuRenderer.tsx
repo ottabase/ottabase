@@ -1,213 +1,115 @@
 // ---------------------------------------------------------------------------
-// Ottamenu – Mega menu renderer
-// Multi-column dropdown panel. Top-level items become column headers;
-// children are links beneath. Supports images + descriptions on items.
-// Inspired by Anthropic / GitHub / Notion style mega-menus.
+// Ottamenu – Mega: one line of items; each opens its children as columns
 // ---------------------------------------------------------------------------
 
-import { useClickOutside } from '@ottabase/ui';
-import { useCallback, useMemo, useRef, useState } from 'react';
-import { buildItemTree, type MenuItemTreeNode } from '../treeUtils';
+import { useMemo } from 'react';
+import { buildItemTree, currentItemId, isPlaceholderLink, type MenuItemTreeNode } from '../treeUtils';
 import type { MenuItemDto } from '../types';
+import { GlideList } from './GlideList';
+import { MenuBar } from './MenuBar';
 import { MenuItemImage } from './MenuItemImage';
 import { MenuItemLink } from './MenuItemLink';
+import { MenuList, OwnPage } from './MenuList';
 
 export interface MegaMenuRendererProps {
     items: MenuItemDto[];
     pathname: string;
-    /** When true, renders all panels expanded inline (no hover, no absolute). Useful for previews. */
+    /** When true, renders all panels in the page instead of behind a press. Useful for previews. */
     expanded?: boolean;
+    moreLabel?: string;
+    label?: string;
 }
 
-// ── Column item (child link with optional image + description) ───────────
-function MegaMenuItem({ item, pathname }: { item: MenuItemDto; pathname: string }) {
-    const hasImage = !!item.image;
-    const hasDescription = !!item.description;
-
-    return (
-        <div className="group/mega-item">
-            <MenuItemLink
-                item={item}
-                pathname={pathname}
-                className={`flex items-start gap-3 rounded-md px-3 py-2 ${hasImage || hasDescription ? '!py-2.5' : ''}`}
-                renderChildren={
-                    <>
-                        {/* Image thumbnail (left of text) rendered via slot */}
-                        <MenuItemImage image={item.image} className="mt-0.5 h-5 w-5 shrink-0 rounded object-cover" />
-                        <span className="flex flex-col gap-0.5">
-                            <span className="flex items-center gap-1.5 text-sm font-medium leading-tight">
-                                {item.name}
-                                {/* External link icon for newTab items */}
-                                {item.newTab && (
-                                    <svg
-                                        className="h-3 w-3 shrink-0 opacity-50"
-                                        xmlns="http://www.w3.org/2000/svg"
-                                        viewBox="0 0 16 16"
-                                        fill="currentColor"
-                                    >
-                                        <path d="M3.75 2a.75.75 0 0 0 0 1.5h6.69L2.72 11.22a.75.75 0 1 0 1.06 1.06L11.5 4.56v6.69a.75.75 0 0 0 1.5 0V2.75a.75.75 0 0 0-.75-.75H3.75Z" />
-                                    </svg>
-                                )}
-                            </span>
-                            {hasDescription && (
-                                <span className="text-xs leading-snug text-muted-foreground">{item.description}</span>
-                            )}
-                        </span>
-                    </>
-                }
-            />
-        </div>
-    );
+/** Children in columns: one for each that has children, and one before them for the rest, so no link is left out. */
+function columnsOf(node: MenuItemTreeNode): Array<{ head: MenuItemTreeNode | null; nodes: MenuItemTreeNode[] }> {
+    const single = node.children.filter((child) => child.children.length === 0);
+    const groups = node.children.filter((child) => child.children.length > 0);
+    return [
+        ...(single.length ? [{ head: null, nodes: single }] : []),
+        ...groups.map((group) => ({ head: group, nodes: group.children })),
+    ];
 }
 
-// ── Column (one group: header + child links) ─────────────────────────────
-function MegaMenuColumn({ node, pathname }: { node: MenuItemTreeNode; pathname: string }) {
+function MegaPanel({ node, current, pathname }: { node: MenuItemTreeNode; current: string | null; pathname: string }) {
+    const columns = columnsOf(node);
     return (
-        <div className="flex flex-col gap-1">
-            {/* Column header – optionally with image */}
-            <div className="flex items-center gap-2 px-3 pb-1">
-                <MenuItemImage image={node.item.image} className="h-5 w-5 shrink-0 rounded object-cover" />
-                <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                    {node.item.name}
-                </span>
-            </div>
-
-            {/* Child items */}
-            <div className="flex flex-col">
-                {node.children.map((child) => (
-                    <MegaMenuItem key={child.item.id} item={child.item} pathname={pathname} />
+        <GlideList className="p-2">
+            <OwnPage node={node} current={current} pathname={pathname} />
+            <div className="flex flex-wrap gap-x-3 gap-y-4 pt-1">
+                {columns.map((column) => (
+                    <div key={column.head?.item.id ?? 'rest'} data-level="0" className="flex w-60 min-w-0 flex-col">
+                        {column.head && <ColumnHead node={column.head} current={current} pathname={pathname} />}
+                        <MenuList nodes={column.nodes} current={current} pathname={pathname} strong />
+                    </div>
                 ))}
             </div>
-        </div>
+        </GlideList>
     );
 }
 
-// ── Panel (the dropdown content) ─────────────────────────────────────────
-function MegaMenuPanel({ columns, pathname }: { columns: MenuItemTreeNode[]; pathname: string }) {
-    return (
-        <div className="rounded-lg border bg-popover p-4 shadow-lg">
-            <div className="flex gap-8">
-                {columns.map((col) => (
-                    <MegaMenuColumn key={col.item.id} node={col} pathname={pathname} />
-                ))}
-            </div>
-        </div>
+/** A column's name. It is a link when the item has a page of its own. */
+function ColumnHead({ node, current, pathname }: { node: MenuItemTreeNode; current: string | null; pathname: string }) {
+    const name = (
+        <span className="flex items-center gap-2">
+            <MenuItemImage image={node.item.image} className="size-4 shrink-0 rounded-[0.25rem] object-cover" />
+            {node.item.name}
+        </span>
     );
-}
-
-// ── Trigger item in the top bar ──────────────────────────────────────────
-function MegaMenuTrigger({
-    node,
-    pathname,
-    isOpen,
-    onOpen,
-    onClose,
-}: {
-    node: MenuItemTreeNode;
-    pathname: string;
-    isOpen: boolean;
-    onOpen: (id: string) => void;
-    onClose: () => void;
-}) {
-    const ref = useRef<HTMLDivElement>(null);
-    const handleOpen = useCallback(() => onOpen(node.item.id), [onOpen, node.item.id]);
-
-    // Close on click outside
-    useClickOutside(ref, onClose, isOpen);
-
-    const hasChildren = node.children.length > 0;
-
-    // Leaf item (no children) – render as plain link
-    if (!hasChildren) {
-        return (
-            <div className="relative">
-                <MenuItemLink item={node.item} pathname={pathname} className="whitespace-nowrap" />
-            </div>
-        );
-    }
-
+    const look = 'block rounded-sm px-2.5 py-1.5 text-[0.8125rem] font-medium';
+    if (isPlaceholderLink(node.item.link)) return <span className={`${look} text-muted-foreground`}>{name}</span>;
     return (
-        <div ref={ref} className="relative" onMouseEnter={handleOpen} onMouseLeave={onClose}>
-            {/* Trigger button with chevron */}
-            <button
-                type="button"
-                className={`flex items-center gap-1 rounded-md px-3 py-2 text-sm transition-colors ${
-                    isOpen ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
-                }`}
-                onClick={isOpen ? onClose : handleOpen}
-            >
-                {node.item.name}
-                <svg
-                    className={`h-3.5 w-3.5 transition-transform ${isOpen ? 'rotate-180' : ''}`}
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 20 20"
-                    fill="currentColor"
-                >
-                    <path
-                        fillRule="evenodd"
-                        d="M5.22 8.22a.75.75 0 0 1 1.06 0L10 11.94l3.72-3.72a.75.75 0 1 1 1.06 1.06l-4.25 4.25a.75.75 0 0 1-1.06 0L5.22 9.28a.75.75 0 0 1 0-1.06Z"
-                        clipRule="evenodd"
-                    />
-                </svg>
-            </button>
-
-            {/* Dropdown panel – absolutely positioned */}
-            {isOpen && (
-                <div className="absolute left-0 top-full z-50 pt-2">
-                    <MegaMenuPanel columns={node.children} pathname={pathname} />
-                </div>
-            )}
-        </div>
+        <MenuItemLink
+            item={node.item}
+            pathname={pathname}
+            current={node.item.id === current}
+            glide
+            className={look}
+            renderChildren={name}
+        />
     );
 }
 
 /**
- * Renders a mega menu: horizontal top-level items with multi-column dropdown panels.
- *
- * Data shape:
- * - Level 0: top bar items (triggers) — e.g. "Platform", "Solutions"
- * - Level 1: column headers within dropdown — e.g. "Products", "Features"
- * - Level 2: links within columns — e.g. "Claude", "Claude Code"
- *
- * Items with images show them as thumbnails. Items with `newTab` get an external-link icon.
+ * A horizontal bar with room to explain: the first level is the bar, the second the columns, the third the links in
+ * them, with pictures and a line about each. Deeper levels are listed under their parent.
  */
-export function MegaMenuRenderer({ items, pathname, expanded = false }: MegaMenuRendererProps) {
+export function MegaMenuRenderer({ items, pathname, expanded = false, moreLabel, label }: MegaMenuRendererProps) {
     const tree = useMemo(() => buildItemTree(items), [items]);
-    const [openId, setOpenId] = useState<string | null>(null);
+    const current = useMemo(() => currentItemId(items, pathname), [items, pathname]);
 
-    const handleOpen = useCallback((id: string) => setOpenId(id), []);
-    const handleClose = useCallback(() => setOpenId(null), []);
-
-    // Expanded / static mode: render all panels inline (for preview panels)
     if (expanded) {
         return (
-            <nav className="flex flex-col gap-4">
+            <nav aria-label={label} className="flex flex-col gap-5">
                 {tree.map((node) =>
                     node.children.length > 0 ? (
-                        <div key={node.item.id}>
-                            <div className="mb-1 px-1 text-sm font-medium text-foreground">{node.item.name}</div>
-                            <MegaMenuPanel columns={node.children} pathname={pathname} />
+                        <div key={node.item.id} className="flex flex-col gap-1.5">
+                            {isPlaceholderLink(node.item.link) && (
+                                <span className="text-sm font-medium">{node.item.name}</span>
+                            )}
+                            <div className="rounded-lg border bg-popover">
+                                <MegaPanel node={node} current={current} pathname={pathname} />
+                            </div>
                         </div>
                     ) : (
-                        <MenuItemLink key={node.item.id} item={node.item} pathname={pathname} />
+                        <MenuItemLink
+                            key={node.item.id}
+                            item={node.item}
+                            pathname={pathname}
+                            current={node.item.id === current}
+                        />
                     ),
                 )}
             </nav>
         );
     }
-
     return (
-        <nav className="flex items-center gap-1">
-            {tree.map((node) => (
-                <MegaMenuTrigger
-                    key={node.item.id}
-                    node={node}
-                    pathname={pathname}
-                    isOpen={openId === node.item.id}
-                    onOpen={handleOpen}
-                    onClose={handleClose}
-                />
-            ))}
-        </nav>
+        <MenuBar
+            nodes={tree}
+            current={current}
+            pathname={pathname}
+            moreLabel={moreLabel}
+            label={label}
+            panel={(node) => <MegaPanel node={node} current={current} pathname={pathname} />}
+        />
     );
 }

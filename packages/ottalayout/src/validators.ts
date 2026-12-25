@@ -17,8 +17,6 @@ export const VALID_WIDTHS = ['xs', 'sm', 'md', 'lg', 'xl', 'full'] as const;
 export const VALID_DENSITIES = ['compact', 'comfy', 'spacious'] as const;
 export const VALID_SIDEBAR_WIDTHS = ['narrow', 'standard', 'wide'] as const;
 export const VALID_CONTAINER_PADDINGS = ['none', 'sm', 'md', 'lg'] as const;
-export const VALID_SIDEBAR_POSITIONS = ['left', 'right'] as const;
-
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 function isOneOf<T extends string>(value: unknown, valid: readonly T[]): value is T {
@@ -52,13 +50,6 @@ export function mergeLayoutConfig(
         sidebarWidth: isOneOf(partial.sidebarWidth, VALID_SIDEBAR_WIDTHS)
             ? partial.sidebarWidth
             : (defaults.sidebarWidth ?? LAYOUT_FIELD_DEFAULTS.sidebarWidth),
-        sidebarCollapsible:
-            typeof partial.sidebarCollapsible === 'boolean'
-                ? partial.sidebarCollapsible
-                : (defaults.sidebarCollapsible ?? LAYOUT_FIELD_DEFAULTS.sidebarCollapsible),
-        sidebarPosition: isOneOf(partial.sidebarPosition, VALID_SIDEBAR_POSITIONS)
-            ? partial.sidebarPosition
-            : (defaults.sidebarPosition ?? LAYOUT_FIELD_DEFAULTS.sidebarPosition),
         containerPadding: isOneOf(partial.containerPadding, VALID_CONTAINER_PADDINGS)
             ? partial.containerPadding
             : (defaults.containerPadding ?? LAYOUT_FIELD_DEFAULTS.containerPadding),

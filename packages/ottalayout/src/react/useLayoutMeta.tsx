@@ -16,7 +16,8 @@
 
 'use client';
 
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import { useBeforePaint } from './useBeforePaint';
 import type { LayoutConfig } from '../types';
 
 // ── Types ──────────────────────────────────────────────────────────────────
@@ -75,7 +76,8 @@ export function useLayoutMeta(overrides: LayoutMeta): void {
     // Stable serialization for dependency tracking
     const serialized = JSON.stringify(overrides);
 
-    useEffect(() => {
+    // Before paint: the page and the frame it asked for appear together, never one frame apart.
+    useBeforePaint(() => {
         setMeta(JSON.parse(serialized) as LayoutMeta);
         return () => setMeta(null);
     }, [serialized, setMeta]);

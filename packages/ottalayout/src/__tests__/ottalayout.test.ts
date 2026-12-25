@@ -36,8 +36,6 @@ describe('DEFAULT_LAYOUT', () => {
     it('has extended optional fields', () => {
         expect(DEFAULT_LAYOUT.headerSticky).toBe(true);
         expect(DEFAULT_LAYOUT.sidebarWidth).toBe('standard');
-        expect(DEFAULT_LAYOUT.sidebarCollapsible).toBe(false);
-        expect(DEFAULT_LAYOUT.sidebarPosition).toBe('left');
         expect(DEFAULT_LAYOUT.containerPadding).toBe('md');
         expect(DEFAULT_LAYOUT.centerContent).toBe(false);
         expect(DEFAULT_LAYOUT.floatingAccount).toBe(false);
@@ -48,8 +46,6 @@ describe('LAYOUT_FIELD_DEFAULTS', () => {
     it('provides sensible defaults for all optional fields', () => {
         expect(LAYOUT_FIELD_DEFAULTS.headerSticky).toBe(true);
         expect(LAYOUT_FIELD_DEFAULTS.sidebarWidth).toBe('standard');
-        expect(LAYOUT_FIELD_DEFAULTS.sidebarCollapsible).toBe(false);
-        expect(LAYOUT_FIELD_DEFAULTS.sidebarPosition).toBe('left');
         expect(LAYOUT_FIELD_DEFAULTS.containerPadding).toBe('md');
         expect(LAYOUT_FIELD_DEFAULTS.centerContent).toBe(false);
     });
@@ -112,7 +108,6 @@ describe('LAYOUT_PRESETS', () => {
 
     it('dashboard preset has compact density', () => {
         expect(LAYOUT_PRESETS.dashboard.config.density).toBe('compact');
-        expect(LAYOUT_PRESETS.dashboard.config.sidebarCollapsible).toBe(true);
     });
 });
 

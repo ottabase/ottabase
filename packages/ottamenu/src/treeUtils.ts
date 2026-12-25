@@ -64,3 +64,53 @@ export function buildItemTree(items: MenuItemDto[]): MenuItemTreeNode[] {
     }
     return roots;
 }
+
+/** A menu item that is only a label: no address, or a bare "#". */
+export const isPlaceholderLink = (link: string | null | undefined): boolean =>
+    !link || !link.trim() || link.trim() === '#';
+
+/**
+ * The items a visitor may see. A members-only item takes everything under it along: its children must not turn up at the
+ * top of the menu because their parent is hidden.
+ */
+export function visibleItems<T extends MenuItemDto>(items: T[], isAuthenticated: boolean): T[] {
+    if (isAuthenticated) return items;
+    const byId = new Map(items.map((item) => [item.id, item]));
+    const hidden = (item: T): boolean => {
+        const seen = new Set<string>();
+        for (
+            let at: T | undefined = item;
+            at && !seen.has(at.id);
+            at = at.parentId ? byId.get(at.parentId) : undefined
+        ) {
+            if (at.authRequired) return true;
+            seen.add(at.id);
+        }
+        return false;
+    };
+    return items.filter((item) => !hidden(item));
+}
+
+const trim = (path: string) => (path.length > 1 ? path.replace(/\/+$/, '') : path);
+
+/**
+ * The one item that stands for the page you are on: its own link, else the closest one above it. `/docs/api` marks
+ * "API" when the menu has it and "Docs" when it does not, never both.
+ */
+export function currentItemId(items: MenuItemDto[], pathname: string): string | null {
+    const path = trim(pathname);
+    let best: { id: string; length: number } | null = null;
+    for (const item of items) {
+        if (isPlaceholderLink(item.link)) continue;
+        const link = trim(item.link.trim());
+        if (link === path) return item.id;
+        if (link !== '/' && path.startsWith(`${link}/`) && link.length > (best?.length ?? 0)) {
+            best = { id: item.id, length: link.length };
+        }
+    }
+    return best?.id ?? null;
+}
+
+/** True when `id` is this node or anywhere under it. */
+export const holdsItem = (node: MenuItemTreeNode, id: string | null): boolean =>
+    id !== null && (node.item.id === id || node.children.some((child) => holdsItem(child, id)));

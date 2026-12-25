@@ -48,15 +48,11 @@ export interface LayoutConfig {
 
     // ── Extended structural fields (optional) ──
 
-    /** Whether header sticks to top on scroll (default: true for topbar) */
+    /** Whether header sticks to top on scroll (default: true) */
     headerSticky?: boolean;
     /** Sidebar width variant (default: 'standard') */
     sidebarWidth?: SidebarWidth;
-    /** Whether sidebar can be collapsed (default: false) */
-    sidebarCollapsible?: boolean;
-    /** Sidebar position (default: 'left') */
-    sidebarPosition?: 'left' | 'right';
-    /** Horizontal padding for the main content container (default: 'md') */
+    /** Padding of the main content container (default: 'md'). `none` is edge to edge, above and below too. */
     containerPadding?: ContainerPadding;
     /** Center content vertically – for auth / splash pages (default: false) */
     centerContent?: boolean;
@@ -87,8 +83,6 @@ export const DEFAULT_LAYOUT: LayoutConfig = {
     density: 'comfy',
     headerSticky: true,
     sidebarWidth: 'standard',
-    sidebarCollapsible: false,
-    sidebarPosition: 'left',
     containerPadding: 'md',
     centerContent: false,
     floatingAccount: false,
@@ -96,21 +90,10 @@ export const DEFAULT_LAYOUT: LayoutConfig = {
 
 /** Defaults for optional fields — used by mergeLayoutConfig */
 export const LAYOUT_FIELD_DEFAULTS: Required<
-    Pick<
-        LayoutConfig,
-        | 'headerSticky'
-        | 'sidebarWidth'
-        | 'sidebarCollapsible'
-        | 'sidebarPosition'
-        | 'containerPadding'
-        | 'centerContent'
-        | 'floatingAccount'
-    >
+    Pick<LayoutConfig, 'headerSticky' | 'sidebarWidth' | 'containerPadding' | 'centerContent' | 'floatingAccount'>
 > = {
     headerSticky: true,
     sidebarWidth: 'standard',
-    sidebarCollapsible: false,
-    sidebarPosition: 'left',
     containerPadding: 'md',
     centerContent: false,
     floatingAccount: false,

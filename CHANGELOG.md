@@ -34,6 +34,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   subscription is confirmed on Amazon's own hosts only.
 - **An unsubscribe link asks first.** Opening it unsubscribed at once, so a mail filter did too. It now shows a page
   with a button; one-click unsubscribe in mail apps works as before.
+- **Layouts**: `sidebarCollapsible` and `sidebarPosition` are gone from `LayoutConfig` (nothing read them), and the
+  small header follows `headerSticky` like the large one.
 - **Scheduled posts publish themselves.** `createOttablogPackage` brings the task `ottablog:publish-scheduled` (every
   minute); nothing ran it before. An app that is already set up needs `POST /api/ottaorm/init` once.
 - **A filter on a field that does not exist is refused** (400 `INVALID_QUERY`, `UnknownFieldError` in code). It was

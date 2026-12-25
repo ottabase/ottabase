@@ -4,6 +4,7 @@
 
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
+import { visibleItems } from '../treeUtils';
 import { DropdownMenuRenderer } from './DropdownMenuRenderer';
 import { FlyoutMenuRenderer } from './FlyoutMenuRenderer';
 import { FooterMenuRenderer } from './FooterMenuRenderer';
@@ -23,28 +24,26 @@ export interface MenuRendererProps {
  * unnecessary re-renders when menu/auth state is unchanged.
  */
 export function MenuRenderer({ menu, type, options = {} }: MenuRendererProps) {
-    const { isAuthenticated = false, pathname = '', expanded = false } = options;
-    const items = useMemo(
-        () => (menu?.items ?? []).filter((item) => !item.authRequired || isAuthenticated),
-        [menu, isAuthenticated],
-    );
+    const { isAuthenticated = false, pathname = '', expanded = false, moreLabel, label } = options;
+    const items = useMemo(() => visibleItems(menu?.items ?? [], isAuthenticated), [menu, isAuthenticated]);
 
     if (!menu) return null;
     if (items.length === 0) return null;
 
+    const shared = { items, pathname, label };
     switch (type) {
         case 'sidebar':
-            return <SidebarMenuRenderer items={items} pathname={pathname} />;
+            return <SidebarMenuRenderer {...shared} />;
         case 'flyout':
-            return <FlyoutMenuRenderer items={items} pathname={pathname} />;
+            return <FlyoutMenuRenderer {...shared} moreLabel={moreLabel} />;
         case 'mega':
-            return <MegaMenuRenderer items={items} pathname={pathname} expanded={expanded} />;
+            return <MegaMenuRenderer {...shared} moreLabel={moreLabel} expanded={expanded} />;
         case 'navbar':
-            return <NavbarMenuRenderer items={items} pathname={pathname} expanded={expanded} />;
+            return <NavbarMenuRenderer {...shared} moreLabel={moreLabel} expanded={expanded} />;
         case 'dropdown':
-            return <DropdownMenuRenderer items={items} pathname={pathname} />;
+            return <DropdownMenuRenderer {...shared} />;
         case 'footer':
-            return <FooterMenuRenderer items={items} pathname={pathname} />;
+            return <FooterMenuRenderer {...shared} />;
         default:
             return null;
     }

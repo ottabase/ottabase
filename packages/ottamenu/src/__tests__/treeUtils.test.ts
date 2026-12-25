@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { describe, expect, it } from 'vitest';
-import { buildItemTree } from '../treeUtils';
+import { buildItemTree, currentItemId, isPlaceholderLink, visibleItems } from '../treeUtils';
 import type { MenuItemDto } from '../types';
 
 /** Helper: create a minimal MenuItemDto */
@@ -75,4 +75,51 @@ describe('buildItemTree', () => {
         const tree = buildItemTree(items);
         expect(tree).toHaveLength(2);
     });
+});
+
+describe('visibleItems', () => {
+    const items = [
+        item({ id: 'open', name: 'Open' }),
+        item({ id: 'closed', name: 'Closed', authRequired: true }),
+        item({ id: 'child', name: 'Child', parentId: 'closed' }),
+        item({ id: 'grandchild', name: 'Grandchild', parentId: 'child' }),
+    ];
+    const ids = (signedIn: boolean) => visibleItems(items, signedIn).map((entry) => entry.id);
+
+    it('takes everything under a members-only item along', () => {
+        expect(ids(false)).toEqual(['open']);
+        expect(ids(true)).toHaveLength(4);
+    });
+
+    it('survives a loop of parents', () => {
+        const loop = [item({ id: 'a', name: 'A', parentId: 'b' }), item({ id: 'b', name: 'B', parentId: 'a' })];
+        expect(visibleItems(loop, false)).toHaveLength(2);
+    });
+});
+
+describe('currentItemId', () => {
+    const items = [
+        item({ id: 'home', name: 'Home', link: '/' }),
+        item({ id: 'docs', name: 'Docs', link: '/docs' }),
+        item({ id: 'api', name: 'API', link: '/docs/api/' }),
+        item({ id: 'label', name: 'Label', link: '#' }),
+    ];
+
+    it('picks one item: the page itself, else the closest above it', () => {
+        expect(currentItemId(items, '/docs')).toBe('docs');
+        expect(currentItemId(items, '/docs/api')).toBe('api');
+        expect(currentItemId(items, '/docs/api/users/')).toBe('api');
+        expect(currentItemId(items, '/docs/guide')).toBe('docs');
+    });
+
+    it('does not take a shared beginning for a parent, nor "/" for everything', () => {
+        expect(currentItemId(items, '/docsearch')).toBeNull();
+        expect(currentItemId(items, '/pricing')).toBeNull();
+        expect(currentItemId(items, '/')).toBe('home');
+    });
+});
+
+it('knows a label from a link', () => {
+    expect(['', ' ', '#', null].map(isPlaceholderLink)).toEqual([true, true, true, true]);
+    expect(isPlaceholderLink('#top')).toBe(false);
 });

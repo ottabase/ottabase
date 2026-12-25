@@ -11,8 +11,12 @@ export interface RenderMenuOptions {
     isAuthenticated?: boolean;
     /** Current pathname for active state */
     pathname?: string;
-    /** Render all dropdowns expanded inline (useful for narrow preview panels) */
+    /** Render everything a dropdown holds in the page instead of behind a press (for print or a narrow preview) */
     expanded?: boolean;
+    /** What the last item of a bar is called when it holds the ones that did not fit (default "More") */
+    moreLabel?: string;
+    /** Names the menu for screen readers, for a page with more than one */
+    label?: string;
 }
 
 /** Menu data shape for rendering (items array) */
