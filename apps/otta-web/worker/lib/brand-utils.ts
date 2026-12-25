@@ -21,6 +21,7 @@ export function brandEnv(env: CloudflareEnv): BrandEnv {
         // Logo keys live in the public files bucket; the base is absolute, so a logo URL works in
         // mail and social cards too.
         R2_PUBLIC_URL: files.publicBase(env),
+        APP_NAME: getOttabaseConfig(env).appName,
     };
 }
 

@@ -3,11 +3,12 @@ import {
     Button,
     DropdownMenu,
     DropdownMenuContent,
-    DropdownMenuItem,
     DropdownMenuLabel,
+    DropdownMenuRadioGroup,
+    DropdownMenuRadioItem,
     DropdownMenuTrigger,
 } from '@ottabase/ui';
-import { Check, Languages } from 'lucide-react';
+import { Languages } from 'lucide-react';
 
 export interface LanguageSwitcherProps {
     /** Languages to show in the switcher. If omitted, uses package supportedLanguages. Pass e.g. i18nConfig.enabledLanguages to respect app config. */
@@ -48,21 +49,28 @@ export function LanguageSwitcher({
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
-                <Button variant={variant} size={showLabel ? size : 'icon-sm'} className="gap-2">
+                <Button
+                    variant={variant}
+                    size={showLabel ? size : 'icon-sm'}
+                    className="gap-2"
+                    aria-label={showLabel ? undefined : t('language')}
+                >
                     {showIcon && <Languages size={16} />}
                     {showLabel && (languageNames[currentLanguage] || t('language'))}
                 </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-[200px]">
                 <DropdownMenuLabel>{t('selectLanguage')}</DropdownMenuLabel>
-                {options.map((lang) => (
-                    <DropdownMenuItem key={lang} onClick={() => handleLanguageChange(lang)} className="cursor-pointer">
-                        <div className="flex items-center justify-between w-full">
-                            <span>{languageNames[lang]}</span>
-                            {currentLanguage === lang && <Check size={16} className="ml-2" />}
-                        </div>
-                    </DropdownMenuItem>
-                ))}
+                <DropdownMenuRadioGroup
+                    value={currentLanguage}
+                    onValueChange={(lang) => handleLanguageChange(lang as SupportedLanguage)}
+                >
+                    {options.map((lang) => (
+                        <DropdownMenuRadioItem key={lang} value={lang} lang={lang}>
+                            {languageNames[lang]}
+                        </DropdownMenuRadioItem>
+                    ))}
+                </DropdownMenuRadioGroup>
             </DropdownMenuContent>
         </DropdownMenu>
     );

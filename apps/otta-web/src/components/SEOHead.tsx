@@ -1,16 +1,63 @@
 /**
- * SEO Head Component
- *
- * Renders SEO meta tags in the document head for better search engine optimization.
- * Supports Open Graph and Twitter Card metadata.
+ * What a page says about itself outside its own window: the name on the browser's tab, and the tags search engines and
+ * link previews read.
  */
 import { fileUrl, type FileSource } from '@ottabase/utils/media';
 import { sanitizeUrl } from '@ottabase/utils/sanitize';
-import { APP_META } from '@/ottabase/config';
-import { useEffect } from 'react';
+import { useAppBrand } from '@/hooks/useAppBrand';
+import { useEffect, useRef } from 'react';
+
+/** The tab's name: "Page | App name". The one place that says how, so no page adds the app's name itself. */
+export const tabTitle = (page: string, app: string) => (!page || page === app ? app : `${page} | ${app}`);
+
+/** What the area around the page is called, and the pages that have a name of their own at the moment. */
+let areaTitle: string | null = null;
+const named = new Set<object>();
+
+/**
+ * Names the browser tab after the page, and gives it back when the page goes: to its area, or to the app. For a page that
+ * needs no other tags; `SEOHead` does the same with its `title`. A page that is not named keeps the title there is.
+ */
+export function usePageTitle(page: string | null | undefined) {
+    const { name } = useAppBrand();
+    // Read at the end, when the page goes: a kit that loads later must not take the title away and put it back
+    const app = useRef(name);
+    app.current = name;
+    useEffect(() => {
+        if (!page) return;
+        named.add(app);
+        document.title = tabTitle(page, name);
+    }, [page, name]);
+    useEffect(
+        () => () => {
+            named.delete(app);
+            // The app's own title, not the one found on mount: that may be the title the Worker gave a post.
+            document.title = areaTitle ?? app.current;
+        },
+        [],
+    );
+}
+
+/** Names the tab after a place in an area's rail. A page there that says its own name (a missing one, say) wins. */
+export function useAreaTitle(place: string) {
+    const { name } = useAppBrand();
+    const app = useRef(name);
+    app.current = name;
+    useEffect(() => {
+        areaTitle = tabTitle(place, name);
+        if (named.size === 0) document.title = areaTitle;
+    }, [place, name]);
+    useEffect(
+        () => () => {
+            areaTitle = null;
+            document.title = app.current;
+        },
+        [],
+    );
+}
 
 export interface SEOHeadProps {
-    /** Page title (without site name) */
+    /** The page's own name, without the app's: the tab gets both, a link preview only this. */
     title?: string;
     /** Meta description */
     description?: string;
@@ -67,6 +114,7 @@ export function SEOHead({
     author,
     tags,
 }: SEOHeadProps) {
+    usePageTitle(title);
     const safeCanonicalUrl = canonicalUrl ? sanitizeUrl(canonicalUrl) : null;
     // The original, never a WebP rendition (some scrapers refuse WebP), made absolute: the
     // configured files base, or a typed address, may be app-relative.
@@ -84,11 +132,6 @@ export function SEOHead({
     );
 
     useEffect(() => {
-        // Update document title
-        if (title) {
-            document.title = title;
-        }
-
         // Helper to set or update meta tag
         const setMetaTag = (attributes: Record<string, string>, content: string) => {
             const selector = Object.entries(attributes)
@@ -213,9 +256,6 @@ export function SEOHead({
 
         // Cleanup on unmount
         return () => {
-            // The app's own title, not the one found on mount: that may be the title the Worker gave a post.
-            document.title = APP_META.appName;
-
             // Remove all SEO-managed meta and link tags
             document.querySelectorAll('[data-seo-managed]').forEach((el) => {
                 el.remove();

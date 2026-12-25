@@ -16,6 +16,7 @@ import {
     resolveConfigFromFull,
     resolveFullBrandConfig,
     type ResolveBrandConfigEnv,
+    type ResolvedBrandConfig,
 } from '@ottabase/brand-engine/persistence';
 import { sanitizeCssForStyleTag } from '@ottabase/utils/sanitize';
 import { getOttabaseConfig } from '../../ottabase/config.loader';
@@ -38,6 +39,44 @@ function buildFontLinkTags(themes: Array<Record<string, unknown> | undefined>): 
     return [...urls].map((url) => `<link rel="stylesheet" href="${url.replace(/"/g, '&quot;')}">`).join('\n    ');
 }
 
+type Identity = Pick<ResolvedBrandConfig, 'brandName' | 'tagline' | 'logos'>;
+
+const brandNameOf = (kit: Identity, appName: string) => kit.brandName || appName;
+const escapeText = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+// `>` too: the tag is found again by its closing bracket when a blog post replaces it
+const escapeAttribute = (text: string) => escapeText(text).replace(/"/g, '&quot;').replace(/>/g, '&gt;');
+
+/** The tab's title and icon, from the kit. Replacer functions: a brand's name may carry `$`. */
+function nameDocument(html: string, kit: Identity, appName: string): string {
+    const named = html.replace(
+        /<title>[^<]*<\/title>/i,
+        () => `<title>${escapeText(brandNameOf(kit, appName))}</title>`,
+    );
+    const icon = kit.logos?.icon;
+    if (!icon) return named;
+    return named.replace(/<link\b[^>]*\brel="icon"[^>]*>/i, () => `<link rel="icon" href="${escapeAttribute(icon)}">`);
+}
+
+/**
+ * What a chat or a social site shows for a link to this app. A page with a preview of its own (a blog post) takes these
+ * out again: they are marked with `data-brand-preview`.
+ */
+function buildIdentityTags(kit: Identity, appName: string): string {
+    const name = brandNameOf(kit, appName);
+    const image = kit.logos?.ogImage;
+    const tags: [key: string, value: string | undefined][] = [
+        ['property="og:site_name"', name],
+        ['property="og:title"', name],
+        ['property="og:description"', kit.tagline],
+        ['property="og:image"', image],
+        ['name="twitter:card"', image && 'summary_large_image'],
+    ];
+    return tags
+        .filter(([, value]) => value)
+        .map(([key, value]) => `<meta data-brand-preview ${key} content="${escapeAttribute(value!)}">`)
+        .join('\n    ');
+}
+
 export interface BrandHtmlInjectEnv {
     OBCF_D1: CloudflareEnv['OBCF_D1'];
     OBCF_KV: CloudflareEnv['OBCF_KV'];
@@ -46,13 +85,26 @@ export interface BrandHtmlInjectEnv {
     AUTH_URL?: string;
 }
 
-function brandResolutionEnv(env: BrandHtmlInjectEnv): ResolveBrandConfigEnv {
+export function brandResolutionEnv(env: BrandHtmlInjectEnv): ResolveBrandConfigEnv {
     return {
         OBCF_D1: env.OBCF_D1 as ResolveBrandConfigEnv['OBCF_D1'],
         OBCF_KV: env.OBCF_KV as ResolveBrandConfigEnv['OBCF_KV'],
         // Logo keys live in the public files bucket; the service's base is absolute (AUTH_URL).
         R2_PUBLIC_URL: files.publicBase(env as unknown as CloudflareEnv),
+        APP_NAME: getOttabaseConfig(env as unknown as Record<string, unknown>).appName,
     };
+}
+
+/** The app's name as people see it: the kit's on its front page, else the one in the config. */
+export async function appBrandName(env: BrandHtmlInjectEnv): Promise<string> {
+    const { appId, appName } = getOttabaseConfig(env as unknown as Record<string, unknown>);
+    try {
+        const full = await resolveFullBrandConfig(brandResolutionEnv(env), { appId });
+        const kit = full && resolveConfigFromFull(full, '/', 'light');
+        return kit ? brandNameOf(kit, appName) : appName;
+    } catch {
+        return appName;
+    }
 }
 
 /**
@@ -76,7 +128,7 @@ export async function injectBrandCriticalCSS(
         // deliberately NOT consulted: a normal document navigation never
         // carries them, and getOttabaseConfig guarantees a non-empty appId,
         // so any fallback would be dead code.
-        const appId = getOttabaseConfig(env as unknown as Record<string, unknown>).appId;
+        const { appId, appName } = getOttabaseConfig(env as unknown as Record<string, unknown>);
 
         // Single resolution serves both the critical CSS and the hydration
         // payload — no duplicate KV reads, no version skew between the two.
@@ -98,7 +150,7 @@ export async function injectBrandCriticalCSS(
         // causing HTTP 500 (Error 1101) on any HTML page (e.g., /blog/demo-content).
         // Solution: Clone first — read from clone, keep original intact for fallback.
         const [forRead, fallback] = [response.clone(), response];
-        const html = await forRead.text();
+        const html = nameDocument(await forRead.text(), lightConfig, appName);
         // Sanitized: v2 token values (palette, shadow strings, …) are
         // admin-authored free-form CSS values.
         let headInjection = buildCriticalStyleTagDual(lightTheme, darkTheme, sanitizeCssForStyleTag);
@@ -115,6 +167,8 @@ export async function injectBrandCriticalCSS(
         // none. Sanitized: effects.css is theme-authored.
         const effectsTag = buildEffectsStyleTag(lightTheme, sanitizeCssForStyleTag);
         if (effectsTag) headInjection += `\n    ${effectsTag}`;
+
+        headInjection += `\n    ${buildIdentityTags(lightConfig, appName)}`;
 
         // Per-kit custom CSS — previously client-only behind a 300ms debounce
         // (visible FOUC for radically themed kits). Tenant-authored, so it is

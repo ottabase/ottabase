@@ -29,7 +29,6 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
         resolved,
     } = useMemo(() => {
         if (!config) {
-            console.warn('[ThemeProvider] No config from BrandProvider');
             return {
                 theme: 'default',
                 config: {} as BrandTheme,

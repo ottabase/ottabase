@@ -17,11 +17,15 @@ const m = vi.hoisted(() => ({
     createRegistered: vi.fn(),
     updateTask: vi.fn(),
 }));
-vi.mock('@ottabase/ottalanding', async (importOriginal) => ({
-    leadDigest: (await importOriginal<typeof import('@ottabase/ottalanding')>()).leadDigest,
-    LandingLead: { pendingNotification: m.pending, markNotified: m.markNotified, announceNew: m.announceNew },
-    LandingSite: { findForApp: m.findSite },
-}));
+vi.mock('@ottabase/ottalanding', async (importOriginal) => {
+    const { leadDigest, themeAccent } = await importOriginal<typeof import('@ottabase/ottalanding')>();
+    return {
+        leadDigest,
+        themeAccent,
+        LandingLead: { pendingNotification: m.pending, markNotified: m.markNotified, announceNew: m.announceNew },
+        LandingSite: { findForApp: m.findSite },
+    };
+});
 vi.mock('@ottabase/email/mailer', () => ({ sendTemplatedEmail: m.send }));
 vi.mock('../email-provider', () => ({ resolveAppMailer: m.resolveAppMailer }));
 vi.mock('@ottabase/ottaorm/models', () => ({
@@ -71,6 +75,12 @@ describe('notifyNewLeads', () => {
         expect(mail).toMatchObject({ from: 'noreply@acme.dev', to: 'me@acme.dev', template: 'default' });
         expect(mail.subject).toBe('Acme: 2 new form entries');
         expect(mail.content.body).toContain('Open the inbox');
+        // The site's name and color, the theme's own where it has none.
+        expect(mail.variables).toEqual({
+            brandName: 'Acme',
+            primaryColorHex: expect.stringMatching(/^#[0-9a-f]{6}$/),
+            logoUrl: '',
+        });
         expect(m.markNotified).toHaveBeenCalledWith('otta-web', ['a', 'b']);
     });
 

@@ -15,7 +15,7 @@ import { getOttabaseConfig } from '../../ottabase/config.loader';
 import { resolveBlogOrganizationIdCached } from '../routes/blog';
 import { ensureDbConnection } from './db-utils';
 
-/** Style-tag id shared with the client applier (BlogStudioContext replaces this element). */
+/** Style-tag id shared with the client applier (src/ottabase/blog/init.ts replaces this element). */
 export const BLOG_THEME_STYLE_ID = 'ottablog-theme-scope';
 
 function isBlogDocumentPath(pathname: string): boolean {

@@ -55,6 +55,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   minute); nothing ran it before. An app that is already set up needs `POST /api/ottaorm/init` once.
 - **A filter on a field that does not exist is refused** (400 `INVALID_QUERY`, `UnknownFieldError` in code). It was
   skipped, so a typing mistake returned every row.
+- **A brand kit now reaches the app**: its name, tagline, logos and icon in the header, footer, sign-in pages, browser
+  tab, link previews and mails, "visitors can switch" and "hide the Ottabase line". They were saved and never read.
+  `applyBrandToEmail` is replaced by `brandForEmail`. A kit without tokens gets the theme's 12px corners, not 8px.
 - **Seven theme presets are new** (`default`, `neo`, `crisp`, `funky`, `artisan`, `midnight`, `rose`), with every colour
   the kit asks for and type, corners, shadows and motion of their own. Several could not be read under the new design:
   Rose drew white links on white. A test now measures every preset in light and dark. `visited` and `marquee` no longer
@@ -96,6 +99,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   out, and work again.
 - **A long name no longer refuses the account.** Somebody whose name made the workspace's address longer than 50
   characters could not sign up.
+- **Mails and posts carry the brand's name everywhere**: a sign-in link said "Sign in to Ottabase" in every app. A new
+  brand kit starts without a name of its own, so the one in `ottabase.config.ts` shows until you give the kit one
+  (`ensureAppBrandDefaults(appId)`; the brand engine takes the app's name as `APP_NAME`).
 - **An analytics filter that cannot be used is refused** (400 `INVALID_FILTER`) instead of answering with everything,
   and a 90-day chart includes today.
 - **Forms and tables**: a file field uploads (it sent no `purpose` and could not read the answer;
@@ -1281,6 +1287,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   moment.") instead of "Internal Server Error", or "HTTP 500" over HTTP/2. The same for a timeout and a lost connection;
   the browser's own words are in `details`.
 - **`@ottabase/ottaupload`**: a file that uploads on the second try is reported through `onUploadComplete`.
+- **A kit's light or dark default is no longer stored as the visitor's own choice**, so a change of the kit reaches
+  people who never picked one. `<html lang>` follows the chosen language, and the language button has a name.
 - **`@ottabase/ottablog`**: a plugin with two callbacks on one hook left the first one running after it was switched
   off, and a priority of 0 counted as 10. The guides to hooks, themes, plugins and Blog Studio are rewritten from the
   code; the old one taught a plugin that does not exist.

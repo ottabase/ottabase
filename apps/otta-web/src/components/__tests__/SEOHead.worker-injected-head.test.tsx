@@ -1,13 +1,16 @@
 import { buildPostSeoTags } from '@ottabase/ottablog/seo';
 import { render } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { SEOHead } from '../SEOHead';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { APP_META } from '@/ottabase/config';
+import { SEOHead, tabTitle } from '../SEOHead';
+
+vi.mock('@/hooks/useAppBrand', () => ({ useAppBrand: () => ({ name: APP_META.appName }) }));
 
 // A blog post opened by its address comes from the Worker with the post's <title> and its
 // data-blog-seo tags already in <head> (worker/lib/blog-seo-inject.ts). Leaving the post by a
 // client-side link must not keep them. The head here is built with the Worker's own tag builder.
 
-const SHELL_TITLE = 'Ottabase Template App';
+const SHELL_TITLE = APP_META.appName;
 const POST_TITLE = 'Hello World';
 const CANONICAL = 'http://localhost:3000/blog/hello-world';
 const EXCERPT = 'A first post for the head-tag check.';
@@ -57,11 +60,18 @@ describe('SEOHead after a Worker-rendered blog post', () => {
 
     it('does not keep the post title after leaving the post for a page without SEO tags', () => {
         const { unmount } = render(<PostSeo />);
-        expect(document.title).toBe(POST_TITLE);
+        expect(document.title).toBe(`${POST_TITLE} | ${SHELL_TITLE}`);
 
-        unmount(); // client navigation to Home or Login
+        unmount(); // client navigation to a page that sets no title
 
-        expect(document.title).not.toBe(POST_TITLE);
+        expect(document.title).toBe(SHELL_TITLE);
+    });
+
+    it('calls every page "Page | App", and the front page by the app alone', () => {
+        expect(tabTitle('Docs', 'Acme')).toBe('Docs | Acme');
+        expect(tabTitle('', 'Acme')).toBe('Acme');
+        // A page named after the app says it once
+        expect(tabTitle('Acme', 'Acme')).toBe('Acme');
     });
 
     it('removes the post tags the Worker injected after leaving the post', () => {

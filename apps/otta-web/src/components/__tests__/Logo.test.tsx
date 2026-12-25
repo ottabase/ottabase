@@ -56,7 +56,7 @@ describe('Logo', () => {
                 <Logo appName="Northwind" darkModeSwitcher />
             </ThemeProvider>,
         );
-        expect(await screen.findByRole('button', { name: 'Toggle color scheme' })).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: /^Switch to (dark|light)$/ })).toBeInTheDocument();
         unmount();
 
         render(

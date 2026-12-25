@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Mailer, SendEmailInput } from '@ottabase/email';
 
 vi.mock('@ottabase/ottaorm', () => ({ registerConnection: vi.fn() }));
+vi.mock('../email-brand', () => ({ applyEmailBrand: vi.fn() }));
 vi.mock('@ottabase/db/drizzle-d1', () => ({ createD1Driver: vi.fn() }));
 vi.mock('@ottabase/ottaorm/models', () => ({ User: { findByEmail: vi.fn() } }));
 

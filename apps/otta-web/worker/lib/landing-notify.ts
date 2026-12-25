@@ -4,7 +4,7 @@
 // where the bus and the configured mail provider live.
 
 import { sendTemplatedEmail } from '@ottabase/email/mailer';
-import { leadDigest, LandingLead, LandingSite } from '@ottabase/ottalanding';
+import { leadDigest, LandingLead, LandingSite, themeAccent } from '@ottabase/ottalanding';
 import { ScheduledTask } from '@ottabase/ottaorm/models';
 import { getOttabaseConfig } from '../../ottabase/config.loader';
 import { events } from '../../ottabase/events';
@@ -32,7 +32,7 @@ export async function notifyNewLeads(env: CloudflareEnv, inboxUrl?: string): Pro
 }
 
 /**
- * Email the entries nobody has been told about yet to the site's "Email new form entries to"
+ * Email the entries nobody has been told about yet to the site's "Send new entries to"
  * address, as one digest, then mark them notified.
  *
  * - No address set: they are marked notified without a send, so setting one later doesn't
@@ -62,7 +62,12 @@ async function mailLeadDigest(env: CloudflareEnv, appId: string, inboxUrl?: stri
         to: settings.leadEmail,
         template: 'default',
         subject,
-        content: { header, body },
+        content: { header, body }, // In the site's own name and color, not the admin app's. A site has no logo for mails, so its name stands there.
+        variables: {
+            brandName: settings.name,
+            primaryColorHex: settings.brandColor || themeAccent(settings.theme),
+            logoUrl: '',
+        },
     });
     if (!result.success) throw new Error(result.error ?? 'The notification email could not be sent');
     await LandingLead.markNotified(appId, ids);

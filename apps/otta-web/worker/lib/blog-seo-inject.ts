@@ -14,6 +14,7 @@ import { buildPostSeoTags, extractBlogSlugFromPath, replaceDocumentTitle } from 
 import type { FileSource } from '@ottabase/utils/media';
 import { getOttabaseConfig } from '../../ottabase/config.loader';
 import { resolveBlogOrganizationIdCached } from '../routes/blog';
+import { appBrandName } from './brand-html-inject';
 import { ensureDbConnection } from './db-utils';
 
 /**
@@ -107,7 +108,7 @@ export async function injectBlogPostSeo(response: Response, request: Request, en
             publishedAt,
             updatedAt: post.get('updatedAt') as number | string | null,
             authorName,
-            siteName: config.appName || null,
+            siteName: (await appBrandName(env)) || null,
             contentType,
             photoAlbum: isPhotoJournal
                 ? (post.get('photoAlbum') as NonNullable<Parameters<typeof buildPostSeoTags>[0]['photoAlbum']>)
@@ -117,7 +118,8 @@ export async function injectBlogPostSeo(response: Response, request: Request, en
         // Clone before consuming: on any later throw the untouched original
         // streams instead of a consumed body (same fix as the brand injector).
         const [forRead, fallback] = [response.clone(), response];
-        let html = await forRead.text();
+        // The post's own preview takes the place of the brand's (brand-html-inject)
+        let html = (await forRead.text()).replace(/\s*<meta data-brand-preview [^>]*>/g, '');
 
         // Replace the SPA's static <title>; if the document somehow has none,
         // include a title tag in the injected head block instead.

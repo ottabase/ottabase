@@ -188,8 +188,8 @@ export function getAiConfigSnapshot(env: CloudflareEnv, options: AiConfigSnapsho
         : [];
     if (routeGapTasks.length > 0) {
         missing.push(
-            `The platform route cannot carry ${routeGapTasks.map((t) => `${t.gaps.join('+')} for ${t.key}`).join(', ')} — ` +
-                'those tasks run only on a tenant key. Use a provider-native platform route (a provider key) to serve them.',
+            `The platform route cannot carry ${routeGapTasks.map((t) => `${t.gaps.join('+')} for ${t.key}`).join(', ')}. ` +
+                'Those tasks run only on a tenant key. Use a provider-native platform route (a provider key) to serve them.',
         );
     }
     if (!platformModel?.startsWith('dynamic/') && !platformProvider)

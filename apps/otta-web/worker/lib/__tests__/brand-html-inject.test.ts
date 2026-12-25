@@ -101,6 +101,47 @@ describe('injectBrandCriticalCSS', () => {
         expect(mockResolveConfigFromFull).toHaveBeenCalledWith(FULL_CONFIG, '/blog/demo-content', 'dark');
     });
 
+    describe('the brand on the document', () => {
+        const shell =
+            '<html><head><title>Template</title><link rel="icon" type="image/svg+xml" href="/favicon.svg" /></head><body></body></html>';
+        const inject = async (kit: Record<string, unknown>) => {
+            mockGetOttabaseConfig.mockReturnValue({ appId: 'otta-web', appName: 'The app' });
+            mockResolveConfigFromFull.mockReturnValue({ theme: { colors: {} }, logos: {}, ...kit });
+            return (await injectBrandCriticalCSS(htmlResponse(shell), htmlRequest(), env)).text();
+        };
+
+        it('names the tab and the link preview after the kit, escaped', async () => {
+            const html = await inject({
+                brandName: 'Bread & <Co> $&',
+                tagline: 'Made "today"',
+                logos: { icon: 'https://f.test/i.png', ogImage: 'https://f.test/og.png' },
+            });
+            expect(html).toContain('<title>Bread &amp; &lt;Co> $&amp;</title>');
+            expect(html).toContain('<link rel="icon" href="https://f.test/i.png">');
+            expect(html).not.toContain('/favicon.svg');
+            expect(html).toContain('property="og:description" content="Made &quot;today&quot;"');
+            expect(html).toContain('property="og:image" content="https://f.test/og.png"');
+            expect(html).toContain('name="twitter:card" content="summary_large_image"');
+        });
+
+        it('writes tags a blog post can take out again whole, whatever the tagline holds', async () => {
+            const html = await inject({ brandName: 'Acme', tagline: 'Fast > slow' });
+            expect(html.replace(/\s*<meta data-brand-preview [^>]*>/g, '')).not.toMatch(/slow/);
+        });
+
+        it("keeps the app's own name and icon for a kit nobody named", async () => {
+            const html = await inject({ brandName: '' });
+            expect(html).toContain('<title>The app</title>');
+            // The resolver puts it on a kit nobody named
+            expect(mockResolveFullBrandConfig).toHaveBeenLastCalledWith(
+                expect.objectContaining({ APP_NAME: 'The app' }),
+                expect.anything(),
+            );
+            expect(html).toContain('href="/favicon.svg"');
+            expect(html).not.toContain('og:image');
+        });
+    });
+
     it('embeds the full brand config plus the resolved appId as a hydration script tag', async () => {
         const injected = await injectBrandCriticalCSS(htmlResponse(), htmlRequest(), env);
         const html = await injected.text();

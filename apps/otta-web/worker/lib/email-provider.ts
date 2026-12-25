@@ -17,6 +17,7 @@
 // This file adds the app's own policy on top: on a public demo, mail to strangers is held.
 // ============================================================
 
+import { applyEmailBrand } from './email-brand';
 import {
     isDevEmailTrapConfigured,
     type EmailAddress,
@@ -63,6 +64,7 @@ export async function resolveAppMailer(
     options: PickEmailProviderOptions = {},
 ): Promise<ResolvedMailerResult> {
     const result = await resolveMailer(withConfiguredSender(env), options);
+    if (result.mailer) await applyEmailBrand(env);
     if (!result.mailer || result.provider === 'dev-trap' || !isDemoMode(env)) return result;
     return {
         ...result,

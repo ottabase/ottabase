@@ -500,7 +500,7 @@ export async function handleAiComplete(
             const fields = parseChatFields(body, AI_TASKS.assist);
             if (!fields.ok) return fields.response;
             if (taskAccepts(fields.taskKey, 'vision')) {
-                return errorResponse(`The "${fields.taskKey}" task reads images — use POST /api/ai/vision`, 400, {
+                return errorResponse(`The "${fields.taskKey}" task reads images. Use POST /api/ai/vision`, 400, {
                     code: 'VALIDATION_ERROR',
                 });
             }

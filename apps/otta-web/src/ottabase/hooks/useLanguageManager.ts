@@ -26,8 +26,9 @@ export function useLanguageManager(): void {
         localStorage.setItem(LANGUAGE_STORAGE_KEY, language);
     }, [language]);
 
-    // Sync atom -> i18n
+    // Sync atom -> i18n, and the page: hyphens, quotes and a screen reader's voice go by <html lang>
     useEffect(() => {
+        document.documentElement.lang = language;
         if (i18n.language !== language) {
             i18n.changeLanguage(language);
         }

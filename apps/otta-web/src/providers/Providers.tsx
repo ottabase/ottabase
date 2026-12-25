@@ -1,9 +1,7 @@
 import { api, reportApiError } from '@/lib/api';
 import { AuthSessionBootstrap } from '@/components/AuthSessionBootstrap';
 import enApp from '@/locales/en/app.json';
-import { BlogStudioProvider } from '@/ottabase/blog/BlogStudioContext'; // otta:only ottablog
 import { APP_ID, MEDIA_LIBRARY_ENABLED, appConfig } from '@/ottabase/config';
-import { PACKAGES_ENABLED } from '@/ottabase/config'; // otta:only ottablog
 import { MediaLibraryPickerBridge } from '@/components/media-library/MediaLibraryPickerBridge';
 import { MediaGalleryConfirmBridge } from '@/components/editor/MediaGalleryConfirmBridge';
 import { i18nConfig } from '@/ottabase/config/i18n.config';
@@ -34,6 +32,12 @@ const appResources = {
         common: enApp,
     },
 };
+
+// So that t() knows them too
+type AppResources = typeof enApp;
+declare module '@ottabase/i18n/react' {
+    interface AppWords extends AppResources {}
+}
 
 /**
  * Reads the brand config the edge Worker already resolved and embedded in the
@@ -75,22 +79,10 @@ function ProvidersContent({ children }: { children: React.ReactNode }) {
             resources={appResources}
         >
             <LanguageManager />
-            {withBlogStudio(<ProvidersInner>{children}</ProvidersInner>)}
+            <ProvidersInner>{children}</ProvidersInner>
         </I18nProvider>
     );
 }
-
-// otta:begin ottablog
-/** The blog studio's state wraps the tree only while the blog is installed. */
-function withBlogStudio(node: React.ReactNode): React.ReactNode {
-    return PACKAGES_ENABLED.ottablog ? <BlogStudioProvider>{node}</BlogStudioProvider> : node;
-}
-// otta:end ottablog
-/* otta:unless ottablog
-function withBlogStudio(node: React.ReactNode): React.ReactNode {
-    return node;
-}
-otta:end ottablog */
 
 function ProvidersInner({ children }: { children: React.ReactNode }) {
     return (
@@ -144,6 +136,7 @@ function ProvidersCore({ children }: { children: React.ReactNode }) {
                             <SidebarStateManager />
                             <UIProviders enableThemeProvider={false} enableToaster>
                                 <SpotlightProvider
+                                    placeholder="Find a page, a guide or a post" // otta:only demo
                                     enabled={appConfig.features.spotlight.enabled}
                                     shortcuts={appConfig.features.spotlight.shortcuts}
                                 >
@@ -156,7 +149,8 @@ function ProvidersCore({ children }: { children: React.ReactNode }) {
                         </ThemeProvider>
                     </ProviderNextThemes>
                 </ProviderFont>
-                <ReactQueryDevtools initialIsOpen={false} />
+                {/* Opt in: its button floats over every page (README, Query devtools) */}
+                {import.meta.env.VITE_QUERY_DEVTOOLS === '1' && <ReactQueryDevtools initialIsOpen={false} />}
             </OttaQueryProvider>
         </>
     );
