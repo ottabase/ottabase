@@ -60,7 +60,13 @@ export default class CustomAlertPlugin implements BlockTool {
     }
 
     render(): HTMLElement {
-        const shell = new BlockShell({ type: 'alert', previewable: false, summary: this.tone().label });
+        const shell = new BlockShell({
+            type: 'alert',
+            title: 'Alert',
+            icon: 'callout',
+            previewable: false,
+            summary: this.tone().label,
+        });
         this.shell = shell;
 
         const card = kit.h('div', { className: 'demo-alert', dataset: { tone: this.data.type } });

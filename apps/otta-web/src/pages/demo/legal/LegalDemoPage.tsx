@@ -1,149 +1,173 @@
-import { listLegalDocuments, validateLegalConfig, type LegalDocId, type LegalFeatures } from '@ottabase/legal';
+import { listLegalDocuments, missingFromLegalConfig, type LegalDocId, type LegalFeatures } from '@ottabase/legal';
 import { LegalDocument } from '@ottabase/legal/react';
 import '@ottabase/legal/styles.css';
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Label, Switch } from '@ottabase/ui';
+import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Toggle } from '@ottabase/ui';
 import { Link } from '@tanstack/react-router';
-import { ExternalLink, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { legalConfig } from '../../../../ottabase/legal.config';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
 
 /** The clause toggles, in the order a founder thinks about them. */
-const FEATURES: Array<{ key: keyof LegalFeatures; label: string }> = [
+const FEATURES: { key: keyof LegalFeatures; label: string }[] = [
     { key: 'paidPlans', label: 'Paid plans' },
     { key: 'freeTrial', label: 'Free trial' },
     { key: 'lifetimePlans', label: 'Lifetime plans' },
     { key: 'userContent', label: 'User content' },
     { key: 'organizations', label: 'Organizations' },
     { key: 'api', label: 'Public API' },
-    { key: 'ai', label: 'AI processing' },
+    { key: 'ai', label: 'AI features' },
     { key: 'cookies', label: 'Cookies' },
     { key: 'analytics', label: 'Analytics' },
     { key: 'email', label: 'Marketing email' },
     { key: 'children', label: 'Made for children' },
-    { key: 'eu', label: 'EU / UK users (GDPR)' },
-    { key: 'california', label: 'California users (CCPA)' },
+    { key: 'eu', label: 'People in the EU or UK' },
+    { key: 'california', label: 'People in California' },
 ];
 
+const DEFAULTS = legalConfig.features ?? {};
+
 export function LegalDemoPage() {
-    const [features, setFeatures] = useState<LegalFeatures>(legalConfig.features ?? {});
+    const [features, setFeatures] = useState<LegalFeatures>(DEFAULTS);
     const [selected, setSelected] = useState<LegalDocId>('terms');
 
     // Only the features change here; the rest is the app's real ottabase/legal.config.ts.
     const config = useMemo(() => ({ ...legalConfig, features }), [features]);
     const docs = listLegalDocuments(config);
-    const gaps = validateLegalConfig(config);
+    const missing = missingFromLegalConfig(config);
     // Turning a feature off can unpublish the open document (Refunds without paid plans).
     const docId = docs.some((doc) => doc.id === selected) ? selected : (docs[0]?.id ?? 'terms');
+    const changed = FEATURES.some(({ key }) => Boolean(features[key]) !== Boolean(DEFAULTS[key]));
+    const on = FEATURES.filter(({ key }) => features[key]);
+
+    const code = `// ottabase/legal.config.ts
+export const legalConfig = legalConfigFromApp(ottabaseConfig, {
+    features: {
+${on.map(({ key }) => `        ${key}: true,`).join('\n')}
+    },
+});
+
+// The page
+<LegalDocument docId="${docId}" config={legalConfig} />`;
 
     return (
-        <div className="space-y-8">
+        <div className="flex flex-col gap-12">
             <DemoPageHeader
-                title="Legal Pages"
-                description="@ottabase/legal: Terms, Privacy, Cookies, Acceptable Use, Refunds and Sub-processors from one config. Toggle what the app does and the clauses follow."
+                description="Say what your app does and the policies follow: a clause appears when it applies to you and goes when it does not."
                 actions={
-                    <Button asChild variant="outline" size="sm">
-                        <Link to={'/legal' as '/'}>
-                            Live pages <ExternalLink className="size-3.5" />
-                        </Link>
+                    <Button asChild variant="outline">
+                        <Link to={'/legal' as '/'}>See this app’s own</Link>
                     </Button>
                 }
             />
 
-            <div className="grid gap-6 lg:grid-cols-[18rem_1fr]">
-                <div className="space-y-6">
-                    <Card>
-                        <CardHeader className="flex flex-row items-start justify-between gap-2 space-y-0">
-                            <div>
-                                <CardTitle>What the app does</CardTitle>
-                                <CardDescription>Each switch adds or drops clauses.</CardDescription>
-                            </div>
-                            <Button
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Reset to the app's config"
-                                onClick={() => setFeatures(legalConfig.features ?? {})}
-                            >
-                                <RotateCcw className="size-4" />
-                            </Button>
-                        </CardHeader>
-                        <CardContent className="space-y-3">
-                            {FEATURES.map(({ key, label }) => (
-                                <div key={key} className="flex items-center justify-between gap-3">
-                                    <Label htmlFor={`legal-${key}`} className="font-normal">
-                                        {label}
-                                    </Label>
-                                    <Switch
-                                        id={`legal-${key}`}
-                                        checked={Boolean(features[key])}
-                                        onCheckedChange={(on) => setFeatures((prev) => ({ ...prev, [key]: on }))}
-                                    />
-                                </div>
-                            ))}
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Config gaps</CardTitle>
-                            <CardDescription>
-                                The package's health check reports these until they are fixed.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            {gaps.length ? (
-                                <ul className="list-disc space-y-1 pl-4 text-sm text-subtle-foreground">
-                                    {gaps.map((gap) => (
-                                        <li key={gap}>{gap}</li>
+            <Stage
+                title="What does your app do?"
+                description={`${docs.length} documents are published for these answers. Change one and read what it does to the text.`}
+                bleed
+                code={code}
+                controls={
+                    <>
+                        <StageControl label="Document" htmlFor="legal-document">
+                            <Select value={docId} onValueChange={(value) => setSelected(value as LegalDocId)}>
+                                <SelectTrigger id="legal-document" className="h-9 w-64">
+                                    <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {docs.map((doc) => (
+                                        <SelectItem key={doc.id} value={doc.id}>
+                                            {doc.title}
+                                        </SelectItem>
                                     ))}
-                                </ul>
-                            ) : (
-                                <p className="text-sm text-muted-foreground">None. Have counsel read it anyway.</p>
-                            )}
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader>
-                            <CardTitle>Also served as</CardTitle>
-                            <CardDescription>The Worker renders the same documents.</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-1 font-mono text-xs">
-                            {['/api/legal', `/api/legal/${docs.find((d) => d.id === docId)?.slug ?? 'terms'}.md`].map(
-                                (href) => (
-                                    <a key={href} href={href} target="_blank" rel="noreferrer" className="block">
-                                        {href}
-                                    </a>
-                                ),
-                            )}
-                        </CardContent>
-                    </Card>
+                                </SelectContent>
+                            </Select>
+                        </StageControl>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className="ml-auto"
+                            disabled={!changed}
+                            onClick={() => setFeatures(DEFAULTS)}
+                        >
+                            <RotateCcw className="draw-line" />
+                            Back to this app’s answers
+                        </Button>
+                    </>
+                }
+            >
+                <div
+                    role="group"
+                    aria-label="What the app does"
+                    className="flex flex-wrap gap-2 border-b bg-card px-4 py-4 sm:px-5"
+                >
+                    {FEATURES.map(({ key, label }) => (
+                        <Toggle
+                            key={key}
+                            variant="outline"
+                            size="sm"
+                            pressed={Boolean(features[key])}
+                            onPressedChange={(pressed) => setFeatures((prev) => ({ ...prev, [key]: pressed }))}
+                        >
+                            {label}
+                        </Toggle>
+                    ))}
                 </div>
-
-                <div className="min-w-0 space-y-4">
-                    <div className="flex flex-wrap gap-2" role="tablist" aria-label="Documents">
-                        {docs.map((doc) => (
-                            <Button
-                                key={doc.id}
-                                role="tab"
-                                aria-selected={doc.id === docId}
-                                size="sm"
-                                variant={doc.id === docId ? 'default' : 'outline'}
-                                onClick={() => setSelected(doc.id)}
-                            >
-                                {doc.title}
-                            </Button>
-                        ))}
-                    </div>
-                    <Card className="overflow-hidden">
-                        <LegalDocument docId={docId} config={config} />
-                    </Card>
-                    <p className="text-xs text-muted-foreground">
-                        A conventional starting point, not legal advice. Edit ottabase/legal.config.ts to change the
-                        real pages.
-                    </p>
+                <div
+                    className="h-[36rem] overflow-y-auto overscroll-contain bg-card"
+                    tabIndex={0}
+                    role="region"
+                    aria-label="The document"
+                >
+                    <LegalDocument key={docId} docId={docId} config={config} toc={false} />
                 </div>
-            </div>
+            </Stage>
+
+            <Facts
+                items={[
+                    {
+                        title: missing ? 'What is still missing here' : 'Nothing is missing here',
+                        text: missing
+                            ? `${missing.charAt(0).toUpperCase()}${missing.slice(1)}. Until then the document calls itself a draft and leaves out what it cannot say.`
+                            : 'Every value the documents need is set.',
+                    },
+                    {
+                        title: 'Not legal advice',
+                        text: 'The text is written in the conventional form. Have counsel read it before you publish.',
+                    },
+                    {
+                        title: 'One config',
+                        text: (
+                            <>
+                                Company, contact, law, notice periods and answers all live in{' '}
+                                <code>ottabase/legal.config.ts</code>.
+                            </>
+                        ),
+                    },
+                    {
+                        title: 'Your own clauses',
+                        text: (
+                            <>
+                                Add, replace or remove a section by its id through <code>overrides</code>. The templates
+                                stay untouched.
+                            </>
+                        ),
+                    },
+                    {
+                        title: 'Read without JavaScript',
+                        text: (
+                            <>
+                                The Worker serves the same documents as HTML, Markdown and JSON, for crawlers and for
+                                apps with no React. Here they are at <code>/api/legal</code>.
+                            </>
+                        ),
+                    },
+                    {
+                        title: 'Watched',
+                        text: 'The package’s health check names every gap, so a placeholder shows up in your report and not in a dispute.',
+                    },
+                ]}
+            />
         </div>
     );
 }

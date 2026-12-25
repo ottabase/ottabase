@@ -1,583 +1,389 @@
 /**
- * OttaSelect Demo Page
- * Demonstrates @ottabase/ottaselect component
+ * OttaSelect demo: one long list, several picks with new ones made on the way, and options that come from an API.
  */
-import { OttaSelect, type ItemRendererProps, type OttaSelectItem, type OttaSelectSize } from '@ottabase/ottaselect';
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
-import { useState } from 'react';
+import {
+    OttaSelect,
+    OttaTagsInput,
+    type ItemRendererProps,
+    type OttaSelectItem,
+    type OttaSelectSize,
+} from '@ottabase/ottaselect';
+import {
+    Avatar,
+    AvatarFallback,
+    Button,
+    Field,
+    FieldDescription,
+    FieldLabel,
+    Switch,
+    ToggleGroup,
+    ToggleGroupItem,
+} from '@ottabase/ui';
+import { currentTimezoneName } from '@ottabase/utils/timezone';
+import { RotateCcw } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
-import { TagsInputDemoCard } from './TagsInputDemoCard';
+import { Facts, Stage, StageControl } from '../Stage';
 
-// Sample data with various formats
-const fruitsAndVegetables = [
-    {
-        id: '1',
-        name: 'Apple',
-        category: 'Fruit',
-        color: 'Red',
-        price: 2.99,
-        emoji: '🍎',
-    },
-    {
-        id: '2',
-        name: 'Banana',
-        category: 'Fruit',
-        color: 'Yellow',
-        price: 1.99,
-        emoji: '🍌',
-    },
-    {
-        id: '3',
-        name: 'Carrot',
-        category: 'Vegetable',
-        color: 'Orange',
-        price: 0.99,
-        emoji: '🥕',
-    },
-    {
-        id: '4',
-        name: 'Durian',
-        category: 'Fruit',
-        color: 'Green',
-        price: 12.99,
-        emoji: '🍈',
-    },
-    {
-        id: '5',
-        name: 'Eggplant',
-        category: 'Vegetable',
-        color: 'Purple',
-        price: 3.49,
-        emoji: '🍆',
-    },
-    {
-        id: '6',
-        name: 'Fig',
-        category: 'Fruit',
-        color: 'Purple',
-        price: 4.99,
-        emoji: '🫐',
-    },
-    {
-        id: '7',
-        name: 'Grapes',
-        category: 'Fruit',
-        color: 'Green',
-        price: 3.99,
-        emoji: '🍇',
-    },
-    {
-        id: '8',
-        name: 'Honeydew',
-        category: 'Fruit',
-        color: 'Green',
-        price: 5.49,
-        emoji: '🍈',
-    },
-    {
-        id: '9',
-        name: 'Pineapple',
-        category: 'Fruit',
-        color: 'Yellow',
-        price: 4.99,
-        emoji: '🍍',
-    },
-    {
-        id: '10',
-        name: 'Pen',
-        category: 'Stationery',
-        color: 'Blue',
-        price: 0.99,
-        emoji: '🖊️',
-    },
-];
+type Picked = OttaSelectItem | OttaSelectItem[] | null;
 
-const countries = [
-    {
-        id: 'us',
-        label: 'United States',
-        code: 'US',
-        flag: '🇺🇸',
-        population: 331000000,
-    },
-    {
-        id: 'uk',
-        label: 'United Kingdom',
-        code: 'GB',
-        flag: '🇬🇧',
-        population: 67000000,
-    },
-    { id: 'jp', label: 'Japan', code: 'JP', flag: '🇯🇵', population: 126000000 },
-    { id: 'de', label: 'Germany', code: 'DE', flag: '🇩🇪', population: 83000000 },
-    { id: 'fr', label: 'France', code: 'FR', flag: '🇫🇷', population: 67000000 },
-    { id: 'in', label: 'India', code: 'IN', flag: '🇮🇳', population: 1400000000 },
-    { id: 'br', label: 'Brazil', code: 'BR', flag: '🇧🇷', population: 213000000 },
-    { id: 'ca', label: 'Canada', code: 'CA', flag: '🇨🇦', population: 38000000 },
-];
+// ── One, out of four hundred ─────────────────────────────────
 
-const users = [
-    {
-        id: 'u1',
-        title: 'John Doe',
-        email: 'john@example.com',
-        role: 'Admin',
-        avatar: '👨‍💼',
-    },
-    {
-        id: 'u2',
-        title: 'Jane Smith',
-        email: 'jane@example.com',
-        role: 'Editor',
-        avatar: '👩‍💻',
-    },
-    {
-        id: 'u3',
-        title: 'Bob Wilson',
-        email: 'bob@example.com',
-        role: 'Viewer',
-        avatar: '👨‍🔧',
-    },
-    {
-        id: 'u4',
-        title: 'Alice Brown',
-        email: 'alice@example.com',
-        role: 'Editor',
-        avatar: '👩‍🎨',
-    },
-];
+/** Every zone this browser knows, as a person would look for it: "Kolkata", under "Asia". */
+const ZONES: OttaSelectItem[] = [...new Set(Intl.supportedValuesOf('timeZone').map(currentTimezoneName))]
+    .filter((zone) => zone.includes('/'))
+    .map((zone) => {
+        const [region, ...city] = zone.split('/');
+        return { id: zone, name: city.join(', ').replace(/_/g, ' '), region };
+    })
+    .sort((a, b) => a.region.localeCompare(b.region) || a.name.localeCompare(b.name));
+const HOME = currentTimezoneName(Intl.DateTimeFormat().resolvedOptions().timeZone);
+const byRegion = (item: OttaSelectItem) => item.region;
 
-const selectSizes: OttaSelectSize[] = ['xs', 'sm', 'md', 'lg'];
+const clock = (zone: string, at: Date) =>
+    new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit' }).format(at);
 
-// Simulated paginated API - returns only first 3 items
-const simulatePaginatedAPI = async (search: string): Promise<typeof countries> => {
-    await new Promise((resolve) => setTimeout(resolve, 300)); // Simulate network delay
-    const filtered = countries.filter((c) => c.label.toLowerCase().includes(search.toLowerCase()));
-    return filtered.slice(0, 3); // Only return first 3 items (simulating pagination)
-};
+/** Now, to the minute: a clock that says something else than the wall is worse than none. */
+function useMinute() {
+    const [now, setNow] = useState(() => new Date());
+    useEffect(() => {
+        const timer = setInterval(() => setNow(new Date()), 5_000);
+        return () => clearInterval(timer);
+    }, []);
+    return now;
+}
 
-export function OttaSelectDemoPage() {
-    const [demoSize, setDemoSize] = useState<OttaSelectSize>('md');
-
-    // Single select states
-    const [singleFruit, setSingleFruit] = useState<OttaSelectItem | null>(null);
-    const [singleCountry, setSingleCountry] = useState<OttaSelectItem | null>(null);
-    const [singleUser, setSingleUser] = useState<OttaSelectItem | null>(null);
-
-    // Multi select states
-    const [multiFruits, setMultiFruits] = useState<OttaSelectItem[] | null>(null);
-    const [multiCountries, setMultiCountries] = useState<OttaSelectItem[] | null>(null);
-
-    // Pagination demo - pre-select items that won't be in API response
-    const [paginatedSelection, setPaginatedSelection] = useState<OttaSelectItem[] | null>([
-        { id: 'in', name: 'India', flag: '🇮🇳', code: 'IN' }, // This won't be in first 3 results
-        { id: 'br', name: 'Brazil', flag: '🇧🇷', code: 'BR' },
-    ]);
-
-    // Custom Renderers
-    const CountryRenderer = ({ item }: ItemRendererProps) => (
-        <div className="flex items-center gap-2 flex-1">
-            <span className="text-lg">{item.flag}</span>
-            <span className="truncate">{item.name}</span>
-            <span className="text-xs text-muted-foreground ml-auto">{item.code}</span>
-        </div>
+function LongList() {
+    const now = useMinute();
+    const [zone, setZone] = useState<Picked>(
+        () => ZONES.find((item) => item.id === HOME) ?? ZONES.find((item) => item.id === 'Europe/London') ?? null,
     );
-
-    const FruitRenderer = ({ item }: ItemRendererProps) => (
-        <div className="flex items-center gap-2 flex-1">
-            <span>{item.emoji}</span>
-            <span className="truncate">{item.name}</span>
-            <span className="rounded bg-background px-1.5 py-0.5 text-xs text-muted-foreground ring-1 ring-border">
-                {item.category}
-            </span>
-        </div>
-    );
-
-    const UserRenderer = ({ item }: ItemRendererProps) => (
-        <div className="flex items-center gap-2 flex-1">
-            <span className="text-lg">{item.avatar}</span>
-            <div className="flex flex-col flex-1 min-w-0">
-                <span className="truncate font-medium">{item.name}</span>
-                <span className="text-xs text-muted-foreground truncate">{item.email}</span>
-            </div>
-            <span className="rounded bg-background px-1.5 py-0.5 text-xs text-muted-foreground ring-1 ring-border">
-                {item.role}
-            </span>
-        </div>
+    const [size, setSize] = useState<OttaSelectSize>('md');
+    const [grouped, setGrouped] = useState(true);
+    const [disabled, setDisabled] = useState(false);
+    const renderZone = useMemo(
+        () =>
+            function Zone({ item }: ItemRendererProps) {
+                return (
+                    <>
+                        <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                        <span className="font-mono text-xs font-normal tabular-nums text-muted-foreground">
+                            {clock(item.id, now)}
+                        </span>
+                    </>
+                );
+            },
+        [now],
     );
 
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="OttaSelect Component"
-                description="A flexible select component with custom rendering, pagination support, and standardized output format."
-                actions={
-                    <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm text-muted-foreground">Demo size:</span>
-                        {selectSizes.map((size) => (
-                            <Button
-                                key={size}
-                                type="button"
-                                size="sm"
-                                variant={demoSize === size ? 'default' : 'outline'}
-                                className="min-w-10 uppercase"
-                                onClick={() => setDemoSize(size)}
-                            >
-                                {size}
-                            </Button>
-                        ))}
-                        <span className="text-xs text-muted-foreground">Applies to all OttaSelect examples below.</span>
-                    </div>
-                }
-            />
+        <Stage
+            title={`One of ${ZONES.length} places`}
+            description="Type a few letters of a city and press Enter. Each row shows the time there now."
+            code={[
+                '<OttaSelect',
+                '    items={zones}',
+                '    value={zone}',
+                '    onChange={setZone}',
+                ...(size === 'md' ? [] : [`    size="${size}"`]),
+                ...(grouped ? ['    groupBy={(item) => item.region}'] : []),
+                ...(disabled ? ['    disabled'] : []),
+                `    maxDisplayItems={${ZONES.length}}`,
+                '    searchPlaceholder="Search cities"',
+                '    renderItem={({ item }) => <Zone name={item.name} time={clock(item.id)} />}',
+                '/>',
+            ].join('\n')}
+            controls={
+                <>
+                    <StageControl label="Size">
+                        <ToggleGroup
+                            type="single"
+                            value={size}
+                            onValueChange={(value) => value && setSize(value as OttaSelectSize)}
+                            aria-label="Size"
+                        >
+                            {(['xs', 'sm', 'md', 'lg'] as const).map((value) => (
+                                <ToggleGroupItem key={value} value={value}>
+                                    {value}
+                                </ToggleGroupItem>
+                            ))}
+                        </ToggleGroup>
+                    </StageControl>
+                    <StageControl label="Headings" htmlFor="select-grouped">
+                        <Switch id="select-grouped" checked={grouped} onCheckedChange={setGrouped} />
+                    </StageControl>
+                    <StageControl label="Disabled" htmlFor="select-disabled">
+                        <Switch id="select-disabled" checked={disabled} onCheckedChange={setDisabled} />
+                    </StageControl>
+                </>
+            }
+        >
+            <Field className="max-w-sm">
+                <FieldLabel htmlFor="select-zone">Time zone</FieldLabel>
+                <OttaSelect
+                    id="select-zone"
+                    items={ZONES}
+                    value={zone}
+                    onChange={setZone}
+                    size={size}
+                    disabled={disabled}
+                    groupBy={grouped ? byRegion : undefined}
+                    maxDisplayItems={ZONES.length}
+                    placeholder="Choose a city"
+                    searchPlaceholder="Search cities"
+                    emptyMessage="No city by that name"
+                    renderItem={renderZone}
+                />
+            </Field>
+        </Stage>
+    );
+}
 
-            {/* Basic Usage */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">🔘 Basic Usage</CardTitle>
-                    <CardDescription>
-                        Simple single and multi-select without custom rendering. Just pass your data and go!
-                    </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-6">
-                    {/* Simple single select */}
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Single Select:</label>
-                        <OttaSelect
-                            mode="single"
-                            size={demoSize}
-                            items={fruitsAndVegetables}
-                            value={singleFruit}
-                            onChange={(value) => setSingleFruit(value as OttaSelectItem | null)}
-                            placeholder="Pick a fruit or vegetable..."
-                        />
-                        {singleFruit && (
-                            <pre className="overflow-x-auto rounded-lg bg-background p-3 text-xs ring-1 ring-border">
-                                {JSON.stringify(singleFruit, null, 2)}
-                            </pre>
-                        )}
-                    </div>
+// ── Several, and new ones ────────────────────────────────────
 
-                    {/* Simple multi select */}
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Multi Select:</label>
-                        <OttaSelect
-                            mode="multiple"
-                            size={demoSize}
-                            items={fruitsAndVegetables}
-                            value={multiFruits}
-                            onChange={(value) => setMultiFruits(value as OttaSelectItem[] | null)}
-                            placeholder="Pick multiple items..."
-                        />
-                        {multiFruits && multiFruits.length > 0 && (
-                            <pre className="max-h-32 overflow-x-auto rounded-lg bg-background p-3 text-xs ring-1 ring-border">
-                                {JSON.stringify(multiFruits, null, 2)}
-                            </pre>
-                        )}
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Custom Renderer Examples */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">🎨 Custom Item Renderers</CardTitle>
-                    <CardDescription>
-                        Use <code className="rounded bg-background px-1 ring-1 ring-border">renderItem</code> to display
-                        custom content like flags, avatars, or badges.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-6">
-                    {/* Country with flag */}
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Countries with flags:</label>
-                        <OttaSelect
-                            mode="single"
-                            size={demoSize}
-                            items={countries}
-                            value={singleCountry}
-                            onChange={(value) => setSingleCountry(value as OttaSelectItem | null)}
-                            placeholder="Select a country..."
-                            renderItem={CountryRenderer}
-                            renderValue={(item) => (
-                                <span className="flex items-center gap-2">
-                                    <span>{item.flag}</span>
-                                    <span>{item.name}</span>
-                                </span>
-                            )}
-                        />
-                        {singleCountry && (
-                            <pre className="overflow-x-auto rounded-lg bg-background p-3 text-xs ring-1 ring-border">
-                                {JSON.stringify(singleCountry, null, 2)}
-                            </pre>
-                        )}
-                    </div>
-
-                    {/* Fruits with emoji and category */}
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Fruits with emoji and category:</label>
-                        <OttaSelect
-                            mode="single"
-                            size={demoSize}
-                            items={fruitsAndVegetables}
-                            value={singleFruit}
-                            onChange={(value) => setSingleFruit(value as OttaSelectItem | null)}
-                            placeholder="Select a fruit..."
-                            renderItem={FruitRenderer}
-                            renderValue={(item) => (
-                                <span className="flex items-center gap-2">
-                                    <span>{item.emoji}</span>
-                                    <span>{item.name}</span>
-                                </span>
-                            )}
-                        />
-                    </div>
-
-                    {/* Users with avatar and role */}
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Users with avatar, email, and role:</label>
-                        <OttaSelect
-                            mode="single"
-                            size={demoSize}
-                            items={users}
-                            value={singleUser}
-                            onChange={(value) => setSingleUser(value as OttaSelectItem | null)}
-                            placeholder="Select a user..."
-                            renderItem={UserRenderer}
-                            renderValue={(item) => (
-                                <span className="flex items-center gap-2">
-                                    <span>{item.avatar}</span>
-                                    <span>{item.name}</span>
-                                    <span className="text-xs text-muted-foreground">({item.role})</span>
-                                </span>
-                            )}
-                        />
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Multi Select with Custom Rendering */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">
-                        ☑️ Multi Select with Custom Rendering
-                    </CardTitle>
-                    <CardDescription>Custom renderers work with multi-select too.</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-6">
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Select multiple countries:</label>
-                        <OttaSelect
-                            mode="multiple"
-                            size={demoSize}
-                            items={countries}
-                            value={multiCountries}
-                            onChange={(value) => setMultiCountries(value as OttaSelectItem[] | null)}
-                            placeholder="Select countries..."
-                            renderItem={CountryRenderer}
-                        />
-                        {multiCountries && multiCountries.length > 0 && (
-                            <div className="flex flex-wrap gap-2 mt-2">
-                                {multiCountries.map((country, index) => (
-                                    <span
-                                        key={country.id || `country-${index}`}
-                                        className="inline-flex items-center gap-1 rounded-full bg-background px-2 py-1 text-sm ring-1 ring-border"
-                                    >
-                                        {country.flag} {country.name}
-                                    </span>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-
-                    <div className="space-y-2">
-                        <label className="text-sm font-medium">Select multiple fruits:</label>
-                        <OttaSelect
-                            mode="multiple"
-                            size={demoSize}
-                            items={fruitsAndVegetables}
-                            value={multiFruits}
-                            onChange={(value) => setMultiFruits(value as OttaSelectItem[] | null)}
-                            placeholder="Select fruits..."
-                            renderItem={FruitRenderer}
-                        />
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Pagination Handling */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">📄 Pagination Support</CardTitle>
-                    <CardDescription>
-                        Selected items persist even when not in current API page. The{' '}
-                        <code className="rounded bg-background px-1 ring-1 ring-border">showSelectedFirst</code> prop
-                        ensures selected items are always visible at the top.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="rounded-lg border border-info/40 bg-info/10 p-3 text-sm text-info">
-                        <strong className="font-semibold">Demo:</strong> This select uses a simulated API that only
-                        returns the first 3 countries. India and Brazil are pre-selected but won't appear in the API
-                        response. Notice they still appear at the top of the dropdown!
-                    </div>
-
-                    <div className="space-y-2">
-                        <div className="flex items-center justify-between">
-                            <label className="text-sm font-medium">Countries (API returns only first 3):</label>
-                            <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() =>
-                                    setPaginatedSelection([
-                                        { id: 'in', name: 'India', flag: '🇮🇳', code: 'IN' },
-                                        { id: 'br', name: 'Brazil', flag: '🇧🇷', code: 'BR' },
-                                    ])
-                                }
-                            >
-                                Reset Demo
-                            </Button>
-                        </div>
-                        <OttaSelect
-                            mode="multiple"
-                            size={demoSize}
-                            fetchCollection={simulatePaginatedAPI}
-                            value={paginatedSelection}
-                            onChange={(value) => setPaginatedSelection(value as OttaSelectItem[] | null)}
-                            placeholder="Select countries..."
-                            renderItem={CountryRenderer}
-                            showSelectedFirst={true}
-                        />
-                        {paginatedSelection && paginatedSelection.length > 0 && (
-                            <div className="flex flex-wrap gap-2 mt-2">
-                                {paginatedSelection.map((country, index) => (
-                                    <span
-                                        key={country.id || `country-pag-${index}`}
-                                        className="inline-flex items-center gap-1 rounded-full bg-background px-2 py-1 text-sm ring-1 ring-border"
-                                    >
-                                        {country.flag} {country.name}
-                                    </span>
-                                ))}
-                            </div>
-                        )}
-                    </div>
-                </CardContent>
-            </Card>
-
-            <TagsInputDemoCard />
-
-            {/* Features */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">✨ Features</CardTitle>
-                    <CardDescription>Key capabilities of OttaSelect</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <ul className="space-y-2 text-sm">
-                        <li className="flex items-start gap-2">
-                            <span className="text-success">✓</span>
-                            <span>
-                                <strong>Size Variants:</strong> Toggle{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">xs</code>,{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">sm</code>,{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">md</code>, and{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">lg</code> using the demo
-                                switcher
-                            </span>
-                        </li>
-                        <li className="flex items-start gap-2">
-                            <span className="text-success">✓</span>
-                            <span>
-                                <strong>Custom Item Renderer:</strong> Pass{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">renderItem</code> to
-                                display flags, avatars, badges, etc.
-                            </span>
-                        </li>
-                        <li className="flex items-start gap-2">
-                            <span className="text-success">✓</span>
-                            <span>
-                                <strong>Custom Value Renderer:</strong> Pass{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">renderValue</code> to
-                                customize the selected value display
-                            </span>
-                        </li>
-                        <li className="flex items-start gap-2">
-                            <span className="text-success">✓</span>
-                            <span>
-                                <strong>Pagination Support:</strong> Selected items persist even when not in current API
-                                response
-                            </span>
-                        </li>
-                        <li className="flex items-start gap-2">
-                            <span className="text-success">✓</span>
-                            <span>
-                                <strong>Selected First:</strong>{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">showSelectedFirst</code>{' '}
-                                keeps selected items at top
-                            </span>
-                        </li>
-                        <li className="flex items-start gap-2">
-                            <span className="text-success">✓</span>
-                            <span>
-                                <strong>Flexible Input:</strong> Accepts objects with{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">name</code>,{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">label</code>, or{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">title</code>
-                            </span>
-                        </li>
-                        <li className="flex items-start gap-2">
-                            <span className="text-success">✓</span>
-                            <span>
-                                <strong>Async Loading:</strong> Built-in support for{' '}
-                                <code className="rounded bg-background px-1 ring-1 ring-border">fetchCollection</code>{' '}
-                                with loading states
-                            </span>
-                        </li>
-                    </ul>
-                </CardContent>
-            </Card>
-
-            {/* Usage Example */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">📖 Usage</CardTitle>
-                    <CardDescription>How to use custom renderers</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <pre className="overflow-x-auto rounded-lg bg-background p-4 text-sm ring-1 ring-border">
-                        {`import { OttaSelect, type ItemRendererProps } from "@ottabase/ottaselect";
-
-const countries = [
-  { id: "us", name: "United States", flag: "🇺🇸" },
-  { id: "uk", name: "United Kingdom", flag: "🇬🇧" },
+const PEOPLE: OttaSelectItem[] = [
+    { id: 'hokusai', name: 'Katsushika Hokusai', team: 'Design' },
+    { id: 'imhotep', name: 'Imhotep', team: 'Engineering' },
+    { id: 'confucius', name: 'Confucius', team: 'Support' },
+    { id: 'ada', name: 'Ada Lovelace', team: 'Engineering' },
+    { id: 'murasaki', name: 'Murasaki Shikibu', team: 'Writing' },
+    { id: 'antoni', name: 'Antoni Gaudí', team: 'Design' },
+    { id: 'florence', name: 'Florence Nightingale', team: 'Support' },
 ];
-
-// Custom renderer with flag
-const CountryRenderer = ({ item }: ItemRendererProps) => (
-  <div className="flex items-center gap-2">
-    <span>{item.flag}</span>
-    <span>{item.name}</span>
-  </div>
+const TOPICS: OttaSelectItem[] = ['Edge', 'Workers', 'D1', 'R2', 'Queues', 'Durable Objects', 'TypeScript'].map(
+    (name) => ({ id: name.toLowerCase().replace(/ /g, '-'), name }),
 );
 
-function MyComponent() {
-  const [selected, setSelected] = useState(null);
+const initials = (name: string) =>
+    name
+        .split(' ')
+        .map((part) => part[0])
+        .join('');
 
-  return (
-    <OttaSelect
-      mode="single"
-      items={countries}
-      value={selected}
-      onChange={setSelected}
-      renderItem={CountryRenderer}
-      renderValue={(item) => (
-        <span>{item.flag} {item.name}</span>
-      )}
-    />
-  );
-}`}
-                    </pre>
-                </CardContent>
-            </Card>
+function Face({ name, className }: { name: string; className?: string }) {
+    return (
+        <Avatar className={className}>
+            <AvatarFallback className="text-[0.625rem]">{initials(name)}</AvatarFallback>
+        </Avatar>
+    );
+}
+
+/** Stands in for the request that saves a tag. It turns down "spam", the way a server might. */
+const saveTopic = (label: string) =>
+    new Promise<OttaSelectItem | null>((resolve) =>
+        setTimeout(
+            () => resolve(label.toLowerCase() === 'spam' ? null : { id: label.toLowerCase(), name: label }),
+            500,
+        ),
+    );
+
+function Several() {
+    const [people, setPeople] = useState(PEOPLE);
+    const [team, setTeam] = useState<Picked>([PEOPLE[0], PEOPLE[1], PEOPLE[3]]);
+    const [topics, setTopics] = useState<OttaSelectItem[]>([TOPICS[0], TOPICS[1]]);
+
+    return (
+        <Stage
+            title="Several, and new ones"
+            description="Take a chip out and the rest close the gap. Type a name that is not in the list to add it."
+            className="items-stretch"
+            code={[
+                "import { OttaSelect, OttaTagsInput } from '@ottabase/ottaselect';",
+                '',
+                '<OttaSelect',
+                '    mode="multiple"',
+                '    items={people}',
+                '    value={team}',
+                '    onChange={setTeam}',
+                '    renderItem={({ item }) => <Person {...item} />}',
+                '    onCreate={(name) => invite(name)}',
+                '/>',
+                '',
+                '<OttaTagsInput',
+                '    items={topics}',
+                '    value={tags}',
+                '    onChange={setTags}',
+                '    maxTags={6}',
+                '    onCreate={async (label) => await saveTopic(label)}',
+                '/>',
+            ].join('\n')}
+        >
+            <div className="grid w-full gap-8 md:grid-cols-2">
+                <Field>
+                    <FieldLabel htmlFor="select-team">Reviewers</FieldLabel>
+                    <OttaSelect
+                        id="select-team"
+                        mode="multiple"
+                        items={people}
+                        value={team}
+                        onChange={setTeam}
+                        placeholder="Choose people"
+                        searchPlaceholder="Search people"
+                        createLabel={(name) => (
+                            <>
+                                Invite <span className="font-medium text-foreground">{name}</span>
+                            </>
+                        )}
+                        onCreate={(name) => {
+                            const person = { id: `new-${name.toLowerCase()}`, name, team: 'Invited' };
+                            setPeople((all) => [...all, person]);
+                            return person;
+                        }}
+                        renderItem={({ item }) => (
+                            <>
+                                <Face name={item.name} className="size-6" />
+                                <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                                <span className="text-xs font-normal text-muted-foreground">{item.team}</span>
+                            </>
+                        )}
+                    />
+                    <FieldDescription>OttaSelect keeps one line and folds the rest into a count.</FieldDescription>
+                </Field>
+                <Field>
+                    <FieldLabel htmlFor="select-topics">Topics</FieldLabel>
+                    <OttaTagsInput
+                        id="select-topics"
+                        items={TOPICS}
+                        value={topics}
+                        onChange={setTopics}
+                        onCreate={saveTopic}
+                        maxTags={6}
+                        placeholder="Add a topic"
+                    />
+                    <FieldDescription>
+                        OttaTagsInput types straight into the field: Enter or a comma adds, Backspace twice removes.
+                        Paste a list to add them all. This one refuses “spam”.
+                    </FieldDescription>
+                </Field>
+            </div>
+        </Stage>
+    );
+}
+
+// ── From an API ──────────────────────────────────────────────
+
+const COUNTRIES: OttaSelectItem[] = [
+    ['AR', 'Argentina'],
+    ['AU', 'Australia'],
+    ['AT', 'Austria'],
+    ['BR', 'Brazil'],
+    ['CA', 'Canada'],
+    ['DK', 'Denmark'],
+    ['FR', 'France'],
+    ['DE', 'Germany'],
+    ['IN', 'India'],
+    ['IE', 'Ireland'],
+    ['JP', 'Japan'],
+    ['MX', 'Mexico'],
+    ['NZ', 'New Zealand'],
+    ['PT', 'Portugal'],
+    ['SG', 'Singapore'],
+    ['SE', 'Sweden'],
+    ['GB', 'United Kingdom'],
+    ['US', 'United States'],
+].map(([id, name]) => ({ id, name }));
+const PICKED = COUNTRIES.filter((country) => country.id === 'IN' || country.id === 'BR');
+
+function FromApi() {
+    const [countries, setCountries] = useState<Picked>(PICKED);
+    const [asked, setAsked] = useState<{ query: string; returned: number } | null>(null);
+    // Five a page, half a second away
+    const search = useMemo(
+        () => async (query: string) => {
+            await new Promise((resolve) => setTimeout(resolve, 500));
+            const page = COUNTRIES.filter((c) => c.name.toLowerCase().includes(query.toLowerCase())).slice(0, 5);
+            setAsked({ query, returned: page.length });
+            return page;
+        },
+        [],
+    );
+
+    return (
+        <Stage
+            title="Options from an API"
+            description="The API answers with five at a time. India and Brazil are picked already, so they stay at the top even though no answer holds them."
+            code={[
+                '<OttaSelect',
+                '    mode="multiple"',
+                '    value={countries}',
+                '    onChange={setCountries}',
+                '    fetchCollection={(search) => api(`/api/countries?search=${search}&limit=5`)}',
+                '    searchDebounceMs={300}',
+                '/>',
+            ].join('\n')}
+            controls={
+                <>
+                    <span className="font-mono text-[0.8125rem] text-muted-foreground">
+                        {asked
+                            ? `GET /api/countries?search=${encodeURIComponent(asked.query)}&limit=5, ${asked.returned} back`
+                            : 'Open it to ask the first question'}
+                    </span>
+                    <Button variant="ghost" size="sm" className="ml-auto" onClick={() => setCountries(PICKED)}>
+                        <RotateCcw className="draw-line" />
+                        Start over
+                    </Button>
+                </>
+            }
+        >
+            <Field className="max-w-sm">
+                <FieldLabel htmlFor="select-countries">Ship to</FieldLabel>
+                <OttaSelect
+                    id="select-countries"
+                    mode="multiple"
+                    value={countries}
+                    onChange={setCountries}
+                    fetchCollection={search}
+                    placeholder="Choose countries"
+                    searchPlaceholder="Search countries"
+                    emptyMessage="No country by that name"
+                    loadingMessage="Asking"
+                    renderItem={({ item }) => (
+                        <>
+                            <span className="min-w-0 flex-1 truncate">{item.name}</span>
+                            <span className="font-mono text-xs font-normal text-muted-foreground">{item.id}</span>
+                        </>
+                    )}
+                />
+            </Field>
+        </Stage>
+    );
+}
+
+export function OttaSelectDemoPage() {
+    return (
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="Choose one or many from a list of any length, search as you type, and add what is missing without leaving the field." />
+            <LongList />
+            <Several />
+            <FromApi />
+            <Facts
+                items={[
+                    {
+                        title: 'Any object will do',
+                        text: 'Give it an id and a name, label or title. You get the whole object back, with id and name filled in.',
+                    },
+                    {
+                        title: 'The order holds still',
+                        text: 'What you had picked leads the list. Nothing moves while the menu is open, so a second click never hits the wrong row.',
+                    },
+                    {
+                        title: 'Opens where there is room',
+                        text: 'Under the field or over it, above any box that clips, and as tall as the window allows.',
+                    },
+                    {
+                        title: 'Works from the keyboard',
+                        text: 'Arrows move, Enter picks, Escape closes and puts you back on the field. In the tags field, Left and Right walk the tags.',
+                    },
+                    {
+                        title: 'Draw a row your way',
+                        text: 'renderItem, renderValue and renderChip take the item. The check, the highlight and the spacing stay with the menu.',
+                    },
+                    {
+                        title: 'A refusal is not a loss',
+                        text: 'When onCreate returns null the text stays in the field, so a person can fix it instead of typing it again.',
+                    },
+                ]}
+            />
         </div>
     );
 }

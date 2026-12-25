@@ -1,8 +1,9 @@
-import { formatMediaFileSize, toMediaViewerItem, type MediaLibraryItemLike } from '@ottabase/medialibrary';
+import { toMediaViewerItem, type MediaKind, type MediaLibraryItemLike } from '@ottabase/medialibrary';
 import { MediaLightboxProvider, MediaPreview, useMediaLightboxRegistration } from '@ottabase/medialibrary/react';
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
-import { IconPhoto, IconPlayerPlay, IconZoomIn } from '@tabler/icons-react';
+import { cn, Switch, ToggleGroup, ToggleGroupItem } from '@ottabase/ui';
+import { useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
 
 /**
  * "Quiet forms": five architecture photographs and one clip on light and shadow, all free to use
@@ -67,26 +68,6 @@ const DEMO_MEDIA_ITEMS: MediaLibraryItemLike[] = [
         height: 2400,
         publishedAt: '2025-12-15T05:24:16Z',
     }),
-    unsplashPhoto('photo-1602128110234-2d11c0aaadfe', {
-        id: 'courtyard-lisbon',
-        originalName: 'courtyard-lisbon.jpg',
-        title: 'Courtyard, Lisbon',
-        altText: 'Two round trees against a curved white wall with a single wooden door',
-        caption: 'Lisbon, Portugal. Photo by niklas schoenberger on Unsplash.',
-        fileSize: 332_829,
-        height: 2133,
-        publishedAt: '2020-10-08T03:41:41Z',
-    }),
-    unsplashPhoto('photo-1785997258233-8feb3adf7340', {
-        id: 'afternoon-passage',
-        originalName: 'afternoon-passage.jpg',
-        title: 'Afternoon passage',
-        altText: 'Low sun throwing a sharp diagonal shadow through a passage of pale stone panels',
-        caption: 'Park Galitskogo, Krasnodar. Photo by Igor Savelev on Unsplash.',
-        fileSize: 753_149,
-        height: 2400,
-        publishedAt: '2026-08-06T06:50:09Z',
-    }),
     {
         id: 'light-across-a-wall',
         purpose: 'media',
@@ -107,80 +88,169 @@ const DEMO_MEDIA_ITEMS: MediaLibraryItemLike[] = [
         width: 1280,
         height: 720,
     },
+    unsplashPhoto('photo-1602128110234-2d11c0aaadfe', {
+        id: 'courtyard-lisbon',
+        originalName: 'courtyard-lisbon.jpg',
+        title: 'Courtyard, Lisbon',
+        altText: 'Two round trees against a curved white wall with a single wooden door',
+        caption: 'Lisbon, Portugal. Photo by niklas schoenberger on Unsplash.',
+        fileSize: 332_829,
+        height: 2133,
+        publishedAt: '2020-10-08T03:41:41Z',
+    }),
+    unsplashPhoto('photo-1785997258233-8feb3adf7340', {
+        id: 'afternoon-passage',
+        originalName: 'afternoon-passage.jpg',
+        title: 'Afternoon passage',
+        altText: 'Low sun throwing a sharp diagonal shadow through a passage of pale stone panels',
+        caption: 'Park Galitskogo, Krasnodar. Photo by Igor Savelev on Unsplash.',
+        fileSize: 753_149,
+        height: 2400,
+        publishedAt: '2026-08-06T06:50:09Z',
+    }),
 ];
 
-function MediaTile({ item }: { item: MediaLibraryItemLike }) {
+/** The kinds that have no picture of their own, so what stands in for them can be seen. */
+function plainFile(originalName: string, title: string, mimeType: string, mediaKind: MediaKind): MediaLibraryItemLike {
+    return {
+        id: originalName,
+        purpose: 'media',
+        audience: 'public',
+        storageKey: `demo/${originalName}`,
+        url: `/demo/${originalName}`,
+        mimeType,
+        mediaKind,
+        status: 'ready',
+        originalName,
+        title,
+        fileSize: 48_200,
+    };
+}
+
+const PLAIN_FILES = [
+    plainFile('house-guide.pdf', 'House guide', 'application/pdf', 'document'),
+    plainFile('guest-list.csv', 'Guest list', 'text/csv', 'document'),
+    plainFile('rain-on-the-roof.mp3', 'Rain on the roof', 'audio/mpeg', 'audio'),
+    plainFile('press-kit.zip', 'Press kit', 'application/zip', 'archive'),
+];
+
+/** Where each piece hangs: one large, the film wide beside it, the rest around them. */
+const HANGING = ['col-span-2 row-span-2', '', '', 'col-span-2', 'sm:col-span-2', 'sm:col-span-2'];
+
+function Piece({ item, className }: { item: MediaLibraryItemLike; className?: string }) {
     const viewerItem = toMediaViewerItem(item);
     const { open } = useMediaLightboxRegistration(item.id, viewerItem);
 
     return (
-        <Card className="overflow-hidden rounded-xl border-border/60 shadow-none transition-colors duration-normal hover:border-border">
-            <button
-                type="button"
-                onClick={open}
-                aria-label={`Open ${item.title || item.originalName} in lightbox`}
-                className="block aspect-[4/5] w-full cursor-zoom-in overflow-hidden bg-muted/40 [&_video]:object-[12%_50%]"
-            >
-                <MediaPreview item={viewerItem} mode="tile" />
-            </button>
-            <CardContent className="space-y-3 p-4">
-                <div className="space-y-1">
-                    <p className="truncate text-sm font-medium">{item.title || item.originalName}</p>
-                    <p className="text-xs text-muted-foreground capitalize">
-                        {item.mediaKind} · {formatMediaFileSize(item.fileSize)}
-                    </p>
-                </div>
-                <Button onClick={open} variant="outline" size="sm" className="w-full">
-                    <IconZoomIn className="mr-2 h-4 w-4" />
-                    Open in lightbox
-                </Button>
-            </CardContent>
-        </Card>
+        <button
+            type="button"
+            onClick={open}
+            aria-label={`Open ${item.title}`}
+            className={cn(
+                'group/piece relative cursor-zoom-in overflow-hidden rounded-lg bg-muted text-left',
+                className,
+            )}
+        >
+            <span className="absolute inset-0 transition-transform duration-slow ease-theme group-hover/piece:scale-[1.03] [&_video]:object-[12%_50%]">
+                <MediaPreview
+                    item={viewerItem}
+                    mode="tile"
+                    className="!rounded-none"
+                    sizes="(min-width: 1024px) 480px, 60vw"
+                />
+            </span>
+            <span className="pointer-events-none absolute inset-x-2 bottom-2 flex justify-end opacity-0 transition-opacity duration-normal ease-theme group-hover/piece:opacity-100 group-focus-visible/piece:opacity-100">
+                <span className="max-w-full truncate rounded-md bg-popover px-2.5 py-1.5 text-xs font-medium text-popover-foreground shadow-sm">
+                    {item.title}
+                </span>
+            </span>
+        </button>
     );
 }
 
 export function MediaLibraryDemoPage() {
+    const [variant, setVariant] = useState<'immersive' | 'default'>('immersive');
+    const [loop, setLoop] = useState(true);
+    const code = `<MediaLightboxProvider${variant === 'immersive' ? ' variant="immersive"' : ''}${loop ? '' : ' loop={false}'}>
+    {items.map((item) => <Piece key={item.id} item={item} />)}
+</MediaLightboxProvider>
+
+function Piece({ item }) {
+    const { open } = useMediaLightboxRegistration(item.id, item);
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="Media Library"
-                description={
+        <button onClick={open}>
+            <MediaPreview item={item} mode="tile" />
+        </button>
+    );
+}`;
+
+    return (
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="Pictures, films, sound and papers, each shown at its best, and a dark room to look at them in one by one." />
+
+            <Stage
+                title="Open one, then use the arrow keys"
+                description="Click a photograph again to zoom in on it. On a phone, swipe and pinch."
+                className="block p-3 sm:p-4"
+                bleed
+                code={code}
+                controls={
                     <>
-                        Viewer and lightbox primitives from <code>@ottabase/medialibrary</code>, running without
-                        authenticated APIs.
+                        <StageControl label="Viewer">
+                            <ToggleGroup
+                                type="single"
+                                value={variant}
+                                onValueChange={(value) => value && setVariant(value as typeof variant)}
+                                aria-label="Viewer"
+                            >
+                                <ToggleGroupItem value="immersive">Dark room</ToggleGroupItem>
+                                <ToggleGroupItem value="default">With details</ToggleGroupItem>
+                            </ToggleGroup>
+                        </StageControl>
+                        <StageControl label="Go round again at the end" htmlFor="media-loop">
+                            <Switch id="media-loop" checked={loop} onCheckedChange={setLoop} />
+                        </StageControl>
                     </>
                 }
+            >
+                <MediaLightboxProvider key={`${variant}-${loop}`} variant={variant} loop={loop} showMetadata>
+                    <div className="grid auto-rows-[9rem] grid-cols-2 gap-2 sm:auto-rows-[12rem] sm:grid-cols-4 sm:gap-3">
+                        {DEMO_MEDIA_ITEMS.map((item, index) => (
+                            <Piece key={item.id} item={item} className={HANGING[index]} />
+                        ))}
+                    </div>
+                </MediaLightboxProvider>
+            </Stage>
+
+            <Stage
+                title="Files with no picture"
+                description="Each still says what it is at a glance."
+                code={'<MediaPreview item={file} mode="tile" />'}
+                className="grid grid-cols-2 gap-3 sm:grid-cols-4"
+            >
+                {PLAIN_FILES.map((item) => (
+                    <div key={item.id} className="h-44 w-full min-w-0">
+                        <MediaPreview item={toMediaViewerItem(item)} mode="tile" />
+                    </div>
+                ))}
+            </Stage>
+
+            <Facts
+                items={[
+                    {
+                        title: 'The library is next door',
+                        text: 'Signed in, the same tiles and viewer make up the media library, with search, uploads and quarantine.',
+                    },
+                    {
+                        title: 'Films show a frame',
+                        text: 'With no poster of its own a film shows its first frame and its length, and runs when you point at it.',
+                    },
+                    {
+                        title: 'A link can open it',
+                        text: 'syncWithUrl puts the open piece in the address, so a link leads straight to it.',
+                    },
+                ]}
             />
-
-            <div className="flex flex-wrap gap-2">
-                <Badge variant="outline">
-                    <IconPhoto className="mr-1 h-3.5 w-3.5" />
-                    Image preview
-                </Badge>
-                <Badge variant="outline">
-                    <IconPlayerPlay className="mr-1 h-3.5 w-3.5" />
-                    Video preview
-                </Badge>
-            </div>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Interactive Gallery</CardTitle>
-                    <CardDescription>
-                        Quiet forms: five photographs and a short clip on light and architecture. Open any piece in the
-                        lightbox, then move through the set with the arrow keys; zoom works on the photographs.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <MediaLightboxProvider variant="immersive" showMetadata>
-                        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                            {DEMO_MEDIA_ITEMS.map((item) => (
-                                <MediaTile key={item.id} item={item} />
-                            ))}
-                        </div>
-                    </MediaLightboxProvider>
-                </CardContent>
-            </Card>
         </div>
     );
 }

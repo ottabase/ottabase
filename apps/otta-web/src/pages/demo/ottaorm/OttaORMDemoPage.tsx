@@ -1,325 +1,249 @@
+/**
+ * OttaORM demo: a list that is really saved, pages that are fetched before they are asked for, and what the server says
+ * no to. The requests beside each are the ones being made.
+ */
 import { useSession } from '@/lib/auth';
-import { createModelHooks, useApiMutation } from '@ottabase/ottaorm/client';
-import {
-    Button,
-    Card,
-    CardContent,
-    CardHeader,
-    CardTitle,
-    Input,
-    NativeSelect,
-    NativeSelectOption,
-} from '@ottabase/ui';
+import { isApiClientError, useApiClient, type ApiClientRequestOptions } from '@ottabase/ottaorm/client';
+import { Button, Empty, EmptyContent, EmptyDescription, EmptyIcon, EmptyTitle, StatusChip } from '@ottabase/ui';
+import { Link } from '@tanstack/react-router';
+import { Database } from 'lucide-react';
 import { useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage } from '../Stage';
+import { PostPages } from './PostPages';
+import { Requests, WatchRequests } from './Requests';
+import { TodoList, TodoTally } from './TodoList';
 
-// ============================================================
-// App-specific model types (defined per-app)
-// ============================================================
-
-interface User {
-    id: string;
-    name: string | null;
-    email: string;
+function Todos() {
+    return (
+        <WatchRequests>
+            <Stage
+                title="A list that saves itself"
+                description="Add something and tick it off. The hooks do the asking, the caching and the asking again."
+                bleed
+                className="bg-card"
+                code={[
+                    "import { createModelHooks } from '@ottabase/ottaorm/client';",
+                    '',
+                    "const todos = createModelHooks<Todo>({ entityName: 'todos' });",
+                    '',
+                    "const { data } = todos.useList({ orderBy: 'createdAt' });",
+                    'const create = todos.useCreate();',
+                    'const update = todos.useUpdate();',
+                    'const remove = todos.useDelete();',
+                    '',
+                    "create.mutate({ title: 'Water the ferns' });",
+                    'update.mutate({ id, data: { completed: true } });',
+                ].join('\n')}
+                controls={<TodoTally />}
+            >
+                <div className="grid lg:h-96 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+                    <TodoList />
+                    <Requests className="max-lg:h-56 max-lg:border-t lg:border-l" />
+                </div>
+            </Stage>
+        </WatchRequests>
+    );
 }
 
-interface Post {
-    id: string;
-    title: string;
-    content: string | null;
-    published: boolean;
-    authorId: string;
+function Posts() {
+    return (
+        <WatchRequests>
+            <Stage
+                title="Here before you ask"
+                description="Rest the pointer on a title and its post is fetched. Open it and there is nothing left to wait for."
+                bleed
+                className="bg-card"
+                code={[
+                    "const posts = createModelHooks<Post>({ entityName: 'posts' });",
+                    '',
+                    "const { data, fetchNextPage, hasNextPage } = posts.useInfiniteList({ orderBy: 'createdAt' }, 4);",
+                    'const { prefetchDetail } = posts.usePrefetch();',
+                    '',
+                    '<button onPointerEnter={() => prefetchDetail(post.id)}>{post.title}</button>',
+                ].join('\n')}
+            >
+                <div className="grid lg:min-h-64 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+                    <PostPages />
+                    <Requests className="max-lg:h-48 max-lg:border-t lg:border-l" />
+                </div>
+            </Stage>
+        </WatchRequests>
+    );
 }
 
-// ============================================================
-// Create query hooks for this app's models
-// Uses /api/ottaorm/{entityName} automatically via generic CRUD handler
-// ============================================================
+// ── No, and why ──────────────────────────────────────────────
 
-const userHooks = createModelHooks<User>({ entityName: 'users' });
-const postHooks = createModelHooks<Post>({ entityName: 'posts' });
+const REFUSALS: { ask: string; why: string; path: string; options?: ApiClientRequestOptions }[] = [
+    {
+        ask: 'Read everyone’s accounts',
+        why: 'The User model closes the general route. People reach their own account through /api/users/me.',
+        path: '/api/ottaorm/users',
+    },
+    {
+        ask: 'Save a todo with no title',
+        why: 'The rule is in the model, so a form, a script and an agent all meet it.',
+        path: '/api/ottaorm/todos',
+        options: { method: 'POST', body: { title: '' } },
+    },
+    {
+        ask: 'Write a field it does not have',
+        why: 'Only fields the model marks as editable can be written.',
+        path: '/api/ottaorm/todos',
+        options: { method: 'POST', body: { title: 'Water the ferns', colour: 'green' } },
+    },
+    {
+        ask: 'Open a record that is not yours',
+        why: 'Missing and not yours get the same answer, so nobody can go looking for ids.',
+        path: '/api/ottaorm/todos/somebody-elses',
+    },
+];
 
-// ============================================================
-// Component
-// ============================================================
-
-export function OttaORMDemoPage() {
-    const { isAuthenticated, isInitialized, isLoading: authLoading } = useSession();
-    const [newUserName, setNewUserName] = useState('');
-    const [newUserEmail, setNewUserEmail] = useState('');
-    const [newPostTitle, setNewPostTitle] = useState('');
-    const [selectedUserId, setSelectedUserId] = useState('');
-    // Do not start privileged queries from the persisted browser snapshot. The
-    // root session bootstrap must first confirm that snapshot with the server.
-    const canUseCrud = isInitialized && isAuthenticated && !authLoading;
-
-    // TanStack Query hooks - automatic caching, loading states, and refetching
-    const {
-        data: users = [],
-        isLoading: usersLoading,
-        error: usersError,
-    } = userHooks.useList(undefined, { enabled: canUseCrud });
-
-    const {
-        data: posts = [],
-        isLoading: postsLoading,
-        error: postsError,
-    } = postHooks.useList(undefined, { enabled: canUseCrud });
-
-    // Database initialization mutation
-    const initDb = useApiMutation<{ success: boolean }>({
-        endpoint: '/api/ottaorm/init',
-        method: 'POST',
-        invalidateKeys: [['users'], ['posts']],
-    });
-
-    // User mutations with automatic cache invalidation
-    const createUser = userHooks.useCreate();
-    const deleteUser = userHooks.useDelete();
-
-    // Post mutations with automatic cache invalidation
-    const createPost = postHooks.useCreate();
-    const deletePost = postHooks.useDelete();
-
-    // Combined loading/error states
-    const error = usersError?.message || postsError?.message || initDb.error?.message;
-
-    // Check if DB is initialized (has any data or init succeeded)
-    const dbReady = initDb.isSuccess || users.length > 0 || posts.length > 0;
-
-    const handleAddUser = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!canUseCrud) return;
-        if (!newUserName.trim() || !newUserEmail.trim()) return;
-
-        await createUser.mutateAsync({
-            name: newUserName,
-            email: newUserEmail,
-        });
-        setNewUserName('');
-        setNewUserEmail('');
+function Refusals() {
+    const api = useApiClient();
+    const [asked, setAsked] = useState<number | null>(null);
+    const [answer, setAnswer] = useState<{ status: number; body: string } | null>(null);
+    const ask = async (index: number) => {
+        const { path, options } = REFUSALS[index];
+        setAsked(index);
+        setAnswer(null);
+        try {
+            const body = await api(path, options);
+            setAnswer({ status: 200, body: JSON.stringify(body, null, 4) });
+        } catch (error) {
+            if (!isApiClientError(error)) return setAnswer({ status: 0, body: String(error) });
+            const { code, message, fieldErrors, hint } = error;
+            setAnswer({ status: error.status, body: JSON.stringify({ code, message, fieldErrors, hint }, null, 4) });
+        }
     };
-
-    const handleAddPost = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!canUseCrud) return;
-        if (!newPostTitle.trim() || !selectedUserId) return;
-
-        await createPost.mutateAsync({
-            title: newPostTitle,
-            authorId: selectedUserId,
-            content: 'Sample post content',
-        });
-        setNewPostTitle('');
-    };
+    const request = asked === null ? null : REFUSALS[asked];
 
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="OttaORM"
-                description="Class-based Drizzle models with TanStack Query - automatic caching, loading states, and optimistic updates"
-            />
-
-            {error ? (
-                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                    {error}
-                </div>
-            ) : null}
-
-            {!canUseCrud ? (
-                <div className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning">
-                    Sign in to enable OttaORM CRUD requests in this demo.
-                </div>
-            ) : null}
-
-            {canUseCrud && !dbReady && !error ? (
-                <div className="rounded-xl bg-muted/40 p-4">
-                    <p className="mb-3 text-sm text-muted-foreground">
-                        Database not initialized. Click below to set up tables.
+        <Stage
+            title="What the server says no to"
+            description="Rules sit on the model, behind the API. Ask for something you should not get."
+            bleed
+            className="bg-card"
+            code={[
+                'export class Todo extends BaseModel {',
+                "    static entity = 'todos';",
+                '    static table = todosTable;',
+                '',
+                '    protected static fields = {',
+                '        title: {',
+                "            type: 'string',",
+                '            editable: true,',
+                "            validation: { rules: 'required', messages: { required: 'Title is required' } },",
+                '        },',
+                "        createdAt: { type: 'date', editable: false },",
+                '    };',
+                '}',
+            ].join('\n')}
+        >
+            <div className="grid lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)]">
+                <ul>
+                    {REFUSALS.map(({ ask: text, why }, index) => (
+                        <li key={text} className="border-b last:border-b-0 max-lg:last:border-b">
+                            <button
+                                type="button"
+                                aria-pressed={asked === index}
+                                onClick={() => void ask(index)}
+                                className="flex w-full flex-col gap-0.5 px-5 py-4 text-left transition-colors duration-fast ease-theme -outline-offset-2 hover:bg-muted aria-pressed:bg-accent"
+                            >
+                                <span className="text-sm font-medium">{text}</span>
+                                <span className="text-pretty text-sm text-muted-foreground">{why}</span>
+                            </button>
+                        </li>
+                    ))}
+                </ul>
+                <div
+                    data-brand-scope="terminal"
+                    aria-live="polite"
+                    className="flex min-h-56 min-w-0 flex-col bg-background font-mono text-[0.8125rem] text-foreground lg:border-l"
+                >
+                    <p className="flex min-h-11 items-center justify-between gap-3 border-b px-4 text-muted-foreground">
+                        <span className="truncate">
+                            {request
+                                ? `${request.options?.method ?? 'GET'} ${request.path.replace('/api/ottaorm', '')}`
+                                : 'The answer'}
+                        </span>
+                        {answer && (
+                            <StatusChip tone={answer.status >= 400 || !answer.status ? 'red' : 'green'}>
+                                {answer.status || 'Failed'}
+                            </StatusChip>
+                        )}
                     </p>
-                    <Button
-                        onClick={() => {
-                            const searchParams = new URLSearchParams(window.location.search);
-                            const secret = searchParams.get('secret');
-                            initDb.mutate(secret ? { secret } : {});
-                        }}
-                        disabled={initDb.isPending}
+                    <div
+                        key={asked}
+                        className="whitespace-pre-wrap break-words p-4 leading-relaxed duration-normal ease-theme motion-safe:animate-in motion-safe:fade-in-0"
                     >
-                        {initDb.isPending ? 'Initializing...' : 'Initialize Database'}
-                    </Button>
+                        {answer?.body ??
+                            (request ? '…' : <span className="text-muted-foreground">Pick a question</span>)}
+                    </div>
                 </div>
-            ) : null}
+            </div>
+        </Stage>
+    );
+}
 
-            {dbReady ? (
-                <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center justify-between text-[0.9375rem] font-semibold">
-                                Users
-                                {usersLoading && (
-                                    <span className="text-xs font-normal text-muted-foreground">Loading...</span>
-                                )}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <form onSubmit={handleAddUser} className="space-y-2">
-                                <Input
-                                    value={newUserName}
-                                    onChange={(e) => setNewUserName(e.target.value)}
-                                    placeholder="Name..."
-                                    disabled={createUser.isPending}
-                                />
-                                <Input
-                                    type="email"
-                                    value={newUserEmail}
-                                    onChange={(e) => setNewUserEmail(e.target.value)}
-                                    placeholder="Email..."
-                                    disabled={createUser.isPending}
-                                />
-                                <Button
-                                    type="submit"
-                                    disabled={createUser.isPending || !newUserName.trim() || !newUserEmail.trim()}
-                                    className="w-full"
-                                >
-                                    {createUser.isPending ? 'Adding...' : 'Add User'}
-                                </Button>
-                            </form>
+export function OttaORMDemoPage() {
+    const { isAuthenticated, isInitialized, isLoading } = useSession();
+    // The snapshot kept in the browser may be out of date: ask for nothing until the server has confirmed the session
+    const canAsk = isInitialized && isAuthenticated && !isLoading;
 
-                            <div className="space-y-2">
-                                {users.length === 0 ? (
-                                    <div className="rounded-lg bg-background p-8 text-center ring-1 ring-border">
-                                        <p className="text-sm text-muted-foreground">No users yet. Add one above!</p>
-                                    </div>
-                                ) : (
-                                    users.map((user, index) => (
-                                        <div
-                                            key={user.id || `user-${index}`}
-                                            className="rounded-lg bg-background p-4 ring-1 ring-border"
-                                        >
-                                            <div className="flex items-start justify-between gap-2">
-                                                <div>
-                                                    <p className="font-medium">{user.name || '(No name)'}</p>
-                                                    <p className="text-sm text-muted-foreground">
-                                                        {user.email || '(No email)'}
-                                                    </p>
-                                                </div>
-                                                <Button
-                                                    onClick={() => deleteUser.mutate(user.id)}
-                                                    disabled={deleteUser.isPending}
-                                                    variant="destructive"
-                                                    size="sm"
-                                                >
-                                                    Delete
-                                                </Button>
-                                            </div>
-                                        </div>
-                                    ))
-                                )}
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="flex items-center justify-between text-[0.9375rem] font-semibold">
-                                Posts
-                                {postsLoading && (
-                                    <span className="text-xs font-normal text-muted-foreground">Loading...</span>
-                                )}
-                            </CardTitle>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <form onSubmit={handleAddPost} className="space-y-2">
-                                <NativeSelect
-                                    value={selectedUserId}
-                                    onChange={(e) => setSelectedUserId(e.target.value)}
-                                    disabled={createPost.isPending || users.length === 0}
-                                    aria-label="Select post author"
-                                    wrapperClassName="w-full"
-                                >
-                                    {[
-                                        <NativeSelectOption key="_placeholder" value="">
-                                            Select author...
-                                        </NativeSelectOption>,
-                                        ...users.map((user, index) => (
-                                            <NativeSelectOption key={user.id || `opt-${index}`} value={user.id}>
-                                                {user.name ||
-                                                    user.email ||
-                                                    (user.id ? `User ${user.id.substring(0, 8)}` : 'Unknown User')}
-                                            </NativeSelectOption>
-                                        )),
-                                    ]}
-                                </NativeSelect>
-                                <Input
-                                    value={newPostTitle}
-                                    onChange={(e) => setNewPostTitle(e.target.value)}
-                                    placeholder="Post title..."
-                                    disabled={createPost.isPending}
-                                />
-                                <Button
-                                    type="submit"
-                                    disabled={createPost.isPending || !newPostTitle.trim() || !selectedUserId}
-                                    className="w-full"
-                                >
-                                    {createPost.isPending ? 'Adding...' : 'Add Post'}
-                                </Button>
-                            </form>
-
-                            <div className="space-y-2">
-                                {posts.length === 0 ? (
-                                    <div className="rounded-lg bg-background p-8 text-center ring-1 ring-border">
-                                        <p className="text-sm text-muted-foreground">
-                                            No posts yet. Create users first, then add posts!
-                                        </p>
-                                    </div>
-                                ) : (
-                                    posts.map((post, index) => (
-                                        <div
-                                            key={post.id || `post-${index}`}
-                                            className="rounded-lg bg-background p-4 ring-1 ring-border"
-                                        >
-                                            <div className="flex items-start justify-between gap-2">
-                                                <div>
-                                                    <p className="font-medium">{post.title}</p>
-                                                    <p className="text-sm text-muted-foreground">
-                                                        By:{' '}
-                                                        {users.find((u) => u.id === post.authorId)?.name || 'Unknown'}
-                                                    </p>
-                                                </div>
-                                                <Button
-                                                    onClick={() => deletePost.mutate(post.id)}
-                                                    disabled={deletePost.isPending}
-                                                    variant="destructive"
-                                                    size="sm"
-                                                >
-                                                    Delete
-                                                </Button>
-                                            </div>
-                                        </div>
-                                    ))
-                                )}
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
-            ) : null}
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">TanStack Query Benefits</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <ul className="list-inside list-disc space-y-1 text-sm text-muted-foreground">
-                        <li>Automatic caching - data is cached and reused across components</li>
-                        <li>Background refetching - data stays fresh automatically</li>
-                        <li>Loading states - no manual loading state management</li>
-                        <li>Error handling - built-in error boundaries support</li>
-                        <li>Optimistic updates - instant UI feedback (configurable)</li>
-                        <li>Request deduplication - multiple components share the same request</li>
-                        <li>DevTools - inspect queries and cache in the floating panel (bottom-left)</li>
-                    </ul>
-                </CardContent>
-            </Card>
+    return (
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="A class for each table, holding its fields, its rules and its words. The API, the hooks, the forms and the tables all come from it." />
+            {canAsk ? (
+                <>
+                    <Todos />
+                    <Posts />
+                    <Refusals />
+                </>
+            ) : isInitialized && !isLoading ? (
+                <Empty className="rounded-2xl border bg-background py-16">
+                    <EmptyIcon>
+                        <Database />
+                    </EmptyIcon>
+                    <EmptyTitle>Sign in to try it on real tables</EmptyTitle>
+                    <EmptyDescription>What you write here is saved, and belongs to you.</EmptyDescription>
+                    <EmptyContent>
+                        <Button asChild>
+                            <Link to="/login">Sign in</Link>
+                        </Button>
+                    </EmptyContent>
+                </Empty>
+            ) : (
+                <div className="h-96 rounded-2xl border bg-background" aria-hidden="true" />
+            )}
+            <Facts
+                items={[
+                    {
+                        title: 'One class, once',
+                        text: 'Fields, validation, defaults and labels live on the model. Nothing repeats them in the API or in the form.',
+                    },
+                    {
+                        title: 'Rows know their owner',
+                        text: 'Every request carries the person and the workspace, and the model filters by them without being asked.',
+                    },
+                    {
+                        title: 'Many readers, one request',
+                        text: 'Two parts that want the same list share the answer. A write refreshes everything that read it.',
+                    },
+                    {
+                        title: 'Retries only when it helps',
+                        text: 'A timeout is tried again, at most twice. A no from the server is taken as a no.',
+                    },
+                    {
+                        title: 'Cleared at the door',
+                        text: 'Change the account or the workspace and the cache starts empty, so nobody sees the last one’s rows.',
+                    },
+                    {
+                        title: 'Behaviour goes on it too',
+                        text: 'await todo.complete(), await Todo.incomplete(). The verbs of the app are methods, not scattered queries.',
+                    },
+                ]}
+            />
         </div>
     );
 }

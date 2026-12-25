@@ -1,483 +1,440 @@
-// ============================================================
-// DataTable Demo Page
-// ============================================================
-// Demonstrates @ottabase/ui-datatable with the Todo model
-// ============================================================
-
-import type { DataTableBulkAction, DataTablePaginationState, DataTableSortingState } from '@ottabase/ui-datatable';
-import { useDataTable } from '@ottabase/ui-datatable';
+/**
+ * Data table demo: one list of invoices, first held in the browser, then asked for a page at a time.
+ */
+import {
+    ConfirmDialog,
+    DataList,
+    DataListItem,
+    DataListLabel,
+    DataListValue,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetHeader,
+    SheetTitle,
+    StatusChip,
+    Switch,
+    ToggleGroup,
+    ToggleGroupItem,
+    type Tone,
+} from '@ottabase/ui';
+import {
+    useDataTable,
+    type DataTableBulkAction,
+    type DataTablePaginationState,
+    type DataTableSortingState,
+} from '@ottabase/ui-datatable';
 import { actionsColumn, createColumns, DataTable, selectColumn } from '@ottabase/ui-datatable/react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
-import { CheckCircle2, Edit2, Info, Trash2, X, XCircle } from 'lucide-react';
-import { createContext, useCallback, useContext, useState } from 'react';
+import { formatDateForUser } from '@ottabase/utils/timezone';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { Check, CheckCheck, ReceiptText, Trash2 } from 'lucide-react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
+import { askServer, INVOICES, type Invoice } from './invoices';
 
-// ── Shared info message context ──────────────────────────────
+const STATUS: Record<Invoice['status'], { label: string; tone: Tone }> = {
+    paid: { label: 'Paid', tone: 'green' },
+    due: { label: 'Due', tone: 'neutral' },
+    late: { label: 'Late', tone: 'red' },
+    draft: { label: 'Draft', tone: 'smoke' },
+};
 
-const TableMessageContext = createContext<{
-    message: string | null;
-    showMessage: (msg: string) => void;
-    clearMessage: () => void;
-}>({ message: null, showMessage: () => {}, clearMessage: () => {} });
+const money = (amount: number) =>
+    new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(amount);
 
-/** Info bar that shows "Table said: ..." messages */
-function TableInfoBar() {
-    const { message, clearMessage } = useContext(TableMessageContext);
-    if (!message) return null;
-
-    return (
-        <div className="flex items-center gap-2 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-sm text-foreground animate-in fade-in slide-in-from-top-1">
-            <Info className="h-4 w-4 shrink-0 text-primary" />
-            <span className="flex-1">
-                <span className="font-medium text-muted-foreground">Table said: </span>
-                {message}
-            </span>
-            <button
-                onClick={clearMessage}
-                className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground"
-                aria-label="Dismiss"
-            >
-                <X className="h-3.5 w-3.5" />
-            </button>
-        </div>
-    );
-}
-
-// ── Mock Todo type ───────────────────────────────────────────
-
-interface Todo {
-    id: string;
-    title: string;
-    completed: boolean;
-    priority: 'low' | 'medium' | 'high';
-    assignee: string;
-    createdAt: string;
-    [key: string]: unknown;
-}
-
-// ── Mock data ────────────────────────────────────────────────
-
-const MOCK_TODOS: Todo[] = Array.from({ length: 42 }, (_, i) => ({
-    id: `todo-${i + 1}`,
-    title: [
-        'Set up CI/CD pipeline',
-        'Write unit tests for auth module',
-        'Review PR #235',
-        'Update documentation',
-        'Fix timezone bug in scheduler',
-        'Add dark mode support',
-        'Optimize database queries',
-        'Migrate to TanStack Router',
-        'Implement file upload',
-        'Design landing page',
-    ][i % 10],
-    completed: i % 3 === 0,
-    priority: (['low', 'medium', 'high'] as const)[i % 3],
-    assignee: ['Alice', 'Bob', 'Charlie', 'Diana'][i % 4],
-    createdAt: new Date(2026, 0, 1 + i).toISOString(),
-}));
-
-// ── Column definitions ───────────────────────────────────────
-
-const todoColumns = createColumns<Todo>([
+const invoiceColumns = createColumns<Invoice>([
     {
-        key: 'title',
-        header: 'Title',
+        key: 'customer',
+        header: 'Customer',
         sortable: true,
-        filterable: true,
+        cell: ({ row }) => <span className="font-medium">{row.customer}</span>,
     },
     {
-        key: 'completed',
+        key: 'id',
+        header: 'Invoice',
+        sortable: true,
+        cell: ({ row }) => <span className="font-mono text-xs text-muted-foreground">{row.id}</span>,
+    },
+    {
+        key: 'status',
         header: 'Status',
         sortable: true,
-        width: 100,
-        cell: ({ value }) =>
-            value ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground ring-1 ring-border">
-                    <CheckCircle2 className="h-3 w-3 text-success" /> Done
-                </span>
-            ) : (
-                <span className="inline-flex items-center gap-1 rounded-full bg-background px-2 py-0.5 text-xs font-medium text-muted-foreground ring-1 ring-border">
-                    <XCircle className="h-3 w-3" /> Pending
-                </span>
-            ),
+        cell: ({ row }) => <StatusChip tone={STATUS[row.status].tone}>{STATUS[row.status].label}</StatusChip>,
     },
-    {
-        key: 'priority',
-        header: 'Priority',
-        sortable: true,
-        width: 100,
-        cell: ({ value }) => {
-            const colors: Record<string, string> = {
-                high: 'bg-destructive/10 text-destructive',
-                medium: 'bg-warning/10 text-warning',
-                low: 'bg-info/10 text-info',
-            };
-            return (
-                <span
-                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium capitalize ${colors[value as string] ?? ''}`}
-                >
-                    {String(value)}
-                </span>
-            );
-        },
-    },
-    {
-        key: 'assignee',
-        header: 'Assignee',
-        sortable: true,
-        filterable: true,
-        width: 120,
-    },
-    {
-        key: 'createdAt',
-        header: 'Created',
-        sortable: true,
-        format: 'date',
-        width: 120,
-    },
+    { key: 'issuedAt', header: 'Issued', sortable: true, format: 'date' },
+    { key: 'country', header: 'Country', sortable: true, visible: false },
+    { key: 'amount', header: 'Amount', sortable: true, format: 'currency' },
 ]);
 
-// ── Demo Component ───────────────────────────────────────────
+type Shown = 'rows' | 'loading' | 'empty';
 
-export function DataTableDemoPage() {
-    // Track which demo is active
-    const [activeDemo, setActiveDemo] = useState<'basic' | 'selection' | 'server' | 'compact'>('basic');
+function InBrowser() {
+    const [invoices, setInvoices] = useState(INVOICES);
+    const [shown, setShown] = useState<Shown>('rows');
+    const [compact, setCompact] = useState(false);
+    const [opened, setOpened] = useState<Invoice | null>(null);
+    const [doomed, setDoomed] = useState<Invoice[]>([]);
 
-    // Shared info message state
-    const [message, setMessage] = useState<string | null>(null);
-    const showMessage = useCallback((msg: string) => setMessage(msg), []);
-    const clearMessage = useCallback(() => setMessage(null), []);
+    // Rows that just changed light up for a moment
+    const [flash, setFlash] = useState<ReadonlySet<string>>(new Set());
+    const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+    const markPaid = useCallback((rows: Invoice[]) => {
+        const ids = new Set(rows.map((row) => row.id));
+        setInvoices((all) => all.map((row) => (ids.has(row.id) ? { ...row, status: 'paid' as const } : row)));
+        setFlash(ids);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => setFlash(new Set()), 2000);
+    }, []);
 
-    return (
-        <div className="flex min-h-[calc(100vh-10rem)] flex-col gap-8">
-            <DemoPageHeader
-                title="DataTable"
-                description="Advanced data table built on TanStack Table v8. Supports sorting, pagination, column visibility, row selection, bulk actions, and server-side integration with OttaORM."
-            />
-
-            {/* Demo Tabs */}
-            <div className="inline-flex flex-wrap gap-1 rounded-lg bg-muted/40 p-0.5">
-                {(['basic', 'selection', 'server', 'compact'] as const).map((tab) => (
-                    <button
-                        key={tab}
-                        onClick={() => setActiveDemo(tab)}
-                        className={`rounded-md px-3 py-1.5 text-sm font-medium capitalize transition-colors duration-normal ${
-                            activeDemo === tab
-                                ? 'bg-background text-foreground ring-1 ring-border'
-                                : 'text-muted-foreground hover:text-foreground'
-                        }`}
-                    >
-                        {tab === 'server' ? 'Server-Side' : tab}
-                    </button>
-                ))}
-            </div>
-
-            {/* Info bar — shows messages from table interactions */}
-            <TableMessageContext.Provider value={{ message, showMessage, clearMessage }}>
-                <TableInfoBar />
-
-                {/* Demo Content */}
-                {activeDemo === 'basic' && <BasicDemo />}
-                {activeDemo === 'selection' && <SelectionDemo />}
-                {activeDemo === 'server' && <ServerSideDemo />}
-                {activeDemo === 'compact' && <CompactDemo />}
-            </TableMessageContext.Provider>
-
-            {/* Code Example */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Usage Example</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <pre className="overflow-x-auto rounded-lg bg-background p-4 text-sm text-foreground ring-1 ring-border">
-                        <code>{`import { useDataTable } from '@ottabase/ui-datatable';
-import { DataTable, createColumns, actionsColumn, selectColumn } from '@ottabase/ui-datatable/react';
-
-// 1. Define columns declaratively
-const columns = createColumns<TodoType>([
-    { key: 'title', header: 'Title', sortable: true },
-    { key: 'completed', header: 'Done', format: 'boolean' },
-    { key: 'createdAt', header: 'Created', format: 'datetime', sortable: true },
-]);
-
-// 2. Create the table instance
-const { table } = useDataTable({
-    data: todos,
-    columns: [selectColumn(), ...columns, actionsColumn([
-        { label: 'Edit', onClick: (row) => openEdit(row) },
-        { label: 'Delete', variant: 'destructive', onClick: (row) => remove(row.id) },
-    ])],
-    enableRowSelection: true,
-});
-
-// 3. Render
-return (
-    <DataTable
-        table={table}
-        onRowClick={(row) => navigate(\`/todos/\${row.id}\`)}
-        showPagination
-        showColumnVisibility
-    />
-);
-
-// ── Server-side with OttaORM ─────────────────
-import { useServerTable } from '@ottabase/ui-datatable';
-
-const { table, isLoading, pagination, setSearchQuery } = useServerTable({
-    entityName: 'todos',
-    columns,
-    perPage: 20,
-    defaultSort: 'createdAt',
-});
-
-return (
-    <DataTable
-        table={table}
-        isLoading={isLoading}
-        pagination={pagination}
-        onSearchChange={setSearchQuery}
-    />
-);`}</code>
-                    </pre>
-                </CardContent>
-            </Card>
-
-            {/* Features */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Features</CardTitle>
-                </CardHeader>
-                <CardContent>
-                    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                        <FeatureItem
-                            title="TanStack Table v8"
-                            description="Headless-first, fully typed, framework-agnostic table core"
-                        />
-                        <FeatureItem
-                            title="Server-Side Integration"
-                            description="useServerTable hook integrates with OttaORM's CRUD API for sort/filter/paginate"
-                        />
-                        <FeatureItem
-                            title="Column Visibility"
-                            description="Toggle columns on/off via dropdown — state persists across renders"
-                        />
-                        <FeatureItem
-                            title="Row Selection"
-                            description="Checkbox-based multi-select with bulk action toolbar"
-                        />
-                        <FeatureItem
-                            title="Declarative Columns"
-                            description="createColumns() helper with format presets: date, boolean, currency, badge, etc."
-                        />
-                        <FeatureItem
-                            title="Theme-Aware"
-                            description="Uses CSS variables from @ottabase/ui — light/dark mode ready"
-                        />
-                    </div>
-                </CardContent>
-            </Card>
-        </div>
+    const columns = useMemo(
+        () => [
+            selectColumn<Invoice>(),
+            ...invoiceColumns,
+            actionsColumn<Invoice>([
+                {
+                    label: 'Mark as paid',
+                    icon: Check,
+                    disabled: (row) => row.status === 'paid',
+                    onClick: (row) => markPaid([row]),
+                },
+                { label: 'Delete', icon: Trash2, variant: 'destructive', onClick: (row) => setDoomed([row]) },
+            ]),
+        ],
+        [markPaid],
     );
-}
-
-// ── Basic Demo ───────────────────────────────────────────────
-
-function BasicDemo() {
-    const { showMessage } = useContext(TableMessageContext);
-
-    const columns = [
-        ...todoColumns,
-        actionsColumn<Todo>([
-            { label: 'Edit', icon: Edit2, onClick: (row) => showMessage(`Edit: ${row.title}`) },
-            {
-                label: 'Delete',
-                icon: Trash2,
-                variant: 'destructive',
-                onClick: (row) => showMessage(`Delete: ${row.id}`),
-            },
-        ]),
-    ];
-
-    const { table } = useDataTable<Todo>({
-        data: MOCK_TODOS,
-        columns,
-        enablePagination: true,
-        initialPageSize: 10,
-        initialSorting: [{ id: 'createdAt', desc: true }],
-    });
-
-    return (
-        <Card className="rounded-xl border-border/60 shadow-none">
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Basic Table</CardTitle>
-                <CardDescription>Client-side sorting, pagination, column visibility, and row actions</CardDescription>
-            </CardHeader>
-            <CardContent>
-                <DataTable
-                    table={table}
-                    onCellClick={(row, columnId, value) =>
-                        showMessage(`Row: ${row.title} → Column: ${columnId} → Value: ${String(value ?? '—')}`)
-                    }
-                    showColumnVisibility
-                    showPagination
-                />
-            </CardContent>
-        </Card>
-    );
-}
-
-// ── Selection Demo ───────────────────────────────────────────
-
-function SelectionDemo() {
-    const columns = [selectColumn<Todo>(), ...todoColumns];
-
-    const { showMessage } = useContext(TableMessageContext);
-
-    const bulkActions: DataTableBulkAction<Todo>[] = [
-        {
-            label: 'Mark Complete',
-            icon: CheckCircle2,
-            onClick: (rows) => showMessage(`Marking ${rows.length} todos as complete`),
-        },
-        {
-            label: 'Delete',
-            icon: Trash2,
-            variant: 'destructive',
-            onClick: (rows) => showMessage(`Deleting ${rows.length} todos`),
-        },
-    ];
-
-    const { table, getSelectedRows, clearSelection, selectedCount } = useDataTable<Todo>({
-        data: MOCK_TODOS.slice(0, 15),
+    const { table, clearSelection } = useDataTable<Invoice>({
+        data: shown === 'empty' ? [] : invoices,
         columns,
         enableRowSelection: true,
-        enablePagination: true,
-        initialPageSize: 10,
+        initialPageSize: 8,
+        initialSorting: [{ id: 'issuedAt', desc: true }],
     });
+
+    const bulkActions: DataTableBulkAction<Invoice>[] = [
+        {
+            label: 'Mark as paid',
+            icon: CheckCheck,
+            variant: 'outline',
+            onClick: (rows) => {
+                markPaid(rows);
+                clearSelection();
+            },
+        },
+        { label: 'Delete', icon: Trash2, variant: 'destructive', onClick: setDoomed },
+    ];
+
+    const code = [
+        "import { useDataTable } from '@ottabase/ui-datatable';",
+        "import { actionsColumn, createColumns, DataTable, selectColumn } from '@ottabase/ui-datatable/react';",
+        '',
+        'const columns = [',
+        '    selectColumn<Invoice>(),',
+        '    ...createColumns<Invoice>([',
+        "        { key: 'customer', header: 'Customer', sortable: true },",
+        "        { key: 'issuedAt', header: 'Issued', sortable: true, format: 'date' },",
+        "        { key: 'amount', header: 'Amount', sortable: true, format: 'currency' },",
+        '    ]),',
+        '    actionsColumn<Invoice>([',
+        "        { label: 'Mark as paid', icon: Check, onClick: (row) => markPaid([row]) },",
+        "        { label: 'Delete', icon: Trash2, variant: 'destructive', onClick: askToDelete },",
+        '    ]),',
+        '];',
+        '',
+        `const { table } = useDataTable({ data: ${shown === 'empty' ? '[]' : 'invoices'}, columns, enableRowSelection: true });`,
+        '',
+        '<DataTable',
+        '    table={table}',
+        '    onRowClick={openInvoice}',
+        "    bulkActions={[{ label: 'Mark as paid', onClick: markPaid }]}",
+        ...(shown === 'loading' ? ['    isLoading'] : []),
+        ...(compact ? ['    compact'] : []),
+        '/>',
+    ].join('\n');
 
     return (
-        <Card className="rounded-xl border-border/60 shadow-none">
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Row Selection + Bulk Actions</CardTitle>
-                <CardDescription>
-                    Select rows with checkboxes. Bulk action toolbar appears when rows are selected.
-                </CardDescription>
-            </CardHeader>
-            <CardContent>
-                <DataTable table={table} bulkActions={bulkActions} showPagination showColumnVisibility />
-            </CardContent>
-        </Card>
-    );
-}
-
-// ── Server-Side Demo ─────────────────────────────────────────
-
-function ServerSideDemo() {
-    // Simulate server-side with local state
-    const [sorting, setSorting] = useState<DataTableSortingState | null>({
-        column: 'createdAt',
-        direction: 'desc',
-    });
-    const [pagination, setPagination] = useState<DataTablePaginationState>({
-        page: 1,
-        perPage: 10,
-        total: MOCK_TODOS.length,
-    });
-    const [search, setSearch] = useState('');
-
-    // Simulate server filtering
-    const filtered = MOCK_TODOS.filter((t) => !search || t.title.toLowerCase().includes(search.toLowerCase()));
-
-    // Simulate server sorting
-    const sorted = [...filtered].sort((a, b) => {
-        if (!sorting) return 0;
-        const aVal = a[sorting.column];
-        const bVal = b[sorting.column];
-        const cmp = String(aVal).localeCompare(String(bVal));
-        return sorting.direction === 'desc' ? -cmp : cmp;
-    });
-
-    // Simulate server pagination
-    const start = (pagination.page - 1) * pagination.perPage;
-    const pageData = sorted.slice(start, start + pagination.perPage);
-
-    const serverPagination: DataTablePaginationState = {
-        ...pagination,
-        total: filtered.length,
-    };
-
-    const { table } = useDataTable<Todo>({
-        data: pageData,
-        columns: todoColumns,
-        manualSorting: true,
-        manualPagination: true,
-        sorting,
-        onSortingChange: setSorting,
-        pagination: serverPagination,
-        onPaginationChange: setPagination,
-        rowCount: filtered.length,
-    });
-
-    return (
-        <Card className="rounded-xl border-border/60 shadow-none">
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Server-Side Pagination & Sorting</CardTitle>
-                <CardDescription>
-                    Simulates server-driven data with manual sorting, pagination, and search. In production, use{' '}
-                    <code className="rounded bg-background px-1 py-0.5 text-xs ring-1 ring-border">
-                        useServerTable()
-                    </code>{' '}
-                    to connect to OttaORM.
-                </CardDescription>
-            </CardHeader>
-            <CardContent>
+        <>
+            <Stage
+                title="Pick a few, then act on them"
+                description="Hold Shift to pick everything between two boxes. Change the order and each row travels to its new place."
+                bleed
+                className="p-4 sm:p-6"
+                code={code}
+                controls={
+                    <>
+                        <StageControl label="Show">
+                            <ToggleGroup
+                                type="single"
+                                value={shown}
+                                onValueChange={(value) => value && setShown(value as Shown)}
+                                aria-label="Which state to show"
+                            >
+                                <ToggleGroupItem value="rows">Rows</ToggleGroupItem>
+                                <ToggleGroupItem value="loading">Loading</ToggleGroupItem>
+                                <ToggleGroupItem value="empty">Empty</ToggleGroupItem>
+                            </ToggleGroup>
+                        </StageControl>
+                        <StageControl label="Compact rows" htmlFor="table-compact">
+                            <Switch id="table-compact" checked={compact} onCheckedChange={setCompact} />
+                        </StageControl>
+                    </>
+                }
+            >
                 <DataTable
                     table={table}
-                    searchValue={search}
-                    onSearchChange={setSearch}
-                    pagination={serverPagination}
-                    onPaginationChange={setPagination}
-                    showPagination
-                    showColumnVisibility
+                    onRowClick={setOpened}
+                    bulkActions={bulkActions}
+                    flashRowIds={flash}
+                    isLoading={shown === 'loading'}
+                    compact={compact}
+                    onCompactChange={setCompact}
+                    searchPlaceholder="Search invoices"
+                    pageSizeOptions={[8, 16, 32, 64]}
+                    emptyIcon={ReceiptText}
+                    emptyMessage={shown === 'empty' ? 'No invoices yet' : 'No invoice matches that'}
+                    emptyDescription={
+                        shown === 'empty'
+                            ? 'The first one you send shows up here.'
+                            : 'Try a customer or an invoice number.'
+                    }
                 />
-            </CardContent>
-        </Card>
+            </Stage>
+
+            <Sheet open={opened !== null} onOpenChange={(open) => !open && setOpened(null)}>
+                <SheetContent>
+                    {opened && (
+                        <>
+                            <SheetHeader>
+                                <SheetTitle className="pr-8">{opened.customer}</SheetTitle>
+                                <SheetDescription>{opened.email}</SheetDescription>
+                            </SheetHeader>
+                            <DataList>
+                                {(
+                                    [
+                                        ['Invoice', <span className="font-mono text-[0.8125rem]">{opened.id}</span>],
+                                        [
+                                            'Status',
+                                            <StatusChip tone={STATUS[opened.status].tone}>
+                                                {STATUS[opened.status].label}
+                                            </StatusChip>,
+                                        ],
+                                        ['Amount', money(opened.amount)],
+                                        [
+                                            'Plan',
+                                            `${opened.plan}, ${opened.seats} ${opened.seats === 1 ? 'seat' : 'seats'}`,
+                                        ],
+                                        ['Issued', formatDateForUser(opened.issuedAt, 'date')],
+                                        ['Due', formatDateForUser(opened.dueAt, 'date')],
+                                        ['Country', opened.country],
+                                    ] as const
+                                ).map(([label, value]) => (
+                                    <DataListItem key={label}>
+                                        <DataListLabel>{label}</DataListLabel>
+                                        <DataListValue>{value}</DataListValue>
+                                    </DataListItem>
+                                ))}
+                            </DataList>
+                        </>
+                    )}
+                </SheetContent>
+            </Sheet>
+
+            <ConfirmDialog
+                open={doomed.length > 0}
+                onOpenChange={(open) => !open && setDoomed([])}
+                tone="destructive"
+                title={doomed.length === 1 ? `Delete ${doomed[0]?.id}?` : `Delete ${doomed.length} invoices?`}
+                description="They leave this demo only. Reload the page and they are back."
+                confirmLabel="Delete"
+                onConfirm={() => {
+                    const ids = new Set(doomed.map((row) => row.id));
+                    setInvoices((all) => all.filter((row) => !ids.has(row.id)));
+                    clearSelection();
+                    setDoomed([]);
+                }}
+            />
+        </>
     );
 }
 
-// ── Compact Demo ─────────────────────────────────────────────
+const wideColumns = createColumns<Invoice>([
+    ...(['customer', 'id', 'status', 'amount', 'plan', 'seats', 'country', 'email', 'issuedAt', 'dueAt'] as const).map(
+        (key) => ({
+            key,
+            header: {
+                customer: 'Customer',
+                id: 'Invoice',
+                status: 'Status',
+                amount: 'Amount',
+                plan: 'Plan',
+                seats: 'Seats',
+                country: 'Country',
+                email: 'Email',
+                issuedAt: 'Issued',
+                dueAt: 'Due',
+            }[key],
+            sortable: key !== 'email',
+            align: key === 'seats' ? ('right' as const) : undefined,
+            format: key === 'amount' ? ('currency' as const) : key.endsWith('At') ? ('date' as const) : undefined,
+            cell:
+                key === 'customer'
+                    ? ({ row }: { row: Invoice }) => <span className="font-medium">{row.customer}</span>
+                    : key === 'status'
+                      ? ({ row }: { row: Invoice }) => (
+                            <StatusChip tone={STATUS[row.status].tone}>{STATUS[row.status].label}</StatusChip>
+                        )
+                      : undefined,
+        }),
+    ),
+]);
 
-function CompactDemo() {
-    const { table } = useDataTable<Todo>({
-        data: MOCK_TODOS.slice(0, 20),
-        columns: todoColumns,
-        enablePagination: true,
-        initialPageSize: 10,
+function FromServer() {
+    const [sorting, setSorting] = useState<DataTableSortingState | null>({ column: 'issuedAt', direction: 'desc' });
+    const [page, setPage] = useState({ page: 1, perPage: 5 });
+    const [search, setSearch] = useState('');
+
+    const answer = useQuery({
+        queryKey: ['demo', 'invoices', { sorting, page, search }],
+        queryFn: () => askServer({ search, orderBy: sorting?.column, direction: sorting?.direction, ...page }),
+        placeholderData: keepPreviousData,
+    });
+    const pagination: DataTablePaginationState = { ...page, total: answer.data?.total ?? 0 };
+
+    const { table } = useDataTable<Invoice>({
+        data: answer.data?.rows ?? [],
+        columns: wideColumns,
+        manualSorting: true,
+        manualPagination: true,
+        manualFiltering: true,
+        sorting,
+        onSortingChange: (next) => {
+            setSorting(next);
+            setPage((current) => ({ ...current, page: 1 }));
+        },
+        pagination,
+        onPaginationChange: ({ page: next, perPage }) => setPage({ page: next, perPage }),
+        rowCount: pagination.total,
     });
 
+    const params: [string, string][] = [
+        ['page', String(page.page)],
+        ['perPage', String(page.perPage)],
+        ...(sorting
+            ? ([
+                  ['orderBy', sorting.column],
+                  ['orderDirection', sorting.direction],
+              ] as [string, string][])
+            : []),
+        ...(search ? ([['search', search]] as [string, string][]) : []),
+    ];
+
     return (
-        <Card className="rounded-xl border-border/60 shadow-none">
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Compact & Striped</CardTitle>
-                <CardDescription>Compact mode with striped rows for dense data views.</CardDescription>
-            </CardHeader>
-            <CardContent>
-                <DataTable table={table} compact striped showPagination showColumnVisibility={false} />
-            </CardContent>
-        </Card>
+        <Stage
+            title="Let the server do the work"
+            description="Search, sort or turn the page: the table asks one question and keeps the old rows on screen until the answer is here."
+            bleed
+            code={[
+                "import { useApiClient } from '@ottabase/ottaorm/client';",
+                "import { useServerTable } from '@ottabase/ui-datatable';",
+                '',
+                'const list = useServerTable<Invoice>({',
+                "    entityName: 'invoices',",
+                '    columns,',
+                '    fetcher: useApiClient(),',
+                `    perPage: ${page.perPage},`,
+                ...(sorting
+                    ? [`    defaultSort: '${sorting.column}',`, `    defaultSortDirection: '${sorting.direction}',`]
+                    : []),
+                '});',
+                '',
+                '<DataTable',
+                '    table={list.table}',
+                '    isLoading={list.isLoading}',
+                '    isFetching={list.isFetching}',
+                '    pagination={list.pagination}',
+                '    searchValue={list.searchQuery}',
+                '    onSearchChange={list.setSearchQuery}',
+                '/>',
+            ].join('\n')}
+        >
+            <div className="p-4 sm:p-6">
+                <DataTable
+                    table={table}
+                    isLoading={answer.isPending}
+                    isFetching={answer.isFetching}
+                    searchValue={search}
+                    onSearchChange={(value) => {
+                        setSearch(value);
+                        setPage((current) => ({ ...current, page: 1 }));
+                    }}
+                    searchPlaceholder="Search customers"
+                    pagination={pagination}
+                    onPaginationChange={({ page: next, perPage }) => setPage({ page: next, perPage })}
+                    pageSizeOptions={[5, 10, 20]}
+                    emptyIcon={ReceiptText}
+                    emptyMessage="No invoice matches that"
+                />
+            </div>
+            <div
+                data-brand-scope="terminal"
+                className="flex flex-wrap gap-x-1 border-t bg-background px-4 py-3 font-mono text-[0.8125rem] leading-relaxed text-foreground sm:px-6"
+            >
+                <span className="text-primary">GET</span>
+                <span className="break-all">
+                    /api/ottaorm/invoices
+                    {params.map(([key, value], i) => (
+                        <span key={key}>
+                            <span className="text-muted-foreground">
+                                {i === 0 ? '?' : '&'}
+                                {key}=
+                            </span>
+                            <wbr />
+                            {/* Keyed by its value: the part of the question that changed is the part that lights up */}
+                            <span key={value} className="rounded-sm duration-slow animate-in fade-in-0">
+                                {encodeURIComponent(value)}
+                            </span>
+                        </span>
+                    ))}
+                </span>
+            </div>
+        </Stage>
     );
 }
 
-// ── Helper Component ─────────────────────────────────────────
-
-function FeatureItem({ title, description }: { title: string; description: string }) {
+export function DataTableDemoPage() {
     return (
-        <div className="space-y-1">
-            <h3 className="font-medium">{title}</h3>
-            <p className="text-sm text-muted-foreground">{description}</p>
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="A list people can search, sort, pick from and act on. It draws every generated admin list, and yours." />
+            <InBrowser />
+            <FromServer />
+            <Facts
+                items={[
+                    {
+                        title: 'Columns are a short list',
+                        text: 'A key, a header and a format: date, currency, yes or no, link, image. Write a cell of your own when a format is not enough.',
+                    },
+                    {
+                        title: 'The name stays in view',
+                        text: 'Scroll a wide table sideways and the first column holds its place, with the row actions at the other end.',
+                    },
+                    {
+                        title: 'Works from the keyboard',
+                        text: 'Arrows move between rows, Enter opens one, Space picks it and Escape lets go of everything.',
+                    },
+                    {
+                        title: 'Headless when you want it',
+                        text: 'useDataTable gives you a TanStack Table instance. Draw it yourself, or hand it to DataTable.',
+                    },
+                    {
+                        title: 'Dates follow the reader',
+                        text: 'A date cell uses the signed-in person’s locale and time zone, with the exact value in its tooltip.',
+                    },
+                    {
+                        title: 'Untrusted cells are safe',
+                        text: 'Links and images pass through the URL sanitizer, so a javascript: address never becomes a link.',
+                    },
+                ]}
+            />
         </div>
     );
 }
-
-export default DataTableDemoPage;

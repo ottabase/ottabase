@@ -1,300 +1,202 @@
-// ============================================================
-// OttaForms Demo Page
-// ============================================================
-// Demonstrates auto-generated CRUD forms from OttaORM models
-// ============================================================
-
-import type { ModelConfig } from '@ottabase/forms';
-import { createModelConfig, defineModelConfig } from '@ottabase/forms';
+/**
+ * OttaForms demo: a model you can add fields to with the form it makes beside it, and the models of this app as
+ * tables with their records in a sheet.
+ */
+import { createModelConfig, defineModelConfig, type ModelConfig } from '@ottabase/forms';
 import { ModelCrud } from '@ottabase/forms/react';
-import { Post } from '@ottabase/ottablog';
-import { Tag, User } from '@ottabase/ottaorm/models';
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
-import { ShieldAlert } from 'lucide-react';
+import { Post, PostCategory } from '@ottabase/ottablog';
+import { User } from '@ottabase/ottaorm/models';
+import { Tag, ToggleGroup, ToggleGroupItem } from '@ottabase/ui';
+import { Lock } from 'lucide-react';
 import { useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
+import { FormFromModel } from './FormFromModel';
 
-// Create model configs from OttaORM models
-// Models now contain all metadata (displayName, defaultSort, etc.) as SSOT
-const usersConfig = createModelConfig(User);
-const postsConfig = createModelConfig(Post);
-const tagsConfig = createModelConfig(Tag);
+type ModelKey = 'todos' | 'categories' | 'posts' | 'users';
 
-// Example of defining config manually (for custom entities)
-const todosConfig = defineModelConfig({
+const todos = defineModelConfig({
     entity: 'todos',
     displayName: 'Todo',
-    displayNamePlural: 'Todos',
-    primaryKey: 'id',
     defaultSort: 'createdAt',
     defaultSortDirection: 'desc',
     fields: {
-        id: {
-            type: 'id',
-            primaryKey: true,
-            editable: false,
-            uiConfig: { label: 'ID' },
-        },
+        id: { type: 'id', primaryKey: true, editable: false },
         title: {
             type: 'string',
             editable: true,
             searchable: true,
             sortable: true,
-            uiConfig: {
-                label: 'Title',
-                placeholder: 'Enter todo title',
-            },
-            formConfig: {
-                visible: true,
-                fieldType: 'input',
-            },
-            tableConfig: {
-                visible: true,
-            },
-            validation: {
-                rules: 'required',
-                messages: { required: 'Title is required' },
-            },
+            formConfig: { visible: true, fieldType: 'input' },
+            tableConfig: { visible: true },
+            validation: { rules: 'required', messages: { required: 'Say what needs doing' } },
         },
         completed: {
             type: 'boolean',
             editable: true,
-            filterable: true,
             sortable: true,
-            uiConfig: {
-                label: 'Completed',
-                description: 'Mark as done',
-            },
-            formConfig: {
-                visible: true,
-                fieldType: 'boolean',
-            },
-            tableConfig: {
-                visible: true,
-                colWidth: 100,
-            },
+            uiConfig: { label: 'Done' },
+            formConfig: { visible: true, fieldType: 'boolean' },
+            tableConfig: { visible: true, colWidth: 100 },
         },
         createdAt: {
             type: 'datetime',
             editable: false,
             sortable: true,
-            uiConfig: { label: 'Created' },
-            tableConfig: {
-                visible: true,
-                colWidth: 180,
-                format: 'datetime',
-            },
+            uiConfig: { label: 'Added' },
+            tableConfig: { visible: true, colWidth: 180, format: 'datetime' },
         },
     },
 });
 
-type ModelKey = 'users' | 'posts' | 'tags' | 'todos';
-
-const modelConfigs: Record<ModelKey, ModelConfig> = {
-    users: usersConfig,
-    posts: postsConfig,
-    tags: tagsConfig,
-    todos: todosConfig,
+/** Three come from their models: names, columns, controls and rules are written there and nowhere here. */
+const MODELS: Record<ModelKey, { model?: string; from?: string; config: ModelConfig; about: string }> = {
+    todos: {
+        config: todos,
+        about: 'Described by hand, with no model class at all. What you add is yours alone.',
+    },
+    categories: {
+        model: 'PostCategory',
+        from: '@ottabase/ottablog',
+        config: createModelConfig(PostCategory),
+        about: 'A category can sit under another, so one field looks the others up as you type.',
+    },
+    posts: {
+        model: 'Post',
+        from: '@ottabase/ottablog',
+        config: createModelConfig(Post),
+        about: 'Dozens of fields. The form divides itself into parts, and only the useful columns make the table.',
+    },
+    users: {
+        model: 'User',
+        from: '@ottabase/ottaorm/models',
+        config: createModelConfig(User),
+        about: 'A model whose door is shut, to show that a form is not a key.',
+    },
 };
 
-const modelDescriptions: Record<ModelKey, string> = {
-    users: 'Protected model: demonstrates that generated CRUD cannot bypass server authorization',
-    posts: 'Blog posts with author relationships and publishing status',
-    tags: 'Tags for categorizing content',
-    todos: 'Simple todo list with completion tracking',
-};
-
-export function OttaFormsDemoPage() {
-    const [selectedModel, setSelectedModel] = useState<ModelKey | null>(null);
-
+/** Says beforehand that the refusal below is the point, or it reads as a broken page. */
+function ClosedOnPurpose() {
     return (
-        <div className="flex min-h-[calc(100vh-10rem)] flex-col gap-8">
-            <DemoPageHeader
-                title="OttaForms"
-                description="Auto-generated CRUD forms from OttaORM model metadata. Select a model below to see the full CRUD interface with list, detail, create, and edit views."
-            />
-
-            {/* Model Selection or CRUD View */}
-            {selectedModel ? (
-                <div className="space-y-4">
-                    {/* Back to model selection */}
-                    <Button variant="outline" onClick={() => setSelectedModel(null)}>
-                        ← Select Different Model
-                    </Button>
-
-                    {/* CRUD Interface */}
-                    <Card className="rounded-xl border-border/60 shadow-none">
-                        <CardContent className="pt-6">
-                            <ModelCrud
-                                config={modelConfigs[selectedModel]}
-                                apiBasePath="/api/ottaorm"
-                                perPage={10}
-                                header={selectedModel === 'users' ? <ProtectedUsersNotice /> : undefined}
-                                onCreate={(record) => {
-                                    console.log('Created:', record);
-                                }}
-                                onUpdate={(record) => {
-                                    console.log('Updated:', record);
-                                }}
-                                onDelete={(id) => {
-                                    console.log('Deleted:', id);
-                                }}
-                            />
-                        </CardContent>
-                    </Card>
-                </div>
-            ) : (
-                <>
-                    {/* Model Selection Grid */}
-                    <div className="grid gap-4 md:grid-cols-2">
-                        {(Object.keys(modelConfigs) as ModelKey[]).map((key) => (
-                            <Card
-                                key={key}
-                                className="cursor-pointer transition duration-fast ease-theme hover:border-input hover:shadow-sm"
-                                onClick={() => setSelectedModel(key)}
-                            >
-                                <CardHeader>
-                                    <CardTitle className="flex items-center justify-between gap-3 text-[0.9375rem] font-semibold capitalize">
-                                        <span>{modelConfigs[key].displayNamePlural}</span>
-                                        {key === 'users' ? (
-                                            <Badge
-                                                variant="outline"
-                                                className="border-warning/40 bg-warning/10 text-warning"
-                                            >
-                                                Protected
-                                            </Badge>
-                                        ) : null}
-                                    </CardTitle>
-                                    <CardDescription>{modelDescriptions[key]}</CardDescription>
-                                </CardHeader>
-                                <CardContent>
-                                    <div className="flex flex-wrap gap-2">
-                                        {Object.entries(modelConfigs[key].fields)
-                                            .filter(([_, field]) => field.tableConfig?.visible !== false)
-                                            .slice(0, 5)
-                                            .map(([fieldKey, field]) => (
-                                                <span
-                                                    key={fieldKey}
-                                                    className="rounded-full bg-background px-2 py-1 text-xs text-muted-foreground ring-1 ring-border"
-                                                >
-                                                    {field.uiConfig?.label || fieldKey}
-                                                </span>
-                                            ))}
-                                        {Object.keys(modelConfigs[key].fields).length > 5 && (
-                                            <span className="text-xs text-muted-foreground">
-                                                +{Object.keys(modelConfigs[key].fields).length - 5} more
-                                            </span>
-                                        )}
-                                    </div>
-                                    <Button className="mt-4 w-full" variant="outline">
-                                        {key === 'users' ? 'Test Access Boundary' : 'Open CRUD Interface'}
-                                    </Button>
-                                </CardContent>
-                            </Card>
-                        ))}
-                    </div>
-
-                    {/* Features Section */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Features</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                                <FeatureItem
-                                    title="Auto-generated Forms"
-                                    description="Forms are generated from OttaORM model field metadata"
-                                />
-                                <FeatureItem
-                                    title="Type Detection"
-                                    description="Field types (input, textarea, select, date, etc.) are inferred automatically"
-                                />
-                                <FeatureItem
-                                    title="Relationship Fields"
-                                    description="Select/multiselect fields fetch options from related models via API"
-                                />
-                                <FeatureItem
-                                    title="Validation"
-                                    description="Client-side validation from model validation rules"
-                                />
-                                <FeatureItem
-                                    title="TanStack Query"
-                                    description="Built-in data fetching, caching, and mutations"
-                                />
-                                <FeatureItem
-                                    title="Authorization Boundaries"
-                                    description="Generated UI enables CRUD where allowed but never bypasses server RBAC or RLS"
-                                />
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    {/* Code Example */}
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Usage Example</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <pre className="overflow-x-auto rounded-lg bg-background p-4 text-sm text-foreground ring-1 ring-border">
-                                <code>{`import { createModelConfig } from "@ottabase/forms";
-import { ModelCrud } from "@ottabase/forms/react";
-import { Tag } from "@ottabase/ottaorm/models";
-
-// Create config from OttaORM model - metadata comes from model SSOT
-const tagsConfig = createModelConfig(Tag);
-
-// Or override specific options if needed:
-// const tagsConfig = createModelConfig(Tag, { displayName: "Topic" });
-
-// Use in your component
-function TagsPage() {
-  return (
-    <ModelCrud
-      config={tagsConfig}
-      apiBasePath="/api/ottaorm"
-      onCreate={(record) => console.log("Created:", record)}
-    />
-  );
-}`}</code>
-                            </pre>
-                        </CardContent>
-                    </Card>
-                </>
-            )}
-        </div>
-    );
-}
-
-function ProtectedUsersNotice() {
-    return (
-        <div role="note" className="flex items-start gap-3 rounded-lg border border-warning/40 bg-warning/10 p-4">
-            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-warning" aria-hidden="true" />
-            <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-medium text-foreground">Protected model demonstration</p>
-                    <Badge variant="outline" className="border-warning/40 text-warning">
-                        Expected 403
-                    </Badge>
-                </div>
-                <p className="text-sm text-muted-foreground">
-                    OttaForms can generate this interface from the User model metadata, but metadata never grants API
-                    access. The server deliberately blocks generic User CRUD, so the request below should produce one
-                    clear access-denied result.
+        <div role="note" className="flex gap-3 rounded-lg border bg-background p-4">
+            <Lock className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <div className="flex flex-col gap-1">
+                <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                    Closed on purpose
+                    <Tag>Expected 403</Tag>
                 </p>
-                <p className="text-xs text-muted-foreground">
-                    Expected flow: <code className="font-mono text-foreground">GET /api/ottaorm/users</code> → 403,
-                    shown once as a toast and once as persistent inline context.
+                <p className="max-w-[62ch] text-pretty text-sm text-muted-foreground">
+                    The table and the form come from the User model, but metadata never grants API access. The server
+                    keeps general reading and writing of accounts shut, so{' '}
+                    <code className="font-mono text-[0.8125rem] text-foreground">GET /api/ottaorm/users</code> should be
+                    refused below, in plain words.
                 </p>
             </div>
         </div>
     );
 }
 
-function FeatureItem({ title, description }: { title: string; description: string }) {
+function TableAndSheet() {
+    const [chosen, setChosen] = useState<ModelKey>('categories');
+    const { model, from, config, about } = MODELS[chosen];
+
     return (
-        <div className="space-y-1">
-            <h3 className="font-medium">{title}</h3>
-            <p className="text-sm text-muted-foreground">{description}</p>
+        <Stage
+            title="And a table to go with it"
+            description="Search it, sort it, open a record, change it, add one. These are real rows, so a delete asks first."
+            bleed
+            className="bg-card p-5 sm:p-6"
+            code={[
+                ...(model
+                    ? [
+                          "import { createModelConfig } from '@ottabase/forms';",
+                          "import { ModelCrud } from '@ottabase/forms/react';",
+                          `import { ${model} } from '${from}';`,
+                          '',
+                          `<ModelCrud config={createModelConfig(${model})} apiBasePath="/api/ottaorm" perPage={10} />`,
+                      ]
+                    : [
+                          "import { defineModelConfig } from '@ottabase/forms';",
+                          "import { ModelCrud } from '@ottabase/forms/react';",
+                          '',
+                          'const todos = defineModelConfig({',
+                          "    entity: 'todos',",
+                          '    fields: {',
+                          "        title: { type: 'string', editable: true, searchable: true },",
+                          "        completed: { type: 'boolean', editable: true },",
+                          '    },',
+                          '});',
+                          '',
+                          '<ModelCrud config={todos} apiBasePath="/api/ottaorm" perPage={10} />',
+                      ]),
+            ].join('\n')}
+            controls={
+                <>
+                    <StageControl label="Model" className="max-w-full max-sm:flex-wrap">
+                        <ToggleGroup
+                            type="single"
+                            value={chosen}
+                            onValueChange={(next) => next && setChosen(next as ModelKey)}
+                            aria-label="Model"
+                            className="max-w-full overflow-x-auto"
+                        >
+                            {(Object.keys(MODELS) as ModelKey[]).map((key) => (
+                                <ToggleGroupItem key={key} value={key} className="max-sm:gap-1.5 max-sm:px-2">
+                                    {MODELS[key].config.displayNamePlural}
+                                    {key === 'users' && <Lock aria-label="Protected" className="size-3.5" />}
+                                </ToggleGroupItem>
+                            ))}
+                        </ToggleGroup>
+                    </StageControl>
+                    <p className="text-pretty text-sm text-muted-foreground">{about}</p>
+                </>
+            }
+        >
+            <ModelCrud
+                key={chosen}
+                config={config}
+                apiBasePath="/api/ottaorm"
+                perPage={10}
+                header={chosen === 'users' ? <ClosedOnPurpose /> : undefined}
+            />
+        </Stage>
+    );
+}
+
+export function OttaFormsDemoPage() {
+    return (
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="Describe the thing once, in its model. The form, the table, the search and the checks are made from that." />
+            <FormFromModel />
+            <TableAndSheet />
+            <Facts
+                items={[
+                    {
+                        title: 'The control fits the answer',
+                        text: 'Short answers share a line, long ones get the width, a choice becomes a select and a yes becomes a switch.',
+                    },
+                    {
+                        title: 'Checked as you go',
+                        text: 'A field is checked when you leave it, everything when you save, and the first problem gets the cursor.',
+                    },
+                    {
+                        title: 'The server decides',
+                        text: 'Its refusals land on the fields they are about. No form can do what the API would not.',
+                    },
+                    {
+                        title: 'Links to other records',
+                        text: 'A field that points at another model looks it up by name as you type, and shows the name after.',
+                    },
+                    {
+                        title: 'Nothing is lost quietly',
+                        text: 'Leave a half-changed record and it asks. The save bar says which fields are different.',
+                    },
+                    {
+                        title: 'Use the parts alone',
+                        text: 'ModelForm posts to any address with action. ModelTable, ModelDetail and FormField stand by themselves too.',
+                    },
+                ]}
+            />
         </div>
     );
 }

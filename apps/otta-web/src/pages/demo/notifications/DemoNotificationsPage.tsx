@@ -1,446 +1,396 @@
+/**
+ * The notifications demo: write one, send it, and watch it travel to a bell. Signed in, it goes through the server and
+ * comes back over a socket, so a second tab gets it too.
+ */
+import { RelativeTime } from '@/components/RelativeTime';
 import {
-    Badge,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-    Tabs,
-    TabsContent,
-    TabsList,
-    TabsTrigger,
+    CountBadge,
+    Empty,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    Field,
+    FieldLabel,
+    Input,
+    LiveDot,
+    StatusChip,
+    Textarea,
+    ToggleGroup,
+    ToggleGroupItem,
+    cn,
 } from '@ottabase/ui';
-import { AlertCircle, Archive, Bell, CheckCircle2, Clock, Inbox, Mail, Radio } from 'lucide-react';
-import { useState } from 'react';
+import { CodeBlock } from '@ottabase/ui-code-highlight';
+import { Link } from '@tanstack/react-router';
+import { Bell, Mail, Send, Server, Zap } from 'lucide-react';
+import { useRef, useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
+import { ACTION, useBell, type Draft, type Priority, type Received, type Way, type Wire } from './useBell';
 
-interface DemoNotification {
-    id: string;
-    title: string;
-    message: string;
-    channel: 'email' | 'websocket';
-    priority: 'low' | 'normal' | 'high' | 'urgent';
-    status: 'pending' | 'sent' | 'read';
-    timestamp: string;
-    actionUrl?: string;
-    actionText?: string;
-}
+const SAMPLES = [
+    {
+        title: 'Your order is on its way',
+        message: 'It left the workshop this morning and should be with you on Friday.',
+    },
+    { title: 'Linnaeus replied to you', message: 'He says the fern cannot be called Gerald.' },
+    { title: 'Payment failed', message: 'Your card was declined. Update it to keep your plan.' },
+    { title: 'Your export is ready', message: 'All 4,210 rows are in one file. The link works for a day.' },
+];
+
+const PRIORITIES: { value: Priority; label: string }[] = [
+    { value: 'low', label: 'Low' },
+    { value: 'normal', label: 'Normal' },
+    { value: 'high', label: 'High' },
+    { value: 'urgent', label: 'Urgent' },
+];
+
+const SETUP_CODE = `import { createEmailChannel, createWebSocketChannel } from '@ottabase/notifications/channels';
+import { NotificationManager } from '@ottabase/notifications/manager';
+
+const manager = new NotificationManager({ defaultChannels: ['websocket', 'email'] });
+
+manager.registerChannel(createWebSocketChannel({ broadcaster }));
+manager.registerChannel(createEmailChannel({ mailer, from: 'hello@example.com' }));`;
+
+const quoted = (text: string) => `'${text.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
+
+/** The call that sends what is written on the stage. */
+const codeFor = (draft: Draft) => `await manager.notify({
+    recipient: { userId: user.id, email: user.email },
+    payload: {
+        title: ${quoted(draft.title)},
+        message: ${quoted(draft.message)},
+        actionUrl: '${ACTION.actionUrl}',
+        actionText: '${ACTION.actionText}',
+        metadata: { priority: '${draft.priority}' }, // reaches the screen with it
+    },
+    options: { channels: ['${draft.way}'], priority: '${draft.priority}' },
+});`;
+
+const WIRE: Record<Wire, string> = {
+    tab: 'You are signed out, so it stays in this tab. Signed in, it goes through the server.',
+    connecting: 'Connecting to the server.',
+    live: 'You are connected. Open this page in a second tab: it arrives there too.',
+    lost: 'The server is out of reach, so it stays in this tab. Reload the page to connect again.',
+};
 
 export function DemoNotificationsPage() {
-    const [notifications, setNotifications] = useState<DemoNotification[]>([
-        {
-            id: '1',
-            title: 'Welcome to Ottabase!',
-            message: 'Thanks for trying out our notification system. This is a demo email notification.',
-            channel: 'email',
-            priority: 'normal',
-            status: 'sent',
-            timestamp: '2 hours ago',
-            actionUrl: '/demo',
-            actionText: 'Explore Demos',
-        },
-        {
-            id: '2',
-            title: 'Real-time Update',
-            message: 'This notification was delivered via WebSocket for instant updates.',
-            channel: 'websocket',
-            priority: 'high',
-            status: 'read',
-            timestamp: '1 hour ago',
-        },
-        {
-            id: '3',
-            title: 'Payment failed',
-            message: 'Your card was declined. Update it to keep your plan.',
-            channel: 'email',
-            priority: 'urgent',
-            status: 'sent',
-            timestamp: '30 minutes ago',
-            actionUrl: '/billing',
-            actionText: 'Update card',
-        },
-    ]);
+    const [sample, setSample] = useState(0);
+    const [draft, setDraft] = useState<Draft>({ ...SAMPLES[0], priority: 'normal', way: 'websocket' });
+    const [sending, setSending] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const [shown, setShown] = useState<'all' | Way>('all');
+    const bell = useRef<HTMLSpanElement>(null);
+    const pulse = useRef<HTMLSpanElement>(null);
 
-    const [stats] = useState({
-        total: 127,
-        unread: 5,
-        sent: 120,
-        failed: 2,
+    const { received, send, markRead, wire } = useBell(() => {
+        // The bell swings and the line lights from one end to the other, once
+        if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        bell.current?.animate(
+            [0, 16, -13, 9, -6, 3, 0].map((angle) => ({ rotate: `${angle}deg` })),
+            { duration: 760, delay: 180, easing: 'ease-out' },
+        );
+        pulse.current?.animate(
+            [
+                { transform: 'scaleX(0)', transformOrigin: 'left' },
+                { transform: 'scaleX(1)', transformOrigin: 'left', offset: 0.4 },
+                { transform: 'scaleX(1)', transformOrigin: 'right', offset: 0.41 },
+                { transform: 'scaleX(0)', transformOrigin: 'right' },
+            ],
+            { duration: 620, easing: 'ease-in-out' },
+        );
     });
 
-    const sendTestNotification = async (channel: 'email' | 'websocket') => {
-        const newNotification: DemoNotification = {
-            id: Date.now().toString(),
-            title: `Test ${channel} Notification`,
-            message: `This is a test notification sent via ${channel}`,
-            channel,
-            priority: 'normal',
-            status: 'sent',
-            timestamp: 'just now',
-        };
-
-        setNotifications([newNotification, ...notifications]);
-    };
-
-    const markAsRead = (id: string) => {
-        setNotifications(notifications.map((n) => (n.id === id ? { ...n, status: 'read' as const } : n)));
-    };
-
-    // Priority chips: colored fills only for genuine destructive/warning semantics;
-    // routine levels stay quiet as neutral ringed chips.
-    const getPriorityColor = (priority: string) => {
-        switch (priority) {
-            case 'urgent':
-                return 'border-transparent bg-destructive text-destructive-foreground';
-            case 'high':
-                return 'border-transparent bg-warning text-warning-foreground';
-            case 'normal':
-            case 'low':
-            default:
-                return 'border-transparent bg-background text-muted-foreground ring-1 ring-border';
+    const submit = async () => {
+        setSending(true);
+        setError(null);
+        const problem = await send(draft);
+        setSending(false);
+        if (problem) return setError(problem);
+        // The next press sends something else, unless the words are your own
+        const { title, message } = SAMPLES[sample];
+        if (draft.title === title && draft.message === message) {
+            const next = (sample + 1) % SAMPLES.length;
+            setSample(next);
+            setDraft((prev) => ({ ...prev, ...SAMPLES[next] }));
         }
     };
 
-    const getChannelIcon = (channel: string) => {
-        switch (channel) {
-            case 'email':
-                return <Mail className="h-4 w-4" />;
-            case 'websocket':
-                return <Radio className="h-4 w-4" />;
-            default:
-                return <Bell className="h-4 w-4" />;
-        }
-    };
+    const unread = received.filter((item) => !item.read).length;
+    const latest = received[0];
+    const list = received.filter((item) => shown === 'all' || item.way === shown);
 
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="Notifications"
-                description="Notify your users by email and WebSocket, with priorities, preferences and status tracking"
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="Tell a person something while they have your app open, or by email when they do not. One call does both." />
+
+            <Stage
+                title="Send yourself one"
+                description={WIRE[wire]}
+                bleed
+                code={codeFor(draft)}
+                language="typescript"
+                controls={
+                    <>
+                        <StageControl label="Goes">
+                            <ToggleGroup
+                                type="single"
+                                aria-label="Goes"
+                                value={draft.way}
+                                onValueChange={(way) => way && setDraft((prev) => ({ ...prev, way: way as Way }))}
+                            >
+                                <ToggleGroupItem value="websocket">Live</ToggleGroupItem>
+                                <ToggleGroupItem value="email">By email</ToggleGroupItem>
+                            </ToggleGroup>
+                        </StageControl>
+                        <StageControl label="Priority">
+                            <ToggleGroup
+                                type="single"
+                                aria-label="Priority"
+                                value={draft.priority}
+                                onValueChange={(priority) =>
+                                    priority && setDraft((prev) => ({ ...prev, priority: priority as Priority }))
+                                }
+                            >
+                                {PRIORITIES.map((level) => (
+                                    <ToggleGroupItem key={level.value} value={level.value}>
+                                        {level.label}
+                                    </ToggleGroupItem>
+                                ))}
+                            </ToggleGroup>
+                        </StageControl>
+                    </>
+                }
+            >
+                {/* From the app to the person, and how long the last one took */}
+                <div className="flex items-center gap-4 border-b px-5 py-5 sm:px-8">
+                    <span className="flex shrink-0 items-center gap-2.5 text-sm font-medium">
+                        <span className="flex size-10 items-center justify-center rounded-lg border bg-card">
+                            <Server className="size-[1.125rem]" aria-hidden="true" />
+                        </span>
+                        <span className="hidden sm:inline">Your app</span>
+                    </span>
+                    <span className="relative flex h-6 min-w-0 flex-1 items-center justify-center">
+                        <span
+                            aria-hidden="true"
+                            className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 bg-input"
+                        />
+                        <span aria-hidden="true" className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2">
+                            <span ref={pulse} className="block h-full scale-x-0 bg-primary" />
+                        </span>
+                        <span
+                            role="status"
+                            className="relative bg-background px-2.5 text-[0.8125rem] tabular-nums text-muted-foreground"
+                        >
+                            {!latest
+                                ? 'Nothing sent yet'
+                                : latest.way === 'email'
+                                  ? 'Written, not mailed'
+                                  : `There in ${latest.ms} ms`}
+                        </span>
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2.5 text-sm font-medium">
+                        <span className="hidden sm:inline">You</span>
+                        <span className="relative flex size-10 items-center justify-center rounded-lg border bg-card">
+                            <span ref={bell} className="origin-top">
+                                <Bell className="size-[1.125rem]" aria-hidden="true" />
+                            </span>
+                            {unread > 0 && (
+                                <CountBadge
+                                    brand
+                                    className="absolute -right-2 -top-2 ring-2 ring-background"
+                                    aria-label={`${unread} unread`}
+                                >
+                                    {unread}
+                                </CountBadge>
+                            )}
+                        </span>
+                    </span>
+                </div>
+
+                <div className="flex flex-col lg:flex-row">
+                    <form
+                        className="flex min-w-0 flex-1 flex-col gap-5 p-5 sm:p-8"
+                        onSubmit={(event) => {
+                            event.preventDefault();
+                            void submit();
+                        }}
+                    >
+                        <Field className="gap-1.5">
+                            <FieldLabel htmlFor="notification-title">Title</FieldLabel>
+                            <Input
+                                id="notification-title"
+                                required
+                                maxLength={120}
+                                value={draft.title}
+                                onChange={(event) => setDraft((prev) => ({ ...prev, title: event.target.value }))}
+                            />
+                        </Field>
+                        <Field className="gap-1.5">
+                            <FieldLabel htmlFor="notification-message">Message</FieldLabel>
+                            <Textarea
+                                id="notification-message"
+                                required
+                                rows={3}
+                                maxLength={500}
+                                value={draft.message}
+                                onChange={(event) => setDraft((prev) => ({ ...prev, message: event.target.value }))}
+                            />
+                        </Field>
+                        <div className="flex flex-col gap-2">
+                            <Button type="submit" className="w-fit" loading={sending} disabled={wire === 'connecting'}>
+                                <Send className="draw-line" />
+                                Send it to me
+                            </Button>
+                            {error && (
+                                <p role="alert" className="text-sm text-destructive-text">
+                                    {error}
+                                </p>
+                            )}
+                        </div>
+                    </form>
+
+                    <div className="flex min-w-0 flex-[1.2] flex-col border-t bg-card lg:border-l lg:border-t-0">
+                        <div className="flex min-h-14 flex-wrap items-center justify-between gap-2 border-b px-4 py-2.5">
+                            <ToggleGroup
+                                type="single"
+                                size="sm"
+                                aria-label="Show"
+                                value={shown}
+                                onValueChange={(value) => value && setShown(value as typeof shown)}
+                            >
+                                <ToggleGroupItem value="all">All</ToggleGroupItem>
+                                <ToggleGroupItem value="websocket">Live</ToggleGroupItem>
+                                <ToggleGroupItem value="email">Email</ToggleGroupItem>
+                            </ToggleGroup>
+                            <span className="flex items-center gap-2">
+                                {wire === 'live' && (
+                                    <span className="inline-flex items-center gap-2 text-[0.8125rem] font-medium text-success-text">
+                                        <LiveDot />
+                                        Connected
+                                    </span>
+                                )}
+                                <Button variant="ghost" size="sm" disabled={unread === 0} onClick={() => markRead()}>
+                                    Mark all as read
+                                </Button>
+                            </span>
+                        </div>
+                        {list.length === 0 ? (
+                            <Empty variant="plain" className="flex-1 py-10">
+                                <EmptyIcon>
+                                    <Bell />
+                                </EmptyIcon>
+                                <EmptyTitle>
+                                    {received.length === 0 ? 'Nothing for you yet' : 'None of this kind yet'}
+                                </EmptyTitle>
+                                <EmptyDescription>Send one and it lands here.</EmptyDescription>
+                            </Empty>
+                        ) : (
+                            <ul aria-label="Received" className="max-h-96 divide-y overflow-y-auto overscroll-contain">
+                                {list.map((item) => (
+                                    <Arrival key={item.id} item={item} onRead={() => markRead(item.id)} />
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+                </div>
+            </Stage>
+
+            <section className="flex flex-col gap-4">
+                <h2 className="text-xl font-semibold tracking-[-0.03em]">Set up once</h2>
+                <CodeBlock code={SETUP_CODE} language="typescript" />
+            </section>
+
+            <Facts
+                items={[
+                    {
+                        title: 'One call, every channel',
+                        text: 'You say who and what. The channels you registered do the carrying.',
+                    },
+                    {
+                        title: 'Later, if you like',
+                        text: 'Hand it to a queue and the request does not wait for a mail server.',
+                    },
+                    {
+                        title: 'People choose',
+                        text: 'Each person can turn off one kind of notification, or all of them on one channel.',
+                    },
+                    {
+                        title: 'You know what became of it',
+                        text: 'There is a table to keep them in, each one waiting, sent, failed or read.',
+                    },
+                    {
+                        title: 'Links are checked',
+                        text: 'A link that would run a script never makes it into the mail.',
+                    },
+                    {
+                        title: 'Not for your own alarms',
+                        text: (
+                            <>
+                                A failing task or an app that is down goes to the people who run it, through{' '}
+                                <Link
+                                    to={'/docs/$' as never}
+                                    params={{ _splat: 'packages/alerts' } as never}
+                                    className="rounded-sm font-medium text-foreground underline decoration-input underline-offset-4"
+                                >
+                                    alerts
+                                </Link>
+                                .
+                            </>
+                        ),
+                    },
+                ]}
             />
-
-            {/* Stats Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <Card>
-                    <CardContent className="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                    Total Sent
-                                </p>
-                                <p className="text-2xl font-bold">{stats.total}</p>
-                            </div>
-                            <Bell className="h-8 w-8 text-muted-foreground" />
-                        </div>
-                    </CardContent>
-                </Card>
-                <Card>
-                    <CardContent className="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                    Unread
-                                </p>
-                                <p className="text-2xl font-bold">{stats.unread}</p>
-                            </div>
-                            <Inbox className="h-8 w-8 text-muted-foreground" />
-                        </div>
-                    </CardContent>
-                </Card>
-                <Card>
-                    <CardContent className="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                    Delivered
-                                </p>
-                                <p className="text-2xl font-bold">{stats.sent}</p>
-                            </div>
-                            <CheckCircle2 className="h-8 w-8 text-success" />
-                        </div>
-                    </CardContent>
-                </Card>
-                <Card>
-                    <CardContent className="p-6">
-                        <div className="flex items-center justify-between">
-                            <div>
-                                <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                    Failed
-                                </p>
-                                <p className="text-2xl font-bold">{stats.failed}</p>
-                            </div>
-                            <AlertCircle className="h-8 w-8 text-destructive" />
-                        </div>
-                    </CardContent>
-                </Card>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                {/* Features */}
-                <div className="md:col-span-1 space-y-6">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Features</CardTitle>
-                            <CardDescription>Test different notification channels</CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <div>
-                                <h4 className="font-medium mb-2">Multi-Channel Support</h4>
-                                <div className="space-y-2">
-                                    <Button
-                                        variant="outline"
-                                        className="w-full justify-start"
-                                        onClick={() => sendTestNotification('email')}
-                                    >
-                                        <Mail className="mr-2 h-4 w-4" />
-                                        Send Email Notification
-                                    </Button>
-                                    <Button
-                                        variant="outline"
-                                        className="w-full justify-start"
-                                        onClick={() => sendTestNotification('websocket')}
-                                    >
-                                        <Radio className="mr-2 h-4 w-4" />
-                                        Send WebSocket Notification
-                                    </Button>
-                                </div>
-                            </div>
-
-                            <div>
-                                <h4 className="font-medium mb-2">Not for operators</h4>
-                                <p className="text-sm text-muted-foreground">
-                                    Alerts for the people running the app (a failing task, an app down, a new support
-                                    ticket) go through <code>@ottabase/alerts</code> instead: Slack, Discord, Telegram,
-                                    PagerDuty, email or a signed webhook, with cooldowns, digests and retries, managed
-                                    at Admin → Observe → Alerts.
-                                </p>
-                            </div>
-
-                            <div>
-                                <h4 className="font-medium mb-2">Priority Levels</h4>
-                                <div className="space-y-2">
-                                    <div className="flex items-center gap-2">
-                                        <Badge className={getPriorityColor('urgent')}>Urgent</Badge>
-                                        <span className="text-sm">Critical notifications</span>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Badge className={getPriorityColor('high')}>High</Badge>
-                                        <span className="text-sm">Important updates</span>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Badge className={getPriorityColor('normal')}>Normal</Badge>
-                                        <span className="text-sm">Standard messages</span>
-                                    </div>
-                                    <div className="flex items-center gap-2">
-                                        <Badge className={getPriorityColor('low')}>Low</Badge>
-                                        <span className="text-sm">Informational</span>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div>
-                                <h4 className="font-medium mb-2">Capabilities</h4>
-                                <ul className="text-sm space-y-1 text-muted-foreground">
-                                    <li>✓ Email delivery via multiple providers</li>
-                                    <li>✓ Real-time WebSocket notifications</li>
-                                    <li>✓ Async queue processing</li>
-                                    <li>✓ User preferences</li>
-                                    <li>✓ Status tracking</li>
-                                    <li>✓ Action buttons & URLs</li>
-                                </ul>
-                            </div>
-                        </CardContent>
-                    </Card>
-
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Integration</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <div className="space-y-2 text-sm">
-                                <p className="font-medium">Packages Used:</p>
-                                <ul className="text-muted-foreground space-y-1">
-                                    <li>• @ottabase/notifications</li>
-                                    <li>• @ottabase/email</li>
-                                    <li>• @ottabase/cf-realtime</li>
-                                    <li>• @ottabase/queue</li>
-                                </ul>
-                            </div>
-                        </CardContent>
-                    </Card>
-                </div>
-
-                {/* Notification Feed */}
-                <div className="md:col-span-2">
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Notification Feed</CardTitle>
-                            <CardDescription>Recent notifications across all channels</CardDescription>
-                        </CardHeader>
-                        <CardContent>
-                            <Tabs defaultValue="all">
-                                <TabsList className="grid w-full grid-cols-4">
-                                    <TabsTrigger value="all">
-                                        All{' '}
-                                        <Badge
-                                            variant="outline"
-                                            className="ml-2 rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border"
-                                        >
-                                            {notifications.length}
-                                        </Badge>
-                                    </TabsTrigger>
-                                    <TabsTrigger value="email">
-                                        Email{' '}
-                                        <Badge
-                                            variant="outline"
-                                            className="ml-2 rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border"
-                                        >
-                                            {notifications.filter((n) => n.channel === 'email').length}
-                                        </Badge>
-                                    </TabsTrigger>
-                                    <TabsTrigger value="websocket">
-                                        WebSocket{' '}
-                                        <Badge
-                                            variant="outline"
-                                            className="ml-2 rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border"
-                                        >
-                                            {notifications.filter((n) => n.channel === 'websocket').length}
-                                        </Badge>
-                                    </TabsTrigger>
-                                </TabsList>
-
-                                <TabsContent value="all" className="space-y-4 mt-4">
-                                    {notifications.length === 0 ? (
-                                        <div className="rounded-xl bg-muted/40 py-12 text-center text-muted-foreground">
-                                            <Archive className="h-12 w-12 mx-auto mb-4" />
-                                            <p>No notifications yet. Try sending a test notification!</p>
-                                        </div>
-                                    ) : (
-                                        notifications.map((notification) => (
-                                            <div
-                                                key={notification.id}
-                                                className="rounded-lg bg-background p-4 ring-1 ring-border transition-colors duration-normal hover:bg-muted/40"
-                                            >
-                                                <div className="flex items-start justify-between">
-                                                    <div className="flex-1">
-                                                        <div className="flex items-center gap-2 mb-2">
-                                                            {getChannelIcon(notification.channel)}
-                                                            <h4 className="font-medium">{notification.title}</h4>
-                                                            <Badge className={getPriorityColor(notification.priority)}>
-                                                                {notification.priority}
-                                                            </Badge>
-                                                            {notification.status === 'read' ? (
-                                                                <Badge variant="outline">Read</Badge>
-                                                            ) : (
-                                                                <Badge variant="default">New</Badge>
-                                                            )}
-                                                        </div>
-                                                        <p className="text-sm text-muted-foreground mb-2">
-                                                            {notification.message}
-                                                        </p>
-                                                        <div className="flex items-center gap-4 text-xs text-muted-foreground">
-                                                            <span className="flex items-center gap-1">
-                                                                <Clock className="h-3 w-3" />
-                                                                {notification.timestamp}
-                                                            </span>
-                                                            <span>via {notification.channel}</span>
-                                                        </div>
-                                                    </div>
-                                                    <div className="flex gap-2">
-                                                        {notification.status !== 'read' && (
-                                                            <Button
-                                                                size="sm"
-                                                                variant="outline"
-                                                                onClick={() => markAsRead(notification.id)}
-                                                            >
-                                                                Mark as Read
-                                                            </Button>
-                                                        )}
-                                                        {notification.actionUrl && (
-                                                            <Button size="sm">
-                                                                {notification.actionText || 'View'}
-                                                            </Button>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        ))
-                                    )}
-                                </TabsContent>
-
-                                <TabsContent value="email" className="space-y-4 mt-4">
-                                    {notifications
-                                        .filter((n) => n.channel === 'email')
-                                        .map((notification) => (
-                                            <div
-                                                key={notification.id}
-                                                className="rounded-lg bg-background p-4 ring-1 ring-border"
-                                            >
-                                                <h4 className="font-medium mb-2">{notification.title}</h4>
-                                                <p className="text-sm text-muted-foreground">{notification.message}</p>
-                                            </div>
-                                        ))}
-                                </TabsContent>
-
-                                <TabsContent value="websocket" className="space-y-4 mt-4">
-                                    {notifications
-                                        .filter((n) => n.channel === 'websocket')
-                                        .map((notification) => (
-                                            <div
-                                                key={notification.id}
-                                                className="rounded-lg bg-background p-4 ring-1 ring-border"
-                                            >
-                                                <h4 className="font-medium mb-2">{notification.title}</h4>
-                                                <p className="text-sm text-muted-foreground">{notification.message}</p>
-                                            </div>
-                                        ))}
-                                </TabsContent>
-                            </Tabs>
-                        </CardContent>
-                    </Card>
-                </div>
-            </div>
-
-            {/* Code Example */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Usage Example</CardTitle>
-                    <CardDescription>How to use @ottabase/notifications in your application</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <pre className="overflow-x-auto rounded-lg bg-background p-4 text-sm ring-1 ring-border">
-                        <code>{`import { NotificationManager, createEmailChannel } from '@ottabase/notifications';
-
-// Setup notification manager
-const manager = new NotificationManager({
-  defaultChannels: ['email', 'websocket'],
-  email: { from: 'noreply@example.com' }
-});
-
-// Register channels
-manager.registerChannel(emailChannel);
-manager.registerChannel(wsChannel);
-
-// Send notification
-await manager.notify({
-  recipient: {
-    userId: '123',
-    email: 'user@example.com'
-  },
-  payload: {
-    title: 'Welcome!',
-    message: 'Thanks for signing up',
-    actionUrl: '/profile',
-    actionText: 'Go to your profile'
-  },
-  options: {
-    priority: 'high'
-  }
-});`}</code>
-                    </pre>
-                </CardContent>
-            </Card>
         </div>
+    );
+}
+
+/** Reaches past the words, so a line of text is still 32px to press. */
+const HIT_AREA = "relative before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-['']";
+
+/** One that arrived. Unread it is marked and set in full strength; read it steps back. */
+function Arrival({ item, onRead }: { item: Received; onRead: () => void }) {
+    const Way = item.way === 'email' ? Mail : Zap;
+    return (
+        <li className="flex gap-3.5 px-4 py-4 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-2 motion-safe:duration-slow">
+            <span
+                aria-hidden="true"
+                className={cn(
+                    'mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-md border text-muted-foreground',
+                    !item.read && 'border-accent-line bg-accent text-accent-foreground',
+                )}
+            >
+                <Way className="size-4" />
+            </span>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <div className="flex items-start justify-between gap-3">
+                    <p className={cn('min-w-0 break-words text-sm font-semibold', item.read && 'font-medium')}>
+                        {item.title}
+                        {!item.read && <span className="sr-only"> (unread)</span>}
+                    </p>
+                    <RelativeTime value={item.at} className="shrink-0 text-[0.8125rem] text-muted-foreground" />
+                </div>
+                <p className="break-words text-sm leading-relaxed text-muted-foreground">{item.message}</p>
+                <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm">
+                    {item.priority === 'urgent' && <StatusChip tone="red">Urgent</StatusChip>}
+                    {item.priority === 'high' && <StatusChip tone="amber">High</StatusChip>}
+                    {item.actionUrl && (
+                        <Link to={item.actionUrl as never} className={`link-line rounded-sm font-medium ${HIT_AREA}`}>
+                            {item.actionText}
+                        </Link>
+                    )}
+                    {!item.read && (
+                        <button
+                            type="button"
+                            onClick={onRead}
+                            className={`link-line rounded-sm font-medium text-muted-foreground hover:text-foreground ${HIT_AREA}`}
+                        >
+                            Mark as read
+                        </button>
+                    )}
+                </div>
+            </div>
+        </li>
     );
 }

@@ -1,224 +1,188 @@
-/**
- * Scripts Demo Page
- * Demonstrates @ottabase/scripts: CLI tools for command discovery, Cloudflare setup, local env
- * secrets, and cache/state cleanup.
- */
-import { Badge, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
-import { Cloud, Database, Key, Plug, RotateCcw, Terminal, Trash2 } from 'lucide-react';
+import {
+    CopyButton,
+    GlideMarker,
+    InputGroup,
+    InputGroupAddon,
+    InputGroupInput,
+    StatusChip,
+    useGlide,
+} from '@ottabase/ui';
+import { CodeBlock } from '@ottabase/ui-code-highlight';
+import { Search } from 'lucide-react';
+import { useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage } from '../Stage';
+import { COMMAND_GROUPS, COMMANDS, ROUTINES, type Command } from './commands';
 
-/**
- * The pnpm scripts wired at the repo root for @ottabase/scripts' CLIs.
- *
- * These are NOT runnable via `npx <bin-name>`. @ottabase/scripts is never declared as a
- * dependency of any workspace package (it's invoked only via `pnpm --filter`), so pnpm
- * never links its `bin` entries into any node_modules/.bin, and npx falls through to the
- * public registry (404). Always go through the `pnpm <name>` script below.
- * `Cloudflare` commands act on the remote account; `Environment` and `Cleanup` commands are local only.
- */
-const CLI_COMMANDS = [
-    {
-        name: 'commands',
-        icon: Terminal,
-        desc: 'Print every root package.json script as a grouped, annotated table. Generated from package.json, so it never drifts.',
-        usage: 'pnpm commands clean',
-        category: 'Discovery',
-    },
-    {
-        name: 'cf:login',
-        icon: Cloud,
-        desc: 'Verify Wrangler authentication and log in if needed. Opens a browser for OAuth.',
-        usage: 'pnpm cf:login',
-        category: 'Cloudflare',
-    },
-    {
-        name: 'cf:setup',
-        icon: Cloud,
-        desc: 'Interactively create Cloudflare resources: D1 databases, KV namespaces, R2 buckets, Queues. Prints the resource IDs for use as GitHub Secrets. Does not modify wrangler.jsonc.',
-        usage: 'pnpm cf:setup',
-        category: 'Cloudflare',
-    },
-    {
-        name: 'cf:validate',
-        icon: Cloud,
-        desc: 'Check that every resource named in wrangler.jsonc exists in your Cloudflare account. Read-only; reports mismatches.',
-        usage: 'pnpm cf:validate',
-        category: 'Cloudflare',
-    },
-    {
-        name: 'env:secrets',
-        icon: Key,
-        desc: "Fill the target app's .env.local with development-safe secrets, using .env.example for the key list. Existing values are preserved, so it is safe to re-run.",
-        usage: 'pnpm env:secrets',
-        category: 'Environment',
-    },
-    {
-        name: 'clean:cache',
-        icon: Trash2,
-        desc: 'Clear Turborepo caches (.turbo and node_modules/.cache/turbo). Useful after dependency or config changes.',
-        usage: 'pnpm clean:cache -- -y',
-        category: 'Cleanup',
-    },
-    {
-        name: 'clean:d1',
-        icon: Database,
-        desc: 'Delete local D1 state (.wrangler/state/*/d1). Local only, your Cloudflare account is untouched.',
-        usage: 'pnpm clean:d1 -- -y',
-        category: 'Cleanup',
-    },
-    {
-        name: 'clean:kv',
-        icon: Database,
-        desc: 'Delete local KV state (platform state cache, RBAC, queue, rate limits). Local only.',
-        usage: 'pnpm clean:kv -- -y',
-        category: 'Cleanup',
-    },
-    {
-        name: 'clean:state',
-        icon: Database,
-        desc: 'Delete all local Wrangler state: D1, KV and R2. Re-run bootstrap afterwards to bring the platform back up.',
-        usage: 'pnpm clean:state -- -y',
-        category: 'Cleanup',
-    },
-    {
-        name: 'clean:all',
-        icon: RotateCcw,
-        desc: 'Everything clean:state removes, plus build caches and packages/*/dist. Does not remove node_modules.',
-        usage: 'pnpm clean:all -- -y',
-        category: 'Cleanup',
-    },
-    {
-        name: 'dev:kill',
-        icon: Plug,
-        desc: 'Kill processes on the dev ports (3003, 3004). Frees up ports for the dev server.',
-        usage: 'pnpm dev:kill',
-        category: 'Cleanup',
-    },
-];
-
-/**
- * Notes rendered under a category heading. Mirrors GROUP_NOTES in help.ts, so the
- * local-vs-remote distinction is stated once per category rather than repeated
- * (or inconsistently omitted) in every individual command's description.
- */
-const CATEGORY_NOTES: Partial<Record<string, string>> = {
-    Cloudflare: 'Acts on your remote Cloudflare account: creates or verifies real resources.',
-    Cleanup:
-        'Local only: deletes files in your working copy, never your Cloudflare account. Prompts for a typed YES unless you pass -- -y.',
+const TOUCHES: Record<Command['touches'], { tone: 'green' | 'amber' | 'neutral'; text: string }> = {
+    nothing: { tone: 'green', text: 'Changes nothing' },
+    machine: { tone: 'neutral', text: 'Changes this machine only' },
+    cloudflare: { tone: 'amber', text: 'Creates things in your Cloudflare account' },
 };
 
+const matches = (command: Command, query: string) =>
+    [command.name, command.what, command.more].some((text) => text.toLowerCase().includes(query));
+
 export function ScriptsDemoPage() {
-    const categories = [...new Set(CLI_COMMANDS.map((c) => c.category))];
+    const [query, setQuery] = useState('');
+    const [picked, setPicked] = useState(COMMANDS[0].name);
+    const glide = useGlide<HTMLDivElement>();
+    const wanted = query.trim().toLowerCase();
+    const groups = COMMAND_GROUPS.map((group) => ({
+        ...group,
+        commands: group.commands.filter((command) => matches(command, wanted)),
+    })).filter((group) => group.commands.length > 0);
+    const visible = groups.flatMap((group) => group.commands);
+    const command = visible.find((entry) => entry.name === picked) ?? visible[0] ?? null;
+    const note = COMMAND_GROUPS.find((group) => group.commands.some((entry) => entry.name === command?.name))?.note;
+
+    /** Up and down walk the list from the search box, the way a command palette does. */
+    const walk = (event: React.KeyboardEvent) => {
+        if (event.key === 'Escape' && query) setQuery('');
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+        if (visible.length === 0) return;
+        event.preventDefault();
+        const at = visible.findIndex((entry) => entry.name === command?.name);
+        const next = (at + (event.key === 'ArrowDown' ? 1 : -1) + visible.length) % visible.length;
+        setPicked(visible[next].name);
+    };
 
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="Scripts"
-                description="Discover, set up, and clean up from the terminal: list every command, provision Cloudflare resources, fill in local secrets, or clear cache and state. These are terminal commands, not runtime code."
-                actions={
-                    <Badge
-                        variant="outline"
-                        className="rounded-full border-transparent bg-background text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border"
-                    >
-                        @ottabase/scripts
-                    </Badge>
-                }
-            />
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="The commands that set an app up and clean up after it. They run in your terminal, not in the app." />
 
-            {/* Overview */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                        <Terminal className="h-5 w-5" />
-                        How to Use
-                    </CardTitle>
-                    <div className="space-y-2 text-sm text-muted-foreground">
-                        <p>
-                            The underlying binaries live in{' '}
-                            <code className="rounded bg-background px-1 py-0.5 text-xs ring-1 ring-border">
-                                @ottabase/scripts
-                            </code>
-                            , but that package isn&apos;t a dependency of anything else in the workspace, so its{' '}
-                            <code>bin</code> entries are never linked, so <code>npx &lt;bin-name&gt;</code> won&apos;t
-                            find them. Always run the <code>pnpm</code> script wired at the repo root instead, shown
-                            under each command below. <code>pnpm commands</code> lists every one of them.
-                        </p>
-                        <pre className="rounded-lg bg-background p-3 text-xs ring-1 ring-border">
-                            <code>{`# Example: full development reset
-pnpm clean:cache -- -y && pnpm dev:kill && pnpm dev`}</code>
-                        </pre>
-                    </div>
-                </CardHeader>
-            </Card>
-
-            {/* Commands by category */}
-            {categories.map((category) => (
-                <Card key={category}>
-                    <CardHeader>
-                        <CardTitle className="text-[0.9375rem] font-semibold">{category} Commands</CardTitle>
-                        {CATEGORY_NOTES[category] && (
-                            <CardDescription className="text-xs">{CATEGORY_NOTES[category]}</CardDescription>
-                        )}
-                    </CardHeader>
-                    <CardContent>
-                        <div className="space-y-3">
-                            {CLI_COMMANDS.filter((c) => c.category === category).map((cmd) => (
-                                <div key={cmd.name} className="rounded-lg bg-background p-4 ring-1 ring-border">
-                                    <div className="flex items-center gap-3 mb-2">
-                                        <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted/60 text-muted-foreground ring-1 ring-border">
-                                            <cmd.icon className="h-4 w-4" />
-                                        </div>
-                                        <code className="text-sm font-semibold">{cmd.name}</code>
-                                    </div>
-                                    <p className="text-sm text-muted-foreground mb-2">{cmd.desc}</p>
-                                    <pre className="rounded bg-muted/60 p-2 text-xs ring-1 ring-border">
-                                        <code>{cmd.usage}</code>
-                                    </pre>
+            <Stage title="Find one, copy it, run it" bleed>
+                <div className="grid md:h-[30rem] md:grid-cols-[20rem_minmax(0,1fr)]">
+                    <div className="flex min-h-0 flex-col max-md:border-b md:border-r">
+                        <div className="p-3">
+                            <InputGroup>
+                                <InputGroupAddon>
+                                    <Search />
+                                </InputGroupAddon>
+                                <InputGroupInput
+                                    type="text"
+                                    inputMode="search"
+                                    aria-label="Find a command"
+                                    placeholder="Find a command"
+                                    value={query}
+                                    onChange={(event) => setQuery(event.target.value)}
+                                    onKeyDown={walk}
+                                />
+                            </InputGroup>
+                        </div>
+                        <div
+                            ref={glide}
+                            role="group"
+                            aria-label="Commands"
+                            className="relative isolate flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-4 max-md:max-h-72"
+                        >
+                            <GlideMarker variant="pill" />
+                            {groups.map((group) => (
+                                <div key={group.title} className="flex flex-col">
+                                    <h3 className="px-3 pb-1 text-xs font-medium text-muted-foreground">
+                                        {group.title}
+                                    </h3>
+                                    {group.commands.map((entry) => (
+                                        <button
+                                            key={entry.name}
+                                            type="button"
+                                            aria-pressed={entry.name === command?.name}
+                                            data-glide-item=""
+                                            data-glide-active={entry.name === command?.name}
+                                            onClick={() => setPicked(entry.name)}
+                                            className="flex min-h-12 flex-col justify-center rounded-md px-3 text-left"
+                                        >
+                                            <span className="text-sm font-medium">{entry.what}</span>
+                                            <span className="font-mono text-xs text-muted-foreground">
+                                                {entry.name}
+                                            </span>
+                                        </button>
+                                    ))}
                                 </div>
                             ))}
+                            {groups.length === 0 && (
+                                <p className="px-3 py-2 text-sm text-muted-foreground">
+                                    No command matches "{query}". Try clean, or secrets.
+                                </p>
+                            )}
                         </div>
-                    </CardContent>
-                </Card>
-            ))}
-
-            {/* Typical workflow */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Typical Workflows</CardTitle>
-                    <CardDescription>Common command sequences for development tasks.</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="space-y-2">
-                        <h4 className="text-sm font-medium">First-time Cloudflare Setup</h4>
-                        <pre className="overflow-x-auto rounded-lg bg-background p-4 text-xs ring-1 ring-border">
-                            <code>{`pnpm cf:login       # Authenticate
-pnpm cf:setup       # Create D1, KV, R2, etc.
-pnpm cf:validate    # Verify resources exist
-pnpm env:secrets    # Fill .env.local with local secrets`}</code>
-                        </pre>
                     </div>
 
-                    <div className="space-y-2">
-                        <h4 className="text-sm font-medium">Clean Development Environment</h4>
-                        <pre className="overflow-x-auto rounded-lg bg-background p-4 text-xs ring-1 ring-border">
-                            <code>{`pnpm clean:cache -- -y # Clear build caches
-pnpm dev:kill           # Free dev ports
-pnpm dev                # Start fresh`}</code>
-                        </pre>
+                    <div
+                        data-brand-scope="terminal"
+                        className="flex min-h-72 min-w-0 flex-col justify-between gap-8 bg-background p-6 text-foreground sm:p-8"
+                    >
+                        {command ? (
+                            <>
+                                <div className="flex min-w-0 items-center gap-3 font-mono text-base sm:text-xl">
+                                    <span className="text-muted-foreground" aria-hidden="true">
+                                        $
+                                    </span>
+                                    <span key={command.name} className="min-w-0 truncate">
+                                        {command.usage}
+                                        <span
+                                            aria-hidden="true"
+                                            className="ml-1 inline-block h-[1.1em] w-[0.55em] translate-y-[0.2em] animate-caret-blink bg-primary motion-reduce:animate-none"
+                                        />
+                                    </span>
+                                    <CopyButton
+                                        value={command.usage}
+                                        label="the command"
+                                        className="ml-auto shrink-0"
+                                    />
+                                </div>
+                                <div className="flex flex-col gap-3" aria-live="polite">
+                                    <StatusChip tone={TOUCHES[command.touches].tone} className="w-fit">
+                                        {TOUCHES[command.touches].text}
+                                    </StatusChip>
+                                    <p className="max-w-[56ch] text-pretty text-[0.9375rem] leading-relaxed">
+                                        {command.more}
+                                    </p>
+                                    {note && (
+                                        <p className="max-w-[56ch] text-pretty text-sm leading-relaxed text-muted-foreground">
+                                            {note}
+                                        </p>
+                                    )}
+                                </div>
+                            </>
+                        ) : (
+                            <p className="font-mono text-sm text-muted-foreground">Nothing to run.</p>
+                        )}
                     </div>
+                </div>
+            </Stage>
 
-                    <div className="space-y-2">
-                        <h4 className="text-sm font-medium">Nuclear Reset (start from scratch)</h4>
-                        <pre className="overflow-x-auto rounded-lg bg-background p-4 text-xs ring-1 ring-border">
-                            <code>{`pnpm clean:all -- -y   # Local state + caches + packages/*/dist
-pnpm install           # Only if you also removed node_modules
-pnpm build:pkg         # Rebuild packages
-pnpm dev               # Start dev server
-                       # Then visit /__bootstrap__ to re-initialize`}</code>
-                        </pre>
-                    </div>
-                </CardContent>
-            </Card>
+            <section aria-label="Routines" className="flex flex-col gap-5">
+                <h2 className="text-xl font-semibold tracking-[-0.03em]">In the order you need them</h2>
+                <div className="grid gap-x-8 gap-y-10 lg:grid-cols-3">
+                    {ROUTINES.map((routine) => (
+                        <div key={routine.title} className="flex min-w-0 flex-col gap-3">
+                            <div className="flex flex-col gap-0.5">
+                                <h3 className="text-[0.9375rem] font-semibold tracking-[-0.02em]">{routine.title}</h3>
+                                <p className="text-sm text-muted-foreground">{routine.text}</p>
+                            </div>
+                            <CodeBlock language="bash" code={routine.code} />
+                        </div>
+                    ))}
+                </div>
+            </section>
+
+            <Facts
+                items={[
+                    {
+                        title: 'Always with pnpm, from the root',
+                        text: 'npx does not find them: the package is no dependency of any other, so its programs are never linked.',
+                    },
+                    {
+                        title: 'Deleting asks first',
+                        text: 'A cleanup waits for you to type YES. Pass -- -y to answer ahead of time, in a script for instance.',
+                    },
+                    {
+                        title: 'Yours to add to',
+                        text: 'Put a script in the root package.json and pnpm commands lists it the next time you ask.',
+                    },
+                ]}
+            />
         </div>
     );
 }

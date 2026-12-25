@@ -1,8 +1,3 @@
-/**
- * Logger Demo Page
- * Demonstrates @ottabase/logger: levels, context, child loggers, formatters, MemoryTransport.
- * Logs go to browser console (ConsoleTransport) and to the in-page list (MemoryTransport).
- */
 import {
     ConsoleTransport,
     createLogger,
@@ -10,232 +5,232 @@ import {
     LogLevelEnum,
     MemoryTransport,
     simpleFormatter,
+    type LogEntry,
 } from '@ottabase/logger';
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Button, cn, RollingNumber, Switch, ToggleGroup, ToggleGroupItem } from '@ottabase/ui';
+import { Eraser, Pause, Play } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
 
-const memoryTransport = new MemoryTransport({ maxSize: 50 });
+const LEVELS = [
+    { name: 'debug', label: 'Debug', value: LogLevelEnum.DEBUG, ink: 'text-muted-foreground' },
+    { name: 'info', label: 'Info', value: LogLevelEnum.INFO, ink: 'text-foreground' },
+    { name: 'warn', label: 'Warn', value: LogLevelEnum.WARN, ink: 'text-warning-text' },
+    { name: 'error', label: 'Error', value: LogLevelEnum.ERROR, ink: 'text-destructive-text' },
+] as const;
+type LevelName = (typeof LEVELS)[number]['name'];
+
+/** A quiet morning in a small shop: what it writes, in order, round and round. */
+const STORY: { level: LevelName; message: string; context: Record<string, unknown> }[] = [
+    { level: 'info', message: 'request started', context: { method: 'GET', path: '/orders' } },
+    { level: 'debug', message: 'cache hit', context: { key: 'orders:open', ageMs: 412 } },
+    { level: 'info', message: 'request finished', context: { status: 200, ms: 18 } },
+    { level: 'debug', message: 'session refreshed', context: { userId: 'u_81' } },
+    { level: 'warn', message: 'payment provider is slow', context: { ms: 2140, limitMs: 1500 } },
+    { level: 'info', message: 'order placed', context: { orderId: 'o_1093', total: 48.5 } },
+    { level: 'debug', message: 'mail queued', context: { template: 'receipt' } },
+    { level: 'error', message: 'mail was refused', context: { code: 550, attempt: 1 } },
+    { level: 'debug', message: 'retry scheduled', context: { inMs: 30000 } },
+    { level: 'info', message: 'mail sent', context: { template: 'receipt', attempt: 2 } },
+];
+
+const KEPT = 60;
 
 export function LoggerDemoPage() {
-    const [logs, setLogs] = useState<string[]>([]);
-    const [level, setLevel] = useState<number>(LogLevelEnum.INFO);
+    const [level, setLevel] = useState<LevelName>('info');
+    const [json, setJson] = useState(false);
+    const [child, setChild] = useState(true);
+    const [toConsole, setToConsole] = useState(false);
+    // Reduced motion starts still: a terminal that moves by itself is motion too
+    const [running, setRunning] = useState(() => !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+    const [lines, setLines] = useState<LogEntry[]>([]);
+    const [written, setWritten] = useState(0);
+    const [kept, setKept] = useState(0);
+    const [memory] = useState(() => new MemoryTransport({ maxSize: KEPT }));
+    const step = useRef(0);
+    const screen = useRef<HTMLDivElement>(null);
+    const format = json ? jsonFormatter : simpleFormatter;
 
-    // Log once on mount so the browser console shows something immediately (helps users find the Console tab)
+    const logger = useMemo(() => {
+        const base = createLogger({
+            level: LEVELS.find((entry) => entry.name === level)!.value,
+            transports: [memory, ...(toConsole ? [new ConsoleTransport({ formatter: format })] : [])],
+        });
+        return child ? base.child({ requestId: 'req_7f2' }) : base;
+    }, [level, child, toConsole, format, memory]);
+
+    const write = (name: LevelName, message: string, context: Record<string, unknown>) => {
+        const before = memory.getLogs().at(-1);
+        if (name === 'error') logger.error(message, undefined, context);
+        else logger[name](message, context);
+        const logs = memory.getLogs();
+        setLines(logs);
+        setWritten((count) => count + 1);
+        // The logger decides, not this page: a line below the level never reaches the transport
+        if (logs.at(-1) !== before) setKept((count) => count + 1);
+    };
+    const writeNext = useRef(() => {});
+    writeNext.current = () => {
+        const { level: name, message, context } = STORY[step.current++ % STORY.length];
+        write(name, message, context);
+    };
+
     useEffect(() => {
-        console.log(
-            '%c[@ottabase/logger] Demo page loaded — logs from this page will appear here (Console transport). Use the buttons on the page to emit more logs.',
-            'color: #0ea5e9; font-weight: bold;',
-        );
-    }, []);
+        if (!running) return;
+        const timer = window.setInterval(() => !document.hidden && writeNext.current(), 900);
+        return () => window.clearInterval(timer);
+    }, [running]);
 
-    const logger = useMemo(
-        () =>
-            createLogger({
-                level,
-                name: 'demo-page',
-                // Use simpleFormatter in browser — prettyFormatter uses ANSI codes that show as garbled text in DevTools
-                transports: [new ConsoleTransport({ formatter: simpleFormatter }), memoryTransport],
-                context: { page: 'logger-demo' },
-            }),
-        [level],
-    );
+    // Follow the newest line, unless the reader has scrolled up to look at an older one
+    useEffect(() => {
+        const box = screen.current;
+        if (box && box.scrollHeight - box.scrollTop - box.clientHeight < 80) box.scrollTop = box.scrollHeight;
+    }, [lines]);
 
-    const refreshLogs = useCallback(() => {
-        setLogs(
-            memoryTransport
-                .getLogs()
-                .reverse()
-                .map((e) => `${e.levelName} ${e.message} ${e.context ? JSON.stringify(e.context) : ''}`),
-        );
-    }, []);
+    const clear = () => {
+        memory.clear();
+        setLines([]);
+        setWritten(0);
+        setKept(0);
+    };
 
-    const runDemo = useCallback(() => {
-        logger.debug('Debug message', { detail: 'only visible when level is DEBUG' });
-        logger.info('Info message', { userId: 1, action: 'view' });
-        logger.warn('Warning message', { retries: 2 });
-        // Log ERROR without passing an Error so the console doesn't show a stack trace (demo stays clear)
-        logger.error('Error message (demo)', undefined, { code: 500 });
-        refreshLogs();
-    }, [logger, refreshLogs]);
+    const code = `import { ${['ConsoleTransport', 'createLogger', json ? 'jsonFormatter' : 'simpleFormatter', 'LogLevelEnum'].join(', ')} } from '@ottabase/logger';
 
-    const logError = useCallback(() => {
-        logger.error('Error logged (demo)', undefined, { code: 500, action: 'demo' });
-        refreshLogs();
-    }, [logger, refreshLogs]);
-
-    const runChildDemo = useCallback(() => {
-        const child = logger.child({ requestId: 'req-123' });
-        child.info('Request started');
-        child.info('Request completed', { duration: 42 });
-        refreshLogs();
-    }, [logger, refreshLogs]);
-
-    const runFormatterDemo = useCallback(() => {
-        const jsonLogger = createLogger({
-            level: LogLevelEnum.INFO,
-            transports: [new ConsoleTransport({ formatter: jsonFormatter })],
-        });
-        jsonLogger.info('JSON-formatted log', { key: 'value' });
-        const simpleLogger = createLogger({
-            level: LogLevelEnum.INFO,
-            transports: [new ConsoleTransport({ formatter: simpleFormatter })],
-        });
-        simpleLogger.info('Simple (no ANSI) log');
-        // Also send to memory so we see something
-        logger.info('Formatter demo: check browser console for JSON and simple output');
-        refreshLogs();
-    }, [logger, refreshLogs]);
-
-    const clearLogs = useCallback(() => {
-        memoryTransport.clear();
-        setLogs([]);
-    }, []);
+const logger = createLogger({
+    level: LogLevelEnum.${level.toUpperCase()},
+    transports: [new ConsoleTransport({ formatter: ${json ? 'jsonFormatter' : 'simpleFormatter'} })],
+});
+${
+    child
+        ? `
+const request = logger.child({ requestId: 'req_7f2' });
+request.info('order placed', { orderId: 'o_1093' });`
+        : `
+logger.info('order placed', { orderId: 'o_1093' });`
+}`;
 
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="Logger"
-                description={
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="One logger for the browser and the Worker, as loud as you like." />
+
+            <Stage
+                title="Raise the level, and the small talk stops"
+                bleed
+                code={code}
+                controls={
                     <>
-                        Extensible logger with multiple transports and formatters. Logs are sent to the{' '}
-                        <strong>browser console</strong> (Console transport) and to the in-page list below (Memory
-                        transport).
+                        <StageControl label="Level">
+                            <ToggleGroup
+                                type="single"
+                                aria-label="Level"
+                                value={level}
+                                onValueChange={(value) => value && setLevel(value as LevelName)}
+                            >
+                                {LEVELS.map((entry) => (
+                                    <ToggleGroupItem key={entry.name} value={entry.name}>
+                                        {entry.label}
+                                    </ToggleGroupItem>
+                                ))}
+                            </ToggleGroup>
+                        </StageControl>
+                        <StageControl label="As JSON" htmlFor="logger-json">
+                            <Switch id="logger-json" checked={json} onCheckedChange={setJson} />
+                        </StageControl>
+                        <StageControl label="With the request's ID" htmlFor="logger-child">
+                            <Switch id="logger-child" checked={child} onCheckedChange={setChild} />
+                        </StageControl>
+                        <StageControl label="To the browser's console too" htmlFor="logger-console">
+                            <Switch id="logger-console" checked={toConsole} onCheckedChange={setToConsole} />
+                        </StageControl>
                     </>
                 }
-                actions={
-                    <Badge
-                        variant="outline"
-                        className="rounded-full border-transparent bg-background text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border"
-                    >
-                        @ottabase/logger
-                    </Badge>
-                }
-            />
-
-            {/* How to use — client-side console visualization */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">How to use this demo</CardTitle>
-                    <div className="text-sm text-muted-foreground space-y-2">
-                        <p className="font-medium text-foreground">Quick flow:</p>
-                        <ol className="list-inside list-decimal space-y-1">
-                            <li>
-                                Open <strong>DevTools</strong> (F12) → <strong>Console</strong> tab.
-                            </li>
-                            <li>
-                                <strong>Left:</strong> Pick a log level (DEBUG / INFO / WARN / ERROR), then click
-                                &quot;Run level demo&quot; to emit all four levels (filtered by your choice).
-                            </li>
-                            <li>
-                                <strong>Right:</strong> Use &quot;Log error&quot;, &quot;Child logger demo&quot;, or
-                                &quot;Formatters&quot; for other demos.
-                            </li>
-                            <li>
-                                See logs in the Console and in &quot;In-memory logs&quot; (click{' '}
-                                <strong>Refresh log list</strong> to update the list).
-                            </li>
-                        </ol>
-                        <p className="pt-1 text-muted-foreground">
-                            Same logger works on <strong>client</strong> (browser) and <strong>server</strong> (Wrangler
-                            / CF Workers). Default transport is Console.
-                        </p>
+            >
+                <div data-brand-scope="terminal" className="flex flex-col bg-background text-foreground">
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-b px-4 py-2.5 sm:px-5">
+                        <span className="text-sm tabular-nums text-muted-foreground">
+                            <span className="font-medium text-foreground">
+                                <RollingNumber value={kept} />
+                            </span>{' '}
+                            of <RollingNumber value={written} /> lines kept
+                        </span>
+                        <span className="ml-auto flex items-center gap-1">
+                            <Button variant="ghost" size="sm" onClick={() => setRunning((value) => !value)}>
+                                {running ? <Pause className="draw-line" /> : <Play className="draw-line" />}
+                                {running ? 'Pause' : 'Run'}
+                            </Button>
+                            <Button
+                                variant="ghost"
+                                size="icon-sm"
+                                aria-label="Clear the screen"
+                                title="Clear"
+                                disabled={written === 0}
+                                onClick={clear}
+                            >
+                                <Eraser className="draw-line" />
+                            </Button>
+                        </span>
                     </div>
-                </CardHeader>
-            </Card>
-
-            <div className="grid gap-6 md:grid-cols-2">
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="text-[0.9375rem] font-semibold">Log levels</CardTitle>
-                        <CardDescription>
-                            <strong>Minimum level</strong> the logger will output. Only messages at or above this level
-                            appear. Pick a level, then click &quot;Run level demo&quot; to emit DEBUG, INFO, WARN, ERROR
-                            (filtered by this level).
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent className="flex flex-col gap-3">
-                        <div className="flex flex-wrap gap-2">
-                            {[
-                                { value: LogLevelEnum.DEBUG, label: 'DEBUG' },
-                                { value: LogLevelEnum.INFO, label: 'INFO' },
-                                { value: LogLevelEnum.WARN, label: 'WARN' },
-                                { value: LogLevelEnum.ERROR, label: 'ERROR' },
-                            ].map(({ value, label }) => (
-                                <Button
-                                    key={value}
-                                    variant={level === value ? 'default' : 'outline'}
-                                    size="sm"
-                                    onClick={() => setLevel(value)}
+                    {/* A log, but not a live region: it speaks once a second */}
+                    <div
+                        ref={screen}
+                        role="log"
+                        aria-live="off"
+                        aria-label="Log lines"
+                        tabIndex={0}
+                        className="h-80 overflow-auto px-4 py-3 font-mono text-[0.8125rem] leading-relaxed sm:px-5"
+                    >
+                        {lines.length === 0 ? (
+                            <span className="text-muted-foreground">
+                                {written > 0 ? 'Nothing this serious yet.' : 'Waiting for the first line.'}
+                            </span>
+                        ) : (
+                            lines.map((entry, index) => (
+                                <div
+                                    key={`${entry.timestamp}-${index}`}
+                                    className={cn(
+                                        'whitespace-pre-wrap break-words',
+                                        LEVELS.find((known) => known.value === entry.level)?.ink,
+                                    )}
                                 >
-                                    {label}
-                                </Button>
-                            ))}
-                        </div>
-                        <Button onClick={runDemo} className="w-full sm:w-auto">
-                            Run level demo
-                        </Button>
-                    </CardContent>
-                </Card>
+                                    {format(entry)}
+                                </div>
+                            ))
+                        )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 sm:px-5">
+                        <span className="mr-1 text-sm text-muted-foreground">Write one yourself</span>
+                        {LEVELS.map((entry) => (
+                            <Button
+                                key={entry.name}
+                                variant="outline"
+                                size="sm"
+                                className="font-mono"
+                                onClick={() => write(entry.name, 'written by you', { from: 'the demo' })}
+                            >
+                                {entry.name}
+                            </Button>
+                        ))}
+                    </div>
+                </div>
+            </Stage>
 
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="text-[0.9375rem] font-semibold">Actions</CardTitle>
-                        <CardDescription>
-                            Other demos. Results go to the browser Console and (after &quot;Refresh log list&quot;) to
-                            the in-page list below.
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent className="flex flex-col gap-2">
-                        <div className="flex flex-wrap gap-2">
-                            <Button variant="outline" onClick={logError}>
-                                Log error
-                            </Button>
-                            <Button variant="outline" onClick={runChildDemo}>
-                                Child logger demo
-                            </Button>
-                            <Button variant="outline" onClick={runFormatterDemo}>
-                                Formatters (console)
-                            </Button>
-                            <Button variant="outline" onClick={refreshLogs}>
-                                Refresh log list
-                            </Button>
-                            <Button variant="outline" onClick={clearLogs}>
-                                Clear logs
-                            </Button>
-                        </div>
-                        <p className="text-xs text-muted-foreground">
-                            <strong>Log error</strong> — logs one ERROR. <strong>Child logger demo</strong> — two INFO
-                            lines with extra context. <strong>Formatters</strong> — JSON + simple lines in Console.{' '}
-                            <strong>Refresh log list</strong> — updates the in-page list. <strong>Clear logs</strong> —
-                            empties the in-memory list.
-                        </p>
-                    </CardContent>
-                </Card>
-            </div>
-
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">In-memory logs (last 50)</CardTitle>
-                    <CardDescription>
-                        Logs accumulate across all actions (MemoryTransport keeps the last 50). Click &quot;Refresh log
-                        list&quot; to update; &quot;Clear logs&quot; to reset. Same entries go to the browser Console.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    {logs.length === 0 ? (
-                        <p className="rounded-xl bg-background p-4 text-sm text-muted-foreground ring-1 ring-border">
-                            Run a demo above, then click Refresh log list.
-                        </p>
-                    ) : (
-                        <pre className="max-h-64 overflow-auto rounded-lg bg-background p-3 text-xs ring-1 ring-border">
-                            {logs.map((line, i) => (
-                                <div key={i}>{line}</div>
-                            ))}
-                        </pre>
-                    )}
-                </CardContent>
-            </Card>
+            <Facts
+                items={[
+                    {
+                        title: 'Send lines where you need them',
+                        text: 'To the console, a file, an HTTP endpoint, Sentry, or memory for a test. Several at once, each with its own level.',
+                    },
+                    {
+                        title: 'A child remembers',
+                        text: "Give a request its own logger, and its ID is on every line it writes. Finding one person's trouble becomes a search.",
+                    },
+                    {
+                        title: 'Errors keep their stack',
+                        text: 'Pass the error itself as the second argument. The JSON shape carries its name, message and stack.',
+                    },
+                ]}
+            />
         </div>
     );
 }

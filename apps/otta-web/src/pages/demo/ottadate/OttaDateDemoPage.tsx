@@ -1,20 +1,12 @@
 /**
- * OttaDate Demo Page
- *
- * Showcases all @ottabase/ottadate picker variants:
- * - DatePicker (single date)
- * - DateRangePicker
- * - DateTimePicker
- * - FuzzyDateTimePicker
- *
- * Uses the controlled React components from @ottabase/ottadate/react.
+ * OttaDate demo: a stay with a start and an end, one day two fields agree on, one moment read in three cities, and a
+ * date only half remembered.
  */
-
 import {
+    decodeFuzzyDateTime,
     encodeFuzzyDateTime,
-    getDefaultRangePresets,
-    parseFuzzyInput,
     type DateRange,
+    type DateRangePreset,
     type FuzzyDateTime,
 } from '@ottabase/ottadate';
 import {
@@ -24,404 +16,495 @@ import {
     FuzzyDateTimeCompact,
     FuzzyDateTimePicker,
 } from '@ottabase/ottadate/react';
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from '@ottabase/ui';
-import { useState } from 'react';
+import {
+    Button,
+    Field,
+    FieldLabel,
+    NativeSelect,
+    RollingNumber,
+    Switch,
+    ToggleGroup,
+    ToggleGroupItem,
+    cn,
+} from '@ottabase/ui';
+import { useMemo, useState, type ReactNode } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
-// Styles are imported once at the app level or here
+import { Facts, Stage, StageControl } from '../Stage';
 import '@ottabase/ottadate/styles.css';
 
-// Built once: an inline getDefaultRangePresets() would hand the picker a new list every render
-const RANGE_PRESETS = getDefaultRangePresets();
+type When = number | string | Date | null;
 
-// ---------------------------------------------------------------------------
-// Demo sections
-// ---------------------------------------------------------------------------
+const DAY = 86_400;
+const unix = (date: Date) => Math.floor(date.getTime() / 1000);
+/** Midnight, this many days from now. */
+const inDays = (days: number) => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() + days);
+};
+/** Days until the next one of these: 0 is Sunday. */
+const until = (weekday: number) => (weekday - new Date().getDay() + 7) % 7 || 7;
 
-function DatePickerDemo() {
-    const [value, setValue] = useState<number | string | Date | null>(null);
-
+/** A choice of a few, for the stages' docks. */
+function Choice<T extends string>({
+    label,
+    value,
+    options,
+    onChange,
+}: {
+    label: string;
+    value: T;
+    options: Record<T, string>;
+    onChange: (value: T) => void;
+}) {
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Date Picker</CardTitle>
-                <CardDescription>Single date selection. Returns UTC unix timestamp by default.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <DatePicker placeholder="Pick a date…" value={value} onChange={setValue} />
-                <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                    {JSON.stringify({ value, type: typeof value }, null, 2)}
-                </pre>
-            </CardContent>
-        </Card>
+        <StageControl label={label}>
+            <ToggleGroup
+                type="single"
+                value={value}
+                onValueChange={(next) => next && onChange(next as T)}
+                aria-label={label}
+            >
+                {(Object.entries(options) as [T, string][]).map(([id, text]) => (
+                    <ToggleGroupItem key={id} value={id}>
+                        {text}
+                    </ToggleGroupItem>
+                ))}
+            </ToggleGroup>
+        </StageControl>
     );
 }
 
-function DatePickerInlineDemo() {
-    const [value, setValue] = useState<number | string | Date | null>(null);
+/** What the app is handed, as it is handed it. */
+function Stored({ children }: { children: ReactNode }) {
+    return <code className="break-all font-mono text-[0.8125rem] text-muted-foreground">{children}</code>;
+}
 
+// ── A range ──────────────────────────────────────────────────
+
+const stayFrom = (weekday: number, nights: number) => () => ({
+    start: inDays(until(weekday)),
+    end: inDays(until(weekday) + nights),
+});
+const STAYS: DateRangePreset[] = [
+    { label: 'Next weekend', range: stayFrom(5, 2) },
+    { label: 'A week', range: stayFrom(1, 7) },
+    { label: 'Two weeks', range: stayFrom(1, 14) },
+    { label: 'A month', range: stayFrom(1, 30) },
+];
+const RATE = 4200;
+const rupees = (amount: number) => `₹${amount.toLocaleString('en-IN')}`;
+const weekday = (at: When) =>
+    at === null
+        ? 'Not yet'
+        : new Date(Number(at) * 1000).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+
+function Line({ term, value }: { term: string; value: ReactNode }) {
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Inline Date Picker</CardTitle>
-                <CardDescription>Always-visible calendar, no popover trigger.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <DatePicker inline value={value} onChange={setValue} />
-                <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                    {value != null ? `Selected: ${value} (unix)` : 'No date selected'}
-                </pre>
-            </CardContent>
-        </Card>
+        <div className="flex items-baseline justify-between gap-4 text-sm tabular-nums">
+            <dt className="text-muted-foreground">{term}</dt>
+            <dd>{value}</dd>
+        </div>
     );
 }
 
-function DateRangeDemo() {
-    const [range, setRange] = useState<DateRange>({ start: null, end: null });
+function AStay() {
+    const [stay, setStay] = useState<DateRange>(() => ({ start: unix(inDays(9)), end: unix(inDays(20)) }));
+    const [shape, setShape] = useState<'page' | 'field'>('page');
+    const [presets, setPresets] = useState(false);
+    const [week, setWeek] = useState<'monday' | 'sunday'>('monday');
+    const today = useMemo(() => inDays(0), []);
+    const nights = stay.start && stay.end ? Math.round((Number(stay.end) - Number(stay.start)) / DAY) : 0;
 
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Date Range Picker</CardTitle>
-                <CardDescription>
-                    Two-calendar layout for start/end selection. Click once for start, again for end.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <DateRangePicker placeholder="Select a date range…" value={range} onChange={setRange} />
-                <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                    {JSON.stringify(range, null, 2)}
-                </pre>
-            </CardContent>
-        </Card>
-    );
-}
-
-/** Date Range with preset sidebar + Apply/Cancel flow */
-function DateRangePresetsDemo() {
-    const [range, setRange] = useState<DateRange>({ start: null, end: null });
-
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Date Range — Presets</CardTitle>
-                <CardDescription>
-                    Sidebar with quick-select presets (Today, Last 7 days, etc.) plus Apply / Cancel flow.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <DateRangePicker
-                    placeholder="Pick a range…"
-                    presets={RANGE_PRESETS}
-                    value={range}
-                    onChange={setRange}
-                />
-                <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                    {JSON.stringify(range, null, 2)}
-                </pre>
-            </CardContent>
-        </Card>
-    );
-}
-
-function DateTimeDemo() {
-    const [value, setValue] = useState<number | string | Date | null>(null);
-
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">DateTime Picker</CardTitle>
-                <CardDescription>Calendar with time inputs. Combines date and time selection.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <DateTimePicker
-                    placeholder="Select date and time…"
-                    showSeconds={false}
-                    value={value}
-                    onChange={setValue}
-                />
-                <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                    {value != null
-                        ? JSON.stringify(
-                              {
-                                  unix: value,
-                                  readable: new Date((value as number) * 1000).toISOString(),
-                              },
-                              null,
-                              2,
-                          )
-                        : 'No datetime selected'}
-                </pre>
-            </CardContent>
-        </Card>
-    );
-}
-
-function FuzzyDateTimeDemo() {
-    const [fuzzy, setFuzzy] = useState<FuzzyDateTime | null>(null);
-
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Fuzzy DateTime Picker</CardTitle>
-                <CardDescription>
-                    For dates you only partially remember. Each step asks "when in X?" — name the sub-unit, pick a part
-                    chip (early/mid/late, seasons, day-parts), or stop. Precision is derived from how deep you go, and
-                    the stored value carries a queryable [earliest, latest] interval. Every change applies immediately.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <FuzzyDateTimePicker placeholder="Select an approximate date…" value={fuzzy} onChange={setFuzzy} />
-                {fuzzy && (
-                    <div className="space-y-2">
-                        <div className="rounded-lg bg-background p-3 text-center text-sm italic ring-1 ring-border">
-                            "{fuzzy.label}"
-                        </div>
-                        <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                            {JSON.stringify(fuzzy, null, 2)}
-                        </pre>
-                    </div>
-                )}
-            </CardContent>
-        </Card>
-    );
-}
-
-function FuzzyDateTimeInlineDemo() {
-    const [fuzzy, setFuzzy] = useState<FuzzyDateTime | null>(null);
-
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Fuzzy DateTime (Inline, Decades)</CardTitle>
-                <CardDescription>
-                    Inline "memory mode": decade opt-in via resolutions, capped at day. Try "Early 1990s", "Summer
-                    1998", or "Late May 2010" — part chips are the coarse answer to each "when in X?" step, and the ~
-                    toggle marks the whole thing as rough.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <FuzzyDateTimePicker
-                    inline
-                    resolutions={['decade', 'year', 'month', 'day']}
-                    value={fuzzy}
-                    onChange={setFuzzy}
-                />
-                {fuzzy && (
-                    <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                        {JSON.stringify(fuzzy, null, 2)}
-                    </pre>
-                )}
-            </CardContent>
-        </Card>
-    );
-}
-
-function FuzzyCompactDemo() {
-    const [fuzzy, setFuzzy] = useState<FuzzyDateTime | null>(null);
-
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Fuzzy DateTime (Compact)</CardTitle>
-                <CardDescription>
-                    Sentence-style native selects that read like the stored label — "Summer · 1998", "Late · May ·
-                    2010". "Sometime" is the no-part state; "Any month" / "Any day" stay coarse; the ~ chip marks it
-                    rough. Space-efficient for forms and sidebars; auto-applies on change.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <FuzzyDateTimeCompact
-                    placeholder="FuzzyDateTime"
-                    className="max-w-xs"
-                    value={fuzzy}
-                    onChange={setFuzzy}
-                />
-                {fuzzy && (
-                    <div className="space-y-2">
-                        <div className="rounded-lg bg-background p-3 text-center text-sm italic ring-1 ring-border">
-                            "{fuzzy.label}"
-                        </div>
-                        <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                            {JSON.stringify(fuzzy, null, 2)}
-                        </pre>
-                    </div>
-                )}
-            </CardContent>
-        </Card>
-    );
-}
-
-function FuzzyCompactInlineDemo() {
-    const [fuzzy, setFuzzy] = useState<FuzzyDateTime | null>(null);
-
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Fuzzy Compact (Inline)</CardTitle>
-                <CardDescription>
-                    Inline compact mode capped at day resolution. Minimal footprint for embedded forms.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <FuzzyDateTimeCompact
-                    inline
-                    resolutions={['year', 'month', 'day']}
-                    className="max-w-xs"
-                    value={fuzzy}
-                    onChange={setFuzzy}
-                />
-                {fuzzy && (
-                    <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                        {JSON.stringify(fuzzy, null, 2)}
-                    </pre>
-                )}
-            </CardContent>
-        </Card>
-    );
-}
-
-/** Type-to-parse: free-text memories → FuzzyDateTime via parseFuzzyInput */
-function FuzzyParseDemo() {
-    const [input, setInput] = useState('early 90s');
-    const parsed = parseFuzzyInput(input);
-
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Type a Memory (parseFuzzyInput)</CardTitle>
-                <CardDescription>
-                    Free-text front-end to the same vocabulary — try "early 90s", "summer 98", "late may 2010", "21 july
-                    2026 9pm", "1996ish", "last night". Strict: anything unrecognized returns null instead of guessing.
-                    The full fuzzy picker embeds this as its quick-entry field.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <Input
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    placeholder="early 90s · summer 98 · 21 jul 2010…"
-                    className="max-w-sm"
-                />
-                {parsed ? (
-                    <div className="space-y-2">
-                        <div className="rounded-lg bg-background p-3 text-center text-sm italic ring-1 ring-border">
-                            "{parsed.label}" <span className="not-italic text-muted-foreground">·</span>{' '}
-                            <code className="not-italic text-xs text-muted-foreground">
-                                {encodeFuzzyDateTime(parsed)}
-                            </code>
-                        </div>
-                        <pre className="overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                            {JSON.stringify(parsed, null, 2)}
-                        </pre>
-                    </div>
-                ) : (
-                    <div className="rounded-lg bg-background p-3 text-sm text-muted-foreground ring-1 ring-border">
-                        {input.trim() ? 'Could not parse that memory.' : 'Type something…'}
-                    </div>
-                )}
-            </CardContent>
-        </Card>
-    );
-}
-
-function ControlledDemo() {
-    const [value, setValue] = useState<number | string | Date | null>(null);
-    const [disabled, setDisabled] = useState(false);
-    const [log, setLog] = useState<string[]>([]);
-
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Controlled value</CardTitle>
-                <CardDescription>
-                    The React components are controlled: state outside the picker drives it, and every pick comes back
-                    through onChange.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <div className="flex items-start gap-4">
-                    <DatePicker
-                        className="flex-1"
-                        aria-label="Controlled date"
-                        disabled={disabled}
-                        value={value}
-                        onChange={(v) => {
-                            setValue(v);
-                            setLog((prev) => [...prev.slice(-4), `onChange: ${v}`]);
-                        }}
+        <Stage
+            title="A stay, as one line"
+            description="Press the first day, then the last. The line follows you there and turns the corner at each week."
+            className="items-stretch"
+            code={[
+                '<DateRangePicker',
+                ...(shape === 'page' ? ['    inline'] : ['    placeholder="When are you coming?"']),
+                '    value={stay}',
+                '    onChange={setStay}',
+                '    minDate={startOfToday()}',
+                ...(week === 'sunday' ? ['    firstDayOfWeek={0}'] : []),
+                ...(presets
+                    ? ["    presets={[{ label: 'A week', range: () => ({ start: monday, end: addDays(monday, 7) }) }]}"]
+                    : []),
+                '/>',
+            ].join('\n')}
+            controls={
+                <>
+                    <Choice
+                        label="Shown"
+                        value={shape}
+                        options={{ page: 'In the page', field: 'From a field' }}
+                        onChange={setShape}
                     />
-                    <div className="flex flex-col gap-2 flex-shrink-0">
-                        <Button
-                            variant="outline"
+                    <Choice
+                        label="Week starts"
+                        value={week}
+                        options={{ monday: 'Monday', sunday: 'Sunday' }}
+                        onChange={setWeek}
+                    />
+                    <StageControl label="Ready-made ranges" htmlFor="stay-presets">
+                        <Switch id="stay-presets" checked={presets} onCheckedChange={setPresets} />
+                    </StageControl>
+                </>
+            }
+        >
+            <div className="flex w-full flex-wrap items-start justify-center gap-x-16 gap-y-10">
+                <div className={cn('min-w-0', shape === 'field' && 'w-full max-w-xs')}>
+                    <DateRangePicker
+                        inline={shape === 'page'}
+                        aria-label="Stay"
+                        placeholder="When are you coming?"
+                        value={stay}
+                        onChange={setStay}
+                        minDate={today}
+                        firstDayOfWeek={week === 'monday' ? 1 : 0}
+                        presets={presets ? STAYS : undefined}
+                    />
+                </div>
+                <div className="flex w-full max-w-72 flex-col gap-5">
+                    <div className="flex flex-col gap-1">
+                        <p className="text-sm text-muted-foreground">Room on the backwater side</p>
+                        <p className="font-heading text-4xl font-semibold tracking-[-0.045em]">
+                            <RollingNumber value={nights} /> {nights === 1 ? 'night' : 'nights'}
+                        </p>
+                    </div>
+                    <dl className="flex flex-col gap-2.5 border-t pt-4">
+                        <Line term="Arrive" value={weekday(stay.start)} />
+                        <Line term="Leave" value={weekday(stay.end)} />
+                        <Line
+                            term={`At ${rupees(RATE)} a night`}
+                            value={<span className="font-semibold text-foreground">{rupees(nights * RATE)}</span>}
+                        />
+                    </dl>
+                </div>
+            </div>
+        </Stage>
+    );
+}
+
+// ── A day ────────────────────────────────────────────────────
+
+const LANGUAGES = { 'en-GB': 'English', 'de-DE': 'Deutsch', 'fr-FR': 'Français', 'ml-IN': 'മലയാളം' };
+
+function OneDay() {
+    const [due, setDue] = useState<When>(() => unix(inDays(4)));
+    const [locale, setLocale] = useState<keyof typeof LANGUAGES>('en-GB');
+    const [month, setMonth] = useState(false);
+    const [disabled, setDisabled] = useState(false);
+    const limits = useMemo(() => ({ minDate: inDays(0), maxDate: inDays(30) }), []);
+    const shared = { locale, disabled, value: due, onChange: setDue, ...(month ? limits : {}) };
+
+    return (
+        <Stage
+            title="A day"
+            description="A field and a calendar holding the same value: change either. In the calendar, arrows walk the days and Page Down turns the month."
+            className="items-stretch"
+            code={[
+                'const [due, setDue] = useState<number | null>(null);',
+                '',
+                '<DatePicker',
+                '    id="due"',
+                '    name="due"',
+                '    value={due}',
+                '    onChange={setDue}',
+                `    locale="${locale}"`,
+                ...(month ? ['    minDate={startOfToday()}', '    maxDate={addDays(startOfToday(), 30)}'] : []),
+                ...(disabled ? ['    disabled'] : []),
+                '/>',
+                '<DatePicker inline value={due} onChange={setDue} />',
+            ].join('\n')}
+            controls={
+                <>
+                    <StageControl label="Language" htmlFor="day-locale">
+                        <NativeSelect
+                            id="day-locale"
                             size="sm"
-                            onClick={() => {
-                                // Jan 1 2025 00:00 UTC
-                                setValue(1735689600);
-                                setLog((prev) => [...prev.slice(-4), 'value = 1735689600 (Jan 1 2025)']);
-                            }}
+                            value={locale}
+                            onChange={(event) => setLocale(event.target.value as keyof typeof LANGUAGES)}
                         >
-                            Set Jan 1, 2025
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={() => setValue(null)}>
-                            Clear
-                        </Button>
-                        <Button variant="outline" size="sm" onClick={() => setDisabled((d) => !d)}>
-                            {disabled ? 'Enable' : 'Disable'}
-                        </Button>
+                            {Object.entries(LANGUAGES).map(([id, name]) => (
+                                <option key={id} value={id}>
+                                    {name}
+                                </option>
+                            ))}
+                        </NativeSelect>
+                    </StageControl>
+                    <StageControl label="Next 30 days only" htmlFor="day-limits">
+                        <Switch id="day-limits" checked={month} onCheckedChange={setMonth} />
+                    </StageControl>
+                    <StageControl label="Disabled" htmlFor="day-disabled">
+                        <Switch id="day-disabled" checked={disabled} onCheckedChange={setDisabled} />
+                    </StageControl>
+                </>
+            }
+        >
+            <div className="flex w-full flex-wrap items-start justify-center gap-x-20 gap-y-10">
+                <Field className="w-full max-w-xs">
+                    <FieldLabel htmlFor="due">Invoice due</FieldLabel>
+                    <DatePicker id="due" name="due" placeholder="Pick a day" {...shared} />
+                    <div className="flex flex-wrap gap-1 pt-2">
+                        {/* Set from outside the picker: the value is the page's, not the picker's */}
+                        {[7, 14, 30].map((days) => (
+                            <Button
+                                key={days}
+                                variant="outline"
+                                size="sm"
+                                disabled={disabled}
+                                onClick={() => setDue(unix(inDays(days)))}
+                            >
+                                In {days} days
+                            </Button>
+                        ))}
+                    </div>
+                    <p className="pt-3">
+                        <Stored>onChange({due === null ? 'null' : String(due)})</Stored>
+                    </p>
+                </Field>
+                <DatePicker inline {...shared} />
+            </div>
+        </Stage>
+    );
+}
+
+// ── A moment ─────────────────────────────────────────────────
+
+const HERE = { zone: 'Asia/Kolkata', name: 'Kochi' };
+const ELSEWHERE = [
+    { zone: 'Europe/Lisbon', name: 'Lisbon' },
+    { zone: 'America/New_York', name: 'New York' },
+];
+
+function OneMoment() {
+    const [at, setAt] = useState<When>(() => unix(inDays(2)) + 14 * 3600 + 1800);
+    const [face, setFace] = useState<'day' | 'half'>('day');
+    const [step, setStep] = useState<'1' | '5' | '15'>('5');
+    const [seconds, setSeconds] = useState(false);
+    const shared = {
+        value: at,
+        onChange: setAt,
+        use12Hour: face === 'half',
+        minuteStep: Number(step),
+        showSeconds: seconds,
+    };
+
+    return (
+        <Stage
+            title="A moment"
+            description="One value, read on three clocks. Drag along the day in Kochi, or open Lisbon and change it there."
+            className="items-stretch"
+            code={[
+                `<DateTimePicker inline timezone="${HERE.zone}" value={at} onChange={setAt}`,
+                `    minuteStep={${step}}${face === 'half' ? ' use12Hour' : ''}${seconds ? ' showSeconds' : ''} />`,
+                '',
+                ...ELSEWHERE.map(({ zone }) => `<DateTimePicker timezone="${zone}" value={at} onChange={setAt} />`),
+            ].join('\n')}
+            controls={
+                <>
+                    <Choice
+                        label="Clock"
+                        value={face}
+                        options={{ day: '24 hours', half: 'AM and PM' }}
+                        onChange={setFace}
+                    />
+                    <Choice
+                        label="Minutes go by"
+                        value={step}
+                        options={{ '1': '1', '5': '5', '15': '15' }}
+                        onChange={setStep}
+                    />
+                    <StageControl label="Seconds" htmlFor="moment-seconds">
+                        <Switch id="moment-seconds" checked={seconds} onCheckedChange={setSeconds} />
+                    </StageControl>
+                </>
+            }
+        >
+            <div className="flex w-full flex-wrap items-start justify-center gap-x-20 gap-y-10">
+                <div className="flex flex-col gap-3">
+                    <h3 className="px-2.5 text-sm font-medium">{HERE.name}</h3>
+                    <DateTimePicker inline timezone={HERE.zone} {...shared} />
+                </div>
+                <div className="flex w-full max-w-xs flex-col gap-6">
+                    {ELSEWHERE.map(({ zone, name }) => (
+                        <Field key={zone}>
+                            <FieldLabel htmlFor={`moment-${name}`}>{name}</FieldLabel>
+                            <DateTimePicker
+                                id={`moment-${name}`}
+                                timezone={zone}
+                                placeholder="No time yet"
+                                {...shared}
+                            />
+                        </Field>
+                    ))}
+                    <div className="flex flex-col gap-1 border-t pt-4">
+                        <p className="text-sm font-medium">Kept once, in UTC</p>
+                        <Stored>{at === null ? 'null' : `${at}, ${new Date(Number(at) * 1000).toISOString()}`}</Stored>
                     </div>
                 </div>
-                <pre className="max-h-32 overflow-auto rounded-lg bg-background p-3 font-mono text-xs ring-1 ring-border">
-                    {log.length ? log.join('\n') : 'Interact with the buttons above…'}
-                </pre>
-            </CardContent>
-        </Card>
+            </div>
+        </Stage>
     );
 }
 
-// ---------------------------------------------------------------------------
-// Main demo page
-// ---------------------------------------------------------------------------
+// ── A memory ─────────────────────────────────────────────────
+
+const JOURNAL = [
+    { text: 'The house by the river', when: '199X:early' },
+    { text: 'Learning to swim', when: '1998:summer' },
+    { text: 'First job', when: '2010-05:late' },
+    { text: 'The year of the flood', when: '2018' },
+].map((entry) => ({ ...entry, when: decodeFuzzyDateTime(entry.when)! }));
+
+const AXIS = { from: 1985, to: 2030 };
+const share = (seconds: number) => {
+    const at = (year: number) => Date.UTC(year, 0, 1) / 1000;
+    return Math.max(0, Math.min(1, (seconds - at(AXIS.from)) / (at(AXIS.to) - at(AXIS.from))));
+};
+
+/** Every memory at its place in time: as wide as it is uncertain, and yours among the rest. */
+function Journal({ mine }: { mine: FuzzyDateTime | null }) {
+    const entries = [...JOURNAL, ...(mine ? [{ text: 'Yours', when: mine }] : [])].sort(
+        (a, b) => a.when.timestamp - b.when.timestamp,
+    );
+    return (
+        <div className="flex min-w-0 flex-col">
+            <ol className="flex flex-col">
+                {entries.map(({ text, when }) => {
+                    const yours = when === mine;
+                    return (
+                        <li key={text} className="flex flex-col gap-2 border-b py-3 first:pt-0">
+                            <div className="flex items-baseline justify-between gap-4 text-sm">
+                                <span className={cn('truncate', yours && 'font-semibold')}>{text}</span>
+                                <span className={cn('shrink-0 text-muted-foreground', yours && 'text-foreground')}>
+                                    {when.label}
+                                </span>
+                            </div>
+                            <div className="relative h-1" aria-hidden="true">
+                                <span
+                                    className={cn(
+                                        'absolute inset-y-0 min-w-1 rounded-full transition-all duration-slow ease-theme',
+                                        yours ? 'bg-primary' : 'bg-input',
+                                    )}
+                                    style={{
+                                        left: `${share(when.earliest) * 100}%`,
+                                        width: `${(share(when.latest) - share(when.earliest)) * 100}%`,
+                                    }}
+                                />
+                            </div>
+                        </li>
+                    );
+                })}
+            </ol>
+            <div className="flex justify-between pt-1.5 text-xs tabular-nums text-muted-foreground" aria-hidden="true">
+                {[1985, 2000, 2015, 2030].map((year) => (
+                    <span key={year}>{year}</span>
+                ))}
+            </div>
+            <p className="pt-5">
+                <Stored>{mine ? `"${encodeFuzzyDateTime(mine)}"` : 'null'}</Stored>
+            </p>
+        </div>
+    );
+}
+
+function AMemory() {
+    const [when, setWhen] = useState<FuzzyDateTime | null>(() => decodeFuzzyDateTime('2004:winter'));
+    const [shape, setShape] = useState<'full' | 'sentence'>('full');
+    const [from, setFrom] = useState<'decade' | 'year'>('decade');
+    const resolutions = useMemo(
+        () =>
+            from === 'decade'
+                ? (['decade', 'year', 'month', 'day', 'hour', 'minute'] as const)
+                : (['year', 'month', 'day'] as const),
+        [from],
+    );
+    const Picker = shape === 'full' ? FuzzyDateTimePicker : FuzzyDateTimeCompact;
+
+    return (
+        <Stage
+            title="A memory"
+            description="For what nobody can date exactly. Type “early 90s”, “two years ago” or “next friday” and it says what it took that for."
+            className="items-stretch"
+            code={[
+                `<${shape === 'full' ? 'FuzzyDateTimePicker' : 'FuzzyDateTimeCompact'}`,
+                '    inline',
+                `    resolutions={[${resolutions.map((level) => `'${level}'`).join(', ')}]}`,
+                '    value={when}',
+                '    onChange={setWhen}',
+                '/>',
+                '',
+                '// One column to store it, two numbers to search it',
+                'encodeFuzzyDateTime(when);',
+                'when.earliest <= to && when.latest >= from;',
+            ].join('\n')}
+            controls={
+                <>
+                    <Choice
+                        label="Shape"
+                        value={shape}
+                        options={{ full: 'Full', sentence: 'Sentence' }}
+                        onChange={setShape}
+                    />
+                    <Choice
+                        label="Starts at"
+                        value={from}
+                        options={{ decade: 'The decade', year: 'The year' }}
+                        onChange={(next) => {
+                            // A whole decade has no place in a picker that starts at the year
+                            if (next === 'year' && when?.resolution === 'decade') setWhen(null);
+                            setFrom(next);
+                        }}
+                    />
+                </>
+            }
+        >
+            <div className="grid w-full items-start gap-x-16 gap-y-12 lg:grid-cols-[21rem_minmax(0,1fr)]">
+                <Picker key={shape} inline resolutions={resolutions as never} value={when} onChange={setWhen} />
+                <Journal mine={when} />
+            </div>
+        </Stage>
+    );
+}
 
 export function OttaDateDemoPage() {
     return (
-        <div className="space-y-8 max-w-4xl">
-            <DemoPageHeader
-                title="OttaDate"
-                description="Framework-agnostic date picker with range, datetime, and fuzzy date support. All values are UTC unix timestamps by default."
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="Pickers for a day, a stay, a moment and a memory. They look like the rest of your app and hand back plain UTC seconds." />
+            <AStay />
+            <OneDay />
+            <OneMoment />
+            <AMemory />
+            <Facts
+                items={[
+                    {
+                        title: 'No framework needed',
+                        text: 'The pickers are plain DOM. The React components are a thin layer, and React stays optional.',
+                    },
+                    {
+                        title: 'Seconds, not strings',
+                        text: 'Values are UTC unix seconds. Set timestampFormat to iso or date for the other two.',
+                    },
+                    {
+                        title: 'The keyboard goes everywhere',
+                        text: 'Arrows for days, Home and End for the week, Page Up and Page Down for months, with Shift for years. Escape closes and puts you back.',
+                    },
+                    {
+                        title: 'Never cut off',
+                        text: 'The panel opens above every scrolling box and dialog, over the field when there is no room under it.',
+                    },
+                    {
+                        title: 'It would rather ask',
+                        text: 'The text reader refuses what it is not sure of. “Friday” alone gets a question back, not a guess.',
+                    },
+                    {
+                        title: 'Usual ranges, ready',
+                        text: 'getDefaultRangePresets() returns the ones reports need, from today to the last 12 months.',
+                    },
+                ]}
             />
-
-            {/* Date Picker */}
-            <DatePickerDemo />
-
-            {/* Inline Date Picker */}
-            <DatePickerInlineDemo />
-
-            {/* Date Range Picker */}
-            <DateRangeDemo />
-
-            {/* Date Range with Presets */}
-            <DateRangePresetsDemo />
-
-            {/* DateTime Picker */}
-            <DateTimeDemo />
-
-            {/* Fuzzy DateTime Picker */}
-            <FuzzyDateTimeDemo />
-
-            {/* Fuzzy Inline with Limited Options */}
-            <FuzzyDateTimeInlineDemo />
-
-            {/* Fuzzy Compact (dropdown-based) */}
-            <FuzzyCompactDemo />
-
-            {/* Fuzzy Compact Inline */}
-            <FuzzyCompactInlineDemo />
-
-            {/* Type-to-parse */}
-            <FuzzyParseDemo />
-
-            {/* Controlled value */}
-            <ControlledDemo />
         </div>
     );
 }

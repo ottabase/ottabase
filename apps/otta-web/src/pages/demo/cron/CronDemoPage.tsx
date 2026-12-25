@@ -1,311 +1,347 @@
-/**
- * Cron Demo Page
- * Demonstrates @ottabase/cron: cron expression parsing, schedule presets, and next-run calculation.
- */
-import { CronPresets, getNextRun, matchesCron, parseCron, type ParsedCron } from '@ottabase/cron';
-import { Badge, Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Input } from '@ottabase/ui';
+import { describeCron } from '@/pages/admin/infrastructure/cron-page-utils';
+import { CronPresets, getNextRun, matchesCron, parseCron } from '@ottabase/cron';
+import { Button, cn, RollingNumber, ToggleGroup, ToggleGroupItem } from '@ottabase/ui';
+import { CodeBlock } from '@ottabase/ui-code-highlight';
 import { Link } from '@tanstack/react-router';
-import { Calendar, CheckCircle, Clock, XCircle, Zap } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { runTime } from '../dates';
+import { Facts, Stage, StageControl } from '../Stage';
+
+const FIELDS = [
+    { key: 'minutes', label: 'Minute', range: '0 to 59' },
+    { key: 'hours', label: 'Hour', range: '0 to 23' },
+    { key: 'days', label: 'Day', range: '1 to 31' },
+    { key: 'months', label: 'Month', range: '1 to 12' },
+    { key: 'weekdays', label: 'Weekday', range: '0 to 6, Sunday is 0' },
+] as const;
+
+const WINDOWS = [
+    { id: 'hour', label: 'Hour', minutes: 60 },
+    { id: 'day', label: 'Day', minutes: 1440 },
+    { id: 'week', label: 'Week', minutes: 10_080 },
+    { id: 'month', label: 'Month', minutes: 43_200 },
+] as const;
+type WindowId = (typeof WINDOWS)[number]['id'];
+
+/** More marks than this on one line are a solid bar, which is the truth about a schedule that dense. */
+const MOST_MARKS = 180;
+
+const PRESETS = Object.entries(CronPresets) as [string, string][];
+const presetName = (name: string) => {
+    const words = name.toLowerCase().replace(/_/g, ' ').replace(/9am/, '9 am');
+    return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+/** The runs after `from`, up to `end` or a count: whichever comes first. */
+export function runsBetween(expression: string, from: Date, end: Date, most: number): Date[] {
+    const runs: Date[] = [];
+    let after = from;
+    while (runs.length < most) {
+        const next = getNextRun(expression, after);
+        if (next > end) break;
+        runs.push(next);
+        after = next;
+    }
+    return runs;
+}
+
+/** "in 4 min", "in 3 h 20 min", "in 12 days": how long until a run. */
+export function until(ms: number): string {
+    const minutes = Math.max(0, Math.ceil(ms / 60_000));
+    if (minutes < 60) return `in ${minutes} min`;
+    if (minutes < 2880) {
+        const rest = minutes % 60;
+        return `in ${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ''}`;
+    }
+    return `in ${Math.round(minutes / 1440)} days`;
+}
 
 export function CronDemoPage() {
-    const [expression, setExpression] = useState('*/15 * * * *');
-    const [parsed, setParsed] = useState<ParsedCron | null>(null);
-    const [parseError, setParseError] = useState<string | null>(null);
-    const [matchResult, setMatchResult] = useState<boolean | null>(null);
-    const [nextRuns, setNextRuns] = useState<Date[]>([]);
+    const [fields, setFields] = useState(['0', '9,17', '*', '*', '1-5']);
+    const [look, setLook] = useState<WindowId>('week');
+    const [now, setNow] = useState(() => new Date());
+    useEffect(() => {
+        const timer = window.setInterval(() => setNow(new Date()), 5_000);
+        return () => window.clearInterval(timer);
+    }, []);
 
-    const handleParse = () => {
+    const expression = fields.map((field) => field.trim() || '*').join(' ');
+    const span = WINDOWS.find((entry) => entry.id === look)!.minutes * 60_000;
+    // By the minute, so the marks are worked out again when the clock has moved and not on every tick
+    const minute = Math.floor(now.getTime() / 60_000);
+    const { runs, dense, next, error } = useMemo(() => {
+        const from = new Date(minute * 60_000);
         try {
-            const result = parseCron(expression);
-            setParsed(result);
-            setParseError(null);
-
-            // Check if expression matches current time
-            const now = new Date();
-            setMatchResult(matchesCron(expression, now));
-
-            // Get the next 5 runs
-            const runs: Date[] = [];
-            let from = now;
-            for (let i = 0; i < 5; i++) {
-                const next = getNextRun(expression, from);
-                if (next) {
-                    runs.push(next);
-                    from = new Date(next.getTime() + 60000); // Advance 1 minute past
-                }
-            }
-            setNextRuns(runs);
-        } catch (err) {
-            setParsed(null);
-            setParseError(err instanceof Error ? err.message : 'Invalid cron expression');
-            setMatchResult(null);
-            setNextRuns([]);
+            parseCron(expression);
+            const found = runsBetween(expression, from, new Date(from.getTime() + span), MOST_MARKS + 1);
+            return {
+                runs: found.slice(0, MOST_MARKS),
+                dense: found.length > MOST_MARKS,
+                next: runsBetween(expression, from, new Date(8.64e15), 5),
+                error: null,
+            };
+        } catch (cause) {
+            return { runs: [], dense: false, next: [], error: cause instanceof Error ? cause.message : String(cause) };
         }
+    }, [expression, span, minute]);
+
+    const setField = (index: number, value: string) => {
+        // A whole expression pasted into one field fills all five
+        const pasted = value.trim().split(/\s+/);
+        setFields((current) =>
+            pasted.length === 5 ? pasted : current.map((field, at) => (at === index ? value : field)),
+        );
     };
+    const code = `import { createCronHandler } from '@ottabase/cron';
 
-    // Build preset entries from CronPresets
-    const presetEntries = Object.entries(CronPresets) as [string, string][];
-
-    return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="Cron"
-                description="Laravel-style cron job scheduler with two modes: static (code-defined) and DB-driven (dynamic scheduler). This demo showcases the cron expression parser and schedule utilities."
-                actions={
-                    <Badge
-                        variant="outline"
-                        className="rounded-full border-transparent bg-background text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground ring-1 ring-border"
-                    >
-                        @ottabase/cron
-                    </Badge>
-                }
-            />
-
-            {/* Overview card */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Package Overview</CardTitle>
-                    <div className="text-sm text-muted-foreground space-y-2">
-                        <p className="font-medium text-foreground">Two scheduling modes:</p>
-                        <ol className="list-inside list-decimal space-y-1">
-                            <li>
-                                <strong>Static CronHandler</strong> — define cron jobs in code with{' '}
-                                <code className="rounded bg-muted px-1 py-0.5 text-xs">createCronHandler()</code>.
-                            </li>
-                            <li>
-                                <strong>DB Scheduler</strong> — Laravel-style scheduler with tasks stored in D1 via{' '}
-                                <code className="rounded bg-muted px-1 py-0.5 text-xs">createScheduler()</code>.
-                            </li>
-                        </ol>
-                        <p className="pt-1">
-                            All schedules run in <strong>UTC</strong>. Manage DB tasks via{' '}
-                            <Link to="/admin/infrastructure/cron" className="text-primary underline">
-                                Admin → Scheduled Tasks
-                            </Link>
-                            .
-                        </p>
-                    </div>
-                </CardHeader>
-            </Card>
-
-            <div className="grid gap-6 md:grid-cols-2">
-                {/* Cron expression parser */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                            <Clock className="h-4 w-4" />
-                            Cron Expression Parser
-                        </CardTitle>
-                        <CardDescription>
-                            Parse and validate cron expressions. Enter a 5-field expression (minute hour day month
-                            weekday).
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                        <div className="flex gap-2">
-                            <Input
-                                value={expression}
-                                onChange={(e) => setExpression(e.target.value)}
-                                placeholder="*/15 * * * *"
-                                className="font-mono"
-                            />
-                            <Button onClick={handleParse}>Parse</Button>
-                        </div>
-
-                        {parseError && (
-                            <div className="flex items-center gap-2 rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                                <XCircle className="h-4 w-4 flex-shrink-0" />
-                                {parseError}
-                            </div>
-                        )}
-
-                        {parsed && (
-                            <div className="space-y-3">
-                                <div className="rounded-lg bg-background p-3 ring-1 ring-border">
-                                    <h4 className="mb-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                        Parsed Fields
-                                    </h4>
-                                    <div className="grid grid-cols-5 gap-2 text-center text-xs">
-                                        {(
-                                            [
-                                                ['Minute', parsed.minutes],
-                                                ['Hour', parsed.hours],
-                                                ['Day', parsed.days],
-                                                ['Month', parsed.months],
-                                                ['Weekday', parsed.weekdays],
-                                            ] as const
-                                        ).map(([label, values]) => (
-                                            <div key={label}>
-                                                <div className="font-medium text-muted-foreground">{label}</div>
-                                                <code className="text-foreground">{values.join(', ')}</code>
-                                            </div>
-                                        ))}
-                                    </div>
-                                </div>
-
-                                <div className="flex items-center gap-2 text-sm">
-                                    <span className="font-medium">Matches now:</span>
-                                    {matchResult ? (
-                                        <Badge
-                                            variant="outline"
-                                            className="rounded-full border-transparent bg-background text-success ring-1 ring-border"
-                                        >
-                                            <CheckCircle className="mr-1 h-3 w-3" /> Yes
-                                        </Badge>
-                                    ) : (
-                                        <Badge
-                                            variant="outline"
-                                            className="rounded-full border-transparent bg-background text-muted-foreground ring-1 ring-border"
-                                        >
-                                            <XCircle className="mr-1 h-3 w-3" /> No
-                                        </Badge>
-                                    )}
-                                </div>
-                            </div>
-                        )}
-                    </CardContent>
-                </Card>
-
-                {/* Next runs */}
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                            <Calendar className="h-4 w-4" />
-                            Next Scheduled Runs
-                        </CardTitle>
-                        <CardDescription>Upcoming execution times for the parsed expression (UTC).</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        {nextRuns.length > 0 ? (
-                            <div className="space-y-2">
-                                {nextRuns.map((run, i) => (
-                                    <div
-                                        key={i}
-                                        className="flex items-center justify-between rounded-lg bg-background p-3 ring-1 ring-border"
-                                    >
-                                        <span className="text-sm font-medium">Run #{i + 1}</span>
-                                        <code className="text-sm text-muted-foreground">
-                                            {run
-                                                .toISOString()
-                                                .replace('T', ' ')
-                                                .replace(/\.\d+Z$/, ' UTC')}
-                                        </code>
-                                    </div>
-                                ))}
-                            </div>
-                        ) : (
-                            <p className="rounded-xl bg-background p-4 text-sm text-muted-foreground ring-1 ring-border">
-                                Parse an expression to see upcoming runs.
-                            </p>
-                        )}
-                    </CardContent>
-                </Card>
-            </div>
-
-            {/* Presets */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                        <Zap className="h-4 w-4" />
-                        CronPresets
-                    </CardTitle>
-                    <CardDescription>
-                        Built-in schedule presets available via <code>CronPresets</code>. Click to load into the parser.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                        {presetEntries.map(([name, value]) => (
-                            <button
-                                key={name}
-                                onClick={() => {
-                                    setExpression(value);
-                                    // Auto-parse after selecting preset
-                                    try {
-                                        const result = parseCron(value);
-                                        setParsed(result);
-                                        setParseError(null);
-                                        setMatchResult(matchesCron(value, new Date()));
-                                        const runs: Date[] = [];
-                                        let from = new Date();
-                                        for (let i = 0; i < 5; i++) {
-                                            const next = getNextRun(value, from);
-                                            if (next) {
-                                                runs.push(next);
-                                                from = new Date(next.getTime() + 60000);
-                                            }
-                                        }
-                                        setNextRuns(runs);
-                                    } catch {
-                                        // Ignore parse errors for presets
-                                    }
-                                }}
-                                className="flex items-center justify-between rounded-lg bg-background p-3 text-left ring-1 ring-border transition-colors duration-normal hover:bg-muted/70"
-                            >
-                                <span className="text-sm font-medium">{name}</span>
-                                <code className="text-xs text-muted-foreground">{value}</code>
-                            </button>
-                        ))}
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Usage examples */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Usage Examples</CardTitle>
-                    <CardDescription>How to use @ottabase/cron in your app.</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="space-y-2">
-                        <h4 className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Static CronHandler (code-defined jobs)
-                        </h4>
-                        <pre className="overflow-x-auto rounded-lg bg-background p-4 text-xs ring-1 ring-border">
-                            <code>{`import { createCronHandler } from '@ottabase/cron';
-
-const handler = createCronHandler({
+const scheduled = createCronHandler({
     jobs: [
         {
-            name: 'cleanup-sessions',
-            schedule: '0 */6 * * *', // Every 6 hours
+            name: 'tidy-up',
+            schedule: '${expression}',
             handler: async (ctx) => {
-                // Clean up expired sessions
+                // runs in UTC
             },
         },
     ],
 });
 
-// In your Cloudflare Worker:
-export default { scheduled: handler };`}</code>
-                        </pre>
+export default { scheduled };`;
+
+    return (
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader
+                description="Five small fields, and every moment they will run."
+                actions={
+                    <Button variant="outline" asChild>
+                        <Link to="/admin/infrastructure/cron">This app's scheduled tasks</Link>
+                    </Button>
+                }
+            />
+
+            <Stage
+                title="Change a field, watch the runs move"
+                bleed
+                code={code}
+                controls={
+                    <>
+                        <StageControl label="Look ahead one">
+                            <ToggleGroup
+                                type="single"
+                                aria-label="Look ahead"
+                                value={look}
+                                onValueChange={(value) => value && setLook(value as WindowId)}
+                            >
+                                {WINDOWS.map((entry) => (
+                                    <ToggleGroupItem key={entry.id} value={entry.id}>
+                                        {entry.label}
+                                    </ToggleGroupItem>
+                                ))}
+                            </ToggleGroup>
+                        </StageControl>
+                        {!error && (
+                            <span className="text-sm text-muted-foreground">
+                                {matchesCron(expression, now) ? 'Runs this minute' : 'Does not run this minute'}
+                            </span>
+                        )}
+                    </>
+                }
+            >
+                <div className="flex flex-col gap-10 p-6 sm:p-10">
+                    <div className="grid grid-cols-5 gap-2 sm:gap-3">
+                        {FIELDS.map((field, index) => (
+                            <label key={field.key} className="flex min-w-0 flex-col gap-2">
+                                <input
+                                    value={fields[index]}
+                                    spellCheck={false}
+                                    autoComplete="off"
+                                    aria-describedby="cron-says"
+                                    onFocus={(event) => event.target.select()}
+                                    onChange={(event) => setField(index, event.target.value)}
+                                    className="h-16 w-full min-w-0 rounded-lg border border-input bg-card px-1 text-center font-mono text-lg font-medium transition duration-fast ease-theme hover:border-faint-foreground sm:h-20 sm:text-2xl"
+                                />
+                                <span className="text-center text-[0.8125rem] font-medium">{field.label}</span>
+                                <span className="-mt-1.5 text-center text-xs text-muted-foreground max-sm:hidden">
+                                    {field.range}
+                                </span>
+                            </label>
+                        ))}
                     </div>
 
-                    <div className="space-y-2">
-                        <h4 className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            DB Scheduler (dynamic, Laravel-style)
-                        </h4>
-                        <pre className="overflow-x-auto rounded-lg bg-background p-4 text-xs ring-1 ring-border">
-                            <code>{`import { createScheduler, createTaskRepository } from '@ottabase/cron';
-import { createD1Driver } from '@ottabase/db/drizzle-d1';
-import { ScheduledTask } from '@ottabase/ottaorm/models';
+                    <div
+                        id="cron-says"
+                        aria-live="polite"
+                        className="flex min-h-16 flex-col items-center gap-1 text-center"
+                    >
+                        {error ? (
+                            <p className="max-w-[52ch] text-balance font-medium text-destructive-text">{error}</p>
+                        ) : (
+                            <>
+                                <p className="text-balance font-heading text-2xl font-semibold tracking-[-0.035em]">
+                                    {describeCron(expression) ?? (
+                                        <>
+                                            <RollingNumber value={runs.length} />
+                                            {dense && ' or more'} {runs.length === 1 ? 'run' : 'runs'} in the next{' '}
+                                            {look}
+                                        </>
+                                    )}
+                                </p>
+                                <p className="text-sm text-muted-foreground">
+                                    {next[0] &&
+                                        `Next ${until(next[0].getTime() - now.getTime())}, ${runTime(next[0])} UTC`}
+                                </p>
+                            </>
+                        )}
+                    </div>
 
-const scheduler = createScheduler<CloudflareEnv>().handler(
-    'queue:send-digest',
-    async ({ env, payload }) => {
-        await env.OBCF_QUEUE.send({ type: 'send-digest', payload });
+                    <RunLine runs={runs} dense={dense} from={minute * 60_000} span={span} look={look} />
+                </div>
+            </Stage>
+
+            <section aria-label="The next five and ready-made schedules" className="grid gap-10 lg:grid-cols-2">
+                <div className="flex flex-col gap-4">
+                    <h2 className="text-xl font-semibold tracking-[-0.03em]">The next five</h2>
+                    {next.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">Fix the expression to see them.</p>
+                    ) : (
+                        <ol className="flex flex-col divide-y border-y">
+                            {next.map((run) => (
+                                <li
+                                    key={run.getTime()}
+                                    className="flex items-baseline justify-between gap-4 py-3 text-sm tabular-nums"
+                                >
+                                    <span className="font-medium">{runTime(run)} UTC</span>
+                                    <span className="text-muted-foreground">
+                                        {until(run.getTime() - now.getTime())}
+                                    </span>
+                                </li>
+                            ))}
+                        </ol>
+                    )}
+                </div>
+                <div className="flex flex-col gap-4">
+                    <h2 className="text-xl font-semibold tracking-[-0.03em]">Ready-made</h2>
+                    <ul className="grid gap-x-6 sm:grid-cols-2">
+                        {PRESETS.map(([name, value]) => (
+                            <li key={name} className="border-b">
+                                <button
+                                    type="button"
+                                    aria-pressed={value === expression}
+                                    onClick={() => setFields(value.split(' '))}
+                                    className="flex min-h-11 w-full items-center justify-between gap-3 text-left text-sm transition duration-fast ease-theme hover:text-accent-foreground aria-pressed:text-accent-foreground"
+                                >
+                                    <span className="link-line font-medium">{presetName(name)}</span>
+                                    <code className="font-mono text-xs text-muted-foreground">{value}</code>
+                                </button>
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            </section>
+
+            <section aria-label="Tasks an admin can change" className="flex flex-col gap-4">
+                <div className="flex flex-col gap-1">
+                    <h2 className="text-xl font-semibold tracking-[-0.03em]">Or let the database hold the schedule</h2>
+                    <p className="max-w-[62ch] text-sm leading-relaxed text-muted-foreground">
+                        Name the job in your app’s package. It becomes a task an admin can pause, run now or move
+                        without a deploy, and the Worker runs whatever is due, once a minute.
+                    </p>
+                </div>
+                <CodeBlock language="ts" filename="ottabase/packages/app.ts" code={taskCode(expression)} />
+            </section>
+
+            <Facts
+                items={[
+                    {
+                        title: 'Always UTC',
+                        text: 'Cloudflare runs its cron triggers in UTC, so a schedule means the same everywhere and never shifts with the clocks.',
+                    },
+                    {
+                        title: 'Lists, ranges and steps',
+                        text: 'Write 1,15 for two values, 9-17 for a range and */15 for every fifteenth. They combine.',
+                    },
+                    {
+                        title: 'Day or weekday',
+                        text: 'When both are set, a run needs only one of them to match. That is how cron has always worked.',
+                    },
+                ]}
+            />
+        </div>
+    );
+}
+
+/** As packages/cron/README.md does it: the manifest's entry is all of it, and the app's scheduler finds it there. */
+const taskCode = (schedule: string) => `cron: {
+    'app:send-digest': {
+        description: 'Mail every member what is new since yesterday',
+        schedule: '${schedule}',
+        handler: async ({ env }) => {
+            // your work, in UTC
+        },
     },
-);
+},`;
 
-// Called by the Worker's one-minute scheduled handler.
-const repository = createTaskRepository(ScheduledTask, createD1Driver(env.OBCF_D1));
-const result = await scheduler.tick(env, repository);`}</code>
-                        </pre>
-                    </div>
-                </CardContent>
-            </Card>
+/** Every run in the window as a mark on one line. A mark keeps its place in the order, so a new schedule slides it there. */
+function RunLine({
+    runs,
+    dense,
+    from,
+    span,
+    look,
+}: {
+    runs: Date[];
+    dense: boolean;
+    from: number;
+    span: number;
+    look: WindowId;
+}) {
+    const [aimed, setAimed] = useState<number | null>(null);
+    const place = (run: Date) => ((run.getTime() - from) / span) * 100;
+    const nearest = (share: number) =>
+        runs.reduce(
+            (best, run, index) => (Math.abs(place(run) - share) < Math.abs(place(runs[best]) - share) ? index : best),
+            0,
+        );
+    const shown = aimed !== null && runs[aimed] ? runs[aimed] : null;
+    return (
+        <div aria-hidden="true" className="flex flex-col gap-2">
+            <div
+                className="relative h-14"
+                onPointerLeave={() => setAimed(null)}
+                onPointerMove={(event) => {
+                    if (runs.length === 0 || dense) return;
+                    const box = event.currentTarget.getBoundingClientRect();
+                    setAimed(nearest(((event.clientX - box.left) / box.width) * 100));
+                }}
+            >
+                <span className="absolute inset-x-0 top-1/2 h-0.5 -translate-y-1/2 rounded-full bg-input" />
+                {dense ? (
+                    <span className="absolute inset-x-0 top-1/2 h-6 -translate-y-1/2 rounded-sm bg-foreground" />
+                ) : (
+                    runs.map((run, index) => (
+                        <span
+                            key={index}
+                            style={{ left: `${place(run)}%` }}
+                            className={cn(
+                                'absolute top-1/2 w-[2px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-[left,height,background-color] duration-slow ease-theme',
+                                index === aimed
+                                    ? 'h-14 bg-primary'
+                                    : index === 0
+                                      ? 'h-9 bg-primary'
+                                      : 'h-6 bg-foreground',
+                            )}
+                        />
+                    ))
+                )}
+            </div>
+            <div className="flex justify-between gap-4 text-xs tabular-nums text-muted-foreground">
+                <span className="shrink-0">Now</span>
+                {shown && <span className="font-medium text-foreground">{runTime(shown)} UTC</span>}
+                <span className="shrink-0">
+                    In {look === 'hour' ? 'an' : 'a'} {look}
+                </span>
+            </div>
         </div>
     );
 }

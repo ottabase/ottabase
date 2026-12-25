@@ -1,473 +1,446 @@
+/**
+ * Languages demo: a note that changes language as you read it, where each word of it was found, and the three places
+ * that agree on the language.
+ */
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
+import appEnglish from '@/locales/en/app.json';
 import { i18nConfig } from '@/ottabase/config/i18n.config';
 import { languageAtom } from '@/ottabase/state/appState';
-import { DemoPageHeader } from '../DemoPageHeader';
-import { languageNames, supportedLanguages, Trans, useTranslation } from '@ottabase/i18n/react';
-import {
-    Badge,
-    Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
-} from '@ottabase/ui';
+import { languageNames, resources, Trans, useTranslation, type SupportedLanguage } from '@ottabase/i18n/react';
+import { Button, Checkbox, Input, Spinner, ToggleGroup, ToggleGroupItem, cn } from '@ottabase/ui';
+import { formatDateForUser, formatNumberForUser } from '@ottabase/utils/timezone';
 import { useAtom } from 'jotai';
+import { Check, Minus, Plus } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { DemoPageHeader } from '../DemoPageHeader';
+import { Facts, Stage, StageControl } from '../Stage';
 
-export function I18nDemoPage() {
-    const { t, i18n } = useTranslation('common');
-    const [globalLanguage, setGlobalLanguage] = useAtom(languageAtom);
+const LANGUAGES = i18nConfig.enabledLanguages;
+
+/** The language being read: "en" also when the browser asked for "en-IN". */
+function useLanguage(): [SupportedLanguage, (language: SupportedLanguage) => void] {
+    const { i18n } = useTranslation('common');
+    const current = LANGUAGES.find((language) => i18n.language?.startsWith(language)) ?? i18nConfig.fallbackLanguage;
+    return [current, (language) => void i18n.changeLanguage(language)];
+}
+
+function LanguageChoice({
+    value,
+    onChange,
+    codes = false,
+    label,
+}: {
+    value: string;
+    onChange: (language: SupportedLanguage) => void;
+    codes?: boolean;
+    label: string;
+}) {
+    return (
+        <ToggleGroup
+            type="single"
+            value={value}
+            onValueChange={(next) => next && onChange(next as SupportedLanguage)}
+            aria-label={label}
+        >
+            {LANGUAGES.map((language) => (
+                <ToggleGroupItem
+                    key={language}
+                    className="max-sm:px-2"
+                    value={language}
+                    lang={language}
+                    aria-label={codes ? languageNames[language] : undefined}
+                >
+                    {codes ? language : languageNames[language]}
+                </ToggleGroupItem>
+            ))}
+        </ToggleGroup>
+    );
+}
+
+// ── A note ───────────────────────────────────────────────────
+
+/** A sentence whose words arrive one after another when the language changes, and only then. */
+function Words({ text, language, from = 0 }: { text: string; language: string; from?: number }) {
+    return text.split(' ').map((word, index) => (
+        <span key={`${language}-${index}`}>
+            {index > 0 && ' '}
+            <span
+                className="inline-block duration-slow ease-theme fill-mode-backwards motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-2"
+                style={{ animationDelay: `${(from + index) * 28}ms` }}
+            >
+                {word}
+            </span>
+        </span>
+    ));
+}
+
+type Saving = 'no' | 'busy' | 'done';
+
+function Note() {
+    const { t } = useTranslation('common');
+    const [language, setLanguage] = useLanguage();
+    const [name, setName] = useState('Cleopatra');
+    const [count, setCount] = useState(3);
+    const [agreed, setAgreed] = useState(false);
+    const [saving, setSaving] = useState<Saving>('no');
+    const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+    useEffect(() => () => clearTimeout(timer.current), []);
+    const id = useId();
+
+    const greeting = t('greeting', { name: name.trim() || '…' });
+    const messages = t('messages', { count });
+    const save = () => {
+        setSaving('busy');
+        timer.current = setTimeout(() => {
+            setSaving('done');
+            timer.current = setTimeout(() => setSaving('no'), 1800);
+        }, 1100);
+    };
 
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="Internationalization (i18n)"
-                description="Demonstrating i18n hybrid model: package defaults + app overrides + global state integration"
-            />
-
-            {/* Language Switcher Component */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Language Switcher</CardTitle>
-                    <CardDescription>Interactive component to change the application language</CardDescription>
-                </CardHeader>
-                <CardContent className="flex items-center gap-4">
-                    <LanguageSwitcher languages={i18nConfig.enabledLanguages} />
-                    <p className="text-sm text-muted-foreground">Click to switch between available languages</p>
-                </CardContent>
-            </Card>
-
-            {/* Supported Languages */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Supported Languages</CardTitle>
-                    <CardDescription>
-                        The following languages are currently configured in the{' '}
-                        <code className="text-xs bg-muted px-1.5 py-0.5 rounded">@ottabase/i18n</code> package
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <div className="flex flex-wrap gap-2">
-                        {supportedLanguages.map((lang) => (
-                            <Badge
-                                key={lang}
-                                variant={i18n.language === lang ? 'default' : 'outline'}
-                                className={
-                                    i18n.language === lang
-                                        ? 'rounded-full px-3 py-1'
-                                        : 'rounded-full border-transparent bg-background px-3 py-1 text-muted-foreground ring-1 ring-border'
-                                }
-                            >
-                                {languageNames[lang]}
-                            </Badge>
-                        ))}
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Translation Examples */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Translation Examples</CardTitle>
-                    <CardDescription>
-                        Below are examples of common translations. Switch languages to see them change in real-time.
-                    </CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead className="w-[200px]">Translation Key</TableHead>
-                                <TableHead>Translated Value</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">welcome</code>
-                                </TableCell>
-                                <TableCell>{t('welcome')}</TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">language</code>
-                                </TableCell>
-                                <TableCell>{t('language')}</TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">save</code>
-                                </TableCell>
-                                <TableCell>{t('save')}</TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">cancel</code>
-                                </TableCell>
-                                <TableCell>{t('cancel')}</TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">loading</code>
-                                </TableCell>
-                                <TableCell>{t('loading')}</TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">error</code>
-                                </TableCell>
-                                <TableCell>{t('error')}</TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">success</code>
-                                </TableCell>
-                                <TableCell>{t('success')}</TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">login</code>
-                                </TableCell>
-                                <TableCell>{t('login')}</TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">logout</code>
-                                </TableCell>
-                                <TableCell>{t('logout')}</TableCell>
-                            </TableRow>
-                        </TableBody>
-                    </Table>
-                </CardContent>
-            </Card>
-
-            {/* Advanced Examples */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Advanced Examples</CardTitle>
-                    <CardDescription>Interpolation, pluralization, and rich text rendering</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead className="w-[200px]">Feature</TableHead>
-                                <TableHead>Example</TableHead>
-                                <TableHead>Usage</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">Interpolation</code>
-                                </TableCell>
-                                <TableCell>{t('greeting', { name: 'Developer' })}</TableCell>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">
-                                        t('greeting', &#123; name: 'Developer' &#125;)
-                                    </code>
-                                </TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">Pluralization (1)</code>
-                                </TableCell>
-                                <TableCell>{t('messages', { count: 1 })}</TableCell>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">
-                                        t('messages', &#123; count: 1 &#125;)
-                                    </code>
-                                </TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">Pluralization (5)</code>
-                                </TableCell>
-                                <TableCell>{t('messages', { count: 5 })}</TableCell>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">
-                                        t('messages', &#123; count: 5 &#125;)
-                                    </code>
-                                </TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">Rich Text</code>
-                                </TableCell>
-                                <TableCell>
-                                    <Trans
-                                        i18nKey="agreement"
-                                        components={{
-                                            1: <a href="#" className="text-primary underline" />,
-                                        }}
-                                    />
-                                </TableCell>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">
-                                        &lt;Trans i18nKey="agreement" /&gt;
-                                    </code>
-                                </TableCell>
-                            </TableRow>
-                        </TableBody>
-                    </Table>
-                </CardContent>
-            </Card>
-
-            {/* App Config Overrides */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">App Config Overrides</CardTitle>
-                    <CardDescription>How this app configures i18n using ottabase/config/i18n.config.ts</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="grid grid-cols-3 gap-4">
-                        <div className="space-y-1.5">
-                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                Default Language
-                            </p>
-                            <Badge
-                                variant="outline"
-                                className="rounded-full border-transparent bg-background text-muted-foreground ring-1 ring-border"
-                            >
-                                {i18nConfig.defaultLanguage}
-                            </Badge>
-                        </div>
-                        <div className="space-y-1.5">
-                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                Fallback Language
-                            </p>
-                            <Badge
-                                variant="outline"
-                                className="rounded-full border-transparent bg-background text-muted-foreground ring-1 ring-border"
-                            >
-                                {i18nConfig.fallbackLanguage}
-                            </Badge>
-                        </div>
-                        <div className="space-y-1.5">
-                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                Enabled Languages
-                            </p>
-                            <div className="flex gap-1.5">
-                                {i18nConfig.enabledLanguages.map((lang) => (
-                                    <Badge
-                                        key={lang}
-                                        variant="outline"
-                                        className="rounded-full border-transparent bg-background text-xs text-muted-foreground ring-1 ring-border"
-                                    >
-                                        {lang}
-                                    </Badge>
-                                ))}
-                            </div>
-                        </div>
-                    </div>
-                    <div className="mt-4 rounded-lg bg-background p-4 ring-1 ring-border">
-                        <pre className="text-xs">
-                            {`// src/ottabase/config/i18n.config.ts
-export const i18nConfig = {
-  defaultLanguage: '${i18nConfig.defaultLanguage}',
-  enabledLanguages: [${i18nConfig.enabledLanguages.map((l) => `'${l}'`).join(', ')}],
-  fallbackLanguage: '${i18nConfig.fallbackLanguage}',
-};`}
-                        </pre>
-                    </div>
-                </CardContent>
-            </Card>
-
-            {/* Global State Integration */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Global State Integration</CardTitle>
-                    <CardDescription>Language syncs with @ottabase/state via Jotai atom</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="grid grid-cols-2 gap-6">
-                        <div className="space-y-2">
-                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                i18n Language
-                            </p>
-                            <Badge className="rounded-full px-4 py-2 text-base">{i18n.language}</Badge>
-                        </div>
-                        <div className="space-y-2">
-                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                State Atom Language
-                            </p>
-                            <Badge
-                                variant="outline"
-                                className="rounded-full border-transparent bg-background px-4 py-2 text-base text-muted-foreground ring-1 ring-border"
-                            >
-                                {globalLanguage}
-                            </Badge>
-                        </div>
-                    </div>
-                    <div className="flex gap-2">
+        <Stage
+            title="One note, four languages"
+            description="Choose one, then take the messages down to a single one and watch the ending of the word."
+            className="items-stretch"
+            code={[
+                "const { t } = useTranslation('common');",
+                '',
+                `t('greeting', { name: '${name}' }); // ${greeting}`,
+                `t('messages', { count: ${count} }); // ${messages}`,
+                '',
+                '<Trans i18nKey="agreement" components={{ 1: <a href="/terms" /> }} />',
+                '',
+                `formatDateForUser(date, 'date', { locale: '${language}' });`,
+                `formatNumberForUser(1284.5, { locale: '${language}', style: 'currency', currency: 'EUR' });`,
+            ].join('\n')}
+            controls={
+                <>
+                    <StageControl label="Name" htmlFor={`${id}-name`}>
+                        <Input
+                            id={`${id}-name`}
+                            value={name}
+                            maxLength={24}
+                            onChange={(event) => setName(event.target.value)}
+                            className="h-8 w-36"
+                        />
+                    </StageControl>
+                    <StageControl label="Messages">
                         <Button
                             variant="outline"
-                            size="sm"
-                            onClick={() => setGlobalLanguage('es')}
-                            disabled={globalLanguage === 'es'}
+                            size="icon-sm"
+                            aria-label="One less"
+                            disabled={count === 0}
+                            onClick={() => setCount(count - 1)}
                         >
-                            Set via State Atom → ES
+                            <Minus />
                         </Button>
+                        <span className="w-6 text-center tabular-nums" aria-live="polite">
+                            {count}
+                        </span>
                         <Button
                             variant="outline"
-                            size="sm"
-                            onClick={() => i18n.changeLanguage('fr')}
-                            disabled={i18n.language === 'fr'}
+                            size="icon-sm"
+                            aria-label="One more"
+                            disabled={count === 99}
+                            onClick={() => setCount(count + 1)}
                         >
-                            Set via i18n → FR
+                            <Plus />
                         </Button>
+                    </StageControl>
+                </>
+            }
+        >
+            <div className="mx-auto flex w-full max-w-2xl flex-col gap-10">
+                <div className="max-w-full self-start overflow-x-auto">
+                    <LanguageChoice value={language} onChange={setLanguage} label="Language" />
+                </div>
+                <div lang={language} className="flex flex-col gap-8">
+                    <div className="flex min-h-28 flex-col gap-3 sm:min-h-32">
+                        <p className="text-balance break-words font-heading text-4xl font-semibold leading-tight tracking-[-0.045em] sm:text-5xl">
+                            <Words text={greeting} language={language} />
+                        </p>
+                        <p className="text-pretty text-xl tracking-[-0.015em] text-muted-foreground">
+                            <Words text={messages} language={language} from={3} />
+                        </p>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                        ✨ Both values stay in sync automatically via{' '}
-                        <code className="bg-muted px-1 rounded">useLanguageManager</code> hook
+                    <dl className="grid grid-cols-2 border-y text-sm">
+                        <div className="flex flex-col gap-0.5 py-3 pr-4">
+                            <dt className="sr-only">Date</dt>
+                            <dd className="font-medium">
+                                {formatDateForUser(new Date(), 'date', { locale: language })}
+                            </dd>
+                        </div>
+                        <div className="flex flex-col gap-0.5 border-l py-3 pl-4">
+                            <dt className="sr-only">Amount</dt>
+                            <dd className="font-medium tabular-nums">
+                                {formatNumberForUser(1284.5, { locale: language, style: 'currency', currency: 'EUR' })}
+                            </dd>
+                        </div>
+                    </dl>
+                    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-4">
+                        <label htmlFor={`${id}-agree`} className="flex min-h-8 items-center gap-2.5 text-sm">
+                            <Checkbox
+                                id={`${id}-agree`}
+                                checked={agreed}
+                                onCheckedChange={(value) => setAgreed(value === true)}
+                            />
+                            <span>
+                                <Trans
+                                    i18nKey="agreement"
+                                    components={{
+                                        1: (
+                                            <span className="font-medium underline decoration-input underline-offset-4" />
+                                        ),
+                                    }}
+                                />
+                            </span>
+                        </label>
+                        <div className="flex gap-2">
+                            <Button
+                                variant="ghost"
+                                disabled={saving !== 'no' || !agreed}
+                                onClick={() => setAgreed(false)}
+                            >
+                                {t('cancel')}
+                            </Button>
+                            <Button className="min-w-32" disabled={saving !== 'no' || !agreed} onClick={save}>
+                                {saving === 'busy' ? <Spinner /> : saving === 'done' && <Check className="draw-in" />}
+                                {t(saving === 'busy' ? 'loading' : saving === 'done' ? 'success' : 'save')}
+                            </Button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </Stage>
+    );
+}
+
+// ── Where a word comes from ──────────────────────────────────
+
+const KEYS = ['save', 'welcome', 'app_title', 'dashboard.title'];
+
+/** The text at "dashboard.title" in a file of words. */
+const lookUp = (words: unknown, key: string): string | undefined => {
+    const found = key
+        .split('.')
+        .reduce<unknown>((at, part) => (at as Record<string, unknown> | undefined)?.[part], words);
+    return typeof found === 'string' ? found : undefined;
+};
+
+function Sources() {
+    const { t } = useTranslation('common');
+    const [language, setLanguage] = useLanguage();
+    const [key, setKey] = useState('welcome');
+    const app = language === 'en' ? lookUp(appEnglish, key) : undefined;
+    const pack = lookUp(resources[language].common, key);
+    const layers = [
+        { name: 'This app', file: `src/locales/${language}/app.json`, text: app },
+        { name: 'The package', file: `@ottabase/i18n, ${language}/common.json`, text: pack },
+        ...(language === i18nConfig.fallbackLanguage
+            ? []
+            : [
+                  {
+                      name: `${languageNames[i18nConfig.fallbackLanguage]}, to fall back on`,
+                      file: 'both files again, in English',
+                      text: lookUp(appEnglish, key) ?? lookUp(resources.en.common, key),
+                  },
+              ]),
+    ];
+    const winner = layers.findIndex(({ text }) => text !== undefined);
+
+    return (
+        <Stage
+            title="Where a word comes from"
+            description="The first place that has it wins. Your app can say one thing differently without copying the rest."
+            className="items-stretch"
+            language="json"
+            code={`// src/locales/en/app.json\n${JSON.stringify(appEnglish, null, 4)}`}
+            controls={
+                <StageControl label="Read in">
+                    <LanguageChoice codes value={language} onChange={setLanguage} label="Read in" />
+                </StageControl>
+            }
+        >
+            <div className="grid w-full items-start gap-x-16 gap-y-10 md:grid-cols-[14rem_minmax(0,1fr)]">
+                <div role="group" aria-label="Key" className="-mx-3 flex flex-col gap-0.5">
+                    {KEYS.map((name) => (
+                        <button
+                            key={name}
+                            type="button"
+                            aria-pressed={name === key}
+                            onClick={() => setKey(name)}
+                            className="flex h-9 items-center rounded-sm px-3 text-left font-mono text-[0.8125rem] text-muted-foreground transition duration-fast ease-theme hover:text-foreground aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-accent-foreground"
+                        >
+                            {name}
+                        </button>
+                    ))}
+                </div>
+                <div className="flex flex-col gap-6">
+                    <p className="min-h-8 text-balance font-heading text-2xl font-semibold tracking-[-0.03em]">
+                        {t(key as 'welcome')}
                     </p>
-                </CardContent>
-            </Card>
+                    <ol className="flex flex-col">
+                        {layers.map(({ name, file, text }, index) => {
+                            const wins = index === winner;
+                            const passed = index < winner;
+                            return (
+                                <li key={name} className="relative flex gap-4 pb-6 last:pb-0">
+                                    {/* The line runs down through the places that did not have it, and stops */}
+                                    {index < layers.length - 1 && (
+                                        <span className="absolute bottom-0 left-[0.5625rem] top-5 w-0.5 overflow-hidden bg-border">
+                                            <span
+                                                className={cn(
+                                                    'block h-full origin-top bg-primary transition-transform duration-slow ease-theme',
+                                                    passed ? 'scale-y-100' : 'scale-y-0',
+                                                )}
+                                            />
+                                        </span>
+                                    )}
+                                    <span
+                                        className={cn(
+                                            'relative z-10 grid size-5 shrink-0 place-items-center rounded-full border-2 bg-background transition-colors duration-normal',
+                                            wins
+                                                ? 'border-primary bg-primary text-primary-foreground'
+                                                : passed
+                                                  ? 'border-primary'
+                                                  : 'border-input',
+                                        )}
+                                    >
+                                        {wins && (
+                                            <Check key={key + language} className="draw-in size-3" strokeWidth={3} />
+                                        )}
+                                    </span>
+                                    <div className="flex min-w-0 flex-col gap-0.5">
+                                        <p className="flex flex-wrap items-baseline gap-x-3 text-sm">
+                                            <span className="font-medium">{name}</span>
+                                            <span className="font-mono text-xs text-muted-foreground">{file}</span>
+                                        </p>
+                                        <p
+                                            className={cn(
+                                                'text-sm',
+                                                wins ? 'text-foreground' : 'text-muted-foreground',
+                                            )}
+                                        >
+                                            {text === undefined ? 'Does not have it' : `“${text}”`}
+                                            {text !== undefined && !wins && ', not needed'}
+                                        </p>
+                                    </div>
+                                </li>
+                            );
+                        })}
+                    </ol>
+                </div>
+            </div>
+        </Stage>
+    );
+}
 
-            {/* Persistence Demonstration */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Persistence Demonstration</CardTitle>
-                    <CardDescription>Language selection persists to localStorage</CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div className="grid grid-cols-2 gap-6">
-                        <div className="space-y-2">
-                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                localStorage Key
-                            </p>
-                            <code className="text-xs bg-muted px-2 py-1 rounded">ottabase.language</code>
-                        </div>
-                        <div className="space-y-2">
-                            <p className="text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                Stored Value
-                            </p>
-                            <code className="text-xs bg-muted px-2 py-1 rounded">
-                                {typeof localStorage !== 'undefined'
-                                    ? localStorage.getItem('ottabase.language') || 'Not set'
-                                    : 'N/A'}
-                            </code>
-                        </div>
-                    </div>
-                    <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                        <p className="mb-2 text-sm font-medium">Try it!</p>
-                        <ol className="list-inside list-decimal space-y-1 text-sm text-muted-foreground">
-                            <li>Change language using switcher above</li>
-                            <li>Reload this page (F5 or Ctrl+R)</li>
-                            <li>Your language selection will be preserved</li>
-                        </ol>
-                    </div>
-                </CardContent>
-            </Card>
+// ── Three places that agree ──────────────────────────────────
 
-            {/* Resource Override Comparison */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Resource Override Example</CardTitle>
-                    <CardDescription>App resources override package defaults via deep merge</CardDescription>
-                </CardHeader>
-                <CardContent>
-                    <Table>
-                        <TableHeader>
-                            <TableRow>
-                                <TableHead className="w-[200px]">Translation Key</TableHead>
-                                <TableHead>Package Default</TableHead>
-                                <TableHead>App Override</TableHead>
-                            </TableRow>
-                        </TableHeader>
-                        <TableBody>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">welcome</code>
-                                </TableCell>
-                                <TableCell className="text-muted-foreground italic">Welcome to Ottabase</TableCell>
-                                <TableCell className="font-medium">{t('welcome')}</TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">app_title</code>
-                                </TableCell>
-                                <TableCell className="text-muted-foreground italic text-xs">(not in package)</TableCell>
-                                <TableCell className="font-medium">{t('app_title' as any)}</TableCell>
-                            </TableRow>
-                            <TableRow>
-                                <TableCell>
-                                    <code className="text-xs bg-muted px-1.5 py-0.5 rounded">save</code>
-                                </TableCell>
-                                <TableCell className="font-medium">{t('save')}</TableCell>
-                                <TableCell className="text-muted-foreground italic text-xs">
-                                    (uses package default)
-                                </TableCell>
-                            </TableRow>
-                        </TableBody>
-                    </Table>
-                    <div className="mt-4 rounded-lg bg-background p-4 ring-1 ring-border">
-                        <pre className="text-xs">
-                            {`// src/locales/en/app.json
-{
-  "welcome": "Welcome to Ottabase (App Override)", // Overrides package
-  "app_title": "Ottabase Application",              // New key
-  // "save" not defined, falls back to package "Save"
-}`}
-                        </pre>
-                    </div>
-                </CardContent>
-            </Card>
+const STORAGE_KEY = 'ottabase.language';
 
-            {/* Package Info */}
-            <Card>
-                <CardHeader>
-                    <CardTitle className="text-[0.9375rem] font-semibold">Package Information</CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-4">
-                    <div>
-                        <h4 className="mb-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Location
-                        </h4>
-                        <code className="text-xs bg-muted px-1.5 py-0.5 rounded">packages/i18n</code>
-                    </div>
-                    <div>
-                        <h4 className="mb-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Key Features
-                        </h4>
-                        <ul className="list-disc list-inside space-y-1 text-sm text-muted-foreground">
-                            <li>Centralized i18n configuration for the entire monorepo</li>
-                            <li>Type-safe translations with TypeScript support</li>
-                            <li>Browser language detection and localStorage persistence</li>
-                            <li>Support for interpolation, pluralization, and rich text</li>
-                            <li>Hybrid model: shared package translations + app-specific overrides</li>
-                            <li>Global state integration via Jotai</li>
-                            <li>React hooks and components for easy integration</li>
-                            <li>30+ comprehensive tests with 80%+ coverage</li>
-                        </ul>
-                    </div>
-                    <div>
-                        <h4 className="mb-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                            Usage
-                        </h4>
-                        <div className="space-y-2">
-                            <p className="text-sm">
-                                Import the provider:{' '}
-                                <code className="text-xs bg-muted px-1.5 py-0.5 rounded">
-                                    import &#123; I18nProvider &#125; from '@ottabase/i18n/react'
-                                </code>
-                            </p>
-                            <p className="text-sm">
-                                Use the hook:{' '}
-                                <code className="text-xs bg-muted px-1.5 py-0.5 rounded">
-                                    const &#123; t &#125; = useTranslation()
-                                </code>
-                            </p>
-                        </div>
-                    </div>
-                </CardContent>
-            </Card>
+function Kept({ name, value, about, children }: { name: string; value: string; about: string; children?: ReactNode }) {
+    return (
+        <li className="grid gap-x-8 gap-y-2 border-b px-5 py-4 last:border-b-0 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+            <div className="flex min-w-0 flex-col gap-0.5">
+                <p className="flex flex-wrap items-baseline gap-x-3 font-mono text-[0.8125rem]">
+                    <span className="text-muted-foreground">{name}</span>
+                    <span
+                        key={value}
+                        className="font-medium duration-normal ease-theme motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-bottom-1"
+                    >
+                        {value}
+                    </span>
+                </p>
+                <p className="text-sm text-muted-foreground">{about}</p>
+            </div>
+            {children && <div className="flex items-center sm:min-h-9 sm:justify-end">{children}</div>}
+        </li>
+    );
+}
+
+function Agreement() {
+    const { i18n } = useTranslation('common');
+    const [atomLanguage, setAtomLanguage] = useAtom(languageAtom);
+    const [stored, setStored] = useState<string | null>(null);
+    useEffect(() => setStored(localStorage.getItem(STORAGE_KEY)), [atomLanguage]);
+
+    return (
+        <Stage
+            title="Three places that agree"
+            description="Change it from either side and the others follow. Reload, and it is still the one you chose."
+            bleed
+            className="bg-card"
+            code={[
+                '// src/ottabase/config/i18n.config.ts',
+                'export const i18nConfig = {',
+                `    defaultLanguage: '${i18nConfig.defaultLanguage}',`,
+                `    enabledLanguages: [${LANGUAGES.map((language) => `'${language}'`).join(', ')}],`,
+                `    fallbackLanguage: '${i18nConfig.fallbackLanguage}',`,
+                '};',
+            ].join('\n')}
+        >
+            <ul>
+                <Kept name="i18n.language" value={`'${i18n.language}'`} about="What t() answers in.">
+                    <LanguageSwitcher languages={LANGUAGES} variant="outline" />
+                </Kept>
+                <Kept
+                    name="languageAtom"
+                    value={`'${atomLanguage}'`}
+                    about="What the rest of the app reads, beside the theme and the person."
+                >
+                    <LanguageChoice
+                        codes
+                        value={atomLanguage}
+                        onChange={setAtomLanguage}
+                        label="Set it through the atom"
+                    />
+                </Kept>
+                <Kept
+                    name={`localStorage['${STORAGE_KEY}']`}
+                    value={stored ? `'${stored}'` : 'null'}
+                    about="What the next visit starts with."
+                />
+            </ul>
+        </Stage>
+    );
+}
+
+export function I18nDemoPage() {
+    return (
+        <div className="flex flex-col gap-12">
+            <DemoPageHeader description="The common words come translated, your own go on top, and a change of language needs no reload." />
+            <Note />
+            <Sources />
+            <Agreement />
+            <Facts
+                items={[
+                    {
+                        title: 'Plurals come right',
+                        text: 'Write one key with _one and _other. The language decides which numbers are which.',
+                    },
+                    {
+                        title: 'Links inside sentences',
+                        text: 'Trans keeps a link in the right place, wherever that is in each language.',
+                    },
+                    {
+                        title: 'Keys are typed',
+                        text: 'The editor completes them, and a misspelt one fails the type check instead of the page.',
+                    },
+                    {
+                        title: 'Asks the browser first',
+                        text: 'A new visitor gets their browser’s language when you have it, and your default when you do not.',
+                    },
+                    {
+                        title: 'The region is separate',
+                        text: 'Someone can read English and still want dates the Indian way. Region only changes numbers and dates.',
+                    },
+                    {
+                        title: 'Four to start with',
+                        text: 'English, Spanish, French and German ship in the package. enabledLanguages says which of them you offer.',
+                    },
+                ]}
+            />
         </div>
     );
 }

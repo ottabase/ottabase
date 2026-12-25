@@ -1,5 +1,4 @@
 import {
-    AdvancedImageTool,
     BlockPalette,
     DEFAULT_PLUGIN_NAMES,
     useOttaEditor,
@@ -7,242 +6,249 @@ import {
     type OutputData,
     type UseOttaEditorOptions,
 } from '@ottabase/ottaeditor';
-import {
-    AlertDialog,
-    AlertDialogAction,
-    AlertDialogContent,
-    AlertDialogDescription,
-    AlertDialogFooter,
-    AlertDialogHeader,
-    AlertDialogTitle,
-    Badge,
-    Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-} from '@ottabase/ui';
-import { useState } from 'react';
-import { DemoPageHeader } from '../DemoPageHeader';
+import { Button, cn, ToggleGroup, ToggleGroupItem } from '@ottabase/ui';
+import { CodeBlock } from '@ottabase/ui-code-highlight';
+import { Redo2, RotateCcw, Undo2 } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { Facts, Stage, StageControl } from '../Stage';
 import CustomAlertPlugin from './CustomAlertPlugin';
 
-const sampleDataFull: OutputData = {
-    time: Date.now(),
+const LETTER: OutputData = {
     blocks: [
-        {
-            type: 'header',
-            data: { text: 'Welcome to OttaEditor Demo!', level: 1 },
-        },
+        { type: 'header', data: { text: 'How to repot a fern', level: 2 } },
         {
             type: 'paragraph',
             data: {
-                text: 'This editor uses the <b>AdvancedImageTool</b> for image handling. Try dragging and dropping an image or pasting a URL!',
+                text: 'A fern tells you when it has had enough of its pot: the water runs <i>straight through</i>, and the roots come up for air. Pick a <b>grey day</b>, and give yourself an hour.',
             },
         },
         {
             type: 'steps',
             data: {
                 items: [
-                    {
-                        title: 'Plan the sequence',
-                        content: 'Use a short title and one or two lines of supporting context for each step.',
-                    },
-                    {
-                        title: 'Refine the details',
-                        content: 'Reorder or delete steps from the actions menu to keep the flow concise.',
-                    },
-                    {
-                        title: 'Save and render',
-                        content: 'The same block data renders as a vertical timeline in ottarenderer.',
-                    },
+                    { title: 'Water it the night before', content: 'Damp roots bend. Dry ones snap.' },
+                    { title: 'Go up one size', content: 'Two fingers of room all round, and no more.' },
+                    { title: 'Leave it in the shade', content: 'A week is enough. Then back to its window.' },
                 ],
             },
         },
-        // We'll let the user add an image manually to test upload
-    ],
-    version: '2.30.7',
-};
-
-const sampleDataMinimal: OutputData = {
-    time: Date.now(),
-    blocks: [
         {
-            type: 'header',
-            data: { text: 'Editor 2: Custom Configuration', level: 2 },
-        },
-        {
-            type: 'paragraph',
+            type: 'quote',
             data: {
-                text: 'Header, paragraph and one custom block written with the editor kit. The ending of this sentence is an <span class="cdx-spoiler">inline spoiler</span>: select any words and press the eye-off button (or Ctrl+Shift+H) to make one.',
+                text: 'The best time was in spring. The next best is today.',
+                caption: 'The fern',
+                alignment: 'left',
             },
         },
+        { type: 'paragraph', data: { text: '' } },
+    ],
+};
+
+const NOTICE: OutputData = {
+    blocks: [
+        { type: 'header', data: { text: 'The lift is out on Thursday', level: 2 } },
         {
             type: 'alert',
             data: {
-                type: 'info',
-                title: 'Custom blocks fit in',
-                message:
-                    'This alert is a third-party block built from the editor kit. Pick a tone, type the title and message straight into the card.',
+                type: 'warning',
+                title: 'From nine until noon',
+                message: 'Take the stairs by the post room, or ask at the desk and we will carry things up for you.',
             },
         },
+        {
+            type: 'paragraph',
+            data: { text: 'Pick another colour above the notice, or type straight into it.' },
+        },
     ],
-    version: '2.30.7',
 };
 
-interface DemoEditorProps {
+const LETTER_OPTIONS: UseOttaEditorOptions = {
+    defaultPlugins: 'all',
+    placeholder: 'Write something, or press / for a block',
+    minHeight: 420,
+};
+
+const NOTICE_OPTIONS: UseOttaEditorOptions = {
+    defaultPlugins: [DEFAULT_PLUGIN_NAMES.HEADER, DEFAULT_PLUGIN_NAMES.PARAGRAPH, DEFAULT_PLUGIN_NAMES.INLINE_SPOILER],
+    additionalPlugins: [
+        {
+            name: 'alert',
+            tool: CustomAlertPlugin as unknown as BlockToolConstructable,
+            config: { defaultType: 'info' } as Record<string, unknown>,
+        },
+    ],
+    placeholder: 'Write something',
+    minHeight: 300,
+};
+
+const LETTER_CODE = `const { editorRef, editor, save, undo, redo } = useOttaEditor({
+    defaultPlugins: 'all',
+    data: post.content,
+});
+
+<div ref={editorRef} />
+<BlockPalette editor={editor} />`;
+
+const NOTICE_CODE = `useOttaEditor({
+    defaultPlugins: ['header', 'paragraph', 'inlineSpoiler'],
+    additionalPlugins: [
+        { name: 'alert', tool: AlertBlock, config: { defaultType: 'info' } },
+    ],
+});`;
+
+/** An editor on a stage, with what can be added to it or what it saves alongside. */
+function LiveEditor({
+    title,
+    description,
+    options,
+    sample,
+    code,
+    palette = false,
+}: {
     title: string;
-    description: React.ReactNode;
-    config: UseOttaEditorOptions;
-    sampleData: OutputData;
-}
+    description?: ReactNode;
+    options: UseOttaEditorOptions;
+    sample: OutputData;
+    code: string;
+    palette?: boolean;
+}) {
+    const [side, setSide] = useState<'blocks' | 'data'>(palette ? 'blocks' : 'data');
+    const [saved, setSaved] = useState<OutputData>(sample);
+    const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const saveRef = useRef<() => Promise<OutputData | null>>(async () => null);
 
-function DemoEditor({ title, description, config, sampleData }: DemoEditorProps) {
-    const [savedData, setSavedData] = useState<OutputData | null>(null);
+    // What is written is read a moment after the typing stops
+    const readSoon = useCallback(() => {
+        clearTimeout(timer.current);
+        timer.current = setTimeout(async () => {
+            const data = await saveRef.current();
+            if (data) setSaved(data);
+        }, 250);
+    }, []);
+    useEffect(() => () => clearTimeout(timer.current), []);
 
-    const editor = useOttaEditor({
-        ...config,
-        data: sampleData,
-    });
-
-    const handleSave = async () => {
-        const data = await editor.save();
-        if (data) {
-            setSavedData(data);
-        }
-    };
+    const editor = useOttaEditor({ ...options, data: sample, onChange: readSoon });
+    saveRef.current = editor.save;
 
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="flex items-center justify-between">
-                    <span>{title}</span>
-                    <div className="flex items-center gap-2">
-                        {editor.isReady ? <Badge>Ready</Badge> : <Badge variant="secondary">Initializing...</Badge>}
+        <Stage
+            title={title}
+            description={description}
+            bleed
+            className="grid lg:grid-cols-[minmax(0,1fr)_21rem]"
+            code={code}
+            controls={
+                <>
+                    {palette && (
+                        <StageControl label="Beside it">
+                            <ToggleGroup
+                                type="single"
+                                value={side}
+                                onValueChange={(value) => value && setSide(value as typeof side)}
+                                aria-label="Beside it"
+                            >
+                                <ToggleGroupItem value="blocks">Blocks to add</ToggleGroupItem>
+                                <ToggleGroupItem value="data">What it saves</ToggleGroupItem>
+                            </ToggleGroup>
+                        </StageControl>
+                    )}
+                    <div className="ml-auto flex items-center gap-1">
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="Undo"
+                            title="Undo"
+                            disabled={!editor.canUndo}
+                            onClick={() => void editor.undo()}
+                        >
+                            <Undo2 />
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label="Redo"
+                            title="Redo"
+                            disabled={!editor.canRedo}
+                            onClick={() => void editor.redo()}
+                        >
+                            <Redo2 />
+                        </Button>
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            disabled={!editor.isReady}
+                            onClick={() => {
+                                void editor.render(sample);
+                                setSaved(sample);
+                            }}
+                        >
+                            <RotateCcw className="draw-line" />
+                            Start over
+                        </Button>
                     </div>
-                </CardTitle>
-                <CardDescription>{description}</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <div className="flex gap-2">
-                    <Button onClick={handleSave} disabled={!editor.isReady || !editor.hasUnsavedChanges}>
-                        Save
-                    </Button>
-                    <Button onClick={() => editor.clear()} disabled={!editor.isReady} variant="destructive">
-                        Clear
-                    </Button>
-                    <Button onClick={() => editor.render(sampleData)} disabled={!editor.isReady} variant="outline">
-                        Reload Sample
-                    </Button>
+                </>
+            }
+        >
+            {/* The canvas styles itself: no prose wrapper */}
+            <div className="min-w-0 bg-card px-4 py-8 sm:px-6 lg:max-h-[42rem] lg:overflow-y-auto">
+                <div ref={editor.editorRef} />
+            </div>
+            <aside
+                aria-label={side === 'blocks' ? 'Blocks to add' : 'What it saves'}
+                className="max-h-80 min-w-0 overflow-y-auto border-t lg:max-h-[42rem] lg:border-l lg:border-t-0 [&_[data-slot=code-block]]:min-h-full [&_[data-slot=code-block]]:rounded-none [&_[data-slot=code-block]]:border-0"
+            >
+                <div className={cn('p-3', side !== 'blocks' && 'hidden')}>
+                    <BlockPalette editor={editor.editor} />
                 </div>
-                <div className="grid gap-4 lg:grid-cols-[1fr_260px]">
-                    {/* The canvas styles itself: no prose wrapper, no padding */}
-                    <div
-                        ref={editor.editorRef}
-                        className="min-h-[300px] rounded-xl border border-border/60 bg-background py-3"
+                {side === 'data' && (
+                    <CodeBlock
+                        code={JSON.stringify(
+                            saved.blocks.map(({ type, data }) => ({ type, data })),
+                            null,
+                            2,
+                        )}
+                        language="json"
                     />
-                    <aside className="hidden lg:block rounded-xl bg-muted/40 p-3 max-h-[32rem] overflow-y-auto">
-                        <BlockPalette editor={editor.editor} />
-                    </aside>
-                </div>
-                {savedData ? (
-                    <details className="mt-4">
-                        <summary className="cursor-pointer text-sm font-semibold">Show Saved JSON</summary>
-                        <pre className="mt-2 max-h-48 overflow-auto rounded bg-muted p-4 text-xs">
-                            {JSON.stringify(savedData, null, 2)}
-                        </pre>
-                    </details>
-                ) : null}
-            </CardContent>
-        </Card>
+                )}
+            </aside>
+        </Stage>
     );
 }
 
 export function EditorClient() {
-    const [alertDialog, setAlertDialog] = useState<{ open: boolean; title: string; message: string }>({
-        open: false,
-        title: '',
-        message: '',
-    });
-
     return (
-        <div className="space-y-8">
-            <DemoPageHeader
-                title="OttaEditor"
-                description="Demonstrates plugin configuration and uploads through the files service."
+        <>
+            <LiveEditor
+                title="Write in it"
+                description="Press / for a block, select words to style them, or drop a picture in."
+                options={LETTER_OPTIONS}
+                sample={LETTER}
+                code={LETTER_CODE}
+                palette
             />
-
-            <DemoEditor
-                key="editor-1"
-                title="Editor 1: Full-Featured"
-                description={
-                    <span>
-                        Using <code>AdvancedImageTool</code>: uploads go to <code>POST /api/files</code> as media
-                        library files.
-                    </span>
-                }
-                config={{
-                    defaultPlugins: 'all',
-                    placeholder: 'Editor with all default plugins...',
-                    minHeight: 300,
-                    additionalPlugins: [
-                        {
-                            name: 'image', // Override default 'image' tool
-                            tool: AdvancedImageTool as unknown as BlockToolConstructable,
-                            config: {
-                                uploadEndpoint: '/api/files',
-                                purpose: 'media',
-                            },
-                        },
-                    ],
-                }}
-                sampleData={sampleDataFull}
+            <LiveEditor
+                title="Bring your own block"
+                description="Two of the usual blocks and one written for this page, in under two hundred lines."
+                options={NOTICE_OPTIONS}
+                sample={NOTICE}
+                code={NOTICE_CODE}
             />
-
-            <DemoEditor
-                key="editor-2"
-                title="Editor 2: Minimal Configuration"
-                description={
-                    <span>
-                        Using <code>defaultPlugins: ['header', 'paragraph', 'inlineSpoiler']</code> plus a custom Alert
-                        block built with the editor kit
-                    </span>
-                }
-                config={{
-                    defaultPlugins: [
-                        DEFAULT_PLUGIN_NAMES.HEADER,
-                        DEFAULT_PLUGIN_NAMES.PARAGRAPH,
-                        DEFAULT_PLUGIN_NAMES.INLINE_SPOILER,
-                    ],
-                    additionalPlugins: [
-                        {
-                            name: 'alert',
-                            tool: CustomAlertPlugin as unknown as BlockToolConstructable,
-                            config: { defaultType: 'info' } as Record<string, unknown>,
-                        },
-                    ],
-                    placeholder: 'Editor with header, paragraph, and custom alert plugin...',
-                    minHeight: 300,
-                }}
-                sampleData={sampleDataMinimal}
+            <Facts
+                items={[
+                    {
+                        title: 'Data, not markup',
+                        text: 'Every block is a type and its fields. The renderer turns them into a page, and they export as Markdown.',
+                    },
+                    {
+                        title: 'Looks like the page',
+                        text: 'The canvas has the measure, type and spacing of a published post, so there is nothing to preview.',
+                    },
+                    {
+                        title: 'Load only what you use',
+                        text: 'Name the blocks you want, leave the rest out, and add your own with the same kit.',
+                    },
+                ]}
             />
-
-            <AlertDialog
-                open={alertDialog.open}
-                onOpenChange={(open) => !open && setAlertDialog({ ...alertDialog, open: false })}
-            >
-                <AlertDialogContent>
-                    <AlertDialogHeader>
-                        <AlertDialogTitle>{alertDialog.title}</AlertDialogTitle>
-                        <AlertDialogDescription>{alertDialog.message}</AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                        <AlertDialogAction onClick={() => setAlertDialog({ ...alertDialog, open: false })}>
-                            OK
-                        </AlertDialogAction>
-                    </AlertDialogFooter>
-                </AlertDialogContent>
-            </AlertDialog>
-        </div>
+        </>
     );
 }
