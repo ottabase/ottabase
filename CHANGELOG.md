@@ -70,6 +70,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     - **Charts are redrawn**: names at the end of their lines, gaps shown as gaps, every chart readable by keyboard and
       as a table, and chart colours that colour-blind readers can tell apart. The analytics page opens with its answer,
       and shortlinks, referrals, AI keys and premium packages are new pages.
+    - **Brand kits, layouts and menus are studios** with a live preview: a kit painted while you change it, an address
+      tester that says which layout rule wins, menus sorted by drag or keys.
     - **Tables, forms, selects and date pickers are redrawn**, and edit forms name what changed in a save bar. Create
       forms no longer ask for fields nobody may set.
     - **The header holds at every width**: links that do not fit fold into "More", and the search, organization and

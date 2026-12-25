@@ -1,12 +1,6 @@
-// ---------------------------------------------------------------------------
-// Brand Kits list – live theme-specimen gallery. Each card renders inside the
-// kit's own resolved theme (background, fonts, radius, shadows, colors) so the
-// gallery reads like a brand board, not a data table. Create, clone, delete,
-// navigate to detail.
-// ---------------------------------------------------------------------------
-
-import { buildCSSVarMap, buildPreviewTheme } from '@ottabase/brand-engine';
-import { injectFont } from '@ottabase/brand-engine/dom';
+import { reasonOf } from '@/components/editor/reasonOf';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { brandNameOf } from '@/hooks/useAppBrand';
 import { useBrand } from '@ottabase/brand-engine-react';
 import { useApiQuery } from '@ottabase/ottaorm/client';
 import {
@@ -17,216 +11,264 @@ import {
     DropdownMenuItem,
     DropdownMenuSeparator,
     DropdownMenuTrigger,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    PageHeader,
+    Skeleton,
+    Tag,
 } from '@ottabase/ui';
-import {
-    IconAlertTriangle,
-    IconCopy,
-    IconDotsVertical,
-    IconGitBranch,
-    IconPalette,
-    IconPlus,
-    IconRoute,
-} from '@tabler/icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { useEffect, useMemo, useState } from 'react';
+import { Copy, Ellipsis, GitBranch, Palette, Plus, Trash2, TriangleAlert } from 'lucide-react';
+import { useTheme } from 'next-themes';
+import { useMemo, useState } from 'react';
 import { toast } from 'sonner';
-import { brandKitApi, type BrandKitItem } from './brand/brandApi';
+import { brandKitApi, type BrandKitItem, type LayoutMappingItem } from './brand/brandApi';
+import { KitPoster } from './brand/KitPoster';
+import { logosOf } from './brand/panels/ArtworkPanel';
+import { presetName } from './brand/studio';
+import { effectiveTokens, faceName, presetOf, themeOf, type Scheme } from './brand/tokens';
+import { sayUse, usesOf } from './brand/usage';
 
-/**
- * Mini brand specimen rendered in the kit's OWN theme. The wrapper carries the
- * kit's resolved CSS variables, so every var() below (colors, fonts, radius,
- * shadows) resolves against the kit – the truthful preview is the design.
- */
-function KitSpecimen({ kit, logoBaseUrl }: { kit: BrandKitItem; logoBaseUrl: string }) {
-    // Honor the kit's default scheme so dark-first kits show as they ship
-    const mode = kit.defaultColorScheme === 'dark' ? 'dark' : 'light';
-    const theme = useMemo(
-        () => buildPreviewTheme({ tokensJson: kit.tokensJson, themePresetId: kit.themePresetId }, mode),
-        [kit.tokensJson, kit.themePresetId, mode],
+/** Every kit as a poster drawn from its own tokens. The one that paints the app leads. */
+export function AdminBrandKitsListPage() {
+    const queryClient = useQueryClient();
+    const navigate = useNavigate();
+    const { config } = useBrand();
+    const viewer: Scheme = useTheme().resolvedTheme === 'dark' ? 'dark' : 'light';
+    const [removing, setRemoving] = useState<BrandKitItem | null>(null);
+
+    const {
+        data: kits = [],
+        isLoading,
+        error,
+        refetch,
+    } = useApiQuery<BrandKitItem[]>({ entity: 'brand_kits', queryKey: ['list'], endpoint: '/api/brand/kits' });
+    const { data: mappingList } = useApiQuery<LayoutMappingItem[]>({
+        entity: 'layout_mappings',
+        queryKey: ['list'],
+        endpoint: '/api/brand/mappings',
+    });
+    const mappings = Array.isArray(mappingList) ? mappingList : null;
+
+    const sorted = useMemo(
+        () => [...kits].sort((a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault))),
+        [kits],
     );
-    const varMap = useMemo(() => buildCSSVarMap(theme), [theme]);
+    const invalidate = () => queryClient.invalidateQueries({ queryKey: ['brand_kits'] });
 
-    // Load the kit's real fonts so the specimen is typographically honest
-    useEffect(() => {
-        const urls = [theme.typography?.heading?.url, theme.typography?.body?.url].filter((u): u is string =>
-            Boolean(u),
-        );
-        urls.forEach((url) => injectFont(url));
-    }, [theme.typography]);
-
-    const base = logoBaseUrl.replace(/\/$/, '');
-    const logoKey = mode === 'dark' ? (kit.logoDarkKey ?? kit.logoKey) : kit.logoKey;
-    const logoUrl = base && logoKey ? `${base}/${logoKey}` : undefined;
+    const cloneMutation = useMutation({
+        meta: { entity: 'brand_kits' },
+        mutationFn: (kit: BrandKitItem) => brandKitApi.clone(kit.id, `${kit.name}, copy`),
+        onSuccess: (kit) => {
+            toast.success('Kit duplicated');
+            void invalidate();
+            navigate({ to: '/admin/appearance/brand-kits/$kitId', params: { kitId: kit.id } });
+        },
+        onError: (error) => toast.error('The kit was not duplicated', { description: reasonOf(error) }),
+    });
+    const deleteMutation = useMutation({
+        meta: { entity: 'brand_kits' },
+        mutationFn: (id: string) => brandKitApi.delete(id),
+        onSuccess: () => {
+            toast.success('Kit deleted');
+            void invalidate();
+        },
+        onError: (error) =>
+            toast.error('The kit was not deleted', { description: reasonOf(error, 'Another kit may follow it.') }),
+    });
 
     return (
-        <div
-            className="relative flex h-44 flex-col justify-between overflow-hidden p-4"
-            style={
-                {
-                    ...varMap,
-                    backgroundColor: 'hsl(var(--background))',
-                    color: 'hsl(var(--foreground))',
-                } as React.CSSProperties
-            }
-        >
-            {/* Soft primary wash – gives flat palettes some depth without lying */}
-            <div
-                className="pointer-events-none absolute -right-10 -top-10 h-28 w-28 rounded-full blur-2xl"
-                style={{ backgroundColor: 'hsl(var(--primary) / 0.14)' }}
+        <div className="flex flex-col gap-8">
+            <PageHeader
+                title="Brand kits"
+                description="A kit is a whole look: colour, type, shape, motion and logo. Different addresses can wear different kits."
+                actions={
+                    kits.length > 0 && (
+                        <Button asChild>
+                            <Link to="/admin/appearance/brand-kits/new">
+                                <Plus className="draw-line" />
+                                New kit
+                            </Link>
+                        </Button>
+                    )
+                }
             />
 
-            {/* Identity row: logo when uploaded, otherwise brand name in the heading face */}
-            <div className="relative flex min-w-0 items-center">
-                {logoUrl ? (
-                    <img src={logoUrl} alt="" className="h-6 max-w-[70%] object-contain object-left" />
-                ) : (
-                    <span
-                        className="truncate text-sm font-semibold"
-                        style={{
-                            fontFamily: 'var(--font-heading)',
-                            fontWeight: 'var(--typography-heading-weight, 600)' as React.CSSProperties['fontWeight'],
-                        }}
-                    >
-                        {kit.brandName}
-                    </span>
-                )}
-            </div>
-
-            {/* Type specimen: heading + body faces */}
-            <div className="relative min-w-0">
-                <p
-                    className="text-[1.75rem] leading-none"
-                    style={{
-                        fontFamily: 'var(--font-heading)',
-                        fontWeight: 'var(--typography-heading-weight, 700)' as React.CSSProperties['fontWeight'],
-                        letterSpacing: 'var(--typography-heading-spacing, normal)',
-                    }}
-                >
-                    Ag
-                </p>
-                <p
-                    className="mt-1.5 truncate text-xs"
-                    style={{ fontFamily: 'var(--font-body)', color: 'hsl(var(--muted-foreground))' }}
-                >
-                    {kit.tagline || 'The quick brown fox jumps over the lazy dog'}
-                </p>
-            </div>
-
-            {/* Component row: real primary button chip + palette dots, kit radius & shadow */}
-            <div className="relative flex items-center justify-between gap-2">
-                <span
-                    className="inline-flex items-center px-2.5 py-1 text-[0.6875rem] font-medium"
-                    style={{
-                        backgroundColor: 'hsl(var(--primary))',
-                        color: 'hsl(var(--primary-foreground))',
-                        borderRadius: 'calc(var(--radius) - 2px)',
-                        boxShadow: 'var(--shadow-sm)',
-                        fontFamily: 'var(--font-body)',
-                    }}
-                >
-                    Button
-                </span>
-                <div className="flex items-center gap-1.5">
-                    {['secondary', 'accent', 'muted', 'destructive'].map((token) => (
-                        <span
-                            key={token}
-                            className="h-3.5 w-3.5 rounded-full border border-border"
-                            style={{ backgroundColor: `hsl(var(--${token}))` }}
-                            title={token}
-                        />
+            {isLoading ? (
+                <div className={GRID} aria-busy="true">
+                    <span className="sr-only">Loading brand kits</span>
+                    {[0, 1, 2].map((index) => (
+                        <div key={index} className="flex flex-col gap-3">
+                            <Skeleton className="aspect-[4/3] rounded-xl" />
+                            <Skeleton className="h-3.5 w-2/5" />
+                            <Skeleton className="h-3 w-3/5" />
+                        </div>
                     ))}
                 </div>
-            </div>
+            ) : error && kits.length === 0 ? (
+                <ApiErrorDisplay what="The kits" error={error} onRetry={() => void refetch()} />
+            ) : kits.length === 0 ? (
+                <Empty>
+                    <EmptyIcon>
+                        <Palette />
+                    </EmptyIcon>
+                    <EmptyTitle>No kit yet</EmptyTitle>
+                    <EmptyDescription>
+                        The app wears the look it came with. Make a kit to give it your own colours and type.
+                    </EmptyDescription>
+                    <EmptyContent>
+                        <Button asChild>
+                            <Link to="/admin/appearance/brand-kits/new">
+                                <Plus className="draw-line" />
+                                New kit
+                            </Link>
+                        </Button>
+                    </EmptyContent>
+                </Empty>
+            ) : (
+                <ul className={GRID}>
+                    {sorted.map((kit) => (
+                        <KitCard
+                            key={kit.id}
+                            kit={kit}
+                            kits={kits}
+                            uses={mappings && usesOf(kit.id, mappings)}
+                            viewer={viewer}
+                            filesAt={config?.r2PublicUrl ?? ''}
+                            busy={cloneMutation.isPending || deleteMutation.isPending}
+                            onClone={() => cloneMutation.mutate(kit)}
+                            onDelete={() => setRemoving(kit)}
+                        />
+                    ))}
+                </ul>
+            )}
+
+            <ConfirmDialog
+                open={removing !== null}
+                onOpenChange={(open) => !open && setRemoving(null)}
+                title={`Delete ${removing?.name ?? 'this kit'}?`}
+                description="Its colours, type and pictures are gone for good. Addresses that use it fall back to the default kit."
+                tone="destructive"
+                primaryActionText="Delete"
+                secondaryActionText="Cancel"
+                onConfirm={() => {
+                    if (removing) deleteMutation.mutate(removing.id);
+                    setRemoving(null);
+                }}
+            />
         </div>
     );
 }
 
+const GRID = 'grid gap-x-7 gap-y-10 sm:grid-cols-2 xl:grid-cols-3';
+
 function KitCard({
     kit,
-    logoBaseUrl,
+    kits,
+    uses,
+    viewer,
+    filesAt,
+    busy,
     onClone,
     onDelete,
-    cloning,
-    deleting,
 }: {
     kit: BrandKitItem;
-    logoBaseUrl: string;
+    kits: BrandKitItem[];
+    /** Null while the address rules have not loaded: nothing is said about use then. */
+    uses: string[] | null;
+    viewer: Scheme;
+    filesAt: string;
+    busy: boolean;
     onClone: () => void;
     onDelete: () => void;
-    cloning: boolean;
-    deleting: boolean;
 }) {
-    const isDefaultKit = Boolean(kit.isDefault);
-    const [deleteOpen, setDeleteOpen] = useState(false);
+    // The scheme it opens in, or the viewer's own when it leaves that to them
+    const scheme: Scheme =
+        kit.defaultColorScheme === 'dark' ? 'dark' : kit.defaultColorScheme === 'light' ? 'light' : viewer;
+    const { theme, faces, origin } = useMemo(() => {
+        const tokens = effectiveTokens(kit, kits);
+        const resolved = themeOf(tokens, scheme, kit.themePresetId);
+        const preset = presetOf(kit, tokens);
+        const heading = faceName(resolved.typography.heading?.fontFamily);
+        const body = faceName(resolved.typography.body?.fontFamily);
+        return {
+            theme: resolved,
+            faces: heading === body ? heading : `${heading} and ${body}`,
+            origin: preset.id ? `${presetName(preset.id)}${preset.changed ? ', changed' : ''}` : 'Its own look',
+        };
+    }, [kit, kits, scheme]);
+    const art = logosOf(kit, filesAt);
+    const inUse = Boolean(uses?.length);
 
     return (
-        <div className="group relative overflow-hidden rounded-xl ring-1 ring-border transition-shadow duration-normal hover:shadow-md has-[a:focus-visible]:ring-2 has-[a:focus-visible]:ring-ring">
-            {/* Stretched link – the whole card navigates; menu sits above it */}
-            <Link
-                to="/admin/appearance/brand-kits/$kitId"
-                params={{ kitId: kit.id }}
-                aria-label={`Edit ${kit.name}`}
-                className="absolute inset-0 z-[1] rounded-[inherit] outline-hidden"
-            />
-
-            <KitSpecimen kit={kit} logoBaseUrl={logoBaseUrl} />
-
-            {/* Meta strip – rendered in the ADMIN theme, on purpose */}
-            <div className="flex items-center justify-between gap-2 border-t bg-card p-3">
-                <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                        <h3 className="truncate text-sm font-medium">{kit.name}</h3>
-                        {isDefaultKit && (
-                            <span className="inline-flex shrink-0 items-center rounded-full bg-muted px-2 py-0.5 text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                Default
-                            </span>
-                        )}
-                    </div>
-                    <p className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted-foreground">
-                        {kit.parentBrandKitName ? (
-                            <>
-                                <IconGitBranch className="h-3 w-3 shrink-0" />
-                                <span className="truncate">Inherits {kit.parentBrandKitName}</span>
-                            </>
-                        ) : (
-                            <span className="truncate capitalize">{kit.themePresetId || 'default'} preset</span>
-                        )}
-                        {!kit.appId && (
-                            <span
-                                className="ml-1 inline-flex shrink-0 items-center gap-0.5 text-warning"
-                                title="This Brand Kit is not linked to any app (appId is null)"
+        <li className="group/kit relative flex min-w-0 flex-col gap-3.5">
+            <div className="overflow-hidden rounded-xl border transition duration-normal ease-theme group-hover/kit:border-input group-hover/kit:shadow-md group-has-[a:focus-visible]/kit:outline-2 group-has-[a:focus-visible]/kit:outline-offset-2 group-has-[a:focus-visible]/kit:outline-ring">
+                <KitPoster
+                    theme={theme}
+                    scheme={scheme}
+                    word={brandNameOf(kit.brandName)}
+                    logo={scheme === 'dark' ? (art.logoDark ?? art.logo) : art.logo}
+                    className="rounded-none"
+                />
+            </div>
+            <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 flex-col gap-1">
+                    <div className="flex min-w-0 items-center gap-2">
+                        <h2 className="min-w-0 truncate text-base font-semibold tracking-[-0.02em]">
+                            {/* The whole card is the link; the menu sits above it */}
+                            <Link
+                                to="/admin/appearance/brand-kits/$kitId"
+                                params={{ kitId: kit.id }}
+                                className="outline-hidden after:absolute after:inset-0 after:content-['']"
                             >
-                                <IconAlertTriangle className="h-3 w-3" />
-                                No app
-                            </span>
-                        )}
+                                {kit.name}
+                            </Link>
+                        </h2>
+                        {kit.isDefault && <Tag>App default</Tag>}
+                    </div>
+                    {uses && (
+                        <p className={inUse ? 'text-sm text-subtle-foreground' : 'text-sm text-muted-foreground'}>
+                            {sayUse(uses)}
+                        </p>
+                    )}
+                    <p className="flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
+                        {kit.parentBrandKitName && <GitBranch className="size-3.5 shrink-0" aria-hidden="true" />}
+                        <span className="truncate">
+                            {kit.parentBrandKitName ? `Follows ${kit.parentBrandKitName}` : origin}, {faces}
+                        </span>
                     </p>
+                    {!kit.appId && (
+                        <p className="flex items-center gap-1.5 text-[0.8125rem] text-warning-text">
+                            <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+                            Shared by every app here
+                        </p>
+                    )}
                 </div>
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <Button
                             variant="ghost"
-                            size="icon"
-                            className="relative z-[2] h-8 w-8 shrink-0 text-muted-foreground opacity-0 transition-opacity duration-normal focus-visible:opacity-100 group-hover:opacity-100"
+                            size="icon-sm"
                             aria-label={`Actions for ${kit.name}`}
+                            className="relative z-10 -mr-2 -mt-1 shrink-0"
                         >
-                            <IconDotsVertical className="h-4 w-4" />
+                            <Ellipsis />
                         </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="z-[3]">
-                        <DropdownMenuItem onClick={onClone} disabled={cloning}>
-                            <IconCopy className="mr-2 h-4 w-4" />
-                            Clone
+                    <DropdownMenuContent align="end">
+                        <DropdownMenuItem onClick={onClone} disabled={busy}>
+                            <Copy />
+                            Duplicate
                         </DropdownMenuItem>
-                        {!isDefaultKit && (
+                        {!kit.isDefault && (
                             <>
                                 <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                    onClick={() => setDeleteOpen(true)}
-                                    disabled={deleting}
-                                    className="text-destructive focus:text-destructive"
-                                >
+                                <DropdownMenuItem variant="destructive" onClick={onDelete} disabled={busy}>
+                                    <Trash2 />
                                     Delete
                                 </DropdownMenuItem>
                             </>
@@ -234,149 +276,6 @@ function KitCard({
                     </DropdownMenuContent>
                 </DropdownMenu>
             </div>
-
-            <ConfirmDialog
-                open={deleteOpen}
-                onOpenChange={setDeleteOpen}
-                title="Delete Brand Kit?"
-                description={`This cannot be undone. The Brand Kit "${kit.name}" will be permanently deleted.`}
-                tone="destructive"
-                secondaryActionText="Cancel"
-                primaryActionText={deleting ? 'Deleting…' : 'Delete'}
-                onConfirm={() => {
-                    onDelete();
-                    setDeleteOpen(false);
-                }}
-                confirmProps={{ disabled: deleting }}
-                cancelProps={{ disabled: deleting }}
-            />
-        </div>
-    );
-}
-
-/** Dashed tile at the end of the gallery – spatial "add" affordance */
-function NewKitTile() {
-    return (
-        <Link
-            to="/admin/appearance/brand-kits/new"
-            className="group flex min-h-[13.75rem] flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-border text-muted-foreground outline-hidden transition-colors duration-normal hover:border-foreground/25 hover:bg-muted/40 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-        >
-            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-muted transition-colors duration-normal group-hover:bg-background group-hover:ring-1 group-hover:ring-border">
-                <IconPlus className="h-4 w-4" />
-            </span>
-            <span className="text-sm font-medium">New Brand Kit</span>
-        </Link>
-    );
-}
-
-export function AdminBrandKitsListPage() {
-    const queryClient = useQueryClient();
-    const navigate = useNavigate();
-    const { config } = useBrand();
-    const logoBaseUrl = config?.r2PublicUrl ?? '';
-
-    const { data: kits = [], isLoading } = useApiQuery<BrandKitItem[]>({
-        entity: 'brand_kits',
-        queryKey: ['list'],
-        endpoint: '/api/brand/kits',
-    });
-
-    // Default kit leads the gallery; everything else keeps API order
-    const sortedKits = useMemo(
-        () => [...kits].sort((a, b) => Number(Boolean(b.isDefault)) - Number(Boolean(a.isDefault))),
-        [kits],
-    );
-
-    const cloneMutation = useMutation({
-        meta: { entity: 'brand_kits' },
-        mutationFn: ({ id, name }: { id: string; name?: string }) => brandKitApi.clone(id, name),
-        onSuccess: (kit) => {
-            toast.success('Brand Kit cloned');
-            queryClient.invalidateQueries({ queryKey: ['brand_kits'] });
-            navigate({ to: '/admin/appearance/brand-kits/$kitId', params: { kitId: kit.id } });
-        },
-        onError: () => toast.error('Failed to clone'),
-    });
-
-    const deleteMutation = useMutation({
-        meta: { entity: 'brand_kits' },
-        mutationFn: (id: string) => brandKitApi.delete(id),
-        onSuccess: () => {
-            toast.success('Brand Kit deleted');
-            queryClient.invalidateQueries({ queryKey: ['brand_kits'] });
-        },
-        onError: () => toast.error('Failed to delete'),
-    });
-
-    if (isLoading) {
-        return (
-            <div className="space-y-8" aria-busy="true">
-                <span className="sr-only">Loading Brand Kits...</span>
-                <div className="flex items-center justify-between">
-                    <div className="h-16 w-72 animate-pulse rounded-xl bg-muted/40" />
-                    <div className="h-9 w-64 animate-pulse rounded-xl bg-muted/40" />
-                </div>
-                <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(16.5rem,1fr))]">
-                    {Array.from({ length: 6 }, (_, index) => (
-                        <div key={index} className="h-[13.75rem] animate-pulse rounded-xl bg-muted/40" />
-                    ))}
-                </div>
-            </div>
-        );
-    }
-
-    return (
-        <div className="space-y-8">
-            <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                <div className="space-y-1.5">
-                    <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Brand Kits</h1>
-                    <p className="max-w-3xl text-muted-foreground">
-                        Each kit is a complete identity — logo, colors, type, and motion. Click a kit to edit it, or
-                        clone one for variants.
-                    </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                    <Button asChild variant="outline">
-                        <Link to="/admin/appearance/layouts">
-                            <IconRoute className="mr-2 h-4 w-4" />
-                            Layouts &amp; routes
-                        </Link>
-                    </Button>
-                    <Button onClick={() => navigate({ to: '/admin/appearance/brand-kits/new' })}>
-                        <IconPlus className="mr-2 h-4 w-4" />
-                        New Brand Kit
-                    </Button>
-                </div>
-            </div>
-
-            {kits.length === 0 ? (
-                <div className="rounded-xl bg-muted/40 py-16 text-center">
-                    <IconPalette className="mx-auto h-12 w-12 text-muted-foreground/50" />
-                    <p className="mt-4 text-sm font-medium">No Brand Kits yet</p>
-                    <p className="mx-auto mt-1 max-w-sm text-sm text-muted-foreground">
-                        A Brand Kit holds everything a look needs. Create one and it previews live as you design.
-                    </p>
-                    <Button className="mt-5" onClick={() => navigate({ to: '/admin/appearance/brand-kits/new' })}>
-                        <IconPlus className="mr-2 h-4 w-4" />
-                        Create your first Brand Kit
-                    </Button>
-                </div>
-            ) : (
-                <div className="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(16.5rem,1fr))]">
-                    {sortedKits.map((kit) => (
-                        <KitCard
-                            key={kit.id}
-                            kit={kit}
-                            logoBaseUrl={logoBaseUrl}
-                            onClone={() => cloneMutation.mutate({ id: kit.id, name: `${kit.name} – Copy` })}
-                            onDelete={() => deleteMutation.mutate(kit.id)}
-                            cloning={cloneMutation.isPending}
-                            deleting={deleteMutation.isPending}
-                        />
-                    ))}
-                    <NewKitTile />
-                </div>
-            )}
-        </div>
+        </li>
     );
 }

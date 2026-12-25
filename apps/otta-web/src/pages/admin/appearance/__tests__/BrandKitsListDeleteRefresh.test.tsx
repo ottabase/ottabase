@@ -45,6 +45,7 @@ function stubFetch() {
                 kits.map((k) => ({ ...k })),
             );
         }
+        if (/\/api\/brand\/mappings/.test(url)) return json(200, []);
         return json(200, { success: true, data: [] });
     });
 }

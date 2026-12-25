@@ -1,64 +1,40 @@
-import React from 'react';
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
-
-interface Props {
-    children: React.ReactNode;
-}
-
-interface State {
-    hasError: boolean;
-    error: Error | null;
-}
+import { Alert, AlertDescription, AlertTitle } from '@ottabase/ui';
+import { Component, type ReactNode } from 'react';
 
 /**
- * Error boundary for Admin Brand Kit editor.
- * Catches errors and displays a user-friendly recovery message.
+ * Keeps a value the preview cannot draw from taking the studio with it: the controls stay, so the value can be put
+ * right. It tries again as soon as the tokens change.
  */
-export class AdminBrandKitErrorBoundary extends React.Component<Props, State> {
-    constructor(props: Props) {
-        super(props);
-        this.state = { hasError: false, error: null };
-    }
+export class AdminBrandKitErrorBoundary extends Component<
+    { children: ReactNode; resetKey: string },
+    { failedOn: string | null }
+> {
+    state = { failedOn: null as string | null };
 
-    static getDerivedStateFromError(error: Error): State {
-        return { hasError: true, error };
+    static getDerivedStateFromError() {
+        return { failedOn: '' };
     }
 
     componentDidCatch(error: Error) {
-        console.error('Admin Brand Kit error:', error);
+        console.error('Brand kit preview failed:', error.message);
+        this.setState({ failedOn: this.props.resetKey });
     }
 
-    handleReset = () => {
-        this.setState({ hasError: false, error: null });
-    };
+    componentDidUpdate(before: { resetKey: string }) {
+        if (this.state.failedOn !== null && before.resetKey !== this.props.resetKey) this.setState({ failedOn: null });
+    }
 
     render() {
-        if (this.state.hasError) {
-            return (
-                <Card>
-                    <CardHeader>
-                        <CardTitle className="text-[0.9375rem] font-semibold">Error in Brand Kit Editor</CardTitle>
-                        <CardDescription className="leading-relaxed">
-                            An unexpected error occurred while loading the editor.
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-4">
-                        <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                            <p className="font-mono">{this.state.error?.message || 'Unknown error'}</p>
-                        </div>
-                        <div className="flex gap-2">
-                            <Button onClick={this.handleReset} variant="outline">
-                                Try Again
-                            </Button>
-                            <Button onClick={() => window.location.reload()} variant="default">
-                                Reload Page
-                            </Button>
-                        </div>
-                    </CardContent>
-                </Card>
-            );
-        }
-
-        return this.props.children;
+        if (this.state.failedOn === null) return this.props.children;
+        return (
+            <div className="p-5">
+                <Alert variant="destructive">
+                    <AlertTitle>The preview could not draw this</AlertTitle>
+                    <AlertDescription>
+                        A value in this kit is not one it can use. Change it, or discard your changes.
+                    </AlertDescription>
+                </Alert>
+            </div>
+        );
     }
 }

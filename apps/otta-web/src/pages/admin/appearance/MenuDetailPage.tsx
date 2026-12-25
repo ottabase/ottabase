@@ -1,790 +1,513 @@
-// ---------------------------------------------------------------------------
-// Menu detail – Edit menu, add/edit/delete items (Ottamenu)
-// ---------------------------------------------------------------------------
-
-import type { MenuItemDto, MenuItemTreeNode, MenuRenderType, MenuWithItemsDto } from '@ottabase/ottamenu';
-import { buildItemTree } from '@ottabase/ottamenu';
-import { renderMenu } from '@ottabase/ottamenu/render';
+import { reasonOf, SAVE_NOTICE } from '@/components/editor/reasonOf';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { NotSaved } from '@/components/editor/NotSaved';
+import { UnsavedChangesDialog } from '@/components/editor/UnsavedChangesDialog';
+import { useEditorLeaveGuard } from '@/hooks/useEditorLeaveGuard';
+import { usePageName } from '@/hooks/usePageName';
+import { useBrand } from '@ottabase/brand-engine-react';
+import { isPlaceholderLink, type MenuItemDto, type MenuRenderType, type MenuWithItemsDto } from '@ottabase/ottamenu';
 import {
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
     ConfirmDialog,
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    Field,
+    FieldDescription,
+    FieldLabel,
     Input,
-    Label,
+    PageHeader,
+    PageSection,
+    SaveBar,
     Select,
     SelectContent,
     SelectItem,
     SelectTrigger,
     SelectValue,
-    Switch,
+    Skeleton,
+    SkeletonRows,
+    ToggleGroup,
+    ToggleGroupItem,
+    ChoiceTile,
+    ChoiceTiles,
 } from '@ottabase/ui';
-import { IconArrowLeft, IconEye, IconPlus, IconTrash, IconUpload, IconX } from '@tabler/icons-react';
-import { useBrand } from '@ottabase/brand-engine-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useLocation, useNavigate, useParams } from '@tanstack/react-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { fileUrl, storedFileOf, type FileSource } from '@ottabase/utils/media';
-import { sanitizeUrl } from '@ottabase/utils/sanitize';
+import { Link, useNavigate, useParams } from '@tanstack/react-router';
+import { Ellipsis, ListTree, Plus, Trash2 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { menuSlotsApi } from './brand/brandApi';
+import { MenuGlyph } from './menus/MenuGlyph';
+import { MenuPreview, RENDER_TYPES } from './menus/MenuPreview';
+import { MenuTree } from './menus/MenuTree';
 import { menuApi } from './menus/menuApi';
+import { sayPlaces } from './menus/places';
+import { MAX_ITEMS, addItem, flatten, planSave, problemOf, sayMenuChanges, slugOf } from './menus/tree';
+
+type Settings = Pick<MenuWithItemsDto, 'name' | 'slug' | 'type'>;
 
 export function AdminMenuDetailPage() {
-    const { menuId } = useParams({ strict: false });
+    const { menuId } = useParams({ strict: false }) as { menuId?: string };
+    return menuId ? <MenuEditor key={menuId} menuId={menuId} /> : <NewMenu />;
+}
+
+function NewMenu() {
+    usePageName('New menu');
     const navigate = useNavigate();
     const queryClient = useQueryClient();
-    const isNew = !menuId;
-
-    const [previewType, setPreviewType] = useState<MenuRenderType>('sidebar');
-
-    const { data: menu, isLoading } = useQuery({
-        queryKey: ['menus', menuId],
-        queryFn: () => {
-            if (!menuId) throw new Error('A menu id is required to load menu details');
-            return menuApi.get(menuId);
-        },
-        enabled: !!menuId && !isNew,
-    });
-    const menuType = menu?.type;
-
-    useEffect(() => {
-        if (menuType) setPreviewType(menuType);
-    }, [menuType]);
-
-    const createMenuMutation = useMutation({
-        mutationFn: (body: { name: string; slug: string; type?: MenuRenderType }) => menuApi.create(body),
-        onSuccess: (m) => {
-            toast.success('Menu created');
-            queryClient.invalidateQueries({ queryKey: ['menus'] });
-            navigate({ to: '/admin/appearance/menus/$menuId', params: { menuId: m.id } });
-        },
-        onError: () => toast.error('Failed to create'),
-    });
-
-    if (isNew) {
-        return (
-            <MenuCreateView
-                onSubmit={(body) => createMenuMutation.mutate({ ...body, slug: body.slug || 'sidebar' })}
-                submitting={createMenuMutation.isPending}
-            />
-        );
-    }
-
-    if (isLoading || !menu) {
-        return (
-            <div className="flex gap-6" aria-busy="true">
-                <span className="sr-only">Loading menu...</span>
-                <div className="flex-1 min-w-0 space-y-6">
-                    <div className="h-9 w-36 animate-pulse rounded-xl bg-muted/40" />
-                    <div className="h-72 animate-pulse rounded-xl bg-muted/40" />
-                    <div className="h-48 animate-pulse rounded-xl bg-muted/40" />
-                </div>
-                <div className="w-72 shrink-0">
-                    <div className="h-48 animate-pulse rounded-xl bg-muted/40" />
-                </div>
-            </div>
-        );
-    }
-
-    return (
-        <div className="flex gap-6">
-            <div className="flex-1 min-w-0 space-y-6">
-                <div>
-                    <Button
-                        variant="ghost"
-                        size="sm"
-                        className="-ml-2 gap-1.5 text-muted-foreground"
-                        onClick={() => navigate({ to: '/admin/appearance/menus' })}
-                    >
-                        <IconArrowLeft className="h-4 w-4" />
-                        Back to menus
-                    </Button>
-                </div>
-                <MenuEditForm menu={menu} onTypeChange={setPreviewType} />
-                <MenuItemsEditor menu={menu} />
-            </div>
-            <div className="w-72 shrink-0">
-                <MenuPreviewPanel menu={menu} type={previewType} />
-            </div>
-        </div>
-    );
-}
-
-function MenuCreateView({
-    onSubmit,
-    submitting,
-}: {
-    onSubmit: (body: { name: string; slug: string; type: MenuRenderType }) => void;
-    submitting: boolean;
-}) {
     const [name, setName] = useState('');
-    const [slug, setSlug] = useState('sidebar');
-    const [type, setType] = useState<MenuRenderType>('sidebar');
+    const [type, setType] = useState<MenuRenderType>('navbar');
 
-    return (
-        <div className="flex gap-6">
-            <div className="flex-1 min-w-0">
-                <div className="space-y-6">
-                    <div>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="-ml-2 gap-1.5 text-muted-foreground"
-                            onClick={() => window.history.back()}
-                        >
-                            <IconArrowLeft className="h-4 w-4" />
-                            Back
-                        </Button>
-                    </div>
-                    <Card>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Create Menu</CardTitle>
-                            <CardDescription className="leading-relaxed">
-                                Create a new menu. Use slug &quot;sidebar&quot; to override the main sidebar nav.
-                            </CardDescription>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <div className="space-y-1.5">
-                                <Label htmlFor="name">Name</Label>
-                                <Input
-                                    id="name"
-                                    value={name}
-                                    onChange={(e) => setName(e.target.value)}
-                                    placeholder="Main Navigation"
-                                    className="bg-background"
-                                />
-                            </div>
-                            <div className="space-y-1.5">
-                                <Label htmlFor="slug">Slug</Label>
-                                <Input
-                                    id="slug"
-                                    value={slug}
-                                    onChange={(e) => setSlug(e.target.value)}
-                                    placeholder="sidebar"
-                                    className="bg-background"
-                                />
-                            </div>
-                            <div className="space-y-1.5">
-                                <Label htmlFor="type">Default render type</Label>
-                                <Select value={type} onValueChange={(v) => setType(v as MenuRenderType)}>
-                                    <SelectTrigger id="type" className="bg-background">
-                                        <SelectValue placeholder="Type" />
-                                    </SelectTrigger>
-                                    <SelectContent>
-                                        <SelectItem value="sidebar">Sidebar</SelectItem>
-                                        <SelectItem value="flyout">Flyout</SelectItem>
-                                        <SelectItem value="mega">Mega Menu</SelectItem>
-                                        <SelectItem value="navbar">Navbar</SelectItem>
-                                        <SelectItem value="dropdown">Dropdown</SelectItem>
-                                        <SelectItem value="footer">Footer</SelectItem>
-                                    </SelectContent>
-                                </Select>
-                            </div>
-                            <Button
-                                onClick={() =>
-                                    name.trim()
-                                        ? onSubmit({ name: name.trim(), slug: slug.trim(), type })
-                                        : toast.error('Name required')
-                                }
-                                disabled={submitting || !name.trim()}
-                            >
-                                Create
-                            </Button>
-                        </CardContent>
-                    </Card>
-                </div>
-            </div>
-            <div className="w-72 shrink-0">
-                <MenuPreviewPanel menu={null} type={type} />
-            </div>
-        </div>
-    );
-}
-
-function MenuPreviewPanel({ menu, type }: { menu: MenuWithItemsDto | null; type: MenuRenderType }) {
-    const location = useLocation();
-    const pathname = location.pathname;
-    // Horizontal menu types need more width for a meaningful preview
-    const isWide = type === 'mega' || type === 'navbar' || type === 'footer';
-
-    return (
-        <Card className="sticky top-4">
-            <CardHeader className="pb-2">
-                <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold">
-                    <IconEye className="h-4 w-4 text-muted-foreground" />
-                    Preview
-                </CardTitle>
-                <CardDescription className="leading-relaxed">Preview as {type} (default render type)</CardDescription>
-            </CardHeader>
-            <CardContent>
-                {menu && menu.items.length > 0 ? (
-                    <div
-                        className={`rounded-lg bg-background p-3 ring-1 ring-border ${isWide ? 'overflow-x-auto' : ''}`}
-                    >
-                        {renderMenu(menu, type, {
-                            isAuthenticated: true,
-                            pathname,
-                            expanded: isWide,
-                        })}
-                    </div>
-                ) : (
-                    <p className="text-sm leading-relaxed text-muted-foreground">
-                        {menu ? 'Add items to see preview.' : 'Create the menu and add items to see preview.'}
-                    </p>
-                )}
-            </CardContent>
-        </Card>
-    );
-}
-
-function MenuEditForm({ menu, onTypeChange }: { menu: MenuWithItemsDto; onTypeChange?: (t: MenuRenderType) => void }) {
-    const queryClient = useQueryClient();
-    const { refresh: refreshBrand } = useBrand();
-    const [name, setName] = useState(menu.name);
-    const [slug, setSlug] = useState(menu.slug);
-    const [type, setType] = useState<MenuRenderType>(menu.type);
-
-    useEffect(() => {
-        setName(menu.name);
-        setSlug(menu.slug);
-        setType(menu.type);
-    }, [menu.id, menu.name, menu.slug, menu.type]);
-
-    const handleTypeChange = (v: MenuRenderType) => {
-        setType(v);
-        onTypeChange?.(v);
-    };
-
-    const updateMutation = useMutation({
-        mutationFn: (body: { name: string; slug: string; type: MenuRenderType }) => menuApi.update(menu.id, body),
-        onSuccess: () => {
-            toast.success('Menu updated');
-            queryClient.invalidateQueries({ queryKey: ['menus'] });
-            refreshBrand(); // Layout uses menuSlots with menu data
+    const create = useMutation({
+        meta: { entity: 'menus' },
+        // A name in letters the address cannot use leaves nothing to make a slug of
+        mutationFn: () => menuApi.create({ name: name.trim(), slug: slugOf(name) || 'sidebar', type }),
+        onSuccess: (menu) => {
+            toast.success('Menu created', { ...SAVE_NOTICE, description: 'Now write what is in it.' });
+            void queryClient.invalidateQueries({ queryKey: ['menus'] });
+            navigate({ to: '/admin/appearance/menus/$menuId', params: { menuId: menu.id } });
         },
-        onError: () => toast.error('Failed to update'),
+        onError: (error) => toast.error('The menu was not created', { ...SAVE_NOTICE, description: reasonOf(error) }),
     });
 
     return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Menu settings</CardTitle>
-                <CardDescription className="leading-relaxed">
-                    Name, slug, and default render type. Supports sidebar, flyout, mega menu, navbar, dropdown, and
-                    footer layouts.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-                <div className="space-y-1.5">
-                    <Label htmlFor="edit-name">Name</Label>
-                    <Input
-                        id="edit-name"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="Main Navigation"
-                        className="bg-background"
-                    />
-                </div>
-                <div className="space-y-1.5">
-                    <Label htmlFor="edit-slug">Slug</Label>
-                    <Input
-                        id="edit-slug"
-                        value={slug}
-                        onChange={(e) => setSlug(e.target.value)}
-                        placeholder="sidebar"
-                        className="bg-background"
-                    />
-                </div>
-                <div className="space-y-1.5">
-                    <Label htmlFor="edit-type">Default render type</Label>
-                    <Select value={type} onValueChange={(v) => handleTypeChange(v as MenuRenderType)}>
-                        <SelectTrigger id="edit-type" className="bg-background">
-                            <SelectValue placeholder="Type" />
-                        </SelectTrigger>
-                        <SelectContent>
-                            <SelectItem value="sidebar">Sidebar</SelectItem>
-                            <SelectItem value="flyout">Flyout</SelectItem>
-                            <SelectItem value="mega">Mega Menu</SelectItem>
-                            <SelectItem value="navbar">Navbar</SelectItem>
-                            <SelectItem value="dropdown">Dropdown</SelectItem>
-                            <SelectItem value="footer">Footer</SelectItem>
-                        </SelectContent>
-                    </Select>
-                </div>
-                <Button onClick={() => updateMutation.mutate({ name, slug, type })} disabled={updateMutation.isPending}>
-                    Save
-                </Button>
-            </CardContent>
-        </Card>
-    );
-}
-
-function MenuItemsEditor({ menu }: { menu: MenuWithItemsDto }) {
-    const queryClient = useQueryClient();
-    const { refresh: refreshBrand } = useBrand();
-    const [editingId, setEditingId] = useState<string | null>(null);
-    const [newItemParentId, setNewItemParentId] = useState<string | null | undefined>(undefined);
-    const [deleteItemId, setDeleteItemId] = useState<string | null>(null);
-
-    const refreshMenuAndBrand = useCallback(() => {
-        queryClient.invalidateQueries({ queryKey: ['menus', menu.id] });
-        refreshBrand(); // Layout (header/sidebar/footer) uses menuSlots from brand config
-    }, [queryClient, menu.id, refreshBrand]);
-
-    const createItemMutation = useMutation({
-        mutationFn: (body: Partial<MenuItemDto>) => menuApi.createItem(menu.id, body),
-        onSuccess: () => {
-            toast.success('Item added');
-            refreshMenuAndBrand();
-            setNewItemParentId(undefined);
-        },
-        onError: () => toast.error('Failed to add'),
-    });
-
-    const deleteItemMutation = useMutation({
-        mutationFn: async (itemId: string) => {
-            // Delete children first (post-order) to satisfy FK
-            const idsToDelete = collectDescendantIds(tree, itemId);
-            for (const id of idsToDelete) {
-                await menuApi.deleteItem(menu.id, id);
-            }
-            await menuApi.deleteItem(menu.id, itemId);
-        },
-        onSuccess: () => {
-            toast.success('Item removed');
-            refreshMenuAndBrand();
-        },
-        onError: () => toast.error('Failed to remove'),
-    });
-
-    const tree = buildItemTree(menu.items);
-
-    return (
-        <Card>
-            <CardHeader>
-                <CardTitle className="text-[0.9375rem] font-semibold">Menu items</CardTitle>
-                <CardDescription className="leading-relaxed">
-                    Items can be nested. Use &quot;Add child&quot; to create sub-items. Each item: name, link, optional
-                    newTab, authRequired.
-                </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-2">
-                {tree.map((node) => (
-                    <ItemTreeNode
-                        key={node.item.id}
-                        node={node}
-                        menuId={menu.id}
-                        allItems={menu.items}
-                        editingId={editingId}
-                        setEditingId={setEditingId}
-                        onAddChild={(parentId) => setNewItemParentId(parentId)}
-                        onDelete={(id) => setDeleteItemId(id)}
-                        onSaved={() => {
-                            setEditingId(null);
-                            refreshMenuAndBrand();
-                        }}
-                    />
-                ))}
-                {newItemParentId !== undefined ? (
-                    <ItemForm
-                        parentId={newItemParentId ?? null}
-                        allItems={menu.items}
-                        onSubmit={(body) => createItemMutation.mutate(body)}
-                        onCancel={() => setNewItemParentId(undefined)}
-                        submitting={createItemMutation.isPending}
-                    />
-                ) : (
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => setNewItemParentId(null)}
-                        disabled={menu.items.length >= 100}
-                        title={menu.items.length >= 100 ? 'Maximum 100 items per menu' : undefined}
-                    >
-                        <IconPlus className="h-4 w-4 mr-2" />
-                        Add item (top level)
-                    </Button>
-                )}
-            </CardContent>
-
-            <ConfirmDialog
-                open={deleteItemId !== null}
-                onOpenChange={(open) => !open && setDeleteItemId(null)}
-                title="Remove Menu Item?"
-                description="This item and all its children will be removed. This action cannot be undone."
-                tone="destructive"
-                secondaryActionText="Cancel"
-                primaryActionText={deleteItemMutation.isPending ? 'Removing…' : 'Remove'}
-                onConfirm={() => {
-                    if (deleteItemId) deleteItemMutation.mutate(deleteItemId);
-                    setDeleteItemId(null);
-                }}
-                confirmProps={{ disabled: deleteItemMutation.isPending }}
-                cancelProps={{ disabled: deleteItemMutation.isPending }}
-            />
-        </Card>
-    );
-}
-
-function ItemTreeNode({
-    node,
-    menuId,
-    allItems,
-    editingId,
-    setEditingId,
-    onAddChild,
-    onDelete,
-    onSaved,
-    depth = 0,
-}: {
-    node: MenuItemTreeNode;
-    menuId: string;
-    allItems: MenuItemDto[];
-    editingId: string | null;
-    setEditingId: (id: string | null) => void;
-    onAddChild: (parentId: string) => void;
-    onDelete: (id: string) => void;
-    onSaved: () => void;
-    depth?: number;
-}) {
-    return (
-        // Nested items indent with a hairline thread line (comments-thread treatment)
-        <div
-            key={node.item.id}
-            className={depth > 0 ? 'ml-1 space-y-2 border-l border-border/60 pl-4 pt-2' : 'space-y-2'}
+        <form
+            className="flex flex-col gap-8"
+            onSubmit={(event) => {
+                event.preventDefault();
+                if (name.trim()) create.mutate();
+            }}
         >
-            <ItemRow
-                item={node.item}
-                menuId={menuId}
-                allItems={allItems}
-                editing={editingId === node.item.id}
-                onEdit={() => setEditingId(editingId === node.item.id ? null : node.item.id)}
-                onAddChild={() => onAddChild(node.item.id)}
-                onDelete={() => onDelete(node.item.id)}
-                onSaved={onSaved}
+            <PageHeader
+                title="New menu"
+                description="Name it, then write what is in it. You place it when it is ready."
             />
-            {node.children.map((child) => (
-                <ItemTreeNode
-                    key={child.item.id}
-                    node={child}
-                    menuId={menuId}
-                    allItems={allItems}
-                    editingId={editingId}
-                    setEditingId={setEditingId}
-                    onAddChild={onAddChild}
-                    onDelete={onDelete}
-                    onSaved={onSaved}
-                    depth={depth + 1}
+            <PageSection split title="Name" description="Only your team sees it.">
+                <Field className="max-w-md">
+                    <FieldLabel htmlFor="menu-name" className="sr-only">
+                        Name
+                    </FieldLabel>
+                    <Input
+                        id="menu-name"
+                        value={name}
+                        onChange={(event) => setName(event.target.value)}
+                        placeholder="Main menu"
+                        autoFocus
+                    />
+                </Field>
+            </PageSection>
+            <PageSection
+                split
+                title="Drawn as"
+                description="Every place can draw it its own way. This is where it starts."
+            >
+                <TypePicker value={type} onChange={setType} />
+            </PageSection>
+            <div className="flex justify-end gap-2 border-t pt-6">
+                <Button asChild variant="ghost">
+                    <Link to="/admin/appearance/menus">Cancel</Link>
+                </Button>
+                <Button type="submit" loading={create.isPending} disabled={!name.trim()}>
+                    Create menu
+                </Button>
+            </div>
+        </form>
+    );
+}
+
+function TypePicker({ value, onChange }: { value: MenuRenderType; onChange: (type: MenuRenderType) => void }) {
+    return (
+        <ChoiceTiles
+            aria-label="Drawn as"
+            className="grid-cols-2 gap-x-5 sm:grid-cols-3"
+            value={value}
+            onValueChange={(type) => onChange(type as MenuRenderType)}
+        >
+            {RENDER_TYPES.map((type) => (
+                <ChoiceTile
+                    key={type.id}
+                    value={type.id}
+                    picture={
+                        <span className="block bg-card p-3">
+                            <MenuGlyph type={type.id} />
+                        </span>
+                    }
+                    title={type.name}
+                    description={type.for}
                 />
             ))}
-        </div>
+        </ChoiceTiles>
     );
 }
 
-function ItemRow({
-    item,
-    menuId,
-    allItems,
-    editing,
-    onEdit,
-    onAddChild,
-    onDelete,
-    onSaved,
-}: {
-    item: MenuItemDto;
-    menuId: string;
-    allItems: MenuItemDto[];
-    editing: boolean;
-    onEdit: () => void;
-    onAddChild: () => void;
-    onDelete: () => void;
-    onSaved: () => void;
-}) {
-    const updateMutation = useMutation({
-        mutationFn: (body: Partial<MenuItemDto>) => menuApi.updateItem(menuId, item.id, body),
-        onSuccess: () => {
-            toast.success('Item updated');
-            onSaved();
+function MenuEditor({ menuId }: { menuId: string }) {
+    const navigate = useNavigate();
+    const queryClient = useQueryClient();
+    const { refresh: refreshBrand } = useBrand();
+    const {
+        data: menu,
+        error,
+        refetch,
+    } = useQuery({
+        queryKey: ['menus', menuId],
+        queryFn: () => menuApi.get(menuId),
+        meta: { errorPresentation: 'inline' },
+    });
+    const { data: assignments } = useQuery({ queryKey: ['menu-slots', 'raw'], queryFn: () => menuSlotsApi.getRaw() });
+    usePageName(menu?.name);
+
+    // What the server has, and what is on screen
+    const [saved, setSaved] = useState<{ settings: Settings; items: MenuItemDto[] } | null>(null);
+    const [settings, setSettings] = useState<Settings | null>(null);
+    const [items, setItems] = useState<MenuItemDto[]>([]);
+    const [asking, setAsking] = useState(false);
+
+    const words = useMemo(() => {
+        if (!saved || !settings) return [];
+        const said = sayMenuChanges(saved.items, items);
+        if (settings.name.trim() !== saved.settings.name) said.push('the name');
+        if (settings.slug.trim() !== saved.settings.slug) said.push('the code name');
+        if (settings.type !== saved.settings.type) said.push('how it is drawn');
+        return said;
+    }, [saved, settings, items]);
+    const dirty = words.length > 0;
+    const dirtyRef = useRef(dirty);
+    dirtyRef.current = dirty;
+    useEffect(() => {
+        // Someone's unsaved work is worth more than a fresher copy
+        if (!menu || dirtyRef.current) return;
+        const next = { name: menu.name, slug: menu.slug, type: menu.type };
+        setSaved({ settings: next, items: menu.items });
+        setSettings(next);
+        setItems(menu.items);
+    }, [menu]);
+    const { blocker, allowNavigateRef } = useEditorLeaveGuard(dirty);
+
+    const save = useMutation({
+        meta: { entity: 'menus' },
+        mutationFn: async () => {
+            if (!saved || !settings) return;
+            // Each step that lands moves the saved copy along, so after a failure only the rest is still to do
+            let done = saved;
+            let now = items;
+            const ids = new Map<string, string>();
+            const real = (id: string | null | undefined) => (id ? (ids.get(id) ?? id) : null);
+            try {
+                const wanted = { name: settings.name.trim(), slug: settings.slug.trim(), type: settings.type };
+                if (JSON.stringify(wanted) !== JSON.stringify(saved.settings)) {
+                    await menuApi.update(menuId, wanted);
+                    done = { ...done, settings: wanted };
+                    setSettings(wanted);
+                }
+                for (const step of planSave(saved.items, items)) {
+                    if (step.do === 'create') {
+                        const { id, menuId: _menuId, ...body } = step.item;
+                        const made = await menuApi.createItem(menuId, { ...body, parentId: real(body.parentId) });
+                        ids.set(id, made.id);
+                        done = { ...done, items: [...done.items, made] };
+                        now = now.map((item) => ({
+                            ...item,
+                            id: item.id === id ? made.id : item.id,
+                            parentId: item.parentId === id ? made.id : item.parentId,
+                        }));
+                    } else if (step.do === 'update') {
+                        const change =
+                            'parentId' in step.change
+                                ? { ...step.change, parentId: real(step.change.parentId) }
+                                : step.change;
+                        const made = await menuApi.updateItem(menuId, step.id, change);
+                        done = {
+                            ...done,
+                            items: done.items.map((item) =>
+                                item.id === step.id ? { ...item, ...change, ...made } : item,
+                            ),
+                        };
+                    } else {
+                        await menuApi.deleteItem(menuId, step.id);
+                        done = { ...done, items: done.items.filter((item) => item.id !== step.id) };
+                    }
+                }
+            } finally {
+                setSaved(done);
+                setItems(now);
+                // The header, side and footer read their menus from the brand config
+                void queryClient.invalidateQueries({ queryKey: ['menus'] });
+                void refreshBrand();
+            }
         },
-        onError: () => toast.error('Failed to update'),
+        onSuccess: () =>
+            toast.success('Menu saved', {
+                ...SAVE_NOTICE,
+                description: assignments?.some((place) => place.menuId === menuId)
+                    ? 'Every page shows it from its next load.'
+                    : 'Nobody sees it until it has a place.',
+            }),
+        onError: (error) =>
+            toast.error('Not everything was saved', {
+                ...SAVE_NOTICE,
+                description: `${reasonOf(error, 'Something went wrong.')} What is left is still here. Save again to finish.`,
+            }),
     });
 
-    if (editing) {
-        return (
-            <ItemForm
-                item={item}
-                parentId={item.parentId ?? null}
-                allItems={allItems}
-                onSubmit={(body) => updateMutation.mutate(body)}
-                onCancel={onEdit}
-                submitting={updateMutation.isPending}
-            />
-        );
-    }
+    const remove = useMutation({
+        meta: { entity: 'menus' },
+        mutationFn: () => menuApi.delete(menuId),
+        onSuccess: () => {
+            toast.success('Menu deleted');
+            // This page is still up for a moment: asking for its own menu again would find nothing
+            void queryClient.invalidateQueries({ queryKey: ['menus', menuId], refetchType: 'none' });
+            void queryClient.invalidateQueries({ queryKey: ['menus', 'list'] });
+            void queryClient.invalidateQueries({ queryKey: ['menu-slots'] });
+            void refreshBrand();
+            allowNavigateRef.current = true;
+            navigate({ to: '/admin/appearance/menus' });
+        },
+        onError: (error) => toast.error('The menu was not deleted', { description: reasonOf(error) }),
+    });
 
-    return (
-        <div className="flex items-center justify-between rounded-lg bg-background p-3 ring-1 ring-border">
-            {item.image && (
-                <img
-                    src={sanitizeUrl(fileUrl(item.image, 'thumb'))}
-                    alt=""
-                    className="mr-3 h-8 w-8 shrink-0 rounded-md object-cover ring-1 ring-border"
-                />
-            )}
-            <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium">{item.name}</p>
-                <p className="truncate text-sm text-muted-foreground">
-                    {item.link}
-                    {item.newTab && ' (new tab)'}
-                    {item.authRequired && ' [auth]'}
-                </p>
-            </div>
-            <div className="flex shrink-0 gap-1">
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-muted-foreground hover:text-foreground"
-                    onClick={onEdit}
-                >
-                    Edit
-                </Button>
-                <Button
-                    variant="ghost"
-                    size="sm"
-                    className="text-muted-foreground hover:text-foreground"
-                    onClick={onAddChild}
-                    disabled={allItems.length >= 100}
-                    title={allItems.length >= 100 ? 'Maximum 100 items per menu' : undefined}
-                >
-                    Add child
-                </Button>
-                <Button
-                    variant="ghost"
-                    size="icon"
-                    className="text-muted-foreground hover:text-destructive"
-                    onClick={onDelete}
-                >
-                    <IconTrash className="h-4 w-4" />
-                </Button>
-            </div>
-        </div>
-    );
-}
-
-function ItemForm({
-    item,
-    parentId,
-    allItems,
-    onSubmit,
-    onCancel,
-    submitting = false,
-}: {
-    item?: MenuItemDto;
-    parentId?: string | null;
-    allItems: MenuItemDto[];
-    onSubmit: (body: Partial<MenuItemDto>) => void;
-    onCancel: () => void;
-    submitting?: boolean;
-}) {
-    const [name, setName] = useState(item?.name ?? '');
-    const [link, setLink] = useState(item?.link ?? '/');
-    const [selectedParentId, setSelectedParentId] = useState<string | null>(parentId ?? null);
-    const [newTab, setNewTab] = useState(item?.newTab ?? false);
-    const [authRequired, setAuthRequired] = useState(item?.authRequired ?? false);
-    const [description, setDescription] = useState(item?.description ?? '');
-    const [tooltip, setTooltip] = useState(item?.tooltip ?? '');
-    const [image, setImage] = useState<FileSource | null>(item?.image ?? null);
-    const [uploading, setUploading] = useState(false);
-    const fileInputRef = useRef<HTMLInputElement>(null);
-
+    const trySave = useCallback(() => {
+        if (!dirty || save.isPending || !settings) return;
+        const nameless = flatten(items).find((row) => problemOf(row.item, row.hasChildren)?.stops);
+        if (nameless || !settings.name.trim() || !settings.slug.trim()) {
+            toast.error(nameless ? 'An item has no name' : 'The menu needs a name and a code name', {
+                ...SAVE_NOTICE,
+                description: nameless ? 'Name it or delete it, then save.' : 'Fill them in, then save.',
+            });
+            return;
+        }
+        save.mutate();
+    }, [dirty, items, save, settings]);
     useEffect(() => {
-        if (parentId !== undefined) setSelectedParentId(parentId ?? null);
-    }, [parentId]);
+        const onKey = (event: KeyboardEvent) => {
+            if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+                event.preventDefault();
+                trySave();
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        return () => window.removeEventListener('keydown', onKey);
+    }, [trySave]);
 
-    /** Upload the image through the files service, then keep the stored file (never its URL) */
-    const handleImageUpload = useCallback(async (file: File) => {
-        if (!file.type.startsWith('image/')) {
-            toast.error('Please select an image file');
-            return;
-        }
-        if (file.size > 5 * 1024 * 1024) {
-            toast.error('Image must be under 5 MB');
-            return;
-        }
-        setUploading(true);
-        try {
-            const res = await menuApi.uploadImage(file);
-            setImage(storedFileOf(res.file));
-            toast.success('Image uploaded');
-        } catch {
-            toast.error('Upload failed');
-        } finally {
-            setUploading(false);
-        }
-    }, []);
+    if (error && !menu) {
+        return <ApiErrorDisplay level={1} what="The menu" error={error} onRetry={() => void refetch()} />;
+    }
+    if (!menu || !settings || !saved) return <EditorSkeleton />;
 
-    // Parents: items that are not the current item and not descendants (avoid cycles)
-    const tree = buildItemTree(allItems);
-    const parentOptions = flattenTreeForSelect(tree, item?.id ?? null);
-
-    const handleSubmit = () => {
-        if (!name.trim()) {
-            toast.error('Name required');
-            return;
-        }
-        onSubmit({
-            name: name.trim(),
-            link: link.trim() || '/',
-            parentId: selectedParentId,
-            newTab,
-            authRequired,
-            description: description || null,
-            tooltip: tooltip || null,
-            image,
-        });
-    };
+    const placed = assignments ? sayPlaces(menuId, assignments) : null;
+    // A menu with nothing in it starts at its first item, and the preview does not move above it while that is typed
+    const startsEmpty = saved.items.length === 0;
+    const preview = <PreviewStage key={settings.type} items={items} start={settings.type} />;
+    const full = new Set([...saved.items, ...items].map((item) => item.id)).size >= MAX_ITEMS;
 
     return (
-        <div className="space-y-3 rounded-lg bg-background p-4 ring-1 ring-border">
-            <div className="space-y-1.5">
-                <Label>Parent</Label>
-                <Select
-                    value={selectedParentId ?? 'root'}
-                    onValueChange={(v) => setSelectedParentId(v === 'root' ? null : v)}
-                >
-                    <SelectTrigger>
-                        <SelectValue placeholder="Top level" />
-                    </SelectTrigger>
-                    <SelectContent>
-                        <SelectItem value="root">Top level</SelectItem>
-                        {parentOptions.map((opt) => (
-                            <SelectItem key={opt.id} value={opt.id}>
-                                {opt.indent}
-                                {opt.name}
-                            </SelectItem>
-                        ))}
-                    </SelectContent>
-                </Select>
-            </div>
-            <Input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
-            <Input placeholder="Link (route or URL)" value={link} onChange={(e) => setLink(e.target.value)} />
-            <div className="flex items-center gap-4">
-                <label className="flex items-center gap-2">
-                    <Switch checked={newTab} onCheckedChange={setNewTab} />
-                    <span className="text-sm">Open in new tab</span>
-                </label>
-                <label className="flex items-center gap-2">
-                    <Switch checked={authRequired} onCheckedChange={setAuthRequired} />
-                    <span className="text-sm">Auth required</span>
-                </label>
-            </div>
-            <Input
-                placeholder="Description (optional)"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
+        <div className="flex flex-col gap-8">
+            <PageHeader
+                className="flex-nowrap items-start sm:items-end"
+                title={menu.name}
+                description={
+                    assignments && (
+                        <>
+                            {placed ?? 'It is not placed anywhere yet, so nobody sees it.'}{' '}
+                            <Link to="/admin/appearance/menus" className="link-line text-foreground">
+                                {placed ? 'Change where' : 'Place it'}
+                            </Link>
+                        </>
+                    )
+                }
+                actions={
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon" aria-label="More about this menu">
+                                <Ellipsis />
+                            </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                            <DropdownMenuItem variant="destructive" onClick={() => setAsking(true)}>
+                                <Trash2 />
+                                Delete menu
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                }
             />
-            <Input placeholder="Tooltip (optional)" value={tooltip} onChange={(e) => setTooltip(e.target.value)} />
 
-            {/* Image upload */}
-            <div className="space-y-1.5">
-                <Label>Image (optional)</Label>
-                <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    aria-label="Upload menu item image"
-                    className="hidden"
-                    onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) handleImageUpload(f);
-                        e.target.value = '';
-                    }}
-                />
-                {image ? (
-                    <div className="flex items-center gap-2">
-                        <img
-                            src={sanitizeUrl(fileUrl(image, 'thumb'))}
-                            alt=""
-                            className="h-10 w-10 rounded-md object-cover ring-1 ring-border"
-                        />
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            className="text-muted-foreground hover:text-foreground"
-                            onClick={() => setImage(null)}
-                            title="Remove image"
-                        >
-                            <IconX className="h-4 w-4" />
-                        </Button>
-                    </div>
+            {!startsEmpty && preview}
+
+            <PageSection
+                title="Items"
+                description="Enter starts the next one. Drag the handle, or use the arrow keys on it, to move an item or put it under another."
+                actions={
+                    <span className="text-[0.8125rem] tabular-nums text-muted-foreground">
+                        {items.length} of {MAX_ITEMS}
+                    </span>
+                }
+            >
+                {items.length > 0 ? (
+                    <MenuTree menuId={menuId} items={items} onChange={setItems} full={full} />
                 ) : (
-                    <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={uploading}
-                        onClick={() => fileInputRef.current?.click()}
-                    >
-                        <IconUpload className="mr-2 h-4 w-4" />
-                        {uploading ? 'Uploading...' : 'Upload image'}
-                    </Button>
+                    <Empty>
+                        <EmptyIcon>
+                            <ListTree />
+                        </EmptyIcon>
+                        <EmptyTitle>Nothing in it yet</EmptyTitle>
+                        <EmptyDescription>Start with the page people look for first.</EmptyDescription>
+                        <EmptyContent>
+                            <Button
+                                variant="outline"
+                                onClick={() => setItems(addItem(items, menuId, { parentId: null }).items)}
+                            >
+                                <Plus className="draw-line" />
+                                Add the first item
+                            </Button>
+                        </EmptyContent>
+                    </Empty>
                 )}
-            </div>
+            </PageSection>
 
-            <div className="flex gap-2">
-                <Button onClick={handleSubmit} disabled={submitting}>
-                    {item ? 'Save' : 'Add'}
-                </Button>
-                <Button variant="outline" onClick={onCancel} disabled={submitting}>
-                    Cancel
-                </Button>
-            </div>
+            {startsEmpty && preview}
+
+            <PageSection split title="About this menu" description="Visitors never see the names.">
+                <div className="grid max-w-2xl gap-6 sm:grid-cols-2">
+                    <Field>
+                        <FieldLabel htmlFor="menu-name">Name</FieldLabel>
+                        <Input
+                            id="menu-name"
+                            value={settings.name}
+                            onChange={(event) => setSettings({ ...settings, name: event.target.value })}
+                        />
+                    </Field>
+                    <Field>
+                        <FieldLabel htmlFor="menu-slug">Code name</FieldLabel>
+                        <Input
+                            id="menu-slug"
+                            value={settings.slug}
+                            onChange={(event) => setSettings({ ...settings, slug: event.target.value })}
+                            spellCheck={false}
+                            autoCapitalize="none"
+                            className="font-mono"
+                        />
+                        <FieldDescription>For code that asks for this menu by name.</FieldDescription>
+                    </Field>
+                    <Field className="sm:col-span-2">
+                        <FieldLabel htmlFor="menu-type">Drawn as</FieldLabel>
+                        <Select
+                            value={settings.type}
+                            onValueChange={(type) => setSettings({ ...settings, type: type as MenuRenderType })}
+                        >
+                            <SelectTrigger id="menu-type">
+                                <SelectValue />
+                            </SelectTrigger>
+                            <SelectContent>
+                                {RENDER_TYPES.map((entry) => (
+                                    <SelectItem key={entry.id} value={entry.id}>
+                                        {entry.name}
+                                    </SelectItem>
+                                ))}
+                            </SelectContent>
+                        </Select>
+                        <FieldDescription>Where it starts. A place can draw it another way.</FieldDescription>
+                    </Field>
+                </div>
+            </PageSection>
+
+            <SaveBar
+                show={dirty}
+                saving={save.isPending}
+                onDiscard={() => {
+                    setItems(saved.items);
+                    setSettings(saved.settings);
+                }}
+                onSave={trySave}
+            >
+                <NotSaved changes={words} />
+            </SaveBar>
+
+            <ConfirmDialog
+                open={asking}
+                onOpenChange={setAsking}
+                title={`Delete ${menu.name}?`}
+                description={
+                    placed
+                        ? 'It goes from every place it is in, and those show the app’s own links again.'
+                        : 'It is gone for good. No page shows it.'
+                }
+                tone="destructive"
+                primaryActionText="Delete"
+                secondaryActionText="Cancel"
+                onConfirm={() => remove.mutate()}
+            />
+            <UnsavedChangesDialog blocker={blocker} />
         </div>
     );
 }
 
-/** Collect descendant IDs in post-order (children before parent) for cascade delete */
-function collectDescendantIds(tree: MenuItemTreeNode[], parentId: string): string[] {
-    const result: string[] = [];
-    for (const node of tree) {
-        if (node.item.id === parentId) {
-            const collect = (n: MenuItemTreeNode): void => {
-                for (const child of n.children) {
-                    collect(child);
-                    result.push(child.item.id);
-                }
-            };
-            collect(node);
-            break;
-        }
-        const fromChild = collectDescendantIds(node.children, parentId);
-        if (fromChild.length > 0) {
-            result.push(...fromChild);
-            break;
-        }
-    }
-    return result;
+/** The menu as it will be, working: drawn any way, seen by either kind of person. */
+function PreviewStage({ items, start }: { items: MenuItemDto[]; start: MenuRenderType }) {
+    // Looking at it another way changes nothing about the menu
+    const [type, setType] = useState(start);
+    const named = useMemo(() => items.filter((item) => item.name.trim()), [items]);
+    const [path, setPath] = useState(() => {
+        const first = items.find((item) => item.link.startsWith('/') && !isPlaceholderLink(item.link));
+        return first?.link ?? '/';
+    });
+    const [signedIn, setSignedIn] = useState(false);
+    return (
+        <section aria-label="Preview" className="overflow-hidden rounded-2xl border bg-background">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-card px-2.5 py-2">
+                <ToggleGroup
+                    type="single"
+                    size="sm"
+                    value={type}
+                    onValueChange={(value) => value && setType(value as MenuRenderType)}
+                    aria-label="Drawn as"
+                    className="max-sm:grid max-sm:w-full max-sm:grid-cols-3"
+                >
+                    {RENDER_TYPES.map((entry) => (
+                        <ToggleGroupItem key={entry.id} value={entry.id}>
+                            {entry.name}
+                        </ToggleGroupItem>
+                    ))}
+                </ToggleGroup>
+                <ToggleGroup
+                    type="single"
+                    size="sm"
+                    value={signedIn ? 'member' : 'visitor'}
+                    onValueChange={(value) => value && setSignedIn(value === 'member')}
+                    aria-label="Seen by"
+                >
+                    <ToggleGroupItem value="visitor">Visitor</ToggleGroupItem>
+                    <ToggleGroupItem value="member">Member</ToggleGroupItem>
+                </ToggleGroup>
+            </div>
+            <div className="p-4 sm:p-6">
+                <MenuPreview
+                    items={named}
+                    type={type}
+                    path={path}
+                    onGo={setPath}
+                    signedIn={signedIn}
+                    className="h-[23rem]"
+                />
+            </div>
+        </section>
+    );
 }
 
-/** Flatten tree for parent select; exclude item and its descendants */
-function flattenTreeForSelect(
-    tree: MenuItemTreeNode[],
-    excludeId: string | null,
-    depth = 0,
-): { id: string; name: string; indent: string }[] {
-    const result: { id: string; name: string; indent: string }[] = [];
-    for (const node of tree) {
-        if (node.item.id === excludeId) continue;
-        result.push({
-            id: node.item.id,
-            name: node.item.name,
-            indent: '—'.repeat(depth) + (depth > 0 ? ' ' : ''),
-        });
-        result.push(...flattenTreeForSelect(node.children, excludeId, depth + 1));
-    }
-    return result;
+function EditorSkeleton() {
+    return (
+        <div className="flex flex-col gap-8" aria-busy="true">
+            <div className="flex flex-col gap-3">
+                <Skeleton className="h-8 w-56" />
+                <Skeleton className="h-4 w-80" />
+            </div>
+            <Skeleton className="h-[28rem] rounded-2xl" />
+            <SkeletonRows label="Loading the menu" rows={5} />
+        </div>
+    );
 }
