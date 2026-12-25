@@ -1,245 +1,131 @@
+import { ADMIN_NAV_GROUPS } from '@/ottabase/config/admin-nav';
+import { getNavLinks } from '@/ottabase/components/layout/layout.constants';
+import { DEMO_ITEMS } from '@/pages/demo/demoItems'; // otta:only demo
 import {
     Breadcrumb,
+    BreadcrumbEllipsis,
     BreadcrumbItem,
     BreadcrumbLink,
     BreadcrumbList,
     BreadcrumbPage,
     BreadcrumbSeparator,
+    DropdownMenu,
+    DropdownMenuContent,
+    DropdownMenuItem,
+    DropdownMenuTrigger,
 } from '@ottabase/ui';
 import { Link, useRouterState } from '@tanstack/react-router';
 import { Home } from 'lucide-react';
-import { useMemo } from 'react';
+import { Fragment, useMemo, type ReactNode } from 'react';
 
-/**
- * Route metadata for breadcrumb configuration
- * Can be extended on routes via route.context or route options
- */
-export interface BreadcrumbMeta {
-    /** Custom label to display instead of auto-generated one */
-    label?: string;
-    /** Whether to hide this segment from breadcrumbs */
-    hide?: boolean;
-    /** Icon to show before the label */
-    icon?: React.ReactNode;
-    /** Custom path override (useful for index routes) */
-    href?: string;
-}
-
-interface BreadcrumbSegment {
+interface Step {
     label: string;
     path: string;
-    isLast: boolean;
-    icon?: React.ReactNode;
 }
 
-/**
- * Route label overrides - configure custom labels for specific paths
- * This provides smart labeling instead of just slugifying URLs
- */
-const ROUTE_LABELS: Record<string, string> = {
-    '/': 'Home',
-    '/changelog': "What's New", // otta:only ottablog
-    // otta:begin demo
-    '/demo': 'Demos',
-    '/demo/mantine': 'Mantine UI',
-    '/demo/ui': 'UI Kit',
-    '/demo/ottaeditor': 'OttaEditor',
-    '/demo/ottaorm': 'OttaORM',
-    '/demo/ottaforms': 'OttaForms',
-    '/demo/ottaselect': 'OttaSelect',
-    '/demo/ui-cropper': 'Image Cropper',
-    '/demo/timezone': 'Timezone Utils',
-    '/demo/api': 'API Client',
-    '/demo/apikeys': 'API Keys',
-    '/demo/legal': 'Legal Pages',
-    '/demo/renderer': 'Content Renderer',
-    '/demo/email': 'Email Templates',
-    '/demo/state': 'State Management',
-    '/demo/logger': 'Logger',
-    '/demo/i18n': 'Internationalization',
-    '/demo/theming': 'Theming',
-    '/demo/notifications': 'Notifications',
-    '/demo/cloudflare': 'Cloudflare Services',
-    '/demo/cloudflare/d1': 'D1 Database',
-    '/demo/cloudflare/kv': 'KV Storage',
-    '/demo/cloudflare/r2': 'R2 Storage',
-    '/demo/cloudflare/file-upload': 'File Upload',
-    '/demo/cloudflare/images': 'Cloudflare Images',
-    '/demo/cloudflare/hyperdrive': 'Hyperdrive',
-    '/demo/cloudflare/queues': 'Queues',
-    '/demo/cloudflare/rate-limiting': 'Rate Limiting',
-    '/demo/cloudflare/realtime': 'Realtime Pub/Sub',
-    // otta:end demo
-};
+/** Names for addresses that no list of pages names: `'/reports/q3': 'Third quarter'`. */
+const ROUTE_LABELS: Record<string, string> = {};
 
-/**
- * Generates a human-readable label from a path segment
- * Converts kebab-case and snake_case to Title Case
- */
-function generateLabel(segment: string): string {
-    if (!segment) return '';
+/** Short names that are not written as a plain word. */
+const WORDS: Record<string, string> = { api: 'API', d1: 'D1', kv: 'KV', r2: 'R2', ui: 'UI', ai: 'AI', i18n: 'i18n' };
 
-    // Handle special cases
-    if (segment === 'd1') return 'D1';
-    if (segment === 'kv') return 'KV';
-    if (segment === 'r2') return 'R2';
-    if (segment === 'i18n') return 'i18n';
-    if (segment === 'ui') return 'UI';
-
-    // Convert kebab-case or snake_case to Title Case
-    return segment
-        .split(/[-_]/)
-        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-        .join(' ');
+/** What a page is called in the navigation is what it is called here. */
+function pageNames(): Map<string, string> {
+    const names = new Map(Object.entries(ROUTE_LABELS));
+    for (const group of ADMIN_NAV_GROUPS) for (const item of group.items) names.set(item.href, item.title);
+    for (const item of DEMO_ITEMS) names.set(item.to, item.label); // otta:only demo
+    for (const link of getNavLinks()) names.set(link.to, link.label);
+    return names;
 }
 
-/**
- * Build breadcrumb segments from the current path
- */
-function buildBreadcrumbs(pathname: string): BreadcrumbSegment[] {
-    // Always start with home
-    const segments: BreadcrumbSegment[] = [
-        {
-            label: 'Home',
-            path: '/',
-            isLast: pathname === '/',
-            icon: <Home className="h-3.5 w-3.5" />,
-        },
-    ];
+/** "two-day_sourdough" reads "Two day sourdough". */
+function wordsOf(segment: string): string {
+    const words = segment.split(/[-_]/).map((word) => WORDS[word] ?? word);
+    return words.join(' ').replace(/^[a-z]/, (letter) => (WORDS[segment] ? letter : letter.toUpperCase()));
+}
 
-    if (pathname === '/') {
-        return segments;
-    }
-
-    // Split path and build cumulative paths
+function stepsOf(pathname: string): Step[] {
+    const names = pageNames();
     const parts = pathname.split('/').filter(Boolean);
-    let currentPath = '';
-
-    parts.forEach((part, index) => {
-        currentPath += `/${part}`;
-        const isLast = index === parts.length - 1;
-
-        // Check if we have a custom label for this exact path
-        const customLabel = ROUTE_LABELS[currentPath];
-        const label = customLabel || generateLabel(part);
-
-        segments.push({
-            label,
-            path: currentPath,
-            isLast,
-        });
-    });
-
-    return segments;
+    return [
+        { label: 'Home', path: '/' },
+        ...parts.map((part, index) => {
+            const path = `/${parts.slice(0, index + 1).join('/')}`;
+            return { label: names.get(path) ?? wordsOf(part), path };
+        }),
+    ];
 }
 
 interface BreadcrumbsProps {
-    /** Custom className for the nav element */
     className?: string;
-    /** Whether to show home icon instead of text */
+    /** Show the first step as a house instead of the word. */
     homeIcon?: boolean;
-    /** Maximum number of intermediate segments to show before ellipsis (0 = no limit) */
+    /** The most steps to show. The first one and the last ones stay, the rest folds into a menu. 0 shows them all. */
     maxItems?: number;
-    /** Custom separator between items */
-    separator?: React.ReactNode;
+    /** What stands between two steps. */
+    separator?: ReactNode;
 }
 
-/**
- * Smart Breadcrumbs component for TanStack Router
- *
- * Features:
- * - Automatically generates breadcrumbs from current route
- * - Uses custom labels from ROUTE_LABELS configuration
- * - Falls back to smart path-to-label conversion
- * - Supports icons, custom separators, and ellipsis for long paths
- * - Fully accessible with ARIA attributes
- *
- * @example
- * ```tsx
- * // Basic usage
- * <Breadcrumbs />
- *
- * // With home icon
- * <Breadcrumbs homeIcon />
- *
- * // Limit visible items (shows ellipsis)
- * <Breadcrumbs maxItems={3} />
- *
- * // Custom separator
- * <Breadcrumbs separator={<span>/</span>} />
- * ```
- */
+/** The way back, worked out from the address. Pages in the navigation lend their names, the rest is read from the path. */
 export function Breadcrumbs({ className, homeIcon = false, maxItems = 0, separator }: BreadcrumbsProps) {
-    const routerState = useRouterState();
-    const pathname = routerState.location.pathname;
-
-    const segments = useMemo(() => buildBreadcrumbs(pathname), [pathname]);
-
-    // Apply maxItems limit if specified
-    const displaySegments = useMemo(() => {
-        if (maxItems === 0 || segments.length <= maxItems) {
-            return segments;
-        }
-
-        // Always show first (home) and last (current page)
-        // Show ellipsis for middle items if exceeding maxItems
-        const start = segments[0];
-        const end = segments[segments.length - 1];
-        const middleCount = maxItems - 2; // Reserve slots for start and end
-
-        if (middleCount <= 0) {
-            return [start, end];
-        }
-
-        const middle = segments.slice(1, -1);
-        const displayMiddle = middle.slice(-middleCount);
-
-        return [start, ...displayMiddle, end];
-    }, [segments, maxItems]);
-
-    const showEllipsis = maxItems > 0 && segments.length > maxItems;
+    const pathname = useRouterState().location.pathname;
+    const steps = useMemo(() => stepsOf(pathname), [pathname]);
+    const fold = maxItems > 0 && steps.length > maxItems ? steps.length - Math.max(2, maxItems) : 0;
+    const folded = steps.slice(1, 1 + fold);
+    const shown = [steps[0], ...steps.slice(1 + fold)];
+    const between = <BreadcrumbSeparator>{separator}</BreadcrumbSeparator>;
 
     return (
         <Breadcrumb className={className}>
             <BreadcrumbList>
-                {displaySegments.map((segment, index) => {
-                    const isFirst = index === 0;
-                    const showSeparator = index > 0;
-
+                {shown.map((step, index) => {
+                    const words =
+                        homeIcon && step.path === '/' ? (
+                            <>
+                                <Home className="size-3.5" aria-hidden="true" />
+                                <span className="sr-only">Home</span>
+                            </>
+                        ) : (
+                            step.label
+                        );
                     return (
-                        <div key={segment.path} className="contents">
-                            {showSeparator && <BreadcrumbSeparator>{separator}</BreadcrumbSeparator>}
-
-                            {/* Show ellipsis if we're skipping middle items */}
-                            {showEllipsis && index === 1 && segments.length > maxItems && (
+                        <Fragment key={step.path}>
+                            {index > 0 && between}
+                            {index === 1 && folded.length > 0 && (
                                 <>
                                     <BreadcrumbItem>
-                                        <span className="text-muted-foreground">...</span>
+                                        <DropdownMenu>
+                                            <DropdownMenuTrigger
+                                                aria-label={`Show ${folded.length} more`}
+                                                className="rounded-md transition duration-fast ease-theme hover:bg-secondary hover:text-foreground"
+                                            >
+                                                <BreadcrumbEllipsis className="size-6" />
+                                            </DropdownMenuTrigger>
+                                            <DropdownMenuContent align="start">
+                                                {folded.map((hidden) => (
+                                                    <DropdownMenuItem key={hidden.path} asChild>
+                                                        <Link to={hidden.path}>{hidden.label}</Link>
+                                                    </DropdownMenuItem>
+                                                ))}
+                                            </DropdownMenuContent>
+                                        </DropdownMenu>
                                     </BreadcrumbItem>
-                                    <BreadcrumbSeparator>{separator}</BreadcrumbSeparator>
+                                    {between}
                                 </>
                             )}
-
                             <BreadcrumbItem>
-                                {segment.isLast ? (
-                                    <BreadcrumbPage className="inline-flex items-center">
-                                        {segment.icon && !homeIcon && (
-                                            <span className="mr-1.5 inline-flex">{segment.icon}</span>
-                                        )}
-                                        {isFirst && homeIcon ? segment.icon : segment.label}
-                                    </BreadcrumbPage>
+                                {index === shown.length - 1 ? (
+                                    <BreadcrumbPage>{words}</BreadcrumbPage>
                                 ) : (
                                     <BreadcrumbLink asChild>
-                                        <Link to={segment.path} className="inline-flex items-center">
-                                            {segment.icon && !(isFirst && homeIcon) && (
-                                                <span className="mr-1.5 inline-flex">{segment.icon}</span>
-                                            )}
-                                            {isFirst && homeIcon ? segment.icon : segment.label}
+                                        {/* exact: the router marks every ancestor as the current page otherwise */}
+                                        <Link to={step.path} activeOptions={{ exact: true }}>
+                                            {words}
                                         </Link>
                                     </BreadcrumbLink>
                                 )}
                             </BreadcrumbItem>
-                        </div>
+                        </Fragment>
                     );
                 })}
             </BreadcrumbList>

@@ -1,13 +1,18 @@
-import { AdminLayout } from '@/components/admin/AdminLayout';
+import { AppCommands } from '@/components/CommandPalette';
 import { DemoBanner } from '@/components/DemoBanner'; // otta:only demo
+import { BrokenPage } from '@/components/BrokenPage';
 import { NotFoundPage } from '@/components/NotFoundPage';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { RouteLoadingFallback } from '@/components/RouteLoadingFallback';
+import { RouteProgress } from '@/components/RouteProgress';
 import { UrlNotices } from '@/components/UrlNotices';
+import { usePagePlace } from '@/hooks/usePagePlace';
 import { usePageViewTracking } from '@/hooks/usePageViewTracking';
+import { isAdminUser, useSession } from '@/lib/auth';
 import { ConfigurableLayout } from '@/ottabase/components/ConfigurableLayout';
 import { MEDIA_LIBRARY_ENABLED } from '@/ottabase/config';
 import { PACKAGE_ADMIN_PAGES, PACKAGE_ROUTES, PACKAGES_ENABLED } from '@/ottabase/config/packages';
+import { startBlogStudio } from '@/ottabase/blog/studio'; // otta:only ottablog
 import { blogSettingsNeedPlatformAdmin } from '@/pages/admin/content/blog/blogVocabulary'; // otta:only ottablog
 import { DEMO_ACCOUNT_GATES } from '@/pages/demo/demoAccountGates'; // otta:only demo
 import { BrandPathSync, LayoutResolver } from '@ottabase/brand-engine-react';
@@ -37,11 +42,14 @@ function RootLayout() {
 
     // Track page views automatically
     usePageViewTracking();
+    usePagePlace();
 
     return (
         <>
             <BrandPathSync pathname={pathname} />
             <UrlNotices />
+            <RouteProgress />
+            <AppCommands />
             {/* otta:begin demo */}
             <DemoBanner />
             {/* otta:end demo */}
@@ -71,7 +79,7 @@ function StudioPrivilegeFallback({ privilege = 'content editing' }: { privilege?
 }
 // otta:end ottablog
 
-/** Wraps an admin page in: ProtectedRoute(scope) → AdminLayout(sidebar) → page. */
+/** Guards an admin page by scope. Its frame, with the rail, is the `adminArea` route above it. */
 function renderAdminRoute(scope: AdminRouteScope, children: ReactNode) {
     // Platform pages require a system-scoped platform admin; org pages require org:admin (a platform
     // owner also satisfies org:admin via '*:*'). The worker APIs enforce the same boundary — this
@@ -79,11 +87,11 @@ function renderAdminRoute(scope: AdminRouteScope, children: ReactNode) {
     const guarded =
         scope === 'platform' ? (
             <ProtectedRoute requirePlatformAdmin fallback={<AdminPrivilegeFallback />}>
-                <AdminLayout>{children}</AdminLayout>
+                {children}
             </ProtectedRoute>
         ) : (
             <ProtectedRoute requiredPermissions={['org:admin']} fallback={<AdminPrivilegeFallback />}>
-                <AdminLayout>{children}</AdminLayout>
+                {children}
             </ProtectedRoute>
         );
     return guarded;
@@ -94,6 +102,67 @@ const rootRoute = new RootRoute({
     loader: () => undefined, // Triggers pending state so pendingComponent shows during lazy route load
     notFoundComponent: NotFoundPage,
 });
+
+// ─── Areas ───────────────────────────────────────────────────────────────────
+//
+// The frame of an area is a layout route without a path of its own. It stays mounted while the pages inside it change, so
+// a rail keeps its scroll and its open groups, and its marker slides from one page to the next.
+
+const adminArea = new Route({
+    getParentRoute: () => rootRoute,
+    id: 'admin-area',
+    component: lazyRouteComponent(() =>
+        import('@/components/admin/AdminLayout').then(({ AdminLayout }) => ({
+            default: function AdminArea() {
+                const { user } = useSession();
+                // Someone with no admin surface at all gets the page's own refusal, not an empty frame around it
+                const frame = isAdminUser(user) ? (
+                    <AdminLayout>
+                        <Outlet />
+                    </AdminLayout>
+                ) : (
+                    <Outlet />
+                );
+                return <ProtectedRoute>{frame}</ProtectedRoute>;
+            },
+        })),
+    ),
+});
+
+const accountArea = new Route({
+    getParentRoute: () => rootRoute,
+    id: 'account-area',
+    component: lazyRouteComponent(() =>
+        import('@/components/SettingsPage').then(({ AccountArea }) => ({
+            // /security stays open to a confined session; every page inside guards itself.
+            default: () => (
+                <ProtectedRoute allowWhileConfined>
+                    <AccountArea>
+                        <Outlet />
+                    </AccountArea>
+                </ProtectedRoute>
+            ),
+        })),
+    ),
+});
+
+// otta:begin ottablog
+const studioArea = new Route({
+    getParentRoute: () => rootRoute,
+    id: 'studio-area',
+    component: lazyRouteComponent(() =>
+        import('@/pages/studio/StudioShell').then(({ StudioShell }) => ({
+            default: () => (
+                <ProtectedRoute requiredPermissions={['posts:update']} fallback={<Outlet />}>
+                    <StudioShell>
+                        <Outlet />
+                    </StudioShell>
+                </ProtectedRoute>
+            ),
+        })),
+    ),
+});
+// otta:end ottablog
 
 // ─── Helpers to drastically reduce route-declaration boilerplate ─────────────
 
@@ -122,15 +191,15 @@ function publicRoute<const TPath extends string, TSearch = Record<string, unknow
     });
 }
 
-/** Auth-protected lazy route under rootRoute. */
+/** Auth-protected lazy route. `area: 'account'` puts it in the person's own area, with its rail. */
 function protectedRoute<const TPath extends string>(
     path: TPath,
     loader: () => Promise<PageModule>,
     exportName: string,
-    options: { allowWhileConfined?: boolean } = {},
+    options: { allowWhileConfined?: boolean; area?: 'account' } = {},
 ) {
     return new Route({
-        getParentRoute: () => rootRoute,
+        getParentRoute: (): AnyRoute => (options.area === 'account' ? accountArea : rootRoute),
         path,
         component: lazyRouteComponent(() =>
             loader().then((m) => {
@@ -148,7 +217,7 @@ function protectedRoute<const TPath extends string>(
 }
 
 /**
- * Admin-protected lazy route — wraps page in AdminLayout sidebar.
+ * Admin-protected lazy route, inside the admin area's frame.
  * `scope` defaults to 'platform' (most restrictive): a page must OPT IN to org-level access, so a
  * forgotten scope fails safe (platform-only) rather than exposing a control-plane page to org admins.
  */
@@ -160,7 +229,7 @@ function makeAdminRoute<const TPath extends string, TSearch = Record<string, unk
 ) {
     const { scope = 'platform', validateSearch } = options;
     return new Route({
-        getParentRoute: () => rootRoute,
+        getParentRoute: () => adminArea,
         path,
         component: lazyRouteComponent(() =>
             loader().then((m) => {
@@ -204,12 +273,11 @@ function makeStudioRoute<const TPath extends string, TSearch = Record<string, un
         ...(options.requireStudioAdmin && !platformOnly ? ['org:admin'] : []),
     ];
     return new Route({
-        getParentRoute: () => rootRoute,
+        getParentRoute: () => studioArea,
         path,
         component: lazyRouteComponent(() =>
-            Promise.all([loader(), import('@/pages/studio/StudioShell')]).then(([m, shell]) => {
+            loader().then((m) => {
                 const Comp = pageComponent(m, exportName);
-                const { StudioShell } = shell;
                 return {
                     default: () => (
                         <ProtectedRoute
@@ -221,9 +289,7 @@ function makeStudioRoute<const TPath extends string, TSearch = Record<string, un
                                 />
                             }
                         >
-                            <StudioShell>
-                                <Comp />
-                            </StudioShell>
+                            <Comp />
                         </ProtectedRoute>
                     ),
                 };
@@ -278,17 +344,25 @@ const registerRoute = publicRoute('/register', () =>
 const verifyEmailRoute = publicRoute('/verify-email', () =>
     import('@/pages/auth/VerifyEmailPage').then((m) => ({ default: m.VerifyEmailPage })),
 );
+const forgotPasswordRoute = publicRoute('/forgot-password', () =>
+    import('@/pages/auth/ForgotPasswordPage').then((m) => ({ default: () => <m.ForgotPasswordPage /> })),
+);
 const resetPasswordRoute = publicRoute('/reset-password', () =>
     import('@/pages/auth/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
 );
 
 // ─── User app surface ────────────────────────────────────────────────────────
 
-const userProfileRoute = protectedRoute('/profile', () => import('@/pages/user/UserProfilePage'), 'UserProfilePage');
-const userSessionsRoute = protectedRoute('/sessions', () => import('@/pages/user/SessionsPage'), 'SessionsPage');
+const userProfileRoute = protectedRoute('/profile', () => import('@/pages/user/UserProfilePage'), 'UserProfilePage', {
+    area: 'account',
+});
+const userSessionsRoute = protectedRoute('/sessions', () => import('@/pages/user/SessionsPage'), 'SessionsPage', {
+    area: 'account',
+});
 // /security stays open while a two-factor policy confines the session: it is where the person turns it on.
 const userSecurityRoute = protectedRoute('/security', () => import('@/pages/user/SecurityPage'), 'SecurityPage', {
     allowWhileConfined: true,
+    area: 'account',
 });
 // otta:begin oauth-server
 // The OAuth consent page: an MCP client (Claude, ChatGPT, Cursor) sends the person here to connect.
@@ -302,6 +376,7 @@ const userMediaLibraryRoute = protectedRoute(
     '/media-library',
     () => import('@/pages/user/UserMediaLibraryPage'),
     'UserMediaLibraryPage',
+    { area: 'account' },
 );
 
 // ─── Public content (blog, changelog) ────────────────────────────────────────
@@ -314,8 +389,9 @@ const userMediaLibraryRoute = protectedRoute(
  * semantic brand vars for blog subtrees only — never the app shell.
  */
 function blogPublicRoute<const TPath extends string>(path: TPath, loader: () => Promise<{ default: ComponentType }>) {
-    return publicRoute(path, () =>
-        loader().then((m) => {
+    return publicRoute(path, () => {
+        startBlogStudio();
+        return loader().then((m) => {
             const Comp = m.default;
             return {
                 default: () => (
@@ -324,8 +400,8 @@ function blogPublicRoute<const TPath extends string>(path: TPath, loader: () => 
                     </BrandScope>
                 ),
             };
-        }),
-    );
+        });
+    });
 }
 
 const blogListRoute = blogPublicRoute('/blog', () =>
@@ -355,9 +431,10 @@ const blogDateArchiveMonthRoute = blogPublicRoute('/blog/archive/$year/$month', 
 const changelogListRoute = publicRoute('/changelog', () =>
     import('@/pages/changelog/ChangelogListPage').then((m) => ({ default: m.ChangelogListPage })),
 );
-const changelogDetailRoute = publicRoute('/changelog/$slug', () =>
-    import('@/pages/changelog/ChangelogDetailPage').then((m) => ({ default: m.ChangelogDetailPage })),
-);
+const changelogDetailRoute = publicRoute('/changelog/$slug', () => {
+    startBlogStudio();
+    return import('@/pages/changelog/ChangelogDetailPage').then((m) => ({ default: m.ChangelogDetailPage }));
+});
 // otta:end ottablog
 
 // ─── /admin overview ─────────────────────────────────────────────────────────
@@ -861,7 +938,7 @@ const demoChildren = [
     demoChild('auth', () => import('@/pages/demo/auth/AuthDemoPage'), 'AuthDemoPage'),
     demoChild('brand-engine', () => import('@/pages/demo/brand-engine/BrandEngineDemoPage'), 'BrandEngineDemoPage'),
     demoChild('layout', () => import('@/pages/demo/layout/LayoutDemoPage'), 'LayoutDemoPage'),
-    demoChild('comments', () => import('@/pages/demo/comments/CommentsDemoPage'), 'CommentsDemoPage'),
+    demoChild('comments', () => import('@/pages/demo/comments/CommentsDemoPage'), 'CommentsDemoPage'), // otta:only comments
     demoChild('cron', () => import('@/pages/demo/cron/CronDemoPage'), 'CronDemoPage'),
     demoChild('ui-tailwind', () => import('@/pages/demo/ui-tailwind/UiTailwindDemoPage'), 'UiTailwindDemoPage'),
     demoChild('scripts', () => import('@/pages/demo/scripts/ScriptsDemoPage'), 'ScriptsDemoPage'),
@@ -885,6 +962,7 @@ const coreRoutes = [
     twoFactorRoute,
     registerRoute,
     verifyEmailRoute,
+    forgotPasswordRoute,
     resetPasswordRoute,
     userProfileRoute,
     userSessionsRoute,
@@ -944,7 +1022,8 @@ const packagePageRoutes = PACKAGE_ROUTES.map((page) =>
         ? publicRoute(page.path, () =>
               page.load().then((m) => ({ default: pageComponent(m, page.exportName) as ComponentType<unknown> })),
           )
-        : protectedRoute(page.path, page.load, page.exportName),
+        : // A page the account menu lists belongs to the person: it opens in their area
+          protectedRoute(page.path, page.load, page.exportName, page.menu ? { area: 'account' } : {}),
 );
 
 // Routes that depend on optional packages. Each line is marked for `otta strip <pkg>`; the type
@@ -1005,13 +1084,28 @@ for (const route of routes) {
     routedPaths.add(path);
 }
 
-const routeTree = rootRoute.addChildren(routes);
+/** Each area holds the routes that named it as their parent. An area with no page left (a stripped package) is dropped. */
+const areas: AnyRoute[] = [
+    adminArea,
+    accountArea,
+    studioArea, // otta:only ottablog
+];
+const childrenOf = (parent: AnyRoute): AnyRoute[] =>
+    routes.filter((route) => (route.options as { getParentRoute: () => AnyRoute }).getParentRoute() === parent);
+const routeTree = rootRoute.addChildren([
+    ...childrenOf(rootRoute),
+    ...areas.filter((area) => childrenOf(area).length > 0).map((area) => area.addChildren(childrenOf(area))),
+]);
 
 export const router = new Router({
     routeTree,
     history: createBrowserHistory(),
     defaultPendingComponent: RouteLoadingFallback,
     defaultPendingMs: 0,
+    // Inside the frame the visitor is in: an admin address that does not exist keeps the admin's rail
+    defaultNotFoundComponent: NotFoundPage,
+    defaultErrorComponent: ({ error, reset }) => <BrokenPage error={error} onRetry={reset} />,
+    defaultOnCatch: (error, info) => console.error('A page broke:', error, info.componentStack),
 });
 
 declare module '@tanstack/react-router' {

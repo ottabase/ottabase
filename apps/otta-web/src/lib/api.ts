@@ -7,6 +7,7 @@
 
 import { appIdAtom, globalStore, isAuthenticatedAtom, organizationIdAtom, userAtom } from '@/ottabase/state/appState';
 import { ApiError, createApiClient, type ApiFunction, type ApiRequestOptions, type HttpMethod } from '@ottabase/api';
+import type { OttaQueryErrorContext } from '@ottabase/ottaorm/client';
 import { AUTH_STORAGE_KEY, invalidateAuthSession } from '@ottabase/auth/react';
 import { requestSessionRefresh } from './auth';
 import { withNotice } from '@ottabase/utils/url';
@@ -87,13 +88,17 @@ function getOrganizationId(): string | null {
  * presentation here, rather than inside the transport, prevents intermediate
  * attempts and deduped observers from producing duplicate toasts.
  */
-export function reportApiError(error: unknown): void {
+export function reportApiError(error: unknown, context?: Pick<OttaQueryErrorContext, 'meta'>): void {
     if (error instanceof DOMException && error.name === 'AbortError') {
         return;
     }
+    // `inline`: the page already says it, where it happened. What the app does about it still runs (the setup wizard, a
+    // session that ended); a second notice in the corner does not.
+    const shown = context?.meta?.errorPresentation === 'inline';
 
     if (!(error instanceof ApiError)) {
         console.error('Unexpected query error:', error);
+        if (shown) return;
         toast.error('Something went wrong', reportAction(error));
         return;
     }
@@ -121,6 +126,7 @@ export function reportApiError(error: unknown): void {
             return;
         }
 
+        if (shown) return;
         const message =
             code === 'READONLY_MODE'
                 ? 'The platform is in read-only mode'
@@ -143,6 +149,7 @@ export function reportApiError(error: unknown): void {
         handleUnauthorized(ended === 'revoked');
         return;
     }
+    if (shown) return;
 
     if (error.isForbidden()) {
         toast.error('Access denied', {
@@ -162,7 +169,7 @@ export function reportApiError(error: unknown): void {
         toast.error(error.message, {
             description:
                 error.messages.length > 1
-                    ? error.messages.join(' • ')
+                    ? error.messages.join(' ')
                     : (typeof error.details === 'string' ? error.details : undefined) ||
                       error.hint ||
                       'Something went wrong',
@@ -175,7 +182,7 @@ export function reportApiError(error: unknown): void {
     toast.error(error.message, {
         description:
             error.messages.length > 1
-                ? error.messages.join(' • ')
+                ? error.messages.join(' ')
                 : (typeof error.details === 'string' ? error.details : undefined) || error.hint,
     });
 }

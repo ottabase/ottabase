@@ -3,6 +3,7 @@
 // Uses expanded config fields + layout slots from @ottabase/ottalayout
 // ---------------------------------------------------------------------------
 
+import { BackToTop } from '@/components/BackToTop';
 import { ReferralTracker } from '@/components/ReferralTracker'; // otta:only referrals
 import { PACKAGES_ENABLED } from '@/ottabase/config'; // otta:only referrals
 import { useBrand } from '@ottabase/brand-engine-react';
@@ -28,6 +29,32 @@ export interface ConfigurableLayoutProps {
 }
 
 /**
+ * The first stop of the Tab key on every page: past the header and the rail, to the page itself. It goes to the sheet the
+ * page lies on where there is one, since a rail is inside `main` too.
+ */
+function SkipToContent() {
+    const skip = (event: React.MouseEvent) => {
+        event.preventDefault();
+        const page =
+            document.querySelector<HTMLElement>('[data-slot="section-sheet"], .otta-docs-main') ??
+            document.getElementById('content');
+        if (!page) return;
+        page.tabIndex = -1;
+        page.focus();
+        page.scrollIntoView?.({ block: 'start' });
+    };
+    return (
+        <a
+            href="#content"
+            onClick={skip}
+            className="fixed left-3 top-2 z-[60] -translate-y-16 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground shadow-md transition duration-fast ease-theme focus-visible:translate-y-0"
+        >
+            Skip to content
+        </a>
+    );
+}
+
+/**
  * Renders the app shell from LayoutConfig.
  * Used by @ottabase/brand-engine-react LayoutResolver.
  */
@@ -37,7 +64,7 @@ export const ConfigurableLayout = memo(function ConfigurableLayout({ config, chi
     const cw = config?.contentWidth ?? 'lg';
     const showFooter = config?.footer ?? true;
     const density = config?.density ?? 'comfy';
-    const sticky = config?.headerSticky ?? header === 'topbar';
+    const sticky = config?.headerSticky ?? true;
     const center = config?.centerContent ?? false;
     const cPadding = config?.containerPadding ?? 'md';
 
@@ -69,6 +96,7 @@ export const ConfigurableLayout = memo(function ConfigurableLayout({ config, chi
 
     return (
         <div className="min-h-screen bg-background font-sans flex flex-col">
+            <SkipToContent />
             {/* otta:begin referrals */}
             {PACKAGES_ENABLED.referrals && <ReferralTracker />}
             {/* otta:end referrals */}
@@ -76,22 +104,17 @@ export const ConfigurableLayout = memo(function ConfigurableLayout({ config, chi
             {/* Announcement slot – pages can inject banners here */}
             <LayoutSlot name="announcement" />
 
-            {header === 'topbar' && (
-                <TopbarHeader showNav={navInHeader} containerClass={cwClass} leading={drawerTrigger} sticky={sticky} />
-            )}
+            {header === 'topbar' && <TopbarHeader showNav={navInHeader} leading={drawerTrigger} sticky={sticky} />}
             {header === 'sidebar' && (
                 // This header shows no default links, only a bound header-nav menu: without one there is
                 // nothing for a phone menu to stand in for.
                 <TopbarHeader
                     showNav={false}
-                    containerClass={cwClass}
                     leading={hasDrawer || headerNavBound ? drawerTrigger : undefined}
                     sticky={sticky}
                 />
             )}
-            {header === 'minimal' && (
-                <MinimalHeader containerClass={cwClass} leading={drawerTrigger} showNav={navInHeader} />
-            )}
+            {header === 'minimal' && <MinimalHeader leading={drawerTrigger} showNav={navInHeader} sticky={sticky} />}
             {header === 'none' && hasDrawer && (
                 <div className="fixed top-4 left-4 z-40">
                     <DrawerNav withAccount={account === 'drawer'} />
@@ -112,10 +135,12 @@ export const ConfigurableLayout = memo(function ConfigurableLayout({ config, chi
                 )}
 
                 <main
-                    className={`flex-1 min-w-0 mx-auto ${cPaddingClass} ${paddingClass} ${hasSidebar ? 'max-w-none w-full' : cwClass}`}
+                    id="content"
+                    data-slot="main"
+                    className={`mx-auto w-full outline-none min-w-0 flex-1 ${cPaddingClass} ${cPadding === 'none' ? '' : paddingClass} ${hasSidebar ? 'max-w-none' : cwClass}`}
                 >
-                    {/* Toolbar + breadcrumbs slots – pages can inject toolbars here */}
-                    <LayoutSlot name="breadcrumbs" />
+                    {/* The breadcrumbs slot sits in the header; a layout without one shows it here. Toolbars go here too. */}
+                    {header === 'none' && <LayoutSlot name="breadcrumbs" />}
                     <LayoutSlot name="toolbar" />
 
                     {center ? (
@@ -129,7 +154,17 @@ export const ConfigurableLayout = memo(function ConfigurableLayout({ config, chi
                 <LayoutSlot name="sidebar-right" />
             </div>
 
-            {showFooter && <BrandFooter containerClass={cwClass} />}
+            {/* On the page's own left edge. A page that sets its own measure is one to read, on a sheet of 82rem (blog.css) */}
+            {showFooter && (
+                <BrandFooter
+                    containerClass={
+                        cw === 'full' && cPadding === 'none'
+                            ? 'max-w-[82rem] px-4 sm:px-10'
+                            : `${cwClass} ${cPaddingClass}`
+                    }
+                />
+            )}
+            <BackToTop />
         </div>
     );
 });

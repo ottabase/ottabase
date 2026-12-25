@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 // jsdom cannot show where Tab goes; that was measured in a real browser. The UI kit is not mocked.
 
 vi.mock('@tanstack/react-router', () => ({
-    Link: ({ to, children, className, onClick, ...props }: any) => (
+    Link: ({ to, children, className, onClick, activeOptions: _match, ...props }: any) => (
         <a href={to} className={className} onClick={onClick} {...props}>
             {children}
         </a>
@@ -26,6 +26,8 @@ vi.mock('@/ottabase/config', () => ({
 vi.mock('../AccountMenu', () => ({
     AccountLinks: () => null,
 }));
+vi.mock('../ControlsSection', () => ({ MenuControls: () => <button type="button">Dark theme</button> }));
+vi.mock('@/components/CommandPalette', () => ({ CommandPaletteTrigger: () => <button type="button">Search</button> }));
 
 import { DrawerNav } from '../DrawerNav';
 
@@ -53,11 +55,13 @@ function openMenu(trigger: HTMLElement) {
 }
 
 describe('DrawerNav phone menu as a modal dialog', () => {
-    it('moves focus into the menu when it opens', async () => {
+    it('moves focus to the menu itself when it opens, not to a control in it', async () => {
         const trigger = renderOnPage();
         const dialog = openMenu(trigger);
 
-        await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+        await waitFor(() => expect(document.activeElement).toBe(dialog));
+        // So the first press of Tab lands on the first thing in it
+        expect(within(dialog).getAllByRole('button')[0]).toHaveTextContent('Search');
     });
 
     it('closes on Escape and returns focus to the menu button', async () => {

@@ -18,6 +18,7 @@ import {
     DropdownMenuTrigger,
 } from '@ottabase/ui';
 import { hasGrantedPermission } from '@ottabase/utils/permissions'; // otta:only ottablog
+import { getInitials } from '@ottabase/utils/string';
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
     ChevronsUpDown,
@@ -30,10 +31,10 @@ import {
     UserRound,
 } from 'lucide-react';
 import { PenLine } from 'lucide-react'; // otta:only ottablog
-import { Fragment, memo, useCallback, useState } from 'react';
+import { Fragment, memo, useCallback, useMemo, useState } from 'react';
 
 /**
- * The account menu: Login and Sign up when anonymous, every signed-in destination when signed in,
+ * The account menu: Sign in and Create account when anonymous, every signed-in destination when signed in,
  * so the top nav stays visitor-facing. Packages add their pages through a `menu` entry in their
  * client descriptor (`PACKAGE_ACCOUNT_LINKS`). The layout renders it in the first chrome it has,
  * as `accountPlacement` from @ottabase/ottalayout decides: the header, the sidebar, the drawer
@@ -49,25 +50,42 @@ interface AccountLink {
 }
 
 /** The signed-in destinations, in groups: the person's own pages, then the work surfaces. */
-function useAccountLinks(): AccountLink[][] {
+export function useAccountLinks(): AccountLink[][] {
     const { user } = useSession();
     const demo = useDemoMode(); // otta:only demo
+    return useMemo(
+        () =>
+            accountLinks(
+                user,
+                demo.enabled, // otta:only demo
+            ),
+        [
+            user,
+            demo.enabled, // otta:only demo
+        ],
+    );
+}
+
+function accountLinks(
+    user: ReturnType<typeof useSession>['user'],
+    publicDemo: boolean, // otta:only demo
+): AccountLink[][] {
     const own: AccountLink[] = [
         { to: '/profile', label: 'Profile', icon: UserRound },
         { to: '/security', label: 'Security', icon: LockKeyhole },
         { to: '/sessions', label: 'Sessions', icon: MonitorSmartphone },
-        ...(MEDIA_LIBRARY_ENABLED ? [{ to: '/media-library', label: 'Media Library', icon: Images }] : []),
+        ...(MEDIA_LIBRARY_ENABLED ? [{ to: '/media-library', label: 'Your files', icon: Images }] : []),
         ...PACKAGE_ACCOUNT_LINKS.map((link) => ({
             to: link.path,
             label: link.title,
             icon: link.icon,
-            pro: demo.enabled && PRO_PACKAGE_KEYS.has(link.pkg), // otta:only demo
+            pro: publicDemo && PRO_PACKAGE_KEYS.has(link.pkg), // otta:only demo
         })),
     ];
     const work: AccountLink[] = [
         // otta:begin ottablog
         ...(PACKAGES_ENABLED.ottablog && hasGrantedPermission(user?.permissions, 'posts:update')
-            ? [{ to: '/studio', label: 'Blog Studio', icon: PenLine }]
+            ? [{ to: '/studio', label: 'Studio', icon: PenLine }]
             : []),
         // otta:end ottablog
         ...(isAdminUser(user) ? [{ to: '/admin', label: 'Admin', icon: ShieldCheck }] : []),
@@ -76,12 +94,10 @@ function useAccountLinks(): AccountLink[][] {
 }
 
 function ProMark() {
-    return (
-        <span className="ml-auto text-[0.625rem] font-medium uppercase tracking-wide text-muted-foreground">Pro</span>
-    );
+    return <span className="ml-auto text-xs font-medium text-muted-foreground">Pro</span>;
 }
 
-/** Log out behind a confirmation: `ask` opens it, `dialog` renders it; `onDone` runs once signed out. */
+/** Sign out behind a confirmation: `ask` opens it, `dialog` renders it; `onDone` runs once signed out. */
 function useLogout(onDone?: () => void) {
     const { logout } = useSession();
     const navigate = useNavigate();
@@ -96,24 +112,14 @@ function useLogout(onDone?: () => void) {
         <ConfirmDialog
             open={open}
             onOpenChange={setOpen}
-            title="Log out?"
-            description="You will be signed out of your current session and returned to the home page."
+            title="Sign out?"
+            description="Only on this device. Your other sessions stay signed in."
             secondaryActionText="Cancel"
-            primaryActionText="Log out"
+            primaryActionText="Sign out"
             onConfirm={confirm}
         />
     );
     return { ask: () => setOpen(true), dialog };
-}
-
-function initialsOf(user: { name?: string | null; email?: string | null } | null | undefined): string {
-    const words = user?.name?.split(' ').filter((word) => word.length > 0) ?? [];
-    if (words.length > 0)
-        return words
-            .map((word) => word[0])
-            .join('')
-            .toUpperCase();
-    return user?.email ? user.email[0].toUpperCase() : '?';
 }
 
 function UserAvatar({ className }: { className: string }) {
@@ -121,7 +127,7 @@ function UserAvatar({ className }: { className: string }) {
     return (
         <Avatar className={className}>
             {user?.image && <AvatarImage src={user.image} />}
-            <AvatarFallback className="text-xs">{initialsOf(user)}</AvatarFallback>
+            <AvatarFallback className="text-xs">{getInitials(user?.name || user?.email, '?')}</AvatarFallback>
         </Avatar>
     );
 }
@@ -149,35 +155,34 @@ export const AccountMenu = memo(function AccountMenu({ variant = 'header' }: { v
                 >
                     <Link to="/login" className="flex items-center gap-2">
                         <LogIn className="h-4 w-4" />
-                        Login
+                        Sign in
                     </Link>
                 </Button>
             );
         }
         return (
-            <div className={`flex items-center gap-2 ${variant === 'compact' ? '' : 'ml-2'}`}>
-                {/* Login carries mobile; the login page links to registration, so Sign up can yield */}
+            <div className={`flex items-center gap-1.5 ${variant === 'compact' ? '' : 'ml-1'}`}>
+                {/* On a phone Sign in stands alone: its page leads on to a new account */}
                 <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-                    <Link to="/register">Sign up</Link>
+                    <Link to="/register">Create account</Link>
                 </Button>
                 <Button asChild variant="default" size="sm">
-                    <Link to="/login" className="flex items-center gap-2">
-                        <LogIn className="h-4 w-4" />
-                        Login
-                    </Link>
+                    <Link to="/login">Sign in</Link>
                 </Button>
             </div>
         );
     }
 
     const who = user?.name || user?.email;
+    // On a narrow header only the avatar is left, and its two letters are nobody's name
+    const label = who ? `Account menu, ${who}` : 'Account menu';
     const trigger =
         variant === 'sidebar' ? (
             <Button
                 variant="ghost"
                 size="sm"
-                className="h-auto gap-2 px-2 py-1.5 md:w-full md:justify-start"
-                title="Account menu"
+                className="h-auto gap-2.5 px-2 py-2 md:w-full md:justify-start"
+                aria-label={label}
             >
                 <UserAvatar className="h-7 w-7 ring-1 ring-border" />
                 {/* The sidebar is a strip on narrow screens: the avatar alone, the name from md up */}
@@ -189,36 +194,45 @@ export const AccountMenu = memo(function AccountMenu({ variant = 'header' }: { v
                 variant="outline"
                 size="sm"
                 className="h-10 w-10 rounded-full bg-background/95 p-0 shadow-md backdrop-blur-sm"
-                title="Account menu"
+                aria-label={label}
+                data-icon-tip=""
             >
                 <UserAvatar className="h-8 w-8" />
             </Button>
         ) : (
-            <Button variant="ghost" size="sm" className="flex items-center gap-2" title="Account menu">
+            <Button
+                variant="ghost"
+                size="sm"
+                className="flex items-center gap-2"
+                aria-label={label}
+                data-icon-tip={variant === 'compact' ? '' : undefined}
+            >
                 <UserAvatar className="h-6 w-6 ring-1 ring-border" />
-                {/* The avatar identifies the user on narrow headers; the name returns from md up */}
-                {variant === 'header' && <span className="hidden max-w-[10rem] truncate md:inline">{who}</span>}
+                {/* The avatar identifies the user on narrow headers; the name returns from lg up */}
+                {variant === 'header' && <span className="hidden max-w-[10rem] truncate lg:inline">{who}</span>}
             </Button>
         );
 
     return (
         <>
-            <div className={variant === 'header' ? 'ml-2 flex items-center border-l border-border/60 pl-2' : 'flex'}>
+            <div className={variant === 'header' ? 'ml-1 flex items-center' : 'flex'}>
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
                     <DropdownMenuContent
                         align={variant === 'sidebar' ? 'start' : 'end'}
                         side={variant === 'sidebar' ? 'top' : 'bottom'}
-                        className="w-52"
+                        className="w-60"
                     >
-                        <DropdownMenuLabel className="truncate">{who}</DropdownMenuLabel>
+                        <DropdownMenuLabel className="truncate text-sm font-semibold text-foreground">
+                            {who}
+                        </DropdownMenuLabel>
                         {groups.map((group, index) => (
                             <Fragment key={index}>
                                 <DropdownMenuSeparator />
                                 {group.map((link) => (
                                     <DropdownMenuItem key={link.to} asChild>
                                         <Link to={link.to}>
-                                            <link.icon />
+                                            <link.icon className="draw-line" />
                                             {link.label}
                                             {link.pro ? <ProMark /> : null}
                                         </Link>
@@ -229,7 +243,7 @@ export const AccountMenu = memo(function AccountMenu({ variant = 'header' }: { v
                         <DropdownMenuSeparator />
                         <DropdownMenuItem onSelect={logout.ask}>
                             <LogOut />
-                            Log out
+                            Sign out
                         </DropdownMenuItem>
                     </DropdownMenuContent>
                 </DropdownMenu>
@@ -240,7 +254,7 @@ export const AccountMenu = memo(function AccountMenu({ variant = 'header' }: { v
 });
 
 const LIST_ITEM =
-    'flex h-8 items-center gap-2.5 rounded-md px-2.5 text-sm font-medium text-subtle-foreground transition duration-fast ease-theme hover:bg-muted hover:text-foreground [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0';
+    'flex h-10 items-center gap-3 rounded-md px-3 text-sm font-medium text-subtle-foreground transition duration-fast ease-theme hover:bg-muted hover:text-foreground [&_svg]:h-4 [&_svg]:w-4 [&_svg]:shrink-0';
 
 /** The same destinations as a plain list, for the drawer: it already is a menu. */
 export function AccountLinks({ onNavigate }: { onNavigate?: () => void }) {
@@ -254,12 +268,12 @@ export function AccountLinks({ onNavigate }: { onNavigate?: () => void }) {
                 <Button asChild variant="default" size="sm">
                     <Link to="/login" onClick={onNavigate} className="flex items-center gap-2">
                         <LogIn className="h-4 w-4" />
-                        Login
+                        Sign in
                     </Link>
                 </Button>
                 <Button asChild variant="ghost" size="sm">
                     <Link to="/register" onClick={onNavigate}>
-                        Sign up
+                        Create account
                     </Link>
                 </Button>
             </div>
@@ -282,7 +296,7 @@ export function AccountLinks({ onNavigate }: { onNavigate?: () => void }) {
                 ))}
                 <button type="button" onClick={logout.ask} className={LIST_ITEM}>
                     <LogOut />
-                    Log out
+                    Sign out
                 </button>
             </nav>
             {logout.dialog}

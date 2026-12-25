@@ -14,7 +14,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const mockUseLocation = vi.fn().mockReturnValue({ pathname: '/' });
 
 vi.mock('@tanstack/react-router', () => ({
-    Link: ({ to, children, className, onClick, ...props }: any) => (
+    Link: ({ to, children, className, onClick, activeOptions: _match, ...props }: any) => (
         <a href={to} className={className} onClick={onClick} data-testid={`link-${to}`} {...props}>
             {children}
         </a>
@@ -31,6 +31,8 @@ vi.mock('@/lib/auth', () => ({
     isOrgAdmin: () => false,
 }));
 
+// The header's palette button needs the palette's provider; it is covered by the spotlight package.
+vi.mock('@/components/CommandPalette', () => ({ CommandPaletteTrigger: () => null }));
 vi.mock('@/components/LanguageSwitcher', () => ({
     LanguageSwitcher: () => <div data-testid="language-switcher" />,
 }));
@@ -62,7 +64,17 @@ vi.mock('@ottabase/ui', async () => {
         SheetContent,
         SheetTitle,
         SheetTrigger,
+        // Without a width every link fits, as in the real one
+        OverflowList: ({ items, renderItem }: any) => (
+            <div>
+                {items.map((item: unknown, index: number) => (
+                    <div key={index}>{renderItem(item, index)}</div>
+                ))}
+            </div>
+        ),
         useLocalStorage: () => [undefined, vi.fn()],
+        GlideMarker: () => null,
+        useGlide: () => ({ current: null }),
         // The header-nav menu renderers (navbar, mega) call this for every item
         useClickOutside: () => undefined,
         cn: (...inputs: unknown[]) => inputs.filter(Boolean).join(' '),
@@ -92,6 +104,7 @@ vi.mock('@/lib/report-problem', () => ({
     reportProblem: () => undefined,
 }));
 vi.mock('lucide-react', () => ({
+    ArrowUp: () => null,
     ChevronsUpDown: () => null,
     Images: () => null,
     MonitorSmartphone: () => null,

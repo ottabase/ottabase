@@ -2,10 +2,10 @@ import { useSession } from '@/lib/auth';
 import { useBrand } from '@ottabase/brand-engine-react';
 import type { ResolvedMenuSlotData } from '@ottabase/ottamenu/render';
 import { MenuSlotRenderer } from '@ottabase/ottamenu/render';
-import { Link, useLocation } from '@tanstack/react-router';
+import { useLocation } from '@tanstack/react-router';
 import { memo } from 'react';
 import { AccountMenu } from './AccountMenu';
-import { getNavLinks } from './layout.constants';
+import { NavLinks } from './NavLinks';
 
 /** Map width class to px value for responsive inline style */
 const WIDTH_MAP: Record<string, string> = {
@@ -32,25 +32,8 @@ export const SidebarNav = memo(function SidebarNav({
     const { isAuthenticated } = useSession();
     const location = useLocation();
     const { config } = useBrand();
-    const links = getNavLinks();
 
-    const staticContent = links.map((link) => {
-        const isActive = location.pathname === link.to || (link.to !== '/' && location.pathname.startsWith(link.to));
-        return (
-            <Link
-                key={link.to}
-                to={link.to}
-                aria-current={isActive ? 'page' : undefined}
-                className={`h-8 px-2.5 text-sm font-medium rounded-md inline-flex items-center transition duration-fast ease-theme whitespace-nowrap md:whitespace-normal ${
-                    isActive
-                        ? 'bg-accent font-semibold text-accent-foreground'
-                        : 'text-subtle-foreground hover:bg-muted hover:text-foreground'
-                }`}
-            >
-                {link.label}
-            </Link>
-        );
-    });
+    const staticContent = <NavLinks className="gap-1 md:flex-col md:gap-0.5" itemClassName="md:h-9" />;
 
     const menuContent = config?.menuSlots ? (
         <MenuSlotRenderer
@@ -67,8 +50,8 @@ export const SidebarNav = memo(function SidebarNav({
 
     return (
         <aside
-            className={`flex w-full items-center border-b border-border/60 bg-sidebar md:shrink-0 md:flex-col md:items-stretch md:border-b-0 md:border-r md:border-border/60 md:sticky ${
-                withAccount ? 'md:top-0 md:h-dvh' : 'md:top-14 md:h-[calc(100dvh-3.5rem)]'
+            className={`flex w-full items-center border-b bg-sidebar md:shrink-0 md:flex-col md:items-stretch md:border-b-0 md:border-r md:sticky ${
+                withAccount ? 'md:top-0 md:h-dvh' : 'md:top-[var(--header-h)] md:h-[calc(100dvh-var(--header-h))]'
             }`}
             style={{ '--sidebar-width': desktopWidth } as React.CSSProperties}
         >
@@ -77,7 +60,7 @@ export const SidebarNav = memo(function SidebarNav({
                 {menuContent}
             </nav>
             {withAccount && (
-                <div className="shrink-0 border-l border-border/60 p-2 md:border-l-0 md:border-t md:p-3">
+                <div className="shrink-0 border-l p-2 md:border-l-0 md:border-t md:p-3">
                     <AccountMenu variant="sidebar" />
                 </div>
             )}

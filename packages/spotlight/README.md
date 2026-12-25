@@ -1,374 +1,250 @@
 # @ottabase/spotlight
 
-Lightweight spotlight/command palette component with dark mode support, background blur effects, and configurable
-search.
+Opens a search box over the page, from a key or a button, and goes where people pick. Reach for it when people should
+get to a page or an action without looking through menus.
 
-## Features
+For a list to type into inside a page, use `Command` from [`@ottabase/ui`](../ui/README.md).
 
-- **Lightweight** - Minimal dependencies, built on shadcn/ui Dialog
-- **Dark/Light Mode** - Automatic theme support via Tailwind
-- **CSS Effects** - Background blur and smooth animations
-- **Keyboard Shortcuts** - Configurable trigger keys (default: `/`)
-- **Configurable Search** - Custom search callback with debouncing
-- **Keyboard Navigation** - Arrow keys, Enter, Escape support
-- **Debounced Search** - Configurable debounce delay (default: 300ms)
-- **Request Cancellation** - AbortController support for API calls
-- **Loading States** - Built-in loading indicators with custom renderers
-- **Error Handling** - Error states with custom error renderers
-- **Event Callbacks** - onQueryChange, onResultSelect, onOpenChange hooks
-- **Production Ready** - TypeScript, error boundaries, cleanup, performance optimized
+## Install
 
-## Installation
+Every app made from the `web` template has it. It opens with Ctrl+K, Cmd+K or `/`, and finds the pages of the app, those
+of the admin, the blog's posts and a few actions. For another app:
 
 ```bash
-pnpm add @ottabase/spotlight
+pnpm --filter ./apps/my-app add "@ottabase/spotlight@workspace:*" "@ottabase/ui@workspace:*" \
+    @radix-ui/react-dialog @tabler/icons-react
 ```
 
-## Entry Points
+There, let Tailwind read the package, and put `SpotlightProvider` around the app:
 
-The package ships two entry points so consumers only pull in UI dependencies when they actually render UI:
-
-- `@ottabase/spotlight` — **pure**. Context, hooks and API helpers (`useSpotlight`, `useSpotlightSearch`,
-  `createApiSearchHandler`, `createApiSearchHandlerWithSignal`) plus all types. No UI dependencies.
-- `@ottabase/spotlight/react` — the **rendered** components (`SpotlightProvider`, `Spotlight`). These pull in the
-  optional peer dependencies `@ottabase/ui`, `@radix-ui/react-dialog` and `@tabler/icons-react`.
-
-Install the UI peers alongside the package when you render components:
-
-```bash
-pnpm add @ottabase/spotlight @ottabase/ui @radix-ui/react-dialog @tabler/icons-react
+```css
+/* src/styles/globals.css */
+@source '../../../../packages/spotlight/src';
 ```
-
-## Usage
-
-### Basic Usage
 
 ```tsx
 import { SpotlightProvider } from '@ottabase/spotlight/react';
+import type { ReactNode } from 'react';
 
-function App() {
-    return (
-        <SpotlightProvider>
-            <YourApp />
-        </SpotlightProvider>
+export const Providers = ({ children }: { children: ReactNode }) => (
+    <SpotlightProvider shortcuts={['mod+k', '/']}>{children}</SpotlightProvider>
+);
+```
+
+## Quick example
+
+Add entries from any component. They are there for as long as the component is:
+
+```tsx
+import { useSpotlightResults, type SpotlightResult } from '@ottabase/spotlight';
+import { useNavigate } from '@tanstack/react-router';
+import { useMemo } from 'react';
+
+export function ReportCommands() {
+    const navigate = useNavigate();
+    const entries = useMemo<SpotlightResult[]>(
+        () => [
+            {
+                id: 'reports',
+                label: 'Reports',
+                group: 'Pages',
+                keywords: ['numbers', 'export'],
+                suggested: true,
+                onSelect: () => void navigate({ to: '/reports' as never }),
+            },
+        ],
+        [navigate],
     );
+    useSpotlightResults('reports', entries);
+    return null;
 }
 ```
 
-### With API Search (Debounced & Abortable)
+Keep the list in `useMemo`, or it is added again on each render. Place the component inside the router, since it
+navigates. otta-web's own entries are in `src/components/CommandPalette.tsx`. A new admin page is in there by itself.
 
-#### Using Fetch API
+## Search on the server too
+
+Your entries answer at once. What a server finds is added under them when it arrives, and the row somebody is on stays
+where it is:
 
 ```tsx
-import { SpotlightProvider } from '@ottabase/spotlight/react';
+import { api } from '@/lib/api';
+import { useSpotlightSource, type SpotlightResult } from '@ottabase/spotlight';
+
+type Hit = { id: string; title: string; url: string };
+
+async function findOrders(query: string, signal?: AbortSignal): Promise<SpotlightResult[]> {
+    if (query.length < 2) return [];
+    const hits = await api<Hit[]>('/api/find', { params: { q: query }, signal });
+    return hits.map((hit) => ({
+        id: hit.id,
+        label: hit.title,
+        group: 'Orders',
+        onSelect: () => window.location.assign(hit.url),
+    }));
+}
+
+export function OrderSearch() {
+    useSpotlightSource('orders', findOrders);
+    return null;
+}
+```
+
+Keep the function outside the component, or in `useCallback`. One that fails is left out, and the rest is still shown.
+Outside a component, give the provider `alsoSearch={[findOrders]}`.
+
+## Search on the server alone
+
+```tsx
+import { api } from '@/lib/api';
 import type { SpotlightResult } from '@ottabase/spotlight';
-
-function App() {
-    const handleSearch = async (query: string, signal?: AbortSignal): Promise<SpotlightResult[]> => {
-        // AbortSignal automatically cancels previous requests
-        const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`, {
-            signal, // Pass abort signal to fetch
-        });
-
-        if (!response.ok) {
-            throw new Error('Search failed');
-        }
-
-        const data = await response.json();
-        return data.map((item: any) => ({
-            id: item.id,
-            label: item.title,
-            description: item.description,
-            keywords: item.tags,
-            onSelect: () => navigate(`/items/${item.id}`),
-        }));
-    };
-
-    return (
-        <SpotlightProvider
-            onSearch={handleSearch}
-            shortcuts={['/', 'mod+k']}
-            placeholder="Search pages..."
-            searchDebounceMs={300}
-            minQueryLength={2}
-            onQueryChange={(query) => console.log('Query changed:', query)}
-            onResultSelect={(result) => console.log('Selected:', result)}
-        >
-            <YourApp />
-        </SpotlightProvider>
-    );
-}
-```
-
-#### Using @ottabase/api Package
-
-```tsx
 import { SpotlightProvider } from '@ottabase/spotlight/react';
-import { createApiSearchHandler } from '@ottabase/spotlight';
-import { api } from '@ottabase/api';
-import { useRouter } from '@tanstack/react-router';
+import type { ReactNode } from 'react';
 
-function App() {
-    const router = useRouter();
+type Hit = { id: string; title: string; url: string };
 
-    // Use the helper function for easy integration
-    const handleSearch = createApiSearchHandler({
-        api,
-        endpoint: '/api/search',
-        transform: (item: { id: string; title: string; description?: string; tags?: string[] }) => ({
-            id: item.id,
-            label: item.title,
-            description: item.description,
-            keywords: item.tags,
-            onSelect: () => router.navigate({ to: `/items/${item.id}` }),
-        }),
-    });
-
-    return (
-        <SpotlightProvider
-            onSearch={handleSearch}
-            shortcuts={['/', 'mod+k']}
-            placeholder="Search pages..."
-            searchDebounceMs={300}
-            minQueryLength={2}
-        >
-            <YourApp />
-        </SpotlightProvider>
-    );
+async function search(query: string, signal?: AbortSignal): Promise<SpotlightResult[]> {
+    const hits = await api<Hit[]>('/api/find', { params: { q: query }, signal });
+    return hits.map((hit) => ({ id: hit.id, label: hit.title, onSelect: () => window.location.assign(hit.url) }));
 }
+
+export const Providers = ({ children }: { children: ReactNode }) => (
+    <SpotlightProvider onSearch={search} minQueryLength={2}>
+        {children}
+    </SpotlightProvider>
+);
 ```
 
-#### Using @ottabase/api with Full AbortSignal Support
+`/api/find` stands for a route of yours. `signal` stops a search when people type on. An error is shown in the box.
 
-```tsx
-import { SpotlightProvider } from '@ottabase/spotlight/react';
-import { createApiSearchHandlerWithSignal } from '@ottabase/spotlight';
+With `onSearch`, only its answers are shown. Your own entries stay in the list before anything is typed.
 
-function App() {
-    const handleSearch = createApiSearchHandlerWithSignal({
-        endpoint: '/api/search',
-        baseUrl: '/api',
-        getAuthToken: () => localStorage.getItem('token'),
-        transform: (item: { id: string; title: string }) => ({
-            id: item.id,
-            label: item.title,
-            onSelect: () => navigate(`/items/${item.id}`),
-        }),
-    });
-
-    return (
-        <SpotlightProvider onSearch={handleSearch}>
-            <YourApp />
-        </SpotlightProvider>
-    );
-}
-```
-
-#### Using Custom API Client with AbortSignal Support
-
-```tsx
-import { SpotlightProvider } from '@ottabase/spotlight/react';
-import type { SpotlightResult } from '@ottabase/spotlight';
-import { createApiClient } from '@ottabase/api';
-
-// Create API client with abort signal support
-const apiWithSignal = (signal?: AbortSignal) => {
-    const client = createApiClient({
-        baseUrl: '/api',
-        getAuthToken: () => localStorage.getItem('token'),
-    });
-
-    // Wrap the client to inject abort signal
-    return async <T,>(endpoint: string, options: any = {}) => {
-        return client<T>(endpoint, {
-            ...options,
-            // Note: The API client uses fetch internally, which respects AbortSignal
-            // We need to pass it through the fetch options
-        });
-    };
-};
-
-function App() {
-    const handleSearch = async (query: string, signal?: AbortSignal): Promise<SpotlightResult[]> => {
-        // Create a custom fetch wrapper that uses the signal
-        const customFetch = (url: string, options: RequestInit = {}) => {
-            return fetch(url, {
-                ...options,
-                signal, // Pass abort signal to fetch
-            });
-        };
-
-        // Use the API client with custom fetch
-        const response = await customFetch(`/api/search?q=${encodeURIComponent(query)}`);
-        const data = await response.json();
-
-        return data.map((item: any) => ({
-            id: item.id,
-            label: item.title,
-            onSelect: () => navigate(`/items/${item.id}`),
-        }));
-    };
-
-    return (
-        <SpotlightProvider onSearch={handleSearch}>
-            <YourApp />
-        </SpotlightProvider>
-    );
-}
-```
-
-### Using the Search Hook
-
-```tsx
-import { useSpotlightSearch } from '@ottabase/spotlight';
-
-function MyComponent() {
-    const { query, setQuery, results, isLoading, error } = useSpotlightSearch({
-        debounceMs: 300,
-        minQueryLength: 2,
-        onSearch: async (query, signal) => {
-            const response = await fetch(`/api/search?q=${query}`, { signal });
-            return response.json();
-        },
-        onError: (error) => console.error('Search error:', error),
-        onSuccess: (results) => console.log('Found', results.length, 'results'),
-    });
-
-    return (
-        <div>
-            <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search..." />
-            {isLoading && <div>Loading...</div>}
-            {error && <div>Error: {error.message}</div>}
-            <ul>
-                {results.map((result) => (
-                    <li key={result.id}>{result.label}</li>
-                ))}
-            </ul>
-        </div>
-    );
-}
-```
-
-### Programmatic Control
+## Open it from a button
 
 ```tsx
 import { useSpotlight } from '@ottabase/spotlight';
 
-function MyComponent() {
-    const { open, toggle, setOpen } = useSpotlight();
-
-    return <button onClick={toggle}>{open ? 'Close' : 'Open'} Spotlight</button>;
-}
-```
-
-### Custom Renderers (Loading, Empty, Error, Results)
-
-```tsx
-import { SpotlightProvider } from '@ottabase/spotlight/react';
-import type { SpotlightResult } from '@ottabase/spotlight';
-
-function App() {
-    const renderResult = (result: SpotlightResult, index: number, isSelected: boolean) => {
-        return (
-            <div className={cn('flex items-center gap-3 px-4 py-3', isSelected && 'bg-blue-500 text-white')}>
-                {result.icon}
-                <div>
-                    <h3 className="font-semibold">{result.label}</h3>
-                    {result.description && <p className="text-sm text-gray-500">{result.description}</p>}
-                </div>
-            </div>
-        );
-    };
-
-    const renderLoading = () => (
-        <div className="px-4 py-8 text-center">
-            <div className="animate-spin h-6 w-6 border-2 border-blue-500 border-t-transparent rounded-full mx-auto" />
-            <p className="mt-2 text-sm text-gray-500">Searching...</p>
-        </div>
-    );
-
-    const renderEmpty = () => (
-        <div className="px-4 py-8 text-center text-gray-500">No results found. Try a different search term.</div>
-    );
-
-    const renderError = (error: Error) => (
-        <div className="px-4 py-8 text-center text-red-500">
-            <p>Error: {error.message}</p>
-            <button onClick={() => window.location.reload()}>Retry</button>
-        </div>
-    );
-
+export function SearchButton() {
+    const { open, setOpen } = useSpotlight();
     return (
-        <SpotlightProvider
-            onSearch={handleSearch}
-            renderResult={renderResult}
-            renderLoading={renderLoading}
-            renderEmpty={renderEmpty}
-            renderError={renderError}
-        >
-            <YourApp />
-        </SpotlightProvider>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(true)}>
+            Search
+        </button>
     );
 }
 ```
 
-### With Default Results
+`toggle()` opens and closes it.
+
+## Change the keys
+
+In an app from the template, set them in `ottabase/ottabase.config.ts`:
+
+```typescript
+import { defineOttabaseConfig } from '@ottabase/config';
+
+export default defineOttabaseConfig({
+    appId: 'my-app',
+    appName: 'My App',
+    features: { spotlight: { enabled: true, shortcuts: ['mod+k', '/'] } },
+});
+```
+
+In the box, the arrow keys move, Enter picks and Escape closes. On a touch screen there is a "Cancel" button.
+
+A shortcut is one key, with `mod`, `shift` or `alt` before it: `mod+k`, `shift+/`, `alt+s`. `mod` is Cmd or Ctrl. A key
+alone does nothing while somebody types in a field. One with `mod` works there too, but not in rich text, where Cmd+K
+makes a link.
+
+## Draw it yourself
 
 ```tsx
 import { SpotlightProvider } from '@ottabase/spotlight/react';
-import type { SpotlightResult } from '@ottabase/spotlight';
+import type { ReactNode } from 'react';
 
-const defaultResults: SpotlightResult[] = [
-    { id: 'home', label: 'Home', onSelect: () => navigate('/') },
-    { id: 'settings', label: 'Settings', onSelect: () => navigate('/settings') },
+export const Providers = ({ children }: { children: ReactNode }) => (
+    <SpotlightProvider
+        renderResult={(result, _index, selected) => (
+            <div className={selected ? 'rounded-md bg-accent p-3' : 'p-3'}>{result.label}</div>
+        )}
+        renderEmpty={(query) => <p className="p-8 text-center">No {query} here. Try another word.</p>}
+    >
+        {children}
+    </SpotlightProvider>
+);
+```
+
+`renderLoading` and `renderError` replace the other two states.
+
+For a box of its own, with other entries, use `Spotlight` from `@ottabase/spotlight/react` with `open`, `onOpenChange`
+and `defaultResults`. It also takes `className` and `overlayClassName`.
+
+## Search a list of your own
+
+```typescript
+import { rankSpotlightResults, type SpotlightResult } from '@ottabase/spotlight';
+
+const entries: SpotlightResult[] = [
+    { id: 'cron', label: 'Scheduled tasks', keywords: ['cron'] },
+    { id: 'queue', label: 'Queues' },
 ];
-
-function App() {
-    return (
-        <SpotlightProvider defaultResults={defaultResults} onSearch={handleSearch}>
-            <YourApp />
-        </SpotlightProvider>
-    );
-}
+console.log(rankSpotlightResults(entries, 'cron')[0]?.label);
 ```
 
-## Configuration
+Each word must be found somewhere. The label counts most, then the keywords, then the description. Entries of a group
+stay together. For an empty query you get those that are `suggested`, or all if none is.
 
-### Props
+`useSpotlightSearch({ onSearch, debounceMs, minQueryLength, onError, onSuccess })` is the waiting, stopping and error
+handling for a field of your own. It gives `query`, `setQuery`, `results`, `isLoading`, `error` and `reset`.
 
-| Prop               | Type                                                                                       | Default                  | Description                                                                                           |
-| ------------------ | ------------------------------------------------------------------------------------------ | ------------------------ | ----------------------------------------------------------------------------------------------------- |
-| `enabled`          | `boolean`                                                                                  | `true`                   | Enable/disable spotlight                                                                              |
-| `shortcuts`        | `string[]`                                                                                 | `["/"]`                  | Shortcuts: `mod` (Cmd/Ctrl), `shift`, `alt` + one key, e.g. `shift+/`. Mod and Alt must match exactly |
-| `placeholder`      | `string`                                                                                   | `"Search..."`            | Input placeholder text                                                                                |
-| `emptyMessage`     | `string`                                                                                   | `"No results found"`     | Message when no results                                                                               |
-| `loadingMessage`   | `string`                                                                                   | `"Searching..."`         | Loading message                                                                                       |
-| `errorMessage`     | `string`                                                                                   | `"An error occurred..."` | Error message                                                                                         |
-| `onSearch`         | `(query: string, signal?: AbortSignal) => Promise<SpotlightResult[]> \| SpotlightResult[]` | -                        | Search function with abort support                                                                    |
-| `renderResult`     | `(result, index, isSelected) => ReactNode`                                                 | -                        | Custom result renderer                                                                                |
-| `renderLoading`    | `() => ReactNode`                                                                          | -                        | Custom loading renderer                                                                               |
-| `renderEmpty`      | `() => ReactNode`                                                                          | -                        | Custom empty state renderer                                                                           |
-| `renderError`      | `(error: Error) => ReactNode`                                                              | -                        | Custom error renderer                                                                                 |
-| `maxResults`       | `number`                                                                                   | `50`                     | Maximum results to display                                                                            |
-| `searchDebounceMs` | `number`                                                                                   | `300`                    | Debounce delay in milliseconds                                                                        |
-| `minQueryLength`   | `number`                                                                                   | `0`                      | Minimum query length to trigger search                                                                |
-| `onQueryChange`    | `(query: string) => void`                                                                  | -                        | Callback when query changes                                                                           |
-| `onResultSelect`   | `(result: SpotlightResult) => void`                                                        | -                        | Callback when result is selected                                                                      |
-| `onOpenChange`     | `(open: boolean) => void`                                                                  | -                        | Callback when spotlight opens/closes                                                                  |
-| `defaultResults`   | `SpotlightResult[]`                                                                        | `[]`                     | Results shown when query is empty                                                                     |
+## Reference
 
-### Keyboard Shortcuts Format
+### Entry points
 
-- `/` - Single key
-- `mod+k` - Modifier + key (Cmd/Ctrl + K)
-- `shift+/` - Shift + key
-- `alt+s` - Alt + key
+| Import                      | Holds                                                                                                                |
+| --------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `@ottabase/spotlight`       | `useSpotlight`, `useSpotlightResults`, `useSpotlightSource`, `useSpotlightSearch`, `rankSpotlightResults`, the types |
+| `@ottabase/spotlight/react` | `SpotlightProvider`, `Spotlight`. Needs `@ottabase/ui`, Radix Dialog and Tabler icons                                |
 
-## Styling
+### Fields of an entry
 
-The component uses Tailwind CSS and automatically adapts to dark/light mode via the `dark:` variant. The background blur
-effect uses `backdrop-blur-sm` with semi-transparent backgrounds.
+| Field          | Meaning                                                           |
+| -------------- | ----------------------------------------------------------------- |
+| `id`, `label`  | Required                                                          |
+| `onSelect`     | What happens when somebody picks it                               |
+| `description`  | More about it, beside the label                                   |
+| `keywords`     | Other words that find it                                          |
+| `group`        | The heading it is under                                           |
+| `suggested`    | Shown before anything is typed. If no entry has it, all are shown |
+| `fallback`     | Offered when nothing was found: a page to look on instead         |
+| `icon`, `hint` | Before the label, and a short word at the end of the row          |
 
-## License
+### Props of `SpotlightProvider`
 
-MIT
+| Prop                                                          | Meaning                                                                       | Default          |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------- | ---------------- |
+| `enabled`                                                     | Whether the keys open it. `useSpotlight` opens it in any case                 | `true`           |
+| `shortcuts`                                                   | The keys                                                                      | `['/']`          |
+| `defaultResults`                                              | Entries that are always there                                                 | None             |
+| `onSearch`                                                    | Searches somewhere else: `(query, signal)`                                    | The entries here |
+| `alsoSearch`                                                  | A list of searches whose answers are added to the entries here                | None             |
+| `searchDebounceMs`                                            | How long it waits after a key before it asks a server, in milliseconds        | 300              |
+| `minQueryLength`                                              | How much to type before it searches                                           | 0                |
+| `maxResults`                                                  | Rows at most                                                                  | 50               |
+| `placeholder`                                                 | The text in the empty field                                                   | "Search"         |
+| `emptyMessage`, `loadingMessage`, `errorMessage`              | The texts of the three states. The first can be a function of the typed words | In English       |
+| `renderResult`, `renderEmpty`, `renderLoading`, `renderError` | Draw a part yourself                                                          | None             |
+| `onQueryChange`                                               | Something was typed                                                           | None             |
+| `onResultSelect`                                              | An entry was picked                                                           | None             |
+| `onOpenChange`                                                | It was opened or closed, in whatever way                                      | None             |
+
+### Helpers for a search route
+
+`createApiSearchHandler({ api, endpoint, transform, params, queryParamName })` makes an `onSearch` from an API client.
+`createApiSearchHandlerWithSignal({ endpoint, transform, baseUrl, getAuthToken })` uses `fetch` instead of your client.
+Both stop a search that newer typing replaced, send the query as `q`, and expect a list as the answer.
+
+## Limits
+
+- `useSpotlight` throws outside the provider. `useSpotlightResults` and `useSpotlightSource` do nothing there.

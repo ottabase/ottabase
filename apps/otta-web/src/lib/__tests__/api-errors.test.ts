@@ -35,6 +35,15 @@ describe('reportApiError', () => {
         });
     });
 
+    it('adds no second notice to an error the page shows itself, whatever kind it is', () => {
+        const context = { meta: { errorPresentation: 'inline' } };
+        for (const status of [403, 404, 429, 500, 503]) {
+            reportApiError(new ApiError({ error: 'No', status }), context);
+        }
+        reportApiError(new Error('No'), context);
+        expect(toastError).not.toHaveBeenCalled();
+    });
+
     it('does not duplicate validation errors that forms present locally', () => {
         reportApiError(
             new ApiError({

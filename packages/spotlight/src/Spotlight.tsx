@@ -1,45 +1,101 @@
-import { cn, Dialog, DialogOverlay, DialogTitle } from '@ottabase/ui';
+import { cn, Dialog, DialogOverlay, DialogTitle, Kbd } from '@ottabase/ui';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { IconAlertCircle, IconSearch, IconX } from '@tabler/icons-react';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import type { SpotlightProps, SpotlightResult } from './types';
+import React, { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { rankSpotlightResults } from './rank';
+import type { SpotlightProps, SpotlightResult, SpotlightSearch } from './types';
 
-const DEFAULT_RESULTS: SpotlightResult[] = [
-    { id: 'home', label: 'Home', onSelect: () => console.log('Home') },
-    { id: 'about', label: 'About us', onSelect: () => console.log('About') },
-    { id: 'contacts', label: 'Contacts', onSelect: () => console.log('Contacts') },
-    { id: 'blog', label: 'Blog', onSelect: () => console.log('Blog') },
-    { id: 'careers', label: 'Careers', onSelect: () => console.log('Careers') },
-    { id: 'terms', label: 'Terms of service', onSelect: () => console.log('Terms') },
-];
+const NONE: SpotlightResult[] = [];
+const NO_SOURCES: SpotlightSearch[] = [];
 
-function defaultRenderResult(result: SpotlightResult, index: number, isSelected: boolean) {
+function defaultRenderResult(result: SpotlightResult, _index: number, isSelected: boolean) {
     return (
         <div
             className={cn(
-                'flex items-center gap-3 px-4 py-3 cursor-pointer transition-colors duration-75',
+                'flex min-h-10 cursor-pointer items-center gap-3 rounded-md px-3 py-2 text-foreground',
                 isSelected && 'bg-accent text-accent-foreground',
             )}
         >
-            {result.icon && <div className="flex-shrink-0">{result.icon}</div>}
-            <div className="flex-1 min-w-0">
-                <div className="font-medium text-sm">{result.label}</div>
+            {result.icon && (
+                <span
+                    className={cn(
+                        'flex size-5 shrink-0 items-center justify-center text-muted-foreground [&_svg]:size-[18px]',
+                        isSelected && 'text-accent-foreground',
+                    )}
+                >
+                    {result.icon}
+                </span>
+            )}
+            <span className="flex min-w-0 flex-1 items-baseline gap-2.5">
+                <span className="shrink-0 text-sm font-medium">{result.label}</span>
                 {result.description && (
-                    <div className="text-xs text-muted-foreground mt-0.5 truncate">{result.description}</div>
+                    <span className="truncate text-[0.8125rem] text-muted-foreground">{result.description}</span>
                 )}
-            </div>
+            </span>
+            {result.hint && <span className="shrink-0 text-xs text-muted-foreground">{result.hint}</span>}
         </div>
     );
+}
+
+/** What a search somewhere else answered, and to which words. */
+interface Answer {
+    query: string;
+    results: SpotlightResult[];
+}
+
+/**
+ * Asks after the typing stops, one question at a time: newer words stop the one that is out. Until the next answer is
+ * here, what still fits of the last one stays, so rows do not blink while somebody types.
+ */
+function useAnswer(
+    ask: ((query: string, signal: AbortSignal) => Promise<SpotlightResult[]>) | undefined,
+    query: string,
+    wait: number,
+) {
+    const [answer, setAnswer] = useState<Answer | null>(null);
+    const [error, setError] = useState<Error | null>(null);
+
+    useEffect(() => {
+        setError(null);
+        if (!ask || !query) {
+            setAnswer(null);
+            return;
+        }
+        const stop = new AbortController();
+        const timer = setTimeout(() => {
+            ask(query, stop.signal).then(
+                (results) => {
+                    if (!stop.signal.aborted) setAnswer({ query, results });
+                },
+                (problem: unknown) => {
+                    if (stop.signal.aborted) return;
+                    setError(problem instanceof Error ? problem : new Error(String(problem)));
+                },
+            );
+        }, wait);
+        return () => {
+            clearTimeout(timer);
+            stop.abort();
+        };
+    }, [ask, query, wait]);
+
+    const fresh = answer?.query === query;
+    const results = useMemo(
+        () => (!answer ? NONE : fresh ? answer.results : rankSpotlightResults(answer.results, query)),
+        [answer, fresh, query],
+    );
+    return { results, waiting: Boolean(ask && query) && !error && !fresh, error };
 }
 
 export function Spotlight({
     open: openProp,
     onOpenChange,
-    placeholder = 'Search...',
-    emptyMessage = 'No results found',
-    loadingMessage = 'Searching...',
-    errorMessage = 'An error occurred while searching',
+    placeholder = 'Search',
+    emptyMessage = (query) => `Nothing called “${query}”`,
+    loadingMessage = 'Searching',
+    errorMessage = 'The search did not work. Try again in a moment.',
     onSearch,
+    alsoSearch = NO_SOURCES,
     renderResult = defaultRenderResult,
     renderLoading,
     renderEmpty,
@@ -49,318 +105,280 @@ export function Spotlight({
     minQueryLength = 0,
     onQueryChange,
     onResultSelect,
-    defaultResults = [],
+    defaultResults = NONE,
     className,
     overlayClassName,
 }: SpotlightProps) {
     const [internalOpen, setInternalOpen] = useState(false);
-    const [query, setQuery] = useState('');
-    const [results, setResults] = useState<SpotlightResult[]>(defaultResults);
-    const [selectedIndex, setSelectedIndex] = useState(0);
-    const [isLoading, setIsLoading] = useState(false);
-    const [error, setError] = useState<Error | null>(null);
+    const [typed, setTyped] = useState('');
+    /** The row somebody moved to. Rows that arrive later do not take it away. */
+    const [picked, setPicked] = useState<string | null>(null);
+    const listId = useId();
     const inputRef = useRef<HTMLInputElement>(null);
     const resultsRef = useRef<HTMLDivElement>(null);
-    const abortControllerRef = useRef<AbortController | null>(null);
-    const defaultResultsRef = useRef(defaultResults);
     const onQueryChangeRef = useRef(onQueryChange);
-    const onResultSelectRef = useRef(onResultSelect);
-
-    // Keep refs in sync
-    useEffect(() => {
-        defaultResultsRef.current = defaultResults;
-        onQueryChangeRef.current = onQueryChange;
-        onResultSelectRef.current = onResultSelect;
-    }, [defaultResults, onQueryChange, onResultSelect]);
+    onQueryChangeRef.current = onQueryChange;
 
     const open = openProp ?? internalOpen;
     const setOpen = useCallback(
         (value: boolean) => {
-            if (onOpenChange) {
-                onOpenChange(value);
-            } else {
-                setInternalOpen(value);
-            }
+            if (onOpenChange) onOpenChange(value);
+            else setInternalOpen(value);
         },
         [onOpenChange],
     );
 
-    // Search handler with abort controller support
-    const performSearch = useCallback(
-        async (searchQuery: string) => {
-            // Cancel previous request if exists
-            if (abortControllerRef.current) {
-                abortControllerRef.current.abort();
-            }
+    const query = typed.trim();
+    const asked = open && query.length >= Math.max(1, minQueryLength) ? query : '';
 
-            const trimmedQuery = searchQuery.trim();
+    // Entries at hand are the index: answered at once, and again when more of them arrive
+    const own = useMemo(() => {
+        if (query && (onSearch || !asked)) return NONE;
+        return rankSpotlightResults(defaultResults, query, maxResults);
+    }, [defaultResults, query, asked, onSearch, maxResults]);
 
-            // Handle empty query - use defaultResults from ref to avoid dependency
-            if (!trimmedQuery) {
-                const defaults = defaultResultsRef.current;
-                setResults(defaults);
-                setSelectedIndex(defaults.length > 0 ? 0 : -1);
-                setError(null);
-                setIsLoading(false);
-                return;
-            }
+    const instead = useMemo(
+        () =>
+            onSearch
+                ? async (words: string, signal: AbortSignal) => (await onSearch(words, signal)) ?? NONE
+                : undefined,
+        [onSearch],
+    );
+    // One that fails is left out: what is at hand is still an answer
+    const beside = useMemo(
+        () =>
+            alsoSearch.length > 0
+                ? async (words: string, signal: AbortSignal) =>
+                      (
+                          await Promise.all(
+                              alsoSearch
+                                  .map(async (search) => search(words, signal))
+                                  .map((one) => one.catch(() => NONE)),
+                          )
+                      ).flat()
+                : undefined,
+        [alsoSearch],
+    );
+    const answered = useAnswer(instead, asked, searchDebounceMs);
+    const more = useAnswer(beside, asked, searchDebounceMs);
+    const error = answered.error;
 
-            // Check minimum query length
-            if (trimmedQuery.length < minQueryLength) {
-                setResults([]);
-                setSelectedIndex(-1);
-                setError(null);
-                setIsLoading(false);
-                return;
-            }
-
-            // Create new abort controller for this request
-            const abortController = new AbortController();
-            abortControllerRef.current = abortController;
-
-            setIsLoading(true);
-            setError(null);
-
-            try {
-                let searchResults: SpotlightResult[] = [];
-
-                if (onSearch) {
-                    const fetchedResults = await onSearch(trimmedQuery, abortController.signal);
-
-                    if (abortController.signal.aborted) return;
-
-                    searchResults = Array.isArray(fetchedResults) ? fetchedResults : [];
-                } else {
-                    // Default search logic
-                    const lowerQuery = trimmedQuery.toLowerCase();
-                    searchResults = DEFAULT_RESULTS.filter((result) => {
-                        const matchesLabel = result.label.toLowerCase().includes(lowerQuery);
-                        const matchesKeywords =
-                            result.keywords?.some((keyword) => keyword.toLowerCase().includes(lowerQuery)) ?? false;
-                        return matchesLabel || matchesKeywords;
-                    });
-                }
-
-                if (abortController.signal.aborted) return;
-
-                const limitedResults = searchResults.slice(0, maxResults);
-                setResults(limitedResults);
-                setSelectedIndex(limitedResults.length > 0 ? 0 : -1);
-            } catch (err) {
-                if (abortController.signal.aborted) return;
-
-                const error = err instanceof Error ? err : new Error(String(err));
-                console.error('Spotlight search error:', error);
-                setError(error);
-                setResults([]);
-                setSelectedIndex(-1);
-            } finally {
-                if (!abortController.signal.aborted) {
-                    setIsLoading(false);
-                }
-            }
-        },
-        [onSearch, maxResults, minQueryLength],
+    const found = useMemo(() => {
+        const rows = [...own, ...answered.results].slice(0, maxResults);
+        const known = new Set(rows.map((row) => row.id));
+        return [...rows, ...more.results.filter((row) => !known.has(row.id))];
+    }, [own, answered.results, more.results, maxResults]);
+    const waiting = answered.waiting || (found.length === 0 && more.waiting);
+    const nothing = !waiting && !error && asked !== '' && found.length === 0;
+    // Where to look instead, for somebody who found nothing
+    const results = useMemo(
+        () => (nothing ? defaultResults.filter((result) => result.fallback) : waiting || error ? NONE : found),
+        [nothing, waiting, error, found, defaultResults],
     );
 
-    // Debounced search with cleanup
+    const at = results.findIndex((result) => result.id === picked);
+    const selectedIndex = at >= 0 ? at : results.length > 0 ? 0 : -1;
+    const select = (index: number) => setPicked(results[index]?.id ?? null);
+
     useEffect(() => {
-        // If query is empty and we have default results, show them immediately
-        if (!query.trim() && defaultResultsRef.current.length > 0) {
-            setResults(defaultResultsRef.current);
-            setSelectedIndex(defaultResultsRef.current.length > 0 ? 0 : -1);
-            setError(null);
-            setIsLoading(false);
-            onQueryChangeRef.current?.(query);
-            return;
-        }
+        setPicked(null);
+        onQueryChangeRef.current?.(typed);
+    }, [typed]);
 
-        onQueryChangeRef.current?.(query);
-
-        const timer = setTimeout(() => {
-            performSearch(query);
-        }, searchDebounceMs);
-
-        return () => {
-            clearTimeout(timer);
-            if (abortControllerRef.current) {
-                abortControllerRef.current.abort();
-            }
-        };
-    }, [query, searchDebounceMs, performSearch]);
-
-    // Reset when opening/closing
-    useEffect(() => {
-        if (open) {
-            setQuery('');
-            setError(null);
-            // Set default results only if provided
-            if (defaultResults.length > 0) {
-                setResults(defaultResults);
-                setSelectedIndex(0);
-            } else {
-                setResults([]);
-                setSelectedIndex(-1);
-            }
-            // Focus input after dialog animation
-            setTimeout(() => {
-                inputRef.current?.focus();
-            }, 100);
-        } else {
-            // Cleanup on close
-            if (abortControllerRef.current) {
-                abortControllerRef.current.abort();
-            }
-            setQuery('');
-            setError(null);
-        }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+    // Before it is painted: the panel never opens on the last visit's words
+    useLayoutEffect(() => {
+        if (open) setTyped('');
     }, [open]);
 
-    // Keyboard navigation
-    const handleKeyDown = useCallback(
-        (e: React.KeyboardEvent) => {
-            switch (e.key) {
-                case 'ArrowDown':
-                    e.preventDefault();
-                    setSelectedIndex((prev) => Math.min(prev + 1, results.length - 1));
-                    break;
-                case 'ArrowUp':
-                    e.preventDefault();
-                    setSelectedIndex((prev) => Math.max(prev - 1, -1));
-                    break;
-                case 'Enter':
-                    e.preventDefault();
-                    if (selectedIndex >= 0 && results[selectedIndex]) {
-                        const selectedResult = results[selectedIndex];
-                        onResultSelectRef.current?.(selectedResult);
-                        selectedResult.onSelect?.();
-                        setOpen(false);
-                    }
-                    break;
-                case 'Escape':
-                    e.preventDefault();
-                    setOpen(false);
-                    break;
-            }
-        },
-        [results, selectedIndex, setOpen],
-    );
+    const run = (result: SpotlightResult) => {
+        onResultSelect?.(result);
+        result.onSelect?.();
+        setOpen(false);
+    };
 
-    // Scroll selected item into view
-    useEffect(() => {
-        if (selectedIndex >= 0 && resultsRef.current) {
-            const selectedElement = resultsRef.current.querySelector(`[data-index="${selectedIndex}"]`) as HTMLElement;
-            if (selectedElement) {
-                selectedElement.scrollIntoView({
-                    block: 'nearest',
-                    behavior: 'smooth',
-                });
-            }
+    const handleKeyDown = (event: React.KeyboardEvent) => {
+        // The other controls in the panel keep their own keys: Enter on "Clear search" clears
+        if (event.target !== inputRef.current || event.nativeEvent.isComposing) return;
+        if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+            event.preventDefault();
+            // The list wraps: down from the last row is the first, up from the first is the last.
+            const step = event.key === 'ArrowDown' ? 1 : -1;
+            if (results.length) select((selectedIndex + step + results.length) % results.length);
+        } else if (event.key === 'Enter') {
+            event.preventDefault();
+            if (results[selectedIndex]) run(results[selectedIndex]);
         }
+    };
+
+    useEffect(() => {
+        const row = resultsRef.current?.querySelector(`[data-index="${selectedIndex}"]`);
+        // The first row brings its group's name along
+        if (selectedIndex === 0) resultsRef.current?.scrollTo?.({ top: 0 });
+        else row?.scrollIntoView?.({ block: 'nearest' });
     }, [selectedIndex]);
 
-    const handleResultClick = useCallback(
-        (result: SpotlightResult) => {
-            onResultSelectRef.current?.(result);
-            result.onSelect?.();
-            setOpen(false);
-        },
-        [setOpen],
-    );
+    const emptyText = typeof emptyMessage === 'function' ? emptyMessage(query) : emptyMessage;
 
     return (
         <Dialog open={open} onOpenChange={setOpen}>
             <DialogPrimitive.Portal>
-                <DialogOverlay
-                    className={cn(
-                        'bg-overlay/40 backdrop-blur-xs supports-[backdrop-filter]:bg-overlay/30',
-                        overlayClassName,
-                    )}
-                />
+                <DialogOverlay className={cn('bg-overlay/40', overlayClassName)} />
                 <DialogPrimitive.Content
                     className={cn(
-                        'fixed left-[50%] top-[10%] z-50 w-full max-w-2xl translate-x-[-50%] translate-y-0 p-0 gap-0 overflow-hidden',
-                        'bg-popover text-popover-foreground backdrop-blur-md dark:bg-popover/95 dark:supports-[backdrop-filter]:bg-popover/80',
-                        'border shadow-lg rounded-lg',
+                        'fixed left-[50%] top-[12vh] z-50 w-[calc(100%-2rem)] max-w-[40rem] translate-x-[-50%] translate-y-0 gap-0 overflow-hidden p-0',
+                        // On a phone the keyboard takes the lower half: the panel starts at the top of the window
+                        'max-sm:top-3 max-sm:w-[calc(100%-1.5rem)]',
+                        'rounded-xl border bg-popover text-popover-foreground shadow-xl',
                         'data-[state=open]:animate-in data-[state=closed]:animate-out',
                         'data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0',
                         'data-[state=closed]:zoom-out-98 data-[state=open]:zoom-in-98',
-                        'data-[state=closed]:slide-out-to-bottom-2 data-[state=open]:slide-in-from-bottom-2',
-                        'duration-100',
+                        'data-[state=closed]:slide-out-to-top-2 data-[state=open]:slide-in-from-top-2',
+                        'duration-fast ease-theme',
                         className,
                     )}
                     onKeyDown={handleKeyDown}
+                    onOpenAutoFocus={(event) => {
+                        event.preventDefault();
+                        inputRef.current?.focus();
+                    }}
+                    aria-describedby={undefined}
                 >
                     <DialogTitle className="sr-only">Search</DialogTitle>
-                    {/* Search Input */}
-                    <div className="flex items-center gap-3 border-b px-4 py-3">
-                        <IconSearch className="h-5 w-5 text-muted-foreground flex-shrink-0" />
+                    <div className="flex h-14 items-center gap-3 border-b px-4 has-[input:focus-visible]:border-input">
+                        <IconSearch className="size-5 shrink-0 text-muted-foreground" />
                         <input
                             ref={inputRef}
                             type="text"
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
+                            inputMode="search"
+                            enterKeyHint="go"
+                            autoComplete="off"
+                            spellCheck={false}
+                            value={typed}
+                            onChange={(event) => setTyped(event.target.value)}
                             placeholder={placeholder}
-                            className="flex-1 bg-transparent outline-hidden text-sm placeholder:text-muted-foreground"
-                            autoFocus
+                            className="min-w-0 flex-1 bg-transparent text-base outline-hidden placeholder:text-faint-foreground"
+                            role="combobox"
+                            aria-expanded={results.length > 0}
+                            aria-controls={results.length > 0 ? listId : undefined}
+                            aria-activedescendant={selectedIndex >= 0 ? `${listId}-${selectedIndex}` : undefined}
+                            aria-autocomplete="list"
+                            aria-label={placeholder}
                         />
-                        {query && (
+                        {typed ? (
                             <button
                                 type="button"
-                                onClick={() => setQuery('')}
-                                className="text-muted-foreground hover:text-foreground transition-colors duration-75"
+                                onClick={() => {
+                                    setTyped('');
+                                    inputRef.current?.focus();
+                                }}
+                                className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition duration-fast ease-theme hover:bg-muted hover:text-foreground"
                                 aria-label="Clear search"
                             >
-                                <IconX className="h-4 w-4" />
+                                <IconX className="size-4" />
                             </button>
+                        ) : (
+                            <Kbd live="Escape" className="pointer-coarse:hidden">
+                                Esc
+                            </Kbd>
+                        )}
+                        {/* A finger has no Escape key */}
+                        <button
+                            type="button"
+                            onClick={() => setOpen(false)}
+                            className="-mr-2 hidden h-11 shrink-0 items-center rounded-md px-2 text-sm font-medium text-accent-foreground pointer-coarse:flex"
+                        >
+                            Cancel
+                        </button>
+                    </div>
+
+                    {/* Read out when the typing stops; what is on screen is in the list below */}
+                    <div role="status" className="sr-only">
+                        {asked &&
+                            !error &&
+                            (waiting ? loadingMessage : nothing ? emptyText : `${results.length} found`)}
+                    </div>
+
+                    <div
+                        ref={resultsRef}
+                        className="max-h-[min(26rem,60vh)] overflow-y-auto overflow-x-hidden overscroll-contain max-sm:max-h-[60dvh]"
+                    >
+                        {error ? (
+                            (renderError?.(error) ?? (
+                                <p
+                                    role="alert"
+                                    className="flex items-center justify-center gap-2 px-4 py-10 text-sm text-destructive-text"
+                                >
+                                    <IconAlertCircle className="size-4 shrink-0" />
+                                    {errorMessage}
+                                </p>
+                            ))
+                        ) : waiting ? (
+                            (renderLoading?.() ?? (
+                                <p aria-hidden="true" className="px-4 py-10 text-center text-sm text-muted-foreground">
+                                    {loadingMessage}
+                                </p>
+                            ))
+                        ) : (
+                            <>
+                                {nothing &&
+                                    (renderEmpty?.(query) ?? (
+                                        <p
+                                            aria-hidden="true"
+                                            className={cn(
+                                                'text-pretty px-5 text-sm text-muted-foreground [overflow-wrap:anywhere]',
+                                                results.length > 0 ? 'border-b py-4' : 'py-10 text-center',
+                                            )}
+                                        >
+                                            {emptyText}
+                                        </p>
+                                    ))}
+                                {results.length > 0 && (
+                                    <div id={listId} role="listbox" aria-label="Results" className="p-2">
+                                        {results.map((result, index) => (
+                                            <Fragment key={result.id}>
+                                                {!nothing &&
+                                                    result.group &&
+                                                    result.group !== results[index - 1]?.group && (
+                                                        <div
+                                                            role="presentation"
+                                                            className="px-3 pb-1 pt-3 text-xs font-medium text-muted-foreground first:pt-1"
+                                                        >
+                                                            {result.group}
+                                                        </div>
+                                                    )}
+                                                <div
+                                                    id={`${listId}-${index}`}
+                                                    role="option"
+                                                    aria-selected={index === selectedIndex}
+                                                    data-index={index}
+                                                    onClick={() => run(result)}
+                                                    // Move, not enter: a list that scrolls under a resting pointer keeps its selection
+                                                    onMouseMove={() => index !== selectedIndex && select(index)}
+                                                >
+                                                    {renderResult(result, index, index === selectedIndex)}
+                                                </div>
+                                            </Fragment>
+                                        ))}
+                                    </div>
+                                )}
+                            </>
                         )}
                     </div>
 
-                    {/* Results */}
-                    <div ref={resultsRef} className="max-h-[400px] overflow-y-auto overflow-x-hidden">
-                        {error ? (
-                            renderError ? (
-                                renderError(error)
-                            ) : (
-                                <div className="px-4 py-8 text-center text-sm text-destructive">
-                                    <div className="flex items-center justify-center gap-2">
-                                        <IconAlertCircle className="h-4 w-4" />
-                                        <span>{errorMessage}</span>
-                                    </div>
-                                </div>
-                            )
-                        ) : isLoading ? (
-                            renderLoading ? (
-                                renderLoading()
-                            ) : (
-                                <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-                                    {loadingMessage}
-                                </div>
-                            )
-                        ) : results.length === 0 ? (
-                            renderEmpty ? (
-                                renderEmpty()
-                            ) : (
-                                <div className="px-4 py-8 text-center text-sm text-muted-foreground">
-                                    {emptyMessage}
-                                </div>
-                            )
-                        ) : (
-                            <div className="py-2">
-                                {results.map((result, index) => (
-                                    <div
-                                        key={result.id}
-                                        data-index={index}
-                                        onClick={() => handleResultClick(result)}
-                                        onMouseEnter={() => setSelectedIndex(index)}
-                                    >
-                                        {renderResult(result, index, index === selectedIndex)}
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </div>
+                    {results.length > 0 && (
+                        <div
+                            aria-hidden="true"
+                            className="hidden items-center gap-4 border-t bg-muted px-4 py-2 text-xs text-muted-foreground sm:flex pointer-coarse:hidden"
+                        >
+                            <span className="flex items-center gap-1.5">
+                                <Kbd live="ArrowUp">↑</Kbd>
+                                <Kbd live="ArrowDown">↓</Kbd> to move
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                                <Kbd live="Enter">↵</Kbd> to open
+                            </span>
+                        </div>
+                    )}
                 </DialogPrimitive.Content>
             </DialogPrimitive.Portal>
         </Dialog>

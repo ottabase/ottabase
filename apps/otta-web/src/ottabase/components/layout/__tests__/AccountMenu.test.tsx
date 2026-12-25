@@ -184,13 +184,13 @@ describe('AccountMenu', () => {
         mockDemoMode.enabled = false; // otta:only demo
     });
 
-    it('shows login and sign up when not authenticated', () => {
+    it('shows sign in and create account when not authenticated', () => {
         mockSession.isAuthenticated = false;
 
         render(<AccountMenu />);
 
-        expect(screen.getByRole('link', { name: /Login/ })).toBeInTheDocument();
-        expect(screen.getByRole('link', { name: 'Sign up' })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: /Sign in/ })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Create account' })).toBeInTheDocument();
         expect(screen.queryByTestId('account-menu')).not.toBeInTheDocument();
     });
 
@@ -199,7 +199,7 @@ describe('AccountMenu', () => {
 
         const menu = screen.getByRole('menu');
         expect(within(menu).getByRole('link', { name: 'Profile' })).toHaveAttribute('href', '/profile');
-        expect(within(menu).getByRole('link', { name: 'Media Library' })).toHaveAttribute('href', '/media-library');
+        expect(within(menu).getByRole('link', { name: 'Your files' })).toHaveAttribute('href', '/media-library');
         expect(within(menu).getByRole('link', { name: 'Referrals' })).toHaveAttribute('href', '/referrals');
     });
 
@@ -209,7 +209,7 @@ describe('AccountMenu', () => {
         const labels = within(screen.getByRole('menu'))
             .getAllByRole('link')
             .map((link) => link.textContent);
-        expect(labels).toEqual(['Profile', 'Security', 'Sessions', 'Media Library', 'Referrals', 'Billing']);
+        expect(labels).toEqual(['Profile', 'Security', 'Sessions', 'Your files', 'Referrals', 'Billing']);
     });
 
     // otta:begin demo
@@ -223,12 +223,12 @@ describe('AccountMenu', () => {
     });
     // otta:end demo
 
-    it('offers a visitor Login from the sidebar and the floating button', () => {
+    it('offers a visitor a way to sign in from the sidebar and the floating button', () => {
         mockSession.isAuthenticated = false;
 
         for (const variant of ['sidebar', 'floating'] as const) {
             const { unmount } = render(<AccountMenu variant={variant} />);
-            expect(screen.getByRole('link', { name: /Login/ })).toHaveAttribute('href', '/login');
+            expect(screen.getByRole('link', { name: /Sign in/ })).toHaveAttribute('href', '/login');
             expect(screen.queryByTestId('account-menu')).not.toBeInTheDocument();
             unmount();
         }
@@ -249,8 +249,8 @@ describe('AccountMenu', () => {
         fireEvent.click(within(nav).getByRole('link', { name: 'Billing' }));
         expect(onNavigate).toHaveBeenCalledTimes(1);
 
-        fireEvent.click(within(nav).getByRole('button', { name: 'Log out' }));
-        fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Log out' }));
+        fireEvent.click(within(nav).getByRole('button', { name: 'Sign out' }));
+        fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Sign out' }));
         expect(mockSession.logout).toHaveBeenCalledTimes(1);
         expect(onNavigate).toHaveBeenCalledTimes(2);
         expect(mockNavigate).toHaveBeenCalledWith({ to: '/' });
@@ -258,7 +258,7 @@ describe('AccountMenu', () => {
 
     it('gates Studio on posts:update and Admin on admin access', () => {
         render(<AccountMenu />);
-        expect(screen.queryByRole('link', { name: 'Blog Studio' })).not.toBeInTheDocument(); // otta:only ottablog
+        expect(screen.queryByRole('link', { name: 'Studio' })).not.toBeInTheDocument(); // otta:only ottablog
         expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument();
     });
 
@@ -267,7 +267,7 @@ describe('AccountMenu', () => {
 
         render(<AccountMenu />);
 
-        expect(screen.getByRole('link', { name: 'Blog Studio' })).toHaveAttribute('href', '/studio'); // otta:only ottablog
+        expect(screen.getByRole('link', { name: 'Studio' })).toHaveAttribute('href', '/studio'); // otta:only ottablog
         expect(screen.getByRole('link', { name: 'Admin' })).toHaveAttribute('href', '/admin');
     });
 
@@ -276,10 +276,10 @@ describe('AccountMenu', () => {
 
         expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
 
-        fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
 
         expect(screen.getByRole('alertdialog')).toBeInTheDocument();
-        expect(screen.getByRole('heading', { name: 'Log out?' })).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Sign out?' })).toBeInTheDocument();
         expect(mockSession.logout).not.toHaveBeenCalled();
         expect(mockNavigate).not.toHaveBeenCalled();
     });
@@ -287,7 +287,7 @@ describe('AccountMenu', () => {
     it('closes the dialog without logging out when cancelled', () => {
         render(<AccountMenu />);
 
-        fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
         fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
         expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
@@ -298,8 +298,8 @@ describe('AccountMenu', () => {
     it('logs out and redirects home after confirmation', () => {
         render(<AccountMenu />);
 
-        fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }));
-        fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Log out' }));
+        fireEvent.click(screen.getByRole('menuitem', { name: 'Sign out' }));
+        fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Sign out' }));
 
         expect(mockSession.logout).toHaveBeenCalledTimes(1);
         expect(mockNavigate).toHaveBeenCalledWith({ to: '/' });

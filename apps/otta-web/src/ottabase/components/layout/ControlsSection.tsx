@@ -1,5 +1,6 @@
 import { LanguageSwitcher } from '@/components/LanguageSwitcher';
 import { OrganizationSwitcher } from '@/components/OrganizationSwitcher';
+import { useAppBrand } from '@/hooks/useAppBrand';
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/auth';
 import { i18nConfig } from '@/ottabase/config/i18n.config';
@@ -38,18 +39,46 @@ function useOrganizationSelection() {
     return { currentOrgId, setOrganization };
 }
 
-export function ControlsSection() {
+/** Which organization you are working in. In the header from md up; on a phone it is in the menu (`MenuControls`). */
+export function WorkspaceSwitcher({ compact }: { compact?: boolean }) {
     const { isAuthenticated } = useSession();
     const { currentOrgId, setOrganization } = useOrganizationSelection();
+    if (!isAuthenticated) return null;
+    return <OrganizationSwitcher currentOrgId={currentOrgId} onOrgChange={setOrganization} compact={compact} />;
+}
 
+/** The same controls at the foot of the phone menu, with their words: what a narrow header has no room for is here. */
+export function MenuControls() {
+    const { canSwitchScheme } = useAppBrand();
     return (
-        <div className="flex items-center gap-1">
-            <DarkModeToggle type="button" title="Toggle dark/light mode" />
-            {/* Language is the least urgent control — it yields first on narrow headers */}
+        <div className="flex flex-col gap-2 border-t p-3 md:hidden">
+            <div className="empty:hidden [&_button]:w-full">
+                <WorkspaceSwitcher />
+            </div>
+            <div className="flex items-center justify-between">
+                <LanguageSwitcher languages={i18nConfig.enabledLanguages} />
+                {canSwitchScheme && <DarkModeToggle type="button" />}
+            </div>
+        </div>
+    );
+}
+
+export function ControlsSection() {
+    const { canSwitchScheme } = useAppBrand();
+    return (
+        <div className="flex items-center gap-0.5">
+            {/* Each yields its place on a narrow header (BrandHeaders names the container) and is in the phone menu too */}
+            {canSwitchScheme && (
+                <span className="inline-flex @max-[20rem]/header:hidden">
+                    <DarkModeToggle type="button" />
+                </span>
+            )}
             <span className="hidden sm:inline-flex">
                 <LanguageSwitcher languages={i18nConfig.enabledLanguages} showLabel={false} />
             </span>
-            {isAuthenticated && <OrganizationSwitcher currentOrgId={currentOrgId} onOrgChange={setOrganization} />}
+            <span className="hidden md:inline-flex">
+                <WorkspaceSwitcher compact />
+            </span>
         </div>
     );
 }

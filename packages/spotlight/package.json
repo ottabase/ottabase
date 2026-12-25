@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/spotlight",
     "version": "1.0.0",
-    "description": "Lightweight spotlight/command palette component with dark mode support",
+    "description": "The command palette.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

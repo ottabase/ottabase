@@ -1,40 +1,30 @@
 import { render, screen } from '@testing-library/react';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+const at = vi.hoisted(() => ({ pathname: '/no-such-page' }));
+
+vi.mock('@/hooks/useAppBrand', () => ({ useAppBrand: () => ({ name: 'Test App' }) }));
 vi.mock('@tanstack/react-router', () => ({
-    Link: ({ to, children, ...props }: any) => (
+    useLocation: () => ({ pathname: at.pathname }),
+    Link: ({ to, children, params: _params, ...props }: any) => (
         <a href={to} {...props}>
             {children}
         </a>
     ),
 }));
 
-vi.mock('@ottabase/ui', () => ({
-    Button: ({ children, asChild, variant, ...props }: any) => (
-        <button data-variant={variant} {...props}>
-            {children}
-        </button>
-    ),
-}));
-
-vi.mock('@tabler/icons-react', () => ({
-    IconHome: () => <span data-testid="icon-home" />,
-    IconMapPinOff: () => <span data-testid="icon-map-pin-off" />,
-}));
-
 import { NotFoundPage } from '../NotFoundPage';
 
 describe('NotFoundPage', () => {
-    it('renders 404 heading and message', () => {
-        render(<NotFoundPage />);
-        expect(screen.getByText('404')).toBeInTheDocument();
-        expect(screen.getByRole('heading', { name: /page not found/i })).toBeInTheDocument();
-        expect(screen.getByText(/the page you're looking for doesn't exist or has been moved/i)).toBeInTheDocument();
+    beforeEach(() => {
+        at.pathname = '/no-such-page';
     });
 
-    it('renders icon', () => {
+    it('says the page is missing and which address was asked for', () => {
         render(<NotFoundPage />);
-        expect(screen.getByTestId('icon-map-pin-off')).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: /page not found/i })).toBeInTheDocument();
+        expect(screen.getByText('/no-such-page')).toBeInTheDocument();
+        expect(document.title).toBe('Page not found | Test App');
     });
 
     it('renders Back home link pointing to /', () => {
@@ -45,11 +35,20 @@ describe('NotFoundPage', () => {
         expect(screen.getByText('Back home')).toBeInTheDocument();
     });
 
+    // otta:begin demo
     it('renders Docs link pointing to docs', () => {
         render(<NotFoundPage />);
         const docsLink = screen.getByTestId('link-docs');
         expect(docsLink).toBeInTheDocument();
         expect(docsLink.getAttribute('href')).toMatch(/\/docs/);
-        expect(screen.getByText('Docs')).toBeInTheDocument();
+        expect(screen.getByText('Open the docs')).toBeInTheDocument();
+    });
+    // otta:end demo
+
+    it('leads back to the front of the area it happened in', () => {
+        at.pathname = '/admin/no-such-page';
+        render(<NotFoundPage />);
+        expect(screen.getByRole('link', { name: 'Admin overview' })).toHaveAttribute('href', '/admin');
+        expect(screen.queryByTestId('link-back-home')).toBeNull();
     });
 });

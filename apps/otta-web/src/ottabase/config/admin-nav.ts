@@ -85,6 +85,11 @@ export interface AdminNavItem {
     requiresMediaLibrary?: boolean;
     /** A Premium Package's page: the sidebar entry carries a lock. */
     premium?: boolean;
+    /**
+     * This page is a tab of the page at that address: the sidebar shows the page, and the palette, the overview and the
+     * sidebar's filter still find the tab by its name.
+     */
+    tabOf?: string;
 }
 
 /** A package's admin page (its client descriptor), as a nav item. */
@@ -136,8 +141,8 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
         icon: Eye,
         items: [
             {
-                title: 'System Readiness',
-                description: 'Every setting, binding and health check this deployment reads, and what is missing.',
+                title: 'System readiness',
+                description: 'What is set, what is missing, what fails',
                 href: '/admin/infrastructure/readiness',
                 icon: Activity,
             },
@@ -151,7 +156,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
             // otta:begin ottalanding
             {
                 title: 'Landing site',
-                description: 'Edit the public marketing site: its theme, pages and sections.',
+                description: 'The public site, page by page',
                 href: '/admin/content/landing',
                 icon: LayoutTemplate,
                 requiresPackage: 'ottalanding',
@@ -160,7 +165,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
             // otta:begin ottablog
             {
                 title: 'Posts',
-                description: 'Create and manage blog posts, changelogs, docs, and announcements.',
+                description: 'Articles, thoughts, journals and news',
                 href: '/admin/content/blog',
                 icon: FileText,
                 scope: 'org',
@@ -168,23 +173,24 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
             },
             {
                 title: 'Changelog',
-                description: 'Publish product changelog entries.',
+                description: 'What changed, told to the people using it',
                 href: '/admin/content/changelog',
                 icon: Megaphone,
                 scope: 'org',
                 requiresPackage: 'ottablog',
             },
             {
-                title: 'Content settings',
-                description: 'Content theme, renderer plugins, languages and demo content.',
+                title: 'Blog settings',
+                description: 'Its theme, languages and plugins',
                 href: '/admin/content/blog/settings',
+                tabOf: '/admin/content/blog',
                 icon: Settings,
                 requiresPackage: 'ottablog',
             },
             // otta:end ottablog
             {
-                title: 'Media Library',
-                description: 'Browse uploads with previews, metadata, and direct links.',
+                title: 'Media library',
+                description: 'Every upload, with its details',
                 href: '/admin/content/media',
                 icon: ImageIcon,
                 scope: 'org',
@@ -199,14 +205,14 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
         items: [
             {
                 title: 'Analytics',
-                description: 'Page views, shortlink clicks, and referral conversions from Analytics Engine.',
+                description: 'Views, clicks and where they came from',
                 href: '/admin/growth/analytics',
                 icon: BarChart3,
             },
             // otta:begin shortlinks
             {
                 title: 'Shortlinks',
-                description: 'Create and manage short URLs with edge click tracking.',
+                description: 'Short addresses that count their clicks',
                 href: '/admin/growth/shortlinks',
                 icon: Link2,
                 requiresPackage: 'shortlinks',
@@ -215,8 +221,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
             // otta:begin ottaai
             {
                 title: 'AI providers',
-                description:
-                    'Connect your own AI provider keys, see which key each feature actually resolves to, and diagnose why.',
+                description: 'Whose key each AI feature uses',
                 href: '/admin/growth/ai-providers',
                 icon: Sparkles,
                 scope: 'org',
@@ -227,7 +232,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
                 // Always listed, even with nothing installed: it is the control plane for paid
                 // add-ons, and an operator handed a license key needs somewhere to put it.
                 title: 'Premium packages',
-                description: 'License status for paid add-ons, and where to activate a key.',
+                description: 'Licenses, and where to enter a key',
                 href: '/admin/growth/premium',
                 icon: Gem,
             },
@@ -240,53 +245,51 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
         items: [
             {
                 title: 'CrudHub',
-                description: 'Browse, search and edit any model that opted in, with its own fields and actions.',
+                description: 'Browse and edit any model',
                 href: '/admin/crudhub',
                 icon: Table2,
                 scope: 'org',
             },
             {
                 title: 'Database',
-                description: 'Browse and manage database tables and records.',
+                description: 'Tables and rows, as they are',
                 href: '/admin/infrastructure/database',
                 icon: Database,
             },
             {
                 title: 'Migrations',
-                description: 'Schema status, migration history, and table initialization.',
+                description: 'Bring the database up to the code',
                 href: '/admin/infrastructure/migrations',
                 icon: RefreshCw,
             },
             {
                 title: 'Queues',
-                description: 'Background job queues, processing stats, and failed jobs.',
+                description: 'Background jobs, and the ones that failed',
                 href: '/admin/infrastructure/queues',
                 icon: Layers,
             },
             {
-                title: 'Cron',
-                description: 'DB-driven scheduled tasks with run history.',
+                title: 'Scheduled tasks',
+                description: 'What runs on a clock, and when next',
                 href: '/admin/infrastructure/cron',
                 icon: Clock,
             },
             {
-                title: 'Dev Mail',
-                description:
-                    'Locally captured emails (magic links, resets, queue sends), and the mail a public demo held back.',
+                title: 'Dev mail',
+                description: 'Mail caught before it left',
                 href: '/admin/infrastructure/dev-mail',
                 icon: Inbox,
             },
             {
                 title: 'Email',
-                description: 'Provider status and test-send to verify email delivery.',
+                description: 'Who sends the mail, and a test',
                 href: '/admin/infrastructure/email',
                 icon: Mail,
             },
             // otta:begin ottaai
             {
-                title: 'AI Gateway',
-                description:
-                    'OttaAI deployment: Cloudflare AI Gateway, dials, tasks, secret presence, and spend guards.',
+                title: 'AI gateway',
+                description: 'Models, limits and spend',
                 href: '/admin/infrastructure/ai',
                 icon: Sparkles,
                 requiresPackage: 'ottaai',
@@ -301,20 +304,20 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
         items: [
             {
                 title: 'Users',
-                description: 'View and manage all users, assign roles, and control org access.',
+                description: 'Everyone with an account',
                 href: '/admin/access/users',
                 icon: Users,
             },
             {
                 title: 'Organizations',
-                description: 'Manage multi-tenant organizations, members, and settings.',
+                description: 'Workspaces, members and invitations',
                 href: '/admin/access/organizations',
                 icon: Building2,
                 scope: 'org',
             },
             {
-                title: 'Roles & Permissions',
-                description: 'Manage RBAC roles and the permissions matrix.',
+                title: 'Roles and permissions',
+                description: 'Who may do what',
                 href: '/admin/access/rbac',
                 icon: UserCog,
             },
@@ -326,21 +329,21 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
         icon: Shield,
         items: [
             {
-                title: 'Audit Logs',
-                description: 'Search audit logs for security and compliance tracking.',
+                title: 'Audit log',
+                description: 'Who did what, and when',
                 href: '/admin/security/audit',
                 icon: FileText,
                 scope: 'org',
             },
             {
-                title: 'Row-Level Security',
-                description: 'Inspect tenant isolation policies and verify RLS enforcement.',
+                title: 'Row-level security',
+                description: 'Prove that customers stay apart',
                 href: '/admin/security/rls',
                 icon: ShieldCheck,
             },
             {
-                title: 'Kill Switches',
-                description: 'Configure global read-only mode or full lockdown.',
+                title: 'Kill switches',
+                description: 'Read-only or closed, in one move',
                 href: '/admin/security/kill-switches',
                 icon: Power,
             },
@@ -352,20 +355,20 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
         icon: Palette,
         items: [
             {
-                title: 'Brand Kits',
-                description: 'Theme, layout, typography, and design tokens with real-time preview.',
+                title: 'Brand kits',
+                description: 'Colour, type and shape for the whole app',
                 href: '/admin/appearance/brand-kits',
                 icon: Layout,
             },
             {
                 title: 'Layouts',
-                description: 'Map routes to layouts (sidebar, topbar, drawer, minimal).',
+                description: 'Which frame each address gets',
                 href: '/admin/appearance/layouts',
                 icon: Layers,
             },
             {
                 title: 'Menus',
-                description: 'Define navigation menus (sidebar, header, footer, mobile).',
+                description: 'What the navigation offers',
                 href: '/admin/appearance/menus',
                 icon: IconMenu2,
             },

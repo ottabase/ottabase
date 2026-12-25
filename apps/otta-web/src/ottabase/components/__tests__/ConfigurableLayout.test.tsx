@@ -12,7 +12,7 @@ const mockUseLocation = vi.fn().mockReturnValue({ pathname: '/' });
 const mockUseNavigate = vi.fn().mockReturnValue(vi.fn());
 
 vi.mock('@tanstack/react-router', () => ({
-    Link: ({ to, children, className, onClick, ...props }: any) => (
+    Link: ({ to, children, className, onClick, activeOptions: _match, ...props }: any) => (
         <a href={to} className={className} onClick={onClick} data-testid={`link-${to}`} {...props}>
             {children}
         </a>
@@ -37,6 +37,8 @@ vi.mock('@/lib/auth', () => ({
 }));
 
 // Mock components used inside the layout
+// The header's palette button needs the palette's provider; it is covered by the spotlight package.
+vi.mock('@/components/CommandPalette', () => ({ CommandPaletteTrigger: () => null }));
 vi.mock('@/components/LanguageSwitcher', () => ({
     LanguageSwitcher: () => <div data-testid="language-switcher" />,
 }));
@@ -68,7 +70,17 @@ vi.mock('@ottabase/ui', async () => {
         SheetContent,
         SheetTitle,
         SheetTrigger,
+        // Without a width every link fits, as in the real one
+        OverflowList: ({ items, renderItem }: any) => (
+            <div>
+                {items.map((item: unknown, index: number) => (
+                    <div key={index}>{renderItem(item, index)}</div>
+                ))}
+            </div>
+        ),
         useLocalStorage: () => [undefined, vi.fn()],
+        GlideMarker: () => null,
+        useGlide: () => ({ current: null }),
         cn: (...inputs: unknown[]) => inputs.filter(Boolean).join(' '),
         buttonVariants: () => '',
         AlertDialog: ({ children }: any) => <div data-testid="alert-dialog">{children}</div>,
@@ -115,6 +127,7 @@ vi.mock('@/lib/report-problem', () => ({
 }));
 
 vi.mock('lucide-react', () => ({
+    ArrowUp: () => null,
     ChevronsUpDown: () => null,
     Images: () => null,
     MonitorSmartphone: () => null,
@@ -182,6 +195,34 @@ describe('ConfigurableLayout', () => {
         mockUseLocation.mockReturnValue({ pathname: '/' });
     });
 
+    describe('skip link', () => {
+        const skip = () => {
+            const link = screen.getByRole('link', { name: 'Skip to content' });
+            // The first stop on the page, so one press of Tab finds it
+            expect(document.querySelector('a, button')).toBe(link);
+            fireEvent.click(link);
+        };
+
+        it('takes the keyboard past the header to the page', () => {
+            setLayout({ header: 'topbar' });
+            renderLayout();
+            skip();
+            expect(document.activeElement).toBe(screen.getByRole('main'));
+        });
+
+        it('takes it past the rail as well, where the page has one', () => {
+            setLayout({ header: 'topbar' });
+            render(
+                <ConfigurableLayout config={layout as LayoutConfig}>
+                    <aside>a rail with fifty links</aside>
+                    <div data-slot="section-sheet">the page</div>
+                </ConfigurableLayout>,
+            );
+            skip();
+            expect(document.activeElement).toBe(screen.getByText('the page'));
+        });
+    });
+
     // =======================================================================
     // Header variants
     // =======================================================================
@@ -190,11 +231,11 @@ describe('ConfigurableLayout', () => {
         it('renders topbar header with app name', () => {
             setLayout({ header: 'topbar' });
             renderLayout();
-            expect(screen.getByText('Test App')).toBeTruthy();
+            expect(within(document.querySelector('header')!).getByText('Test App')).toBeTruthy();
         });
 
-        it('renders the configured meta.tagline beside the app name, not a framework name', () => {
-            setLayout({ header: 'topbar' });
+        it('renders the configured meta.tagline in the footer, not a framework name', () => {
+            setLayout({ header: 'topbar', footer: true });
             renderLayout();
             expect(screen.getByText('Test Tagline')).toBeTruthy();
             expect(screen.queryByText('TanStack')).toBeNull();
@@ -203,16 +244,17 @@ describe('ConfigurableLayout', () => {
         it('renders topbar header with navigation when navigation is topbar', () => {
             setLayout({ header: 'topbar', navigation: 'topbar' });
             renderLayout();
+            const header = within(document.querySelector('header')!);
             // "/" link appears twice: logo link + nav "Home" link
-            expect(screen.getAllByTestId('link-/').length).toBeGreaterThanOrEqual(2);
-            expect(screen.getByTestId('link-/blog')).toBeTruthy(); // otta:only ottablog
-            expect(screen.getByTestId('link-/demo')).toBeTruthy(); // otta:only demo
+            expect(header.getAllByTestId('link-/').length).toBeGreaterThanOrEqual(2);
+            expect(header.getByTestId('link-/blog')).toBeTruthy(); // otta:only ottablog
+            expect(header.getByTestId('link-/demo')).toBeTruthy(); // otta:only demo
         });
 
         it('renders minimal header', () => {
             setLayout({ header: 'minimal', navigation: 'topbar' });
             renderLayout();
-            expect(screen.getByText('Test App')).toBeTruthy();
+            expect(within(document.querySelector('header')!).getByText('Test App')).toBeTruthy();
         });
 
         it('renders no header when header is none', () => {
@@ -238,10 +280,11 @@ describe('ConfigurableLayout', () => {
         it('sidebar contains nav links', () => {
             setLayout({ navigation: 'sidebar' });
             renderLayout();
-            // Sidebar links present: the public ones only ("/" is the logo link and the Home link)
-            expect(screen.getAllByTestId('link-/').length).toBeGreaterThanOrEqual(1);
-            expect(screen.getByTestId('link-/blog')).toBeTruthy(); // otta:only ottablog
-            expect(screen.getByTestId('link-/changelog')).toBeTruthy(); // otta:only ottablog
+            const sidebar = within(document.querySelector('aside')!);
+            // Sidebar links present: the public ones only
+            expect(sidebar.getByTestId('link-/')).toBeTruthy();
+            expect(sidebar.getByTestId('link-/blog')).toBeTruthy(); // otta:only ottablog
+            expect(sidebar.getByTestId('link-/changelog')).toBeTruthy(); // otta:only ottablog
         });
 
         it('renders drawer trigger for drawer navigation', () => {
@@ -266,13 +309,13 @@ describe('ConfigurableLayout', () => {
         it('renders footer when footer is true', () => {
             setLayout({ footer: true });
             renderLayout();
-            expect(screen.getByText('Built with Ottabase')).toBeTruthy();
+            expect(screen.getByText(/built with Ottabase/i)).toBeTruthy();
         });
 
         it('does not render footer when footer is false', () => {
             setLayout({ footer: false });
             renderLayout();
-            expect(screen.queryByText('Built with Ottabase')).toBeNull();
+            expect(screen.queryByText(/built with Ottabase/i)).toBeNull();
         });
     });
 
@@ -388,7 +431,7 @@ describe('ConfigurableLayout', () => {
             layout = null;
             renderLayout();
             // Should still render with topbar header default
-            expect(screen.getByText('Test App')).toBeTruthy();
+            expect(within(document.querySelector('header')!).getByText('Test App')).toBeTruthy();
             expect(screen.getByTestId('outlet')).toBeTruthy();
         });
     });
@@ -429,20 +472,22 @@ describe('ConfigurableLayout', () => {
             signIn();
             setLayout({ header: 'none', navigation: 'drawer' });
             renderLayout();
-            fireEvent.click(screen.getByTitle('Open menu'));
-            const drawer = screen.getByRole('dialog', { name: 'Navigation Menu' });
+            fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
+            const drawer = screen.getByRole('dialog', { name: 'Menu' });
             const account = within(drawer).getByRole('navigation', { name: 'Account' });
             expect(within(account).getByTestId('link-/profile')).toBeTruthy();
             expect(within(account).getByTestId('link-/referrals')).toBeTruthy();
-            expect(within(account).getByText('Log out')).toBeTruthy();
+            expect(within(account).getByText('Sign out')).toBeTruthy();
         });
 
         it('keeps the drawer to the nav when the header holds the account menu', () => {
             signIn();
             setLayout({ header: 'topbar', navigation: 'drawer' });
             renderLayout();
-            fireEvent.click(screen.getByTitle('Open menu'));
-            const drawer = screen.getByRole('dialog', { name: 'Navigation Menu' });
+            fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
+            const drawer = screen.getByRole('dialog', { name: 'Menu' });
+            // What does not fit in a phone's header is here instead
+            expect(within(drawer).getByTestId('org-switcher')).toBeTruthy();
             expect(within(drawer).queryByRole('navigation', { name: 'Account' })).toBeNull();
         });
 

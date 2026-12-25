@@ -1,21 +1,18 @@
-/**
- * Organization Switcher
- *
- * Dropdown to switch between organizations
- * GitHub-like minimal UI with dark mode support
- */
-
 import { useOrganizations } from '@/hooks/useRBAC';
 import { isPlatformAdmin, useSession } from '@/lib/auth';
 import { PLATFORM_ORG_SENTINEL } from '@ottabase/config';
 import {
     Button,
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuLabel,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
+    cn,
+    Command,
+    CommandGroup,
+    CommandInput,
+    CommandItem,
+    CommandList,
+    Popover,
+    PopoverContent,
+    PopoverTrigger,
+    Skeleton,
 } from '@ottabase/ui';
 import { useNavigate } from '@tanstack/react-router';
 import { Building2, Check, ChevronsUpDown, Globe, Plus, Settings } from 'lucide-react';
@@ -24,136 +21,156 @@ import { useState } from 'react';
 interface OrganizationSwitcherProps {
     currentOrgId?: string;
     onOrgChange?: (orgId: string) => void;
+    /** In a header: the icon alone until there is room for the name. */
+    compact?: boolean;
 }
 
-export function OrganizationSwitcher({ currentOrgId, onOrgChange }: OrganizationSwitcherProps) {
+/** With fewer than this the list is read faster than it is searched. */
+const SEARCH_FROM = 7;
+
+/** Which organization you are working in, and the way into another. */
+export function OrganizationSwitcher({ currentOrgId, onOrgChange, compact }: OrganizationSwitcherProps) {
     const navigate = useNavigate();
     const { data: orgs = [], isLoading } = useOrganizations();
     const { user } = useSession();
-    const [isOpen, setIsOpen] = useState(false);
+    const [open, setOpen] = useState(false);
+    const [search, setSearch] = useState('');
 
-    // Platform admins can act in PLATFORM scope (organizationId NULL server-side):
-    // author/manage the platform's own blog and other platform-owned rows.
-    const showPlatformScope = isPlatformAdmin(user);
-    const inPlatformScope = currentOrgId === PLATFORM_ORG_SENTINEL;
+    // Platform admins can act in PLATFORM scope (organizationId NULL server-side): author and manage the platform's own
+    // blog and other platform-owned rows.
+    const showPlatform = isPlatformAdmin(user);
+    const onPlatform = currentOrgId === PLATFORM_ORG_SENTINEL;
+    const current = orgs.find((org) => org.id === currentOrgId);
+    const label = onPlatform ? 'Platform' : (current?.name ?? 'Choose an organization');
 
-    const currentOrg = orgs.find((org) => org.id === currentOrgId);
-    const triggerLabel = inPlatformScope ? 'Platform' : currentOrg?.name || 'Select org...';
+    // By name only: the ids that keep two alike apart would match almost any search
+    const wanted = search.trim().toLowerCase();
+    const matches = (name: string) => name.toLowerCase().includes(wanted);
+    const shownOrgs = orgs.filter((org) => matches(org.name));
+    const platformShown = showPlatform && matches('Platform');
+    const searchable = orgs.length >= SEARCH_FROM;
 
-    const handleSelect = (orgId: string) => {
-        if (onOrgChange) {
-            onOrgChange(orgId);
-        } else {
-            // Default behavior: navigate to org page
-            navigate({ to: `/admin/access/organizations/${orgId}/members` });
-        }
-        setIsOpen(false);
+    const go = (to: string) => {
+        setOpen(false);
+        void navigate({ to });
     };
-
-    const handleCreateNew = () => {
-        navigate({ to: '/admin/access/organizations/new' });
-        setIsOpen(false);
-    };
-
-    const handleOpenSettings = (orgId: string) => {
-        navigate({ to: `/admin/access/organizations/${orgId}/settings` });
-        setIsOpen(false);
+    const choose = (orgId: string) => {
+        if (!onOrgChange) return go(`/admin/access/organizations/${orgId}/members`);
+        setOpen(false);
+        onOrgChange(orgId);
     };
 
     if (isLoading) {
         return (
-            <Button variant="outline" size="sm" disabled className="w-auto justify-between px-2 sm:w-[200px] sm:px-3">
-                <div className="flex items-center gap-2">
-                    <Building2 className="h-4 w-4" />
-                    <span className="hidden text-sm sm:inline">Loading...</span>
-                </div>
+            <Button variant="ghost" size="sm" disabled className="px-2.5">
+                <Building2 />
+                <Skeleton className={cn('h-3 w-24', compact && 'max-lg:hidden')} />
+                <span className="sr-only">Loading organizations</span>
             </Button>
         );
     }
 
-    if (orgs.length === 0) {
+    if (orgs.length === 0 && !showPlatform) {
         return (
-            <Button variant="outline" size="sm" className="gap-2" onClick={handleCreateNew}>
-                <Plus className="h-4 w-4" />
-                <span className="text-sm">Create Organization</span>
+            <Button variant="outline" size="sm" onClick={() => go('/admin/access/organizations/new')}>
+                <Plus className="draw-line" />
+                New organization
             </Button>
         );
     }
 
     return (
-        <DropdownMenu open={isOpen} onOpenChange={setIsOpen}>
-            <DropdownMenuTrigger asChild>
-                {/* Narrow headers get the icon-only trigger; the org name returns from sm up */}
+        <Popover
+            open={open}
+            onOpenChange={(next) => {
+                setOpen(next);
+                if (next) setSearch('');
+            }}
+        >
+            <PopoverTrigger asChild>
                 <Button
-                    variant="outline"
+                    variant="ghost"
+                    size="sm"
                     role="combobox"
-                    aria-expanded={isOpen}
-                    aria-label={`Organization: ${triggerLabel}`}
-                    title={triggerLabel}
-                    className="w-auto justify-between px-2 sm:w-[200px] sm:px-3"
+                    aria-expanded={open}
+                    aria-label={`Organization: ${label}`}
+                    className="max-w-full justify-start gap-2 px-2.5 md:max-w-[12rem]"
                 >
-                    <div className="flex items-center gap-2 overflow-hidden">
-                        {inPlatformScope ? (
-                            <Globe className="h-4 w-4 flex-shrink-0" />
-                        ) : (
-                            <Building2 className="h-4 w-4 flex-shrink-0" />
-                        )}
-                        <span className="hidden truncate text-sm sm:inline">{triggerLabel}</span>
-                    </div>
-                    <ChevronsUpDown className="ml-1 h-4 w-4 shrink-0 opacity-50 sm:ml-2" />
+                    {onPlatform ? <Globe className="draw-line" /> : <Building2 className="draw-line" />}
+                    <span className={cn('truncate', compact && 'max-lg:hidden')}>{label}</span>
+                    <ChevronsUpDown
+                        className={cn('ml-auto size-3.5 text-faint-foreground', compact && 'max-lg:hidden')}
+                    />
                 </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" className="w-[240px]">
-                {showPlatformScope && (
-                    <>
-                        <DropdownMenuLabel className="text-xs text-muted-foreground">Platform</DropdownMenuLabel>
-                        <DropdownMenuItem
-                            onClick={() => handleSelect(PLATFORM_ORG_SENTINEL)}
-                            className="flex items-center gap-2 cursor-pointer"
-                        >
-                            <Globe className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-                            <span className="truncate flex-1">Platform</span>
-                            {inPlatformScope && <Check className="h-4 w-4 flex-shrink-0" />}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                    </>
-                )}
-                <DropdownMenuLabel className="text-xs text-muted-foreground">Your Organizations</DropdownMenuLabel>
-                {orgs.map((org) => (
-                    <DropdownMenuItem
-                        key={org.id}
-                        onClick={() => handleSelect(org.id)}
-                        className="flex items-center justify-between gap-2 cursor-pointer"
-                    >
-                        <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
-                            <Building2 className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-                            <span className="truncate flex-1">{org.name}</span>
-                            {currentOrgId === org.id && <Check className="h-4 w-4 flex-shrink-0" />}
-                        </div>
-                        <div className="ml-1 flex flex-shrink-0 items-center gap-1 border-l border-border/70 pl-2">
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                className="h-6 w-6 rounded-sm border border-transparent text-muted-foreground hover:border-border hover:bg-accent hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
-                                aria-label={`Open settings for ${org.name}`}
-                                onClick={(event) => {
-                                    event.preventDefault();
-                                    event.stopPropagation();
-                                    handleOpenSettings(org.id);
-                                }}
+            </PopoverTrigger>
+            <PopoverContent align="end" aria-label="Organizations" className="w-72 p-0">
+                {/* Filtered here, not by the list: its own filter would move the two actions above the matches */}
+                <Command shouldFilter={false} loop defaultValue={currentOrgId ?? PLATFORM_ORG_SENTINEL}>
+                    {/* It has the keyboard: the arrows go through everything below. A short list needs no search, so there
+                        it is out of sight and takes no text. */}
+                    <div className={cn(!searchable && 'sr-only')}>
+                        <CommandInput
+                            placeholder="Find an organization"
+                            aria-label={searchable ? 'Find an organization' : 'Choose with the arrow keys'}
+                            value={search}
+                            onValueChange={(value) => searchable && setSearch(value)}
+                            readOnly={!searchable}
+                        />
+                    </div>
+                    <CommandList className="max-h-[min(26rem,60vh)]">
+                        {platformShown && (
+                            <CommandGroup>
+                                <CommandItem
+                                    value={PLATFORM_ORG_SENTINEL}
+                                    onSelect={() => choose(PLATFORM_ORG_SENTINEL)}
+                                >
+                                    <Globe className="draw-line" />
+                                    <span className="flex-1">Platform</span>
+                                    {onPlatform && <Check className="draw-in text-primary" aria-label="Current" />}
+                                </CommandItem>
+                            </CommandGroup>
+                        )}
+                        {shownOrgs.length > 0 && (
+                            <CommandGroup heading="Organizations">
+                                {shownOrgs.map((org) => (
+                                    // Two organizations may share a name; the id keeps them apart
+                                    <CommandItem key={org.id} value={org.id} onSelect={() => choose(org.id)}>
+                                        <Building2 className="draw-line" />
+                                        <span className="min-w-0 flex-1 truncate">{org.name}</span>
+                                        {org.id === currentOrgId && (
+                                            <Check className="draw-in text-primary" aria-label="Current" />
+                                        )}
+                                    </CommandItem>
+                                ))}
+                            </CommandGroup>
+                        )}
+                        {!platformShown && shownOrgs.length === 0 && (
+                            <p role="status" className="py-6 text-center text-sm text-muted-foreground">
+                                No organization by that name
+                            </p>
+                        )}
+                        {/* The way on stays at the foot while a long list runs behind it */}
+                        <CommandGroup className="sticky bottom-0 border-t bg-popover">
+                            {current && (
+                                <CommandItem
+                                    value="organization-settings"
+                                    onSelect={() => go(`/admin/access/organizations/${current.id}/settings`)}
+                                >
+                                    <Settings className="draw-line" />
+                                    <span className="min-w-0 truncate">Settings of {current.name}</span>
+                                </CommandItem>
+                            )}
+                            <CommandItem
+                                value="new-organization"
+                                onSelect={() => go('/admin/access/organizations/new')}
                             >
-                                <Settings className="h-3.5 w-3.5" />
-                            </Button>
-                        </div>
-                    </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                <DropdownMenuItem onClick={handleCreateNew} className="cursor-pointer">
-                    <Plus className="mr-2 h-4 w-4" />
-                    <span>Create Organization</span>
-                </DropdownMenuItem>
-            </DropdownMenuContent>
-        </DropdownMenu>
+                                <Plus className="draw-line" />
+                                New organization
+                            </CommandItem>
+                        </CommandGroup>
+                    </CommandList>
+                </Command>
+            </PopoverContent>
+        </Popover>
     );
 }

@@ -15,7 +15,7 @@ const NAV_LINKS_ALL: NavLink[] = [
     { to: '/demo', label: 'Demo' }, // otta:only demo
     { to: '/docs', label: 'Docs' }, // otta:only demo
     { to: '/blog', label: 'Blog' }, // otta:only ottablog
-    { to: '/changelog', label: "What's New" }, // otta:only ottablog
+    { to: '/changelog', label: "What's new" }, // otta:only ottablog
 ];
 
 const PACKAGE_ROUTE_MAP: Partial<Record<string, keyof typeof PACKAGES_ENABLED>> = {

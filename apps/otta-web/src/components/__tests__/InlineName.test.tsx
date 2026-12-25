@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { InlineName } from '../InlineName';
 
@@ -24,6 +24,23 @@ describe('InlineName', () => {
         fireEvent.change(input, { target: { value: 'Phone' } });
         fireEvent.blur(input);
         expect(onSave).toHaveBeenCalledWith('Phone');
+    });
+
+    it('opens again with what was typed when the save fails, and a second try works', async () => {
+        const save = vi.fn().mockRejectedValueOnce(new Error('500')).mockResolvedValue(undefined);
+        const { onSave, input } = edit(save);
+        fireEvent.change(input, { target: { value: 'Phone' } });
+        await act(async () => {
+            fireEvent.keyDown(input, { key: 'Enter' });
+        });
+        const again = screen.getByRole('textbox', { name: 'Passkey name' }) as HTMLInputElement;
+        expect(again.value).toBe('Phone');
+        await act(async () => {
+            fireEvent.keyDown(again, { key: 'Enter' });
+        });
+        expect(onSave).toHaveBeenCalledTimes(2);
+        expect(onSave).toHaveBeenLastCalledWith('Phone');
+        expect(screen.queryByRole('textbox')).toBeNull();
     });
 
     it('puts the old name back on Escape', () => {

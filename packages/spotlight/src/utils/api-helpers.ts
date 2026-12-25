@@ -17,6 +17,7 @@ export type ApiFunction = {
             body?: unknown;
             headers?: Record<string, string>;
             skipAuth?: boolean;
+            signal?: AbortSignal;
             timeout?: number;
         },
     ): Promise<T>;
@@ -69,10 +70,8 @@ export function createApiSearchHandler<T = unknown>({
                 params: {
                     [queryParamName]: query,
                     ...params,
-                },
-                // Note: @ottabase/api uses fetch internally which respects AbortSignal
-                // However, the current API client doesn't expose signal directly.
-                // For full abort support, use fetch directly or extend the API client.
+                }, // A search that newer typing replaced is stopped
+                signal,
             });
 
             return results.map(transform);

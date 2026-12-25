@@ -15,6 +15,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   neutrals, Sora headings, 12px cards and a real elevation scale, in `verdant.json`, the engine defaults, `ui.css`, the
   bootstrap pages and the operator page alike. All-caps micro-labels are gone across the app and the package screens.
   See `docs/DESIGN_SYSTEM.md`.
+    - **The command palette finds things.** It used to answer with six placeholder entries that did nothing. It now
+      searches the app's pages, the person's own pages, every admin page they may open, the demos and a few actions
+      (Ctrl K, ⌘K or `/`, and a search button in the header). `@ottabase/spotlight` gained `useSpotlightResults`,
+      groups, suggestions and ranking; shortcuts with `mod` also work while typing in a plain field. In rich text they
+      stay with the editor, where Cmd+K makes a link.
+    - **One navigation per page.** Public links moved from the sidebar to a full-width header. Admin, the demos, the
+      account pages and the studio each bring one rail (`components/SectionShell`), show a trail in the header in place
+      of "Back to" links, and keep their frame mounted while pages change. The `app-shell` preset is now
+      `navigation: 'topbar'` with a footer, the default route mapping is `/**` alone, and `containerPadding: 'none'`
+      means no padding above and below either. Layouts saved in a database are not changed; the built-in presets always
+      come from code.
+    - **A way back to the top** (`components/BackToTop`) comes up on long pages. Its ring fills as the page is read, it
+      stops above the footer, and on a phone it waits until somebody turns back.
+    - **A page that crashes says so inside its own frame.** The router had no error page, so a crash showed its raw
+      fallback; it now shows "This page broke" with a way to try again (`components/BrokenPage`), and an unknown address
+      keeps the area it is in. Pages about one record put its name at the end of the trail (`hooks/usePageName`).
+    - **The organization switcher can be searched** and lists up to 100 organizations; it stopped at 15.
     - **Everything outside the app follows**: setup draws the mark one confirmed step at a time, the operator, lockdown
       and short-link pages share its look, the three landing themes are new, every mail is one table layout with a real
       button and a dark version, and social images carry a large title.
@@ -23,6 +40,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       and shortlinks, referrals, AI keys and premium packages are new pages.
     - **Tables, forms, selects and date pickers are redrawn**, and edit forms name what changed in a save bar. Create
       forms no longer ask for fields nobody may set.
+    - **The header holds at every width**: links that do not fit fold into "More", and the search, organization and
+      account shrink to icons in that order. Signed in, they used to overlap between 768 and 1100 px.
     - In `@ottabase/ui`: `SearchField`, `Pager`, `SaveBar`, `TickLine`, `SkeletonRows`, `useGlide` and `GlideMarker`,
       `PageSection`, `StatGroup`, `RollingNumber`, `Card interactive`, `TableRow interactive`, `Kbd live`, checks that
       draw themselves, a one-line spinner, and a theme switch that opens the new theme from the button where the browser
@@ -73,6 +92,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`PremiumGate` opens for members.** Only administrators could read `/api/premium`, so a paid feature stayed closed
   for everybody else. Who holds a license and until when is for platform administrators only.
 - **A PDF is printed on the paper its page names**: `pageSize: 'a4'` was laid out for A4 and printed on Letter.
+- **`@ottabase/spotlight`** calls `onOpenChange` once for every opening and closing (never for a key, twice for Escape
+  before), and `createApiSearchHandler` stops a search that newer typing replaced.
 - **`@ottabase/ui-mantine` stays on its page.** One visit to a page with Mantine restyled the whole app until a reload.
   It wears the app's brand by default (`app`), `themeOverride` merges, and `storagePrefix`, `MANTINE_DEMO_COLOR_DEFAULT`
   and `MANTINE_DEMO_THEME_COLORS` are gone.
@@ -85,6 +106,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **CrudHub starts with what changed.** Its index lists the last changed record of every model and searches the records
   of all of them (`GET /api/admin/crudhub/_recent` and `/_search?q=`, with the permissions of each model).
   `CrudHubDirectory` takes `initialQuery` and `onQueryChange`.
+- **One search for everything.** The palette (Ctrl K, or Search in the header) finds pages, guides, the manuals of all
+  packages, demos and blog posts, in groups. The list of docs loads when it opens. For your own app,
+  `@ottabase/spotlight` gained `useSpotlightSource`, `alsoSearch` for a second source such as an endpoint, and
+  `fallback` on an entry. `emptyMessage` may be a function and `renderEmpty` gets the query.
 - **`@ottabase/docs`**: `notFound` on `DocsLayout`. It no longer renders a `<main>`, because the app around it has one.
 - **`@ottabase/legal`**: a value that is still a placeholder counts as missing. Its clause is left out, and one line
   under the title says that the document is a draft and what is not set. `missingFromLegalConfig()` gives the list.

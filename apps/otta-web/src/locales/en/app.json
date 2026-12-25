@@ -1,7 +1,7 @@
 {
-    "app_title": "Ottabase Application",
-    "welcome": "Welcome to Ottabase (App Override)",
+    "app_title": "Ottabase app",
+    "welcome": "Hello from your app, not from the package",
     "dashboard": {
-        "title": "My Dashboard"
+        "title": "Your dashboard"
     }
 }

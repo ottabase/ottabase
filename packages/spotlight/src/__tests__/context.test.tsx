@@ -15,6 +15,7 @@ describe('SpotlightContext', () => {
             open: false,
             setOpen: () => {},
             toggle: () => {},
+            register: () => () => {},
         };
         const wrapper = ({ children }: { children: React.ReactNode }) => (
             <SpotlightContext.Provider value={value}>{children}</SpotlightContext.Provider>

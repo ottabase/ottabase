@@ -1,172 +1,132 @@
+import { BrandName } from '@/components/BrandName';
+import { CommandPaletteTrigger } from '@/components/CommandPalette';
 import { useSession } from '@/lib/auth';
 import { useBrand } from '@ottabase/brand-engine-react';
 import type { ResolvedMenuSlotData } from '@ottabase/ottamenu/render';
 import { MenuSlotRenderer } from '@ottabase/ottamenu/render';
-import { APP_META } from '@/ottabase/config';
+import { useLayoutSlots } from '@ottabase/ottalayout/react';
 import { Link, useLocation } from '@tanstack/react-router';
-import { memo } from 'react';
-import { ControlsSection } from './ControlsSection';
+import { memo, useEffect, useState } from 'react';
 import { AccountMenu } from './AccountMenu';
-import { getNavLinks } from './layout.constants';
+import { ControlsSection } from './ControlsSection';
+import { HeaderLinks } from './NavLinks';
+
+/** True once the page has moved: at the top the header is part of the page, after that it floats above it. */
+function useScrolled(): boolean {
+    const [scrolled, setScrolled] = useState(false);
+    useEffect(() => {
+        const read = () => setScrolled(window.scrollY > 4);
+        read();
+        window.addEventListener('scroll', read, { passive: true });
+        return () => window.removeEventListener('scroll', read);
+    }, []);
+    return scrolled;
+}
+
+/** The links between the app's name and the controls: the bound `header-nav` menu, else the static links. */
+function HeaderNav({ showNav, menuAlways }: { showNav: boolean; menuAlways: boolean }) {
+    const { isAuthenticated } = useSession();
+    const { pathname } = useLocation();
+    const { config } = useBrand();
+    const staticNav = showNav ? (
+        <nav aria-label="Main" className="hidden min-w-0 flex-1 md:flex">
+            <HeaderLinks />
+        </nav>
+    ) : null;
+
+    if (!config?.menuSlots || !(menuAlways || showNav)) return staticNav;
+    return (
+        <MenuSlotRenderer
+            slot="header-nav"
+            menuSlots={config.menuSlots as Record<string, ResolvedMenuSlotData[]> | undefined}
+            options={{ isAuthenticated: !!isAuthenticated, pathname }}
+            fallback={staticNav}
+            className="hidden min-w-0 flex-1 items-center gap-1 md:flex"
+        />
+    );
+}
+
+/**
+ * One line across the whole window: the app, where you can go, and your tools. It never changes width, so nothing in it
+ * moves when you go from page to page. In an area with a rail (admin, studio) the links make way for the trail, which is
+ * the page's way back (the `breadcrumbs` slot).
+ */
+function HeaderFrame({
+    leading,
+    sticky,
+    nav,
+    account,
+}: {
+    leading?: React.ReactNode;
+    sticky: boolean;
+    nav: React.ReactNode;
+    account: React.ReactNode;
+}) {
+    const scrolled = useScrolled();
+    const trail = useLayoutSlots().slots.breadcrumbs;
+    return (
+        <header
+            data-scrolled={scrolled || undefined}
+            className={`@container/header z-40 border-b border-transparent bg-background transition duration-normal ease-theme data-[scrolled]:border-border ${sticky ? 'sticky top-0' : ''}`}
+        >
+            <div className="flex h-[var(--header-h)] items-center gap-2 px-3 md:px-5">
+                {leading}
+                {/* On a phone the mark stands alone: half a name is worse than none. The menu has the whole of it.
+                    Container queries in rem, not breakpoints: text set to 200% needs the room of a phone half as wide. */}
+                <Link
+                    to="/"
+                    className="group flex min-w-0 shrink items-center rounded-md px-0.5 md:max-w-[15rem] md:shrink-0"
+                >
+                    <BrandName nameClassName="@max-[27rem]/header:sr-only" />
+                </Link>
+                {trail ?? <div className="ml-1 flex min-w-0 flex-1 lg:ml-3">{nav}</div>}
+                <div className="ml-auto flex shrink-0 items-center gap-1.5 @max-[15rem]/header:gap-0.5">
+                    {/* What yields on the narrowest header is in the menu: DrawerNav */}
+                    <CommandPaletteTrigger className="@max-[15rem]/header:hidden" />
+                    <ControlsSection />
+                    {account}
+                </div>
+            </div>
+        </header>
+    );
+}
 
 export const TopbarHeader = memo(function TopbarHeader({
     showNav,
-    containerClass,
     leading,
     sticky = true,
 }: {
     showNav: boolean;
-    containerClass: string;
     leading?: React.ReactNode;
     sticky?: boolean;
 }) {
-    const { isAuthenticated } = useSession();
-    const location = useLocation();
-    const { config } = useBrand();
-
-    const navLinks = getNavLinks();
-    const staticNav = (
-        <nav className="hidden md:flex items-center gap-1">
-            {navLinks.map((link) => {
-                const isActive =
-                    location.pathname === link.to || (link.to !== '/' && location.pathname.startsWith(link.to));
-                return (
-                    <Link
-                        key={link.to}
-                        to={link.to}
-                        aria-current={isActive ? 'page' : undefined}
-                        className={`h-8 px-2.5 text-sm font-medium rounded-md inline-flex items-center transition duration-fast ease-theme ${
-                            isActive
-                                ? 'bg-accent font-semibold text-accent-foreground'
-                                : 'text-subtle-foreground hover:bg-muted hover:text-foreground'
-                        }`}
-                    >
-                        {link.label}
-                    </Link>
-                );
-            })}
-        </nav>
-    );
-
-    // Menu slot takes precedence: when menuSlots exists, always try header-nav (even if nav is in sidebar).
-    // Fallback: static nav only when showNav (navigation === 'topbar').
-    const headerNav = config?.menuSlots ? (
-        <MenuSlotRenderer
-            slot="header-nav"
-            menuSlots={config.menuSlots as Record<string, ResolvedMenuSlotData[]> | undefined}
-            options={{ isAuthenticated: !!isAuthenticated, pathname: location.pathname }}
-            fallback={showNav ? staticNav : null}
-            className="hidden md:flex items-center gap-1"
-        />
-    ) : showNav ? (
-        staticNav
-    ) : null;
-
     return (
-        <header
-            className={`border-b border-border bg-background/95 backdrop-blur-sm supports-[backdrop-filter]:bg-background/85 ${sticky ? 'sticky top-0' : ''} z-40`}
-        >
-            <div className={`mx-auto flex h-[52px] items-center justify-between gap-2 px-4 ${containerClass}`}>
-                {/* min-w-0 lets the app name ellipsize instead of wrapping the header onto extra lines */}
-                <div className="flex min-w-0 items-center gap-2.5">
-                    {leading}
-                    {/* Baseline, not center: the small caps tagline floats above the name when centered */}
-                    <div className="flex min-w-0 items-baseline gap-2.5">
-                        <Link
-                            to="/"
-                            className="truncate text-sm font-semibold tracking-tight transition-colors duration-normal hover:text-foreground sm:text-base"
-                        >
-                            {APP_META.appName}
-                        </Link>
-                        {/* Optional positioning line from ottabase.config meta.tagline — omitted when unset */}
-                        {APP_META.tagline && (
-                            <span className="hidden whitespace-nowrap text-[11px] font-semibold uppercase tracking-[0.06em] text-faint-foreground md:inline">
-                                {APP_META.tagline}
-                            </span>
-                        )}
-                    </div>
-                </div>
-
-                {headerNav}
-
-                <div className="flex shrink-0 items-center gap-2">
-                    <ControlsSection />
-                    <AccountMenu />
-                </div>
-            </div>
-        </header>
+        <HeaderFrame
+            leading={leading}
+            sticky={sticky}
+            // A bound header-nav menu always shows, even when the layout keeps its navigation in the sidebar.
+            nav={<HeaderNav showNav={showNav} menuAlways />}
+            account={<AccountMenu />}
+        />
     );
 });
 
 export const MinimalHeader = memo(function MinimalHeader({
-    containerClass,
     leading,
     showNav = false,
+    sticky = true,
 }: {
-    containerClass: string;
     leading?: React.ReactNode;
+    sticky?: boolean;
     /** When true, render header-nav menu slot (or static nav) — e.g. homepage with navigation: topbar */
     showNav?: boolean;
 }) {
-    const { isAuthenticated } = useSession();
-    const location = useLocation();
-    const { config } = useBrand();
-
-    const navLinks = getNavLinks();
-    const staticNav = (
-        <nav className="hidden md:flex items-center gap-1">
-            {navLinks.map((link) => {
-                const isActive =
-                    location.pathname === link.to || (link.to !== '/' && location.pathname.startsWith(link.to));
-                return (
-                    <Link
-                        key={link.to}
-                        to={link.to}
-                        aria-current={isActive ? 'page' : undefined}
-                        className={`h-8 px-2.5 text-sm font-medium rounded-md inline-flex items-center transition duration-fast ease-theme ${
-                            isActive
-                                ? 'bg-accent font-semibold text-accent-foreground'
-                                : 'text-subtle-foreground hover:bg-muted hover:text-foreground'
-                        }`}
-                    >
-                        {link.label}
-                    </Link>
-                );
-            })}
-        </nav>
-    );
-
-    const headerNav =
-        config?.menuSlots && showNav ? (
-            <MenuSlotRenderer
-                slot="header-nav"
-                menuSlots={config.menuSlots as Record<string, ResolvedMenuSlotData[]> | undefined}
-                options={{ isAuthenticated: !!isAuthenticated, pathname: location.pathname }}
-                fallback={staticNav}
-                className="hidden md:flex items-center gap-1"
-            />
-        ) : showNav ? (
-            staticNav
-        ) : null;
-
     return (
-        <header className="sticky top-0 z-40 border-b border-border bg-background/95 backdrop-blur-sm supports-[backdrop-filter]:bg-background/85">
-            <div className={`mx-auto flex h-12 items-center justify-between gap-2 px-4 ${containerClass}`}>
-                <div className="flex min-w-0 items-center gap-2.5">
-                    {leading}
-                    <Link
-                        to="/"
-                        className="truncate text-sm font-semibold tracking-tight transition-colors duration-normal hover:text-foreground"
-                    >
-                        {APP_META.appName}
-                    </Link>
-                </div>
-                {headerNav}
-                <div className="flex shrink-0 items-center gap-2">
-                    <ControlsSection />
-                    <AccountMenu variant="compact" />
-                </div>
-            </div>
-        </header>
+        <HeaderFrame
+            leading={leading}
+            sticky={sticky}
+            nav={<HeaderNav showNav={showNav} menuAlways={false} />}
+            account={<AccountMenu variant="compact" />}
+        />
     );
 });

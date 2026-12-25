@@ -33,7 +33,7 @@ export const CLIENT_PACKAGES = [
             {
                 path: '/admin/content/comments',
                 title: 'Comments',
-                description: 'Approve guest comments waiting for review, and restore hidden ones.',
+                description: 'What waits for a yes, and what was hidden',
                 icon: MessageSquare,
                 group: 'content',
                 // An org admin moderates their own org's posts; in platform scope, the platform blog.
@@ -69,7 +69,7 @@ export const CLIENT_PACKAGES = [
             {
                 path: '/admin/infrastructure/alerts',
                 title: 'Alerts',
-                description: 'Where operator alerts go, and every alert with where it went.',
+                description: 'What went wrong, and who was told',
                 icon: BellRing,
                 group: 'observe',
                 scope: 'platform',
@@ -88,7 +88,7 @@ export const CLIENT_PACKAGES = [
             {
                 path: '/admin/infrastructure/vault',
                 title: 'Vault',
-                description: 'Backups to R2, restore, and per-tenant export.',
+                description: 'Backups, and the way back',
                 icon: Archive,
                 group: 'infrastructure',
                 scope: 'platform',
@@ -103,7 +103,7 @@ export const CLIENT_PACKAGES = [
             {
                 path: '/admin/growth/webhooks',
                 title: 'Webhooks',
-                description: 'Outbound event delivery with signed payloads, endpoint health, and a delivery log.',
+                description: 'Tell other systems when something happens',
                 icon: Webhook,
                 group: 'growth',
                 scope: 'org',
