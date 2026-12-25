@@ -11,6 +11,9 @@ const { navigate, login, search, getTwoFactorChallenge, submitTwoFactor, isPassk
     isPasskeySupported: vi.fn(() => true),
 }));
 
+vi.mock('@/hooks/useAppBrand', () => ({
+    useAppBrand: () => ({ name: 'Test App', canSwitchScheme: true, showBuiltWith: true }),
+}));
 vi.mock('@/lib/auth', () => ({ useSession: () => ({ login }) }));
 vi.mock('@/lib/auth-api', () => ({ getTwoFactorChallenge, submitTwoFactor, isPasskeySupported }));
 vi.mock('@tanstack/react-router', () => ({

@@ -28,6 +28,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       come from code.
     - **A way back to the top** (`components/BackToTop`) comes up on long pages. Its ring fills as the page is read, it
       stops above the footer, and on a phone it waits until somebody turns back.
+    - **The sign-in pages share one frame** (`components/auth/AuthFrame`), and `LoginForm` takes `plain` to render
+      without its own card.
     - **A page that crashes says so inside its own frame.** The router had no error page, so a crash showed its raw
       fallback; it now shows "This page broke" with a way to try again (`components/BrokenPage`), and an unknown address
       keeps the area it is in. Pages about one record put its name at the end of the trail (`hooks/usePageName`).

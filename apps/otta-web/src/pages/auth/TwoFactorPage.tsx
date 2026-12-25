@@ -4,6 +4,7 @@
  * from the authenticator app, a passkey or a recovery code finishes the sign-in and the person
  * goes on to `callbackUrl`, with the sign-in form's "Remember me" choice (`remember`).
  */
+import { AuthFrame } from '@/components/auth/AuthFrame';
 import { SixDigitCode } from '@/components/auth/SixDigitCode';
 import { useSession } from '@/lib/auth';
 import {
@@ -13,10 +14,11 @@ import {
     type TwoFactorChallengeState,
 } from '@/lib/auth-api';
 import { rememberReturnPath, safeAuthRedirect } from '@/lib/auth-redirect';
-import { Alert, AlertDescription, Button, Card, CardContent, Input, Spinner } from '@ottabase/ui';
+import { AuthLine, SubmitButton } from '@ottabase/auth/components';
+import { Button, Field, FieldLabel, Input, Skeleton } from '@ottabase/ui';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
-import { KeyRound, ShieldCheck } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { KeyRound } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 type Mode = 'code' | 'passkey' | 'recovery';
 type Methods = TwoFactorChallengeState['methods'];
@@ -34,6 +36,7 @@ export function TwoFactorPage() {
     const [code, setCode] = useState('');
     const [recoveryCode, setRecoveryCode] = useState('');
     const [busy, setBusy] = useState(false);
+    const [done, setDone] = useState(false);
     const [error, setError] = useState<string | null>(null);
     const codeInput = useRef<HTMLInputElement>(null);
     // The code field stays enabled while a code is checked (so focus stays put); this stops a second submit.
@@ -70,13 +73,13 @@ export function TwoFactorPage() {
         submitting.current = false;
         setBusy(false);
         if (result.success && result.session) {
+            setDone(true);
             login(result.session, { remember: search.remember });
             navigate({ to: target, replace: true });
             return;
         }
         if (result.cancelled) return;
         if (result.code === 'SECOND_FACTOR_EXPIRED') {
-            // The page says it once, in the header and the card.
             setState('expired');
             return;
         }
@@ -92,148 +95,206 @@ export function TwoFactorPage() {
 
     if (state === 'loading') {
         return (
-            <div className="flex min-h-[60vh] items-center justify-center">
-                <Spinner className="h-6 w-6" />
-            </div>
+            <AuthFrame title="Enter your code" description="Checking how this account signs in.">
+                <Skeleton className="h-14 w-full" aria-busy="true" aria-label="Loading" />
+            </AuthFrame>
         );
     }
 
-    const prompt =
-        state === 'expired'
-            ? 'This sign-in has expired. Sign in again to continue.'
-            : state === 'unreachable'
-              ? 'We could not check your sign-in.'
-              : mode === 'code'
-                ? 'Enter the six-digit code from your authenticator app.'
-                : mode === 'passkey'
-                  ? 'Use the passkey on this device to finish signing in.'
-                  : 'Enter one of the recovery codes you saved.';
+    if (state === 'expired') {
+        return (
+            <AuthFrame title="Time ran out" description="This sign-in has expired. Start again to continue.">
+                <AuthLine shape="expired" />
+                <Button asChild size="lg" className="w-full text-[0.9375rem]">
+                    <Link to="/login" onClick={startOver}>
+                        Sign in again
+                    </Link>
+                </Button>
+            </AuthFrame>
+        );
+    }
 
-    const errorAlert = error && (
-        <Alert variant="destructive" id={ERROR_ID}>
-            <AlertDescription>{error}</AlertDescription>
-        </Alert>
+    const errorText = error && (
+        <p id={ERROR_ID} role="alert" className="text-sm text-destructive-text">
+            {error}
+        </p>
     );
 
+    if (state === 'unreachable') {
+        return (
+            <AuthFrame title="No answer from the server" description="Your sign-in is still waiting.">
+                {errorText}
+                <Button size="lg" className="w-full text-[0.9375rem]" onClick={() => void load()}>
+                    Try again
+                </Button>
+                <OtherWays>
+                    <StartOver onClick={startOver} />
+                </OtherWays>
+            </AuthFrame>
+        );
+    }
+
+    const buttonState = done ? 'done' : busy ? 'busy' : 'idle';
+    const otherWays = (
+        <OtherWays>
+            {mode !== 'recovery' && methods.recoveryCode && (
+                <button type="button" className={QUIET} onClick={() => switchTo('recovery')}>
+                    Use a recovery code
+                </button>
+            )}
+            {mode === 'recovery' && (methods.totp || methods.passkey) && (
+                <button type="button" className={QUIET} onClick={() => switchTo(methods.totp ? 'code' : 'passkey')}>
+                    {methods.totp ? 'Use the authenticator app instead' : 'Use a passkey instead'}
+                </button>
+            )}
+            <StartOver onClick={startOver} />
+        </OtherWays>
+    );
+
+    if (mode === 'passkey') {
+        return (
+            <AuthFrame
+                title="Use your passkey"
+                description="Your fingerprint, face or device PIN finishes the sign-in."
+            >
+                <AuthLine shape="key" />
+                {errorText}
+                <SubmitButton
+                    type="button"
+                    state={buttonState}
+                    busyLabel="Waiting for your passkey"
+                    doneLabel="You are in"
+                    onClick={() => void finish({ passkey: true })}
+                >
+                    <KeyRound className="draw-line mr-2 inline size-[1.125rem] align-[-0.2em]" />
+                    Use a passkey
+                </SubmitButton>
+                {otherWays}
+            </AuthFrame>
+        );
+    }
+
+    if (mode === 'recovery') {
+        return (
+            <AuthFrame
+                title="Use a recovery code"
+                description="One of the codes you saved when you turned two-factor on. Each works once."
+            >
+                <form
+                    noValidate
+                    className="flex flex-col gap-5"
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        if (recoveryCode.trim()) void finish({ recoveryCode: recoveryCode.trim() });
+                    }}
+                >
+                    <Field className="gap-1.5">
+                        <FieldLabel htmlFor="recovery-code">Recovery code</FieldLabel>
+                        <Input
+                            id="recovery-code"
+                            value={recoveryCode}
+                            onChange={(event) => {
+                                setRecoveryCode(event.target.value);
+                                setError(null);
+                            }}
+                            placeholder="xxxx-xxxx-xxxx-xxxx"
+                            autoFocus
+                            autoComplete="off"
+                            autoCapitalize="none"
+                            spellCheck={false}
+                            aria-describedby={error ? ERROR_ID : undefined}
+                            aria-invalid={error ? true : undefined}
+                            className="h-11 font-mono text-base sm:text-[0.9375rem]"
+                        />
+                        {errorText}
+                    </Field>
+                    <SubmitButton
+                        state={buttonState}
+                        busyLabel="Checking the code"
+                        doneLabel="You are in"
+                        disabled={!recoveryCode.trim()}
+                    >
+                        Sign in with this code
+                    </SubmitButton>
+                </form>
+                {otherWays}
+            </AuthFrame>
+        );
+    }
+
     return (
-        <div className="flex min-h-[80vh] items-center justify-center">
-            <div className="w-full max-w-md space-y-6">
-                <div className="flex flex-col items-center gap-3 text-center">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-background ring-1 ring-border">
-                        <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-                    </span>
-                    <div className="space-y-1.5">
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">Two-factor sign-in</h1>
-                        <p className="text-sm text-muted-foreground">{prompt}</p>
-                    </div>
+        <AuthFrame
+            title="Enter your code"
+            description="Six digits from your authenticator app. They change every 30 seconds."
+        >
+            <form
+                noValidate
+                className="flex flex-col gap-5"
+                onSubmit={(event) => {
+                    event.preventDefault();
+                    if (code.length === 6) void finish({ code });
+                }}
+            >
+                <div className="flex flex-col gap-2.5">
+                    <SixDigitCode
+                        value={code}
+                        onChange={(value) => {
+                            setCode(value);
+                            if (value) setError(null);
+                        }}
+                        onComplete={(value) => void finish({ code: value })}
+                        inputRef={codeInput}
+                        errorId={error ? ERROR_ID : undefined}
+                        busy={busy}
+                        autoFocus
+                    />
+                    {errorText}
                 </div>
+                <SubmitButton
+                    state={buttonState}
+                    busyLabel="Checking the code"
+                    doneLabel="You are in"
+                    disabled={code.length !== 6}
+                >
+                    Continue
+                </SubmitButton>
+            </form>
 
-                <Card>
-                    <CardContent className="space-y-4 pt-6">
-                        {errorAlert}
+            {methods.passkey && (
+                <Button
+                    variant="outline"
+                    size="lg"
+                    className="-mt-2 w-full text-[0.9375rem]"
+                    disabled={busy || done}
+                    onClick={() => void finish({ passkey: true })}
+                >
+                    <KeyRound className="draw-line size-[1.125rem]" />
+                    Use a passkey
+                </Button>
+            )}
+            {otherWays}
+        </AuthFrame>
+    );
+}
 
-                        {state === 'unreachable' ? (
-                            <Button className="w-full" onClick={() => void load()}>
-                                Try again
-                            </Button>
-                        ) : state === 'expired' ? (
-                            <Button asChild className="w-full">
-                                <Link to="/login" onClick={startOver}>
-                                    Sign in again
-                                </Link>
-                            </Button>
-                        ) : mode === 'code' ? (
-                            <form
-                                className="space-y-4"
-                                onSubmit={(event) => {
-                                    event.preventDefault();
-                                    if (code.length === 6) void finish({ code });
-                                }}
-                            >
-                                <div className="flex justify-center">
-                                    <SixDigitCode
-                                        value={code}
-                                        onChange={setCode}
-                                        onComplete={(value) => void finish({ code: value })}
-                                        inputRef={codeInput}
-                                        errorId={error ? ERROR_ID : undefined}
-                                        autoFocus
-                                    />
-                                </div>
-                                <Button type="submit" className="w-full" disabled={busy || code.length !== 6}>
-                                    {busy ? 'Checking...' : 'Verify'}
-                                </Button>
-                            </form>
-                        ) : mode === 'recovery' ? (
-                            <form
-                                className="space-y-4"
-                                onSubmit={(event) => {
-                                    event.preventDefault();
-                                    if (recoveryCode.trim()) void finish({ recoveryCode: recoveryCode.trim() });
-                                }}
-                            >
-                                <Input
-                                    value={recoveryCode}
-                                    onChange={(event) => setRecoveryCode(event.target.value)}
-                                    placeholder="xxxx-xxxx-xxxx-xxxx"
-                                    autoFocus
-                                    autoComplete="off"
-                                    spellCheck={false}
-                                    aria-label="Recovery code"
-                                    aria-describedby={error ? ERROR_ID : undefined}
-                                    aria-invalid={error ? true : undefined}
-                                    className="font-mono"
-                                />
-                                <Button type="submit" className="w-full" disabled={busy || !recoveryCode.trim()}>
-                                    {busy ? 'Checking...' : 'Use recovery code'}
-                                </Button>
-                            </form>
-                        ) : null}
+/** Reaches past the words, so a line of text is still 32px to press. */
+const HIT_AREA = "relative before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-['']";
+const QUIET = `link-line rounded-sm text-foreground transition duration-fast ease-theme ${HIT_AREA}`;
 
-                        {state === 'pending' && methods.passkey && mode !== 'recovery' && (
-                            <Button
-                                variant={mode === 'passkey' ? 'default' : 'outline'}
-                                className="w-full"
-                                disabled={busy}
-                                onClick={() => void finish({ passkey: true })}
-                            >
-                                <KeyRound className="h-4 w-4" />
-                                Use a passkey
-                            </Button>
-                        )}
-                    </CardContent>
-                </Card>
+function OtherWays({ children }: { children: ReactNode }) {
+    return <div className="flex flex-wrap gap-x-5 gap-y-3 border-t pt-5 text-sm font-medium">{children}</div>;
+}
 
-                {state !== 'expired' && (
-                    <div className="flex flex-col items-center gap-2 text-sm">
-                        {state === 'pending' && mode !== 'recovery' && methods.recoveryCode && (
-                            <button
-                                type="button"
-                                className="text-muted-foreground hover:text-foreground hover:underline"
-                                onClick={() => switchTo('recovery')}
-                            >
-                                Use a recovery code
-                            </button>
-                        )}
-                        {state === 'pending' && mode === 'recovery' && (methods.totp || methods.passkey) && (
-                            <button
-                                type="button"
-                                className="text-muted-foreground hover:text-foreground hover:underline"
-                                onClick={() => switchTo(methods.totp ? 'code' : 'passkey')}
-                            >
-                                {methods.totp ? 'Use the authenticator app instead' : 'Use a passkey instead'}
-                            </button>
-                        )}
-                        <Link
-                            to="/login"
-                            onClick={startOver}
-                            className="text-muted-foreground hover:text-foreground hover:underline"
-                        >
-                            Cancel and start over
-                        </Link>
-                    </div>
-                )}
-            </div>
-        </div>
+function StartOver({ onClick }: { onClick: () => void }) {
+    return (
+        // Exact: this page is under /login, and a link to where you are is drawn as one
+        <Link
+            to="/login"
+            activeOptions={{ exact: true }}
+            onClick={onClick}
+            className={`link-line rounded-sm text-muted-foreground ${HIT_AREA}`}
+        >
+            Cancel and start over
+        </Link>
     );
 }

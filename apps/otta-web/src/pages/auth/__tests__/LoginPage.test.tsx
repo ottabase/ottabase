@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import type { AnchorHTMLAttributes } from 'react';
+import type { AnchorHTMLAttributes, ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -24,7 +24,19 @@ vi.mock('@/lib/auth-api', () => ({
     signInWithProvider: vi.fn(),
 }));
 vi.mock('@/components/UrlNotices', () => ({ useNotice: () => null }));
-vi.mock('@/ottabase/config', () => ({ APP_META: { appName: 'Test App' } }));
+vi.mock('@/hooks/useAppBrand', () => ({
+    useAppBrand: () => ({ name: 'Test App', canSwitchScheme: true, showBuiltWith: true }),
+}));
+// The frame is the shell's: its bar brings the whole app state with it
+vi.mock('@/components/auth/AuthFrame', () => ({
+    AuthFrame: ({ title, children, footer }: { title: ReactNode; children: ReactNode; footer?: ReactNode }) => (
+        <main>
+            <h1>{title}</h1>
+            {children}
+            {footer}
+        </main>
+    ),
+}));
 vi.mock('@ottabase/ui/turnstile', () => ({ useTurnstile: () => ({ widget: null, headers: async () => ({}) }) }));
 vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => h.navigate,
@@ -36,6 +48,9 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 // The form itself is the auth package's (tested there); this stub shows what the page hands it.
 vi.mock('@ottabase/auth/components', () => ({
+    AuthLine: () => null,
+    EmailSent: () => null,
+    SubmitButton: ({ children }: { children: ReactNode }) => <button>{children}</button>,
     LoginForm: (props: {
         showPasskey?: boolean;
         error?: string;
@@ -94,6 +109,52 @@ describe('LoginPage', () => {
             search: { callbackUrl: '/admin', remember: false },
         });
         expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('gives a locked account its own screen, with ways in and a way back', async () => {
+        h.signInWithCredentials.mockResolvedValue({
+            success: false,
+            code: 'TOO_MANY_ATTEMPTS',
+            error: 'Too many password tries. Wait 15 minutes.',
+        });
+        await renderPage();
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'password' }));
+        });
+        expect(screen.getByRole('heading', { name: 'Too many tries' })).toBeTruthy();
+        expect(screen.getByRole('button', { name: 'Choose a new password' })).toBeTruthy();
+        // No link by email where the site cannot send one
+        expect(screen.queryByRole('button', { name: /sign-in link/ })).toBeNull();
+
+        fireEvent.click(screen.getByRole('button', { name: 'Back to sign in' }));
+        expect(screen.getByRole('button', { name: 'password' })).toBeTruthy();
+    });
+
+    it('takes an unverified address to a screen that can send the link again', async () => {
+        h.signInWithCredentials.mockResolvedValue({
+            success: false,
+            code: 'EMAIL_UNVERIFIED',
+            error: 'Please verify your email before signing in',
+        });
+        await renderPage();
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'password' }));
+        });
+        expect(screen.getByRole('heading', { name: 'Verify your email first' })).toBeTruthy();
+        expect(screen.getByText('a@b.c')).toBeTruthy();
+    });
+
+    it('keeps a refused password on the form', async () => {
+        h.signInWithCredentials.mockResolvedValue({
+            success: false,
+            code: 'INVALID_CREDENTIALS',
+            error: 'Invalid email or password',
+        });
+        await renderPage();
+        await act(async () => {
+            fireEvent.click(screen.getByRole('button', { name: 'password' }));
+        });
+        expect(screen.getByRole('alert').textContent).toBe('Email and password do not match. Check both.');
     });
 
     it('offers a passkey only when the site and the browser can both do them', async () => {

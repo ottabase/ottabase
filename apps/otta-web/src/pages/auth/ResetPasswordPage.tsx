@@ -1,8 +1,14 @@
-import { useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
-import { APP_META } from '@/ottabase/config';
+/** /reset-password: the link from the email. Choose a new password, or ask for another link when this one is spent. */
+import { AuthFrame } from '@/components/auth/AuthFrame';
 import { resetPassword } from '@/lib/auth-api';
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle, Label, PasswordInput } from '@ottabase/ui';
+import { AuthLine, PasswordField, SubmitButton, checkPassword } from '@ottabase/auth/components';
+import { Button } from '@ottabase/ui';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ForgotPasswordPage } from './ForgotPasswordPage';
+
+/** How long "Password changed" stands before the sign-in page follows. */
+const LEAVE_AFTER_MS = 2400;
 
 export function ResetPasswordPage() {
     const navigate = useNavigate();
@@ -11,107 +17,140 @@ export function ResetPasswordPage() {
     const email = searchParams.get('email') || '';
 
     const [password, setPassword] = useState('');
-    const [confirmPassword, setConfirmPassword] = useState('');
+    const [again, setAgain] = useState('');
+    const [problems, setProblems] = useState<{ password?: string; again?: string }>({});
     const [error, setError] = useState<string | null>(null);
-    const [success, setSuccess] = useState(false);
+    // A link can be broken from the start, or turn out to be spent when it is used
+    const [state, setState] = useState<'form' | 'spent' | 'done' | 'newLink'>(token && email ? 'form' : 'spent');
     const [isLoading, setIsLoading] = useState(false);
+    const passwordField = useRef<HTMLInputElement>(null);
+    const againField = useRef<HTMLInputElement>(null);
 
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
+    useEffect(() => {
+        if (state !== 'done') return;
+        const timer = window.setTimeout(() => navigate({ to: '/login' }), LEAVE_AFTER_MS);
+        return () => window.clearTimeout(timer);
+    }, [state, navigate]);
+
+    const handleSubmit = async (event: FormEvent) => {
+        event.preventDefault();
+        const found = {
+            password: !password
+                ? 'Choose a password.'
+                : checkPassword(password).accepted
+                  ? undefined
+                  : 'This would be refused. See what is missing below.',
+            again: !again
+                ? 'Type the password once more.'
+                : again !== password
+                  ? 'The two passwords are different.'
+                  : undefined,
+        };
+        setProblems(found);
         setError(null);
-
-        if (!token || !email) {
-            setError('Invalid or missing reset token.');
-            return;
-        }
-
-        if (!password || password.length < 8) {
-            setError('Password must be at least 8 characters.');
-            return;
-        }
-
-        if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9])/.test(password)) {
-            setError('Password must contain uppercase, lowercase, number, and special character.');
-            return;
-        }
-
-        if (password !== confirmPassword) {
-            setError('Passwords do not match.');
-            return;
-        }
+        if (found.password) return passwordField.current?.focus();
+        if (found.again) return againField.current?.focus();
 
         setIsLoading(true);
         try {
             const result = await resetPassword({ email, token, password });
-            if (!result.success) {
-                throw new Error(result.error || 'Password reset failed');
-            }
-            setSuccess(true);
-            setTimeout(() => navigate({ to: '/login' }), 1200);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Password reset failed');
+            if (result.success) setState('done');
+            else if (/token is invalid or expired/i.test(result.error ?? '')) setState('spent');
+            else setError(result.error || 'Your password was not changed. Try again.');
+        } catch (failure) {
+            setError(failure instanceof Error ? failure.message : 'Your password was not changed. Try again.');
         } finally {
             setIsLoading(false);
         }
     };
 
-    return (
-        <div className="flex min-h-[80vh] items-center justify-center">
-            <div className="w-full max-w-md space-y-6">
-                <div className="flex flex-col items-center gap-4 text-center">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-background text-lg font-bold text-foreground ring-1 ring-border">
-                        {APP_META.appName.charAt(0)}
-                    </span>
-                    <div className="space-y-1.5">
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">Reset your password</h1>
-                        <p className="text-muted-foreground">Choose a new password for your account</p>
-                    </div>
-                </div>
+    if (state === 'newLink')
+        return <ForgotPasswordPage initialEmail={email} onBack={() => navigate({ to: '/login' })} />;
 
-                <Card>
-                    <CardHeader className="gap-1.5">
-                        <CardTitle className="text-[0.9375rem] font-semibold">New password</CardTitle>
-                        <CardDescription>Enter and confirm your new password below</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        {success ? (
-                            <div className="space-y-2 text-sm">
-                                <p className="font-medium text-success">Password updated successfully.</p>
-                                <p className="text-muted-foreground">Redirecting to login...</p>
-                            </div>
-                        ) : (
-                            <form onSubmit={handleSubmit} className="space-y-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="password">New Password</Label>
-                                    <PasswordInput
-                                        id="password"
-                                        value={password}
-                                        onChange={(e) => setPassword(e.target.value)}
-                                        autoComplete="new-password"
-                                    />
-                                </div>
-                                <div className="space-y-2">
-                                    <Label htmlFor="confirm">Confirm Password</Label>
-                                    <PasswordInput
-                                        id="confirm"
-                                        value={confirmPassword}
-                                        onChange={(e) => setConfirmPassword(e.target.value)}
-                                        autoComplete="new-password"
-                                    />
-                                </div>
-                                {error && (
-                                    <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                                        {error}
-                                    </div>
-                                )}
-                                <Button type="submit" className="w-full" disabled={isLoading}>
-                                    {isLoading ? 'Updating...' : 'Reset password'}
-                                </Button>
-                            </form>
-                        )}
-                    </CardContent>
-                </Card>
-            </div>
-        </div>
+    if (state === 'spent') {
+        return (
+            <AuthFrame
+                title="This link no longer works"
+                description="A reset link works once, for an hour. This one is used, too old or not complete."
+            >
+                <AuthLine shape="expired" />
+                <div className="flex flex-col gap-2.5">
+                    <Button size="lg" className="w-full text-[0.9375rem]" onClick={() => setState('newLink')}>
+                        Get a new link
+                    </Button>
+                    <Button asChild variant="ghost" className="w-full text-muted-foreground">
+                        <Link to="/login">Back to sign in</Link>
+                    </Button>
+                </div>
+            </AuthFrame>
+        );
+    }
+
+    if (state === 'done') {
+        return (
+            <AuthFrame title="Password changed" description="You were signed out everywhere. Sign in with the new one.">
+                <AuthLine shape="done" />
+                <p role="status" className="sr-only">
+                    Your password is changed. Taking you to the sign-in page.
+                </p>
+                <Button asChild size="lg" className="w-full text-[0.9375rem]">
+                    <Link to="/login">Sign in</Link>
+                </Button>
+            </AuthFrame>
+        );
+    }
+
+    return (
+        <AuthFrame
+            title="Choose a new password"
+            description={
+                <>
+                    For <span className="break-words text-foreground">{email}</span>. It signs you out everywhere else.
+                </>
+            }
+        >
+            <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-5">
+                {/* For password managers: which account the new password belongs to */}
+                <input type="email" name="email" autoComplete="username" value={email} readOnly hidden />
+                <PasswordField
+                    ref={passwordField}
+                    id="password"
+                    name="password"
+                    label="New password"
+                    autoFocus
+                    autoComplete="new-password"
+                    value={password}
+                    disabled={isLoading}
+                    error={problems.password}
+                    showStrength
+                    onChange={(event) => {
+                        setPassword(event.target.value);
+                        setProblems((prev) => ({ ...prev, password: undefined }));
+                    }}
+                />
+                <PasswordField
+                    ref={againField}
+                    id="confirm"
+                    name="confirm"
+                    label="New password again"
+                    autoComplete="new-password"
+                    value={again}
+                    disabled={isLoading}
+                    error={problems.again}
+                    onChange={(event) => {
+                        setAgain(event.target.value);
+                        setProblems((prev) => ({ ...prev, again: undefined }));
+                    }}
+                />
+                {error && (
+                    <p role="alert" className="text-sm text-destructive-text">
+                        {error}
+                    </p>
+                )}
+                <SubmitButton state={isLoading ? 'busy' : 'idle'} busyLabel="Changing your password">
+                    Change password
+                </SubmitButton>
+            </form>
+        </AuthFrame>
     );
 }

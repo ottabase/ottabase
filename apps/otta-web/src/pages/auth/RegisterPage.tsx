@@ -1,6 +1,7 @@
-import { APP_META } from '@/ottabase/config';
+import { AuthFrame } from '@/components/auth/AuthFrame';
+import { useAppBrand } from '@/hooks/useAppBrand';
 import { useSession } from '@/lib/auth';
-import { registerWithCredentials, requestEmailVerification } from '@/lib/auth-api';
+import { registerWithCredentials } from '@/lib/auth-api';
 import { rememberReturnPath, resolveAuthRedirect } from '@/lib/auth-redirect';
 import {
     clearStoredReferralCode,
@@ -9,17 +10,23 @@ import {
     getStoredReferralCode,
 } from '@/lib/referrals';
 import { RegisterForm, type RegisterFormData } from '@ottabase/auth/components';
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
 import { useTurnstile } from '@ottabase/ui/turnstile';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { ArrowLeft } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Gift } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { TURNSTILE_ACTIONS } from '../../../ottabase/turnstile';
+import { isAddressTaken } from './refusals';
+import { VerifyAddress } from './VerifyAddress';
+
+const LINK =
+    'rounded-sm font-medium text-foreground underline decoration-input underline-offset-4 transition duration-fast ease-theme hover:decoration-current';
 
 export function RegisterPage() {
+    const { name: brandName } = useAppBrand();
     const navigate = useNavigate();
     const { login } = useSession();
     const [error, setError] = useState<string>();
+    const [addressTaken, setAddressTaken] = useState(false);
     const [isLoading, setIsLoading] = useState(false);
     const [success, setSuccess] = useState(false);
     const [referralCode, setReferralCode] = useState<string | null>(null);
@@ -30,7 +37,6 @@ export function RegisterPage() {
     const hasNavigated = useRef(false);
     const redirectTarget = useRef(resolveAuthRedirect());
     const human = useTurnstile(TURNSTILE_ACTIONS.register);
-    const resendHuman = useTurnstile(TURNSTILE_ACTIONS.verifyResend);
 
     // Check for stored referral code on mount
     useEffect(() => {
@@ -45,6 +51,7 @@ export function RegisterPage() {
     const handleRegister = async (data: RegisterFormData) => {
         setIsLoading(true);
         setError(undefined);
+        setAddressTaken(false);
 
         try {
             const utm = extractUtmParams();
@@ -59,8 +66,13 @@ export function RegisterPage() {
                 { headers: await human.headers() },
             );
 
+            if (!registerResult.success && isAddressTaken(registerResult)) {
+                setAddressTaken(true);
+                setIsLoading(false);
+                return;
+            }
             if (!registerResult.success) {
-                throw new Error(registerResult.error || 'Registration failed');
+                throw new Error(registerResult.error || 'Your account was not created. Try again.');
             }
 
             if (registerResult.requiresEmailVerification) {
@@ -89,160 +101,98 @@ export function RegisterPage() {
                 navigate({ to: redirectTarget.current, replace: true });
             }, 1000);
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Registration failed');
+            setError(err instanceof Error ? err.message : 'Your account was not created. Try again.');
             setIsLoading(false);
         }
     };
 
-    const handleResendVerification = async () => {
-        if (!registeredEmail) return;
-        setIsLoading(true);
-        setError(undefined);
-        try {
-            const result = await requestEmailVerification(registeredEmail, {
-                headers: await resendHuman.headers(),
-            });
-            if (!result.success) {
-                throw new Error(result.error || 'Failed to resend verification email');
-            }
-            setVerificationSent(true);
-        } catch (err) {
-            setError(err instanceof Error ? err.message : 'Failed to resend verification email');
-        } finally {
-            setIsLoading(false);
-        }
-    };
+    // Beside the address, with the way on: they most likely forgot they had signed up
+    const fieldErrors = useMemo(
+        () =>
+            addressTaken
+                ? {
+                      email: (
+                          <>
+                              This address already has an account.{' '}
+                              <Link
+                                  to="/login"
+                                  onClick={() => rememberReturnPath(redirectTarget.current)}
+                                  className="rounded-sm font-medium underline underline-offset-4"
+                              >
+                                  Sign in instead
+                              </Link>
+                          </>
+                      ),
+                  }
+                : undefined,
+        [addressTaken],
+    );
+
+    const footer = (
+        <>
+            Already have an account?{' '}
+            <Link to="/login" onClick={() => rememberReturnPath(redirectTarget.current)} className={LINK}>
+                Sign in
+            </Link>
+        </>
+    );
+
+    if (verificationRequired && registeredEmail) {
+        return (
+            <AuthFrame title={verificationSent ? 'Check your email' : 'One more step'} footer={footer}>
+                <VerifyAddress email={registeredEmail} alreadySent={verificationSent}>
+                    <p className="text-[0.9375rem] leading-relaxed text-muted-foreground">
+                        Your account is made. Before you sign in, verify{' '}
+                        <strong className="break-words font-medium text-foreground">{registeredEmail}</strong> with a
+                        link we send there.
+                    </p>
+                </VerifyAddress>
+            </AuthFrame>
+        );
+    }
 
     return (
-        <div className="flex min-h-[80vh] items-center justify-center">
-            <div className="w-full max-w-md space-y-6">
-                <div className="flex items-center">
-                    <Button asChild variant="ghost" size="sm" className="-ml-2 w-fit gap-1.5 text-muted-foreground">
-                        <Link to="/login">
-                            <ArrowLeft className="h-4 w-4" />
-                            Back to Login
-                        </Link>
-                    </Button>
-                </div>
-
-                <div className="flex flex-col items-center gap-4 text-center">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-background text-lg font-bold text-foreground ring-1 ring-border">
-                        {APP_META.appName.charAt(0)}
-                    </span>
-                    <div className="space-y-1.5">
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">Create Account</h1>
-                        <p className="text-muted-foreground">Sign up to get started</p>
-                    </div>
-                    {referralCode && (
-                        <div className="w-full rounded-lg bg-background p-3 text-left text-sm ring-1 ring-border">
-                            <p className="font-medium">
-                                You were referred by: <strong>{referralCode}</strong>
-                            </p>
-                            {referralExpiry && (
-                                <p className="mt-1 text-xs text-muted-foreground">
-                                    Referral expires in {referralExpiry.daysRemaining} days
-                                </p>
-                            )}
-                        </div>
-                    )}
-                </div>
-
-                <Card>
-                    <CardHeader className="gap-1.5">
-                        <CardTitle className="text-[0.9375rem] font-semibold">Registration</CardTitle>
-                        <CardDescription>Fill in your details to create a new account</CardDescription>
-                    </CardHeader>
-                    <CardContent>
-                        {verificationRequired ? (
-                            <div className="space-y-4 text-sm">
-                                <div className="rounded-lg bg-background p-4 ring-1 ring-border">
-                                    <p className="font-medium">Check your email to verify your account</p>
-                                    <p className="mt-1 text-muted-foreground">
-                                        We sent a verification link to <strong>{registeredEmail}</strong>. You must
-                                        verify your email before signing in.
-                                    </p>
-                                </div>
-                                {error && (
-                                    <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive">
-                                        {error}
-                                    </div>
-                                )}
-                                {resendHuman.widget}
-                                <Button
-                                    type="button"
-                                    variant="outline"
-                                    className="w-full"
-                                    onClick={handleResendVerification}
-                                    disabled={isLoading}
-                                >
-                                    {verificationSent ? 'Resend verification email' : 'Send verification email'}
-                                </Button>
-                            </div>
-                        ) : (
-                            <RegisterForm
-                                onSubmit={handleRegister}
-                                botCheck={human.widget}
-                                isLoading={isLoading}
-                                error={error}
-                                success={success}
-                                successMessage="Account created! Redirecting to dashboard..."
-                                showTermsCheckbox
-                                termsContent={
-                                    <span>
-                                        I agree to the{' '}
-                                        <a
-                                            href="/legal/terms"
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="text-primary hover:underline"
-                                        >
-                                            Terms of Service
-                                        </a>{' '}
-                                        and{' '}
-                                        <a
-                                            href="/legal/privacy"
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="text-primary hover:underline"
-                                        >
-                                            Privacy Policy
-                                        </a>
-                                    </span>
-                                }
-                            />
+        <AuthFrame
+            title="Create your account"
+            description={`One account for everything in ${brandName}.`}
+            footer={footer}
+        >
+            {referralCode && (
+                <p className="flex items-start gap-2.5 rounded-lg border bg-card px-3.5 py-3 text-sm leading-relaxed">
+                    <Gift className="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
+                    <span>
+                        You were referred by <strong className="font-medium">{referralCode}</strong>
+                        {referralExpiry && referralExpiry.daysRemaining > 0 && (
+                            <span className="block text-muted-foreground">
+                                It counts for {referralExpiry.daysRemaining} more{' '}
+                                {referralExpiry.daysRemaining === 1 ? 'day' : 'days'}.
+                            </span>
                         )}
-                    </CardContent>
-                </Card>
-
-                <div className="rounded-xl bg-muted/40 p-4 text-center text-sm text-muted-foreground">
-                    Already have an account?{' '}
-                    <Link
-                        to="/login"
-                        onClick={() => rememberReturnPath(redirectTarget.current)}
-                        className="font-medium text-foreground hover:underline"
-                    >
-                        Sign in
-                    </Link>
-                </div>
-
-                <Card>
-                    <CardHeader className="gap-1.5">
-                        <CardTitle className="text-[0.9375rem] font-semibold">Security</CardTitle>
-                        <CardDescription className="text-xs">Your credentials are stored securely</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-2 text-xs text-muted-foreground">
-                        <p>
-                            <strong className="font-medium text-foreground">Password requirements:</strong> 8+ chars
-                            with uppercase, lowercase, number, and symbol
-                        </p>
-                        <p>
-                            <strong className="font-medium text-foreground">Registration:</strong> Creates your account
-                            and signs you in automatically
-                        </p>
-                        <p>Email verification can be enabled via worker configuration</p>
-                    </CardContent>
-                </Card>
-            </div>
-        </div>
+                    </span>
+                </p>
+            )}
+            <RegisterForm
+                onSubmit={handleRegister}
+                botCheck={human.widget}
+                isLoading={isLoading}
+                error={error}
+                fieldErrors={fieldErrors}
+                success={success}
+                successMessage="Your account is ready"
+                showTermsCheckbox
+                termsContent={
+                    <span>
+                        I agree to the{' '}
+                        <a href="/legal/terms" target="_blank" rel="noopener noreferrer" className={LINK}>
+                            Terms of Service
+                        </a>{' '}
+                        and the{' '}
+                        <a href="/legal/privacy" target="_blank" rel="noopener noreferrer" className={LINK}>
+                            Privacy Policy
+                        </a>
+                    </span>
+                }
+            />
+        </AuthFrame>
     );
 }

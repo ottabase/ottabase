@@ -1,87 +1,118 @@
-import { useEffect, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
-import { APP_META } from '@/ottabase/config';
+/** /verify-email: the link from the email. It checks itself; a link that has run out can be replaced on the spot. */
+import { AuthFrame } from '@/components/auth/AuthFrame';
 import { verifyEmail } from '@/lib/auth-api';
-import { Button, Card, CardContent, CardDescription, CardHeader, CardTitle } from '@ottabase/ui';
+import { AuthLine } from '@ottabase/auth/components';
+import { Button } from '@ottabase/ui';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { VerifyAddress } from './VerifyAddress';
+
+/** How long "Email verified" stands before the sign-in page follows. */
+const LEAVE_AFTER_MS = 2400;
 
 export function VerifyEmailPage() {
     const navigate = useNavigate();
-    const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
-    const [error, setError] = useState<string | null>(null);
+    const { token, email } = useMemo(() => {
+        const search = new URLSearchParams(window.location.search);
+        return { token: search.get('token') || '', email: search.get('email') || '' };
+    }, []);
+    const [status, setStatus] = useState<'checking' | 'done' | 'spent' | 'unreachable'>('checking');
+    const [attempt, setAttempt] = useState(0);
+    // A link works once: the second run of an effect (StrictMode) must not spend it and then report it as spent
+    const asked = useRef(-1);
 
     useEffect(() => {
-        const run = async () => {
-            const searchParams = new URLSearchParams(window.location.search);
-            const token = searchParams.get('token') || '';
-            const email = searchParams.get('email') || '';
+        if (asked.current === attempt) return;
+        asked.current = attempt;
+        if (!token || !email) {
+            setStatus('spent');
+            return;
+        }
+        setStatus('checking');
+        verifyEmail(token, email)
+            .then((result) => {
+                if (result.success) setStatus('done');
+                // The two answers about the link itself; anything else is a failure to ask
+                else if (/invalid|expired/i.test(result.error ?? '')) setStatus('spent');
+                else setStatus('unreachable');
+            })
+            .catch(() => setStatus('unreachable'));
+    }, [attempt, token, email]);
 
-            if (!token || !email) {
-                setStatus('error');
-                setError('Invalid verification link.');
-                return;
-            }
+    useEffect(() => {
+        if (status !== 'done') return;
+        const timer = window.setTimeout(() => navigate({ to: '/login' }), LEAVE_AFTER_MS);
+        return () => window.clearTimeout(timer);
+    }, [status, navigate]);
 
-            const result = await verifyEmail(token, email);
-            if (!result.success) {
-                setStatus('error');
-                setError(result.error || 'Email verification failed.');
-                return;
-            }
+    if (status === 'checking') {
+        return (
+            <AuthFrame title="Checking your link" description="This takes a moment.">
+                <div role="status" aria-label="Checking your link" aria-busy="true">
+                    <AuthLine shape="waiting" />
+                </div>
+            </AuthFrame>
+        );
+    }
 
-            setStatus('success');
-            setTimeout(() => navigate({ to: '/login' }), 1200);
-        };
+    if (status === 'done') {
+        return (
+            <AuthFrame
+                title="Email verified"
+                description={
+                    <>
+                        <span className="break-words text-foreground">{email}</span> is yours. You can sign in now.
+                    </>
+                }
+            >
+                <AuthLine shape="done" />
+                <p role="status" className="sr-only">
+                    Your email is verified. Taking you to the sign-in page.
+                </p>
+                <Button asChild size="lg" className="w-full text-[0.9375rem]">
+                    <Link to="/login">Sign in</Link>
+                </Button>
+            </AuthFrame>
+        );
+    }
 
-        run().catch((err) => {
-            setStatus('error');
-            setError(err instanceof Error ? err.message : 'Email verification failed.');
-        });
-    }, [navigate]);
+    if (status === 'unreachable') {
+        return (
+            <AuthFrame title="We could not check it" description="The link may be fine: the server did not answer.">
+                <AuthLine shape="expired" />
+                <Button size="lg" className="w-full text-[0.9375rem]" onClick={() => setAttempt((n) => n + 1)}>
+                    Try again
+                </Button>
+            </AuthFrame>
+        );
+    }
 
     return (
-        <div className="flex min-h-[80vh] items-center justify-center">
-            <div className="w-full max-w-md space-y-6">
-                <div className="flex flex-col items-center gap-4 text-center">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-background text-lg font-bold text-foreground ring-1 ring-border">
-                        {APP_META.appName.charAt(0)}
-                    </span>
-                    <div className="space-y-1.5">
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">Email Verification</h1>
-                        <p className="text-muted-foreground">Confirming your email address</p>
-                    </div>
-                </div>
-
-                <Card>
-                    <CardHeader className="gap-1.5">
-                        <CardTitle className="text-[0.9375rem] font-semibold">Verification status</CardTitle>
-                        <CardDescription>We&apos;re confirming the link from your email</CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-4 text-sm">
-                        {status === 'loading' && (
-                            <p className="text-muted-foreground" aria-busy="true">
-                                Verifying your email...
-                            </p>
-                        )}
-                        {status === 'success' && (
-                            <>
-                                <p className="font-medium text-success">Email verified successfully.</p>
-                                <p className="text-muted-foreground">Redirecting to login...</p>
-                            </>
-                        )}
-                        {status === 'error' && (
-                            <>
-                                <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3 text-destructive">
-                                    <p className="font-medium">Verification failed</p>
-                                    {error && <p className="mt-1 text-destructive/90">{error}</p>}
-                                </div>
-                                <Button type="button" variant="outline" onClick={() => navigate({ to: '/login' })}>
-                                    Back to login
-                                </Button>
-                            </>
-                        )}
-                    </CardContent>
-                </Card>
-            </div>
-        </div>
+        <AuthFrame
+            title="This link no longer works"
+            description="A verification link works for 24 hours, and stops once a newer one is sent or the address is verified."
+            footer={
+                <>
+                    Verified already?{' '}
+                    <Link
+                        to="/login"
+                        className="rounded-sm font-medium text-foreground underline decoration-input underline-offset-4 transition duration-fast ease-theme hover:decoration-current"
+                    >
+                        Sign in
+                    </Link>
+                </>
+            }
+        >
+            {email ? (
+                <VerifyAddress email={email}>
+                    <AuthLine shape="expired" />
+                    <p className="text-[0.9375rem] leading-relaxed text-muted-foreground">
+                        A new one goes to <strong className="break-words font-medium text-foreground">{email}</strong>.
+                    </p>
+                </VerifyAddress>
+            ) : (
+                <AuthLine shape="expired" />
+            )}
+        </AuthFrame>
     );
 }

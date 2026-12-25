@@ -1,9 +1,9 @@
+import { AuthFrame } from '@/components/auth/AuthFrame';
 import { useNotice } from '@/components/UrlNotices';
-import { APP_META } from '@/ottabase/config';
+import { useAppBrand } from '@/hooks/useAppBrand';
 import { useSession } from '@/lib/auth';
 import {
     isPasskeySupported,
-    requestPasswordReset,
     sendMagicLink,
     signInWithCredentials,
     signInWithPasskey,
@@ -11,57 +11,50 @@ import {
 } from '@/lib/auth-api';
 import { api } from '@/lib/api';
 import { rememberReturnPath, resolveAuthRedirect } from '@/lib/auth-redirect';
+import { AuthLine, LoginForm } from '@ottabase/auth/components';
 import { getLoginConfig, type LoginConfig } from '@ottabase/auth/config';
-import { LoginForm } from '@ottabase/auth/components';
-import {
-    Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardHeader,
-    CardTitle,
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogFooter,
-    DialogHeader,
-    DialogTitle,
-    Input,
-    Label,
-    Skeleton,
-} from '@ottabase/ui';
+import { Alert, AlertTitle, Button, Skeleton } from '@ottabase/ui';
 import { useTurnstile } from '@ottabase/ui/turnstile';
 import { Link, useNavigate } from '@tanstack/react-router';
-import { AlertCircle, CheckCircle2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, ChevronDown, CircleAlert, Mail, TriangleAlert } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { TURNSTILE_ACTIONS } from '../../../ottabase/turnstile';
+import { ForgotPasswordPage } from './ForgotPasswordPage';
+import { readSignInRefusal } from './refusals';
+import { VerifyAddress } from './VerifyAddress';
+
+/** The page is one form, or one of the things that can stand in its way. */
+type View = 'form' | 'forgot' | 'locked' | 'unverified';
 
 export function LoginPage() {
+    const { name: brandName } = useAppBrand();
     const navigate = useNavigate();
     const { login, isAuthenticated, isInitialized, sessionError } = useSession();
+    /** What the last form said no to: shown beside its field. */
     const [error, setError] = useState<string>();
+    /** What went wrong on the way here, or with a provider or a passkey: no field is to blame, so it stands on top. */
+    const [trouble, setTrouble] = useState<string>();
     const [isLoading, setIsLoading] = useState(false);
     const [magicLinkSent, setMagicLinkSent] = useState(false);
-    const [warnings, setWarnings] = useState<string[]>([]);
-    const [forgotOpen, setForgotOpen] = useState(false);
-    const [forgotEmail, setForgotEmail] = useState('');
-    const [forgotStatus, setForgotStatus] = useState<'idle' | 'sending' | 'sent'>('idle');
-    const [forgotError, setForgotError] = useState<string | null>(null);
+    const [signedIn, setSignedIn] = useState(false);
+    const [view, setView] = useState<View>('form');
+    const [byLink, setByLink] = useState(false);
+    /** The address of the last try, for the views that need it. */
+    const [address, setAddress] = useState('');
     const hasNavigated = useRef(false);
     const redirectTarget = useRef(resolveAuthRedirect());
-    // One widget for both sign-in methods, and its own for the forgot-password dialog.
+    // One widget for both sign-in methods.
     const human = useTurnstile(TURNSTILE_ACTIONS.signin);
-    const resetHuman = useTurnstile(TURNSTILE_ACTIONS.passwordReset);
 
     // What this deployment offers (providers, magic link, passkeys), from the Worker's env. The
     // form renders once it is known, so nothing in the card shifts when it arrives.
     const [loginConfig, setLoginConfig] = useState<LoginConfig | null>(null);
     // Redirects arrive as `?notice=<code>` (email-verified, password-changed, auth.* failures).
-    // The page claims the inline codes: successes render as a banner, failures as the form error.
+    // The page claims the inline codes and says them above the form.
     const notice = useNotice();
     const successNotice = notice && notice.type === 'success' ? notice : null;
     useEffect(() => {
-        if (notice && notice.type === 'error') setError(notice.message);
+        if (notice && notice.type === 'error') setTrouble(notice.message);
     }, [notice]);
 
     useEffect(() => {
@@ -92,51 +85,14 @@ export function LoginPage() {
         navigate({ to: redirectTarget.current, replace: true });
     }, [isAuthenticated, isInitialized, navigate, sessionError]);
 
-    // Check for missing configuration and show warnings (dev only)
-    useEffect(() => {
-        if (!import.meta.env.DEV || !loginConfig) return;
-        const newWarnings: string[] = [];
-
-        // Check for AUTH_SECRET
-        if (!loginConfig.authSecretConfigured) {
-            newWarnings.push('AUTH_SECRET not configured - using default (insecure for production)');
-        }
-
-        // Check for any configured auth methods
-        const hasAnySocialLogin = loginConfig.socialProviders.length > 0;
-        const hasMagicLink = loginConfig.showMagicLink;
-        const hasCredentials = loginConfig.showCredentials;
-
-        if (!hasAnySocialLogin && !hasMagicLink && !hasCredentials) {
-            newWarnings.push('No authentication methods configured. Enable credentials, OAuth, or Magic Link.');
-        } else if (!hasAnySocialLogin && !hasMagicLink) {
-            newWarnings.push('No OAuth providers or Magic Link configured. Only credentials login available.');
-        }
-
-        if (!hasAnySocialLogin) {
-            newWarnings.push(
-                'No OAuth providers configured. Set environment variables for Google, GitHub, Discord, etc.',
-            );
-        }
-
-        if (!hasMagicLink) {
-            newWarnings.push(
-                'Magic Link not configured. Set DEV_EMAIL_TRAP_ENABLED for local capture, or configure a mail provider for the worker: the OBCF_EMAIL send_email binding (Cloudflare Email Service), EMAIL_RESEND_API_KEY, AWS SES credentials or EMAIL_SERVER.',
-            );
-        }
-
-        if (!hasCredentials) {
-            newWarnings.push(
-                'Credentials login disabled by features.authBehavior.disableCredentials in ottabase.config.ts or by AUTH_DISABLE_CREDENTIALS.',
-            );
-        }
-
-        setWarnings(newWarnings);
-    }, [loginConfig]);
-
-    const handleSocialLogin = async (providerId: string) => {
+    const start = () => {
         setIsLoading(true);
         setError(undefined);
+        setTrouble(undefined);
+    };
+
+    const handleSocialLogin = async (providerId: string) => {
+        start();
 
         try {
             const result = await signInWithProvider(providerId, {
@@ -144,12 +100,12 @@ export function LoginPage() {
             });
 
             if (!result.success) {
-                setError(result.error || 'Failed to sign in with provider');
+                setTrouble(result.error || 'That provider did not answer. Try again or sign in another way.');
                 setIsLoading(false);
             }
             // If successful, the page will redirect automatically
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Login failed');
+            setTrouble(err instanceof Error ? err.message : 'You were not signed in. Try again.');
             setIsLoading(false);
         }
     };
@@ -163,8 +119,7 @@ export function LoginPage() {
         password: string;
         rememberMe: boolean;
     }) => {
-        setIsLoading(true);
-        setError(undefined);
+        start();
 
         try {
             const result = await signInWithCredentials(
@@ -183,8 +138,11 @@ export function LoginPage() {
             }
 
             if (!result.success) {
-                setError(result.error || 'Invalid credentials');
+                const refusal = readSignInRefusal(result);
+                setAddress(email.trim());
                 setIsLoading(false);
+                if (refusal.kind === 'said') setError(refusal.message);
+                else setView(refusal.kind);
                 return;
             }
 
@@ -193,32 +151,32 @@ export function LoginPage() {
             }
 
             setIsLoading(false);
+            setSignedIn(true);
             hasNavigated.current = true;
             navigate({ to: redirectTarget.current, replace: true });
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Login failed');
+            setError(err instanceof Error ? err.message : 'You were not signed in. Try again.');
             setIsLoading(false);
         }
     };
 
     const handlePasskeyLogin = async ({ rememberMe }: { rememberMe: boolean }) => {
-        setIsLoading(true);
-        setError(undefined);
+        start();
         const result = await signInWithPasskey();
         setIsLoading(false);
         if (result.success && result.session) {
             login(result.session, { remember: rememberMe });
+            setSignedIn(true);
             hasNavigated.current = true;
             navigate({ to: redirectTarget.current, replace: true });
         } else if (!result.cancelled) {
             // A closed passkey sheet shows nothing; anything else says what happened.
-            setError(result.error || 'Your passkey did not work. Try again or use another way to sign in.');
+            setTrouble(result.error || 'Your passkey did not work. Try again or use another way to sign in.');
         }
     };
 
     const handleMagicLinkSend = async (email: string) => {
-        setIsLoading(true);
-        setError(undefined);
+        start();
 
         try {
             const result = await sendMagicLink(email, {
@@ -227,7 +185,7 @@ export function LoginPage() {
             });
 
             if (!result.success) {
-                setError(result.error || 'Failed to send magic link');
+                setError(result.error || 'The link was not sent. Try again.');
                 setIsLoading(false);
                 return;
             }
@@ -235,191 +193,191 @@ export function LoginPage() {
             setMagicLinkSent(true);
             setIsLoading(false);
         } catch (err) {
-            setError(err instanceof Error ? err.message : 'Failed to send magic link');
+            setError(err instanceof Error ? err.message : 'The link was not sent. Try again.');
             setIsLoading(false);
         }
     };
 
-    const handleForgotPassword = async () => {
-        if (!forgotEmail.trim()) {
-            setForgotError('Please enter your email address');
-            return;
-        }
-
-        setForgotStatus('sending');
-        setForgotError(null);
-
-        try {
-            const result = await requestPasswordReset(forgotEmail.trim(), { headers: await resetHuman.headers() });
-            if (!result.success) {
-                throw new Error(result.error || 'Failed to send reset email');
-            }
-            setForgotStatus('sent');
-        } catch (err) {
-            setForgotError(err instanceof Error ? err.message : 'Failed to send reset email');
-            setForgotStatus('idle');
-        }
+    const toForm = () => {
+        setError(undefined);
+        setTrouble(undefined);
+        setView('form');
     };
 
-    return (
-        <div className="flex min-h-[80vh] items-center justify-center">
-            <div className="w-full max-w-md space-y-6">
-                <div className="flex flex-col items-center gap-4 text-center">
-                    <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-background text-lg font-bold text-foreground ring-1 ring-border">
-                        {APP_META.appName.charAt(0)}
-                    </span>
-                    <div className="space-y-1.5">
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">Welcome</h1>
-                        <p className="text-muted-foreground">Sign in to access your dashboard</p>
-                    </div>
+    if (view === 'forgot') return <ForgotPasswordPage initialEmail={address} onBack={toForm} />;
+
+    if (view === 'locked') {
+        const canMailLink = loginConfig?.showMagicLink === true;
+        return (
+            <AuthFrame
+                title="Too many tries"
+                description="After ten wrong passwords in fifteen minutes we stop checking them. Wait about fifteen minutes, or get in another way."
+                footer={<TextButton onClick={toForm}>Back to sign in</TextButton>}
+            >
+                <AuthLine shape="locked" />
+                <div className="flex flex-col gap-2.5">
+                    <Button size="lg" className="w-full text-[0.9375rem]" onClick={() => setView('forgot')}>
+                        Choose a new password
+                    </Button>
+                    {canMailLink && (
+                        <Button
+                            variant="outline"
+                            size="lg"
+                            className="w-full text-[0.9375rem]"
+                            onClick={() => {
+                                setByLink(true);
+                                toForm();
+                            }}
+                        >
+                            <Mail className="draw-line" />
+                            Get a sign-in link by email
+                        </Button>
+                    )}
                 </div>
+            </AuthFrame>
+        );
+    }
 
-                {successNotice && (
-                    <div className="rounded-lg border border-success/40 bg-success/10 p-3 text-sm text-success">
-                        {successNotice.message}
-                    </div>
-                )}
+    if (view === 'unverified') {
+        return (
+            <AuthFrame
+                title="Verify your email first"
+                footer={<TextButton onClick={toForm}>Back to sign in</TextButton>}
+            >
+                <VerifyAddress email={address}>
+                    <p className="text-[0.9375rem] leading-relaxed text-muted-foreground">
+                        Your password is right, and{' '}
+                        <strong className="break-words font-medium text-foreground">{address}</strong> still has to be
+                        verified. Open the link we sent when you signed up, or get a new one.
+                    </p>
+                </VerifyAddress>
+            </AuthFrame>
+        );
+    }
 
-                {/* Configuration Warnings — dev only */}
-                {import.meta.env.DEV && warnings.length > 0 && (
-                    <div
-                        data-login-warnings
-                        className="rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-warning"
-                    >
-                        <p className="flex items-center gap-2 font-medium">
-                            <AlertCircle className="h-4 w-4" />
-                            Configuration Warnings
-                        </p>
-                        <ul className="mt-2 space-y-1 text-xs">
-                            {warnings.map((warning, index) => (
-                                <li key={index}>• {warning}</li>
-                            ))}
-                        </ul>
-                        <p className="mt-2 border-t border-warning/30 pt-2 text-xs text-warning/80">
-                            See wrangler.jsonc and .env files to configure auth providers
-                        </p>
-                    </div>
-                )}
-
-                {/* Login Form: rendered once the config is known, so the passkey button never pops in */}
-                {!loginConfig ? (
-                    <Skeleton
-                        className="h-96 w-full rounded-xl"
-                        aria-busy="true"
-                        aria-label="Loading sign-in options"
-                    />
-                ) : (
-                    <LoginForm
-                        socialProviders={loginConfig.socialProviders}
-                        showCredentials={loginConfig.showCredentials}
-                        showMagicLink={loginConfig.showMagicLink}
-                        showPasskey={loginConfig.passkeys === true && isPasskeySupported()}
-                        onPasskeyLogin={(options) => void handlePasskeyLogin(options)}
-                        onSocialLogin={handleSocialLogin}
-                        onCredentialsLogin={handleCredentialsLogin}
-                        onMagicLinkSend={handleMagicLinkSend}
-                        onForgotPassword={() => {
-                            setForgotEmail('');
-                            setForgotStatus('idle');
-                            setForgotError(null);
-                            setForgotOpen(true);
-                        }}
-                        isLoading={isLoading}
-                        error={error}
-                        magicLinkSuccess={magicLinkSent}
-                        botCheck={human.widget}
-                        title="Sign in to your account"
-                        description="Choose your preferred login method"
-                        showSignUp
-                        onSignUpClick={() => {
-                            rememberReturnPath(redirectTarget.current);
-                            navigate({ to: '/register' });
-                        }}
-                    />
-                )}
-
-                {/* Sign Up Link */}
-                <div className="rounded-xl bg-muted/40 p-4 text-center text-sm text-muted-foreground">
-                    Don't have an account?{' '}
+    return (
+        <AuthFrame
+            title={magicLinkSent ? 'Check your email' : 'Welcome back'}
+            page={magicLinkSent ? undefined : 'Sign in'}
+            description={magicLinkSent ? undefined : `Sign in to ${brandName}`}
+            footer={
+                <>
+                    New here?{' '}
                     <Link
                         to="/register"
                         onClick={() => rememberReturnPath(redirectTarget.current)}
-                        className="font-medium text-foreground hover:underline"
+                        className="rounded-sm font-medium text-foreground underline decoration-input underline-offset-4 transition duration-fast ease-theme hover:decoration-current"
                     >
-                        Create one now
+                        Create an account
                     </Link>
+                    {import.meta.env.DEV && loginConfig && <SetupNotes config={loginConfig} />}
+                </>
+            }
+        >
+            {successNotice && !magicLinkSent && (
+                <Alert variant="success">
+                    <CheckCircle2 className="draw-in" />
+                    <AlertTitle>{successNotice.message}</AlertTitle>
+                </Alert>
+            )}
+            {trouble && !magicLinkSent && (
+                <Alert variant="destructive">
+                    <CircleAlert />
+                    <AlertTitle>{trouble}</AlertTitle>
+                </Alert>
+            )}
+
+            {/* The form waits for the config, so the passkey button never pops in */}
+            {!loginConfig ? (
+                <div className="flex flex-col gap-5" aria-busy="true" aria-label="Loading sign-in options">
+                    <Skeleton className="h-[4.25rem]" />
+                    <Skeleton className="h-[4.25rem]" />
+                    <Skeleton className="h-11" />
                 </div>
+            ) : (
+                <LoginForm
+                    key={byLink ? 'link' : 'password'}
+                    defaultTab={byLink ? 'magic-link' : 'credentials'}
+                    socialProviders={loginConfig.socialProviders}
+                    showCredentials={loginConfig.showCredentials}
+                    showMagicLink={loginConfig.showMagicLink}
+                    showPasskey={loginConfig.passkeys === true && isPasskeySupported()}
+                    onPasskeyLogin={(options) => void handlePasskeyLogin(options)}
+                    onSocialLogin={handleSocialLogin}
+                    onCredentialsLogin={handleCredentialsLogin}
+                    onMagicLinkSend={handleMagicLinkSend}
+                    onMagicLinkReset={() => {
+                        setMagicLinkSent(false);
+                        setError(undefined);
+                    }}
+                    onForgotPassword={(email) => {
+                        setAddress(email);
+                        setView('forgot');
+                    }}
+                    isLoading={isLoading}
+                    isSuccess={signedIn}
+                    error={error}
+                    magicLinkSuccess={magicLinkSent}
+                    botCheck={human.widget}
+                    plain
+                />
+            )}
+        </AuthFrame>
+    );
+}
 
-                {/* Production Info */}
-                <Card>
-                    <CardHeader className="gap-1.5">
-                        <CardTitle className="flex items-center gap-2 text-[0.9375rem] font-semibold text-success">
-                            <CheckCircle2 className="h-4 w-4" />
-                            Production-Ready Auth
-                        </CardTitle>
-                        <CardDescription className="text-xs">
-                            Powered by Ottabase Auth with Cloudflare D1
-                        </CardDescription>
-                    </CardHeader>
-                    <CardContent className="space-y-2 text-xs text-muted-foreground">
-                        <p>
-                            <strong className="font-medium text-foreground">Credentials:</strong> Email/password
-                            authentication with secure hashing
-                        </p>
-                        <p>
-                            <strong className="font-medium text-foreground">Social Login:</strong> OAuth 2.0 providers
-                            (Google, GitHub, Discord, etc.)
-                        </p>
-                        <p>
-                            <strong className="font-medium text-foreground">Magic Link:</strong> Passwordless
-                            authentication via email
-                        </p>
-                        <p className="border-t border-border/60 pt-2">
-                            Sessions are JWT-based and stored in cookies for 30 days
-                        </p>
-                    </CardContent>
-                </Card>
-            </div>
+function TextButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            // Reaches past the words, so a line of text is still 32px to press
+            className="link-line relative before:absolute before:inset-x-0 before:-inset-y-1.5 before:content-[''] rounded-sm font-medium text-foreground transition duration-fast ease-theme"
+        >
+            {children}
+        </button>
+    );
+}
 
-            <Dialog open={forgotOpen} onOpenChange={setForgotOpen}>
-                <DialogContent>
-                    <DialogHeader>
-                        <DialogTitle>Reset your password</DialogTitle>
-                        <DialogDescription>
-                            Enter the email address associated with your account. We&apos;ll send you a password reset
-                            link.
-                        </DialogDescription>
-                    </DialogHeader>
-                    <div className="space-y-2">
-                        <Label htmlFor="forgot-email">Email</Label>
-                        <Input
-                            id="forgot-email"
-                            type="email"
-                            value={forgotEmail}
-                            onChange={(e) => setForgotEmail(e.target.value)}
-                            placeholder="you@example.com"
-                        />
-                        {resetHuman.widget}
-                        {forgotError && <p className="text-sm text-destructive">{forgotError}</p>}
-                        {forgotStatus === 'sent' && (
-                            <p className="text-sm text-success">Reset email sent. Check your inbox.</p>
-                        )}
-                    </div>
-                    <DialogFooter>
-                        <Button
-                            type="button"
-                            variant="outline"
-                            onClick={() => setForgotOpen(false)}
-                            disabled={forgotStatus === 'sending'}
-                        >
-                            Cancel
-                        </Button>
-                        <Button type="button" onClick={handleForgotPassword} disabled={forgotStatus === 'sending'}>
-                            {forgotStatus === 'sending' ? 'Sending...' : 'Send reset link'}
-                        </Button>
-                    </DialogFooter>
-                </DialogContent>
-            </Dialog>
-        </div>
+/** What this deployment leaves unset, folded to one line. Development only: a visitor never sees it. */
+function SetupNotes({ config }: { config: LoginConfig }) {
+    const notes = [
+        !config.authSecretConfigured && {
+            name: 'AUTH_SECRET',
+            text: 'is not set, so sessions are signed with a built-in secret. Fine here, never in production.',
+        },
+        !config.showCredentials && {
+            name: 'AUTH_DISABLE_CREDENTIALS',
+            text: 'or features.authBehavior.disableCredentials in ottabase.config.ts turns passwords off.',
+        },
+        config.socialProviders.length === 0 && {
+            name: 'GOOGLE_CLIENT_ID',
+            text: 'and its secret show a Google button. GitHub, Discord, Microsoft and Auth0 work the same way.',
+        },
+        !config.showMagicLink && {
+            name: 'DEV_EMAIL_TRAP_ENABLED',
+            text: 'catches mail locally, for sign-in links. In production: the OBCF_EMAIL binding, EMAIL_RESEND_API_KEY, AWS SES or EMAIL_SERVER.',
+        },
+    ].filter((note) => note !== false);
+    if (notes.length === 0) return null;
+    return (
+        <details data-login-warnings className="group mt-6 border-t pt-4 text-[0.8125rem]">
+            <summary className="flex cursor-pointer list-none items-center gap-2 rounded-sm [&::-webkit-details-marker]:hidden">
+                <TriangleAlert className="size-3.5 text-warning-text" aria-hidden="true" />
+                {notes.length} {notes.length === 1 ? 'thing is' : 'things are'} not set up yet
+                <ChevronDown
+                    className="ml-auto size-4 transition duration-fast ease-theme group-open:rotate-180"
+                    aria-hidden="true"
+                />
+            </summary>
+            <ul className="mt-3 flex flex-col gap-2.5 leading-relaxed">
+                {notes.map((note) => (
+                    <li key={note.name}>
+                        <code className="break-words font-mono text-xs text-foreground">{note.name}</code> {note.text}
+                    </li>
+                ))}
+                <li>Set them in wrangler.jsonc and .env.local. Only development shows this.</li>
+            </ul>
+        </details>
     );
 }
