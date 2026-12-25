@@ -41,7 +41,7 @@ export function buildCredentialFields(registry: AiProviderRegistry): ModelFields
             sortable: true,
             uiConfig: {
                 label: 'Name',
-                description: 'A name you will recognise later — "Work", "Personal", "Marketing team key".',
+                description: 'A name you will recognise later: "Work", "Personal", "Marketing team key".',
                 placeholder: 'My OpenAI key',
             },
             formConfig: { fieldType: 'input', order: 10 },

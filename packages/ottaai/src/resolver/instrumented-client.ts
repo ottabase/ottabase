@@ -289,8 +289,7 @@ export function createInstrumentedClient(deps: InstrumentedClientDeps): AiClient
         return {
             ok: false,
             code: AI_ERROR_CODES.INVALID_RESPONSE,
-            message:
-                'The provider reply was not a JSON object. It may have been cut off — consider a larger maxTokens.',
+            message: 'The provider reply was not a JSON object. It may have been cut off. Try a larger maxTokens.',
         };
     }
 

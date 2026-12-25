@@ -392,7 +392,7 @@ export class AiProviderCredential extends BaseModel {
             if (nextProvider !== current.provider && !secretProvided && current.secret.kind !== 'none') {
                 throw new AiProvisioningError(
                     `Changing the provider from "${current.provider}" to "${nextProvider}" requires re-entering the ` +
-                        'API key — the stored key belongs to the old provider.',
+                        'API key. The stored one belongs to the old provider.',
                     AI_ERROR_CODES.VALIDATION,
                     { details: { field: 'secret' } },
                 );

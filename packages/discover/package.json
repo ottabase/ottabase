@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/discover",
     "version": "0.1.0",
-    "description": "AI-readable by default: one ProductFacts object becomes robots.txt that names the AI search crawlers, a sitemap, /.well-known/otta.json (the product's facts in the otta-context shape Ottabuzz reads), Organization and SoftwareApplication JSON-LD, and the one canonical paragraph to paste everywhere",
+    "description": "A robots.txt, a sitemap and product facts that machines read.",
     "ottabase": {
         "key": "discover",
         "factory": "createDiscoverPackage",

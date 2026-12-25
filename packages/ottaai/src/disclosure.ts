@@ -44,7 +44,7 @@ export function buildCustodyDisclosure(options: CustodyDisclosureOptions = {}): 
         `Your provider key is encrypted at rest with authenticated encryption (AES-256-GCM) under a ` +
             `master secret held outside the database. ${operator} decrypts it in memory, at call time only, ` +
             `for the duration of a single request.`,
-        `The key is never written to logs, never returned by any API, and cannot be revealed again — ` +
+        `The key is never written to logs, never returned by any API, and cannot be revealed again, ` +
             `not to you, not to support. If you lose it, issue a new one with your provider and replace it here.`,
         `Deleting a connection permanently deletes the encrypted key. An audit record of the change is ` +
             `retained (provider, key hint, who changed it, when) but never the key itself.`,
@@ -65,10 +65,10 @@ export function buildCustodyDisclosure(options: CustodyDisclosureOptions = {}): 
 
     const residency = options.dataRegion
         ? `The encrypted key is stored in ${options.dataRegion}. Inference happens wherever your provider ` +
-          `processes it — that is governed by your contract with them, not by us.`
+          `processes it, which is governed by your contract with them, not by us.`
         : `Data residency for the stored key follows this deployment's database region; inference residency ` +
           `is governed by your own provider contract. If you have a residency requirement, partition at the ` +
-          `deployment level — this feature does not enforce a region.`;
+          `deployment level: this feature does not enforce a region.`;
 
     return {
         short: proxy

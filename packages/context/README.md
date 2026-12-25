@@ -1,131 +1,140 @@
 # @ottabase/context
 
-One file that says what a product is. The `otta-context` schema, version 2: the shape an Ottabase app serves at
-`/.well-known/otta.json` (through `@ottabase/discover`), Ottabuzz serves for a project as `context.json`, and Imageine
-and Tuskly import. This package is the schema and nothing else: the types, a clamping `defineProduct`, the writer, the
-lenient reader, a founder manifest, a content hash, and a fetch that knows when a file changed. No dependencies. It runs
-in a Worker, in Node and in the browser, so every consumer reads through the same code and the shape cannot drift.
+The format of one file that says what a product is: its name, what it does, whom it is for, prices, founder, colours and
+links. Reach for it when you write such a file or a tool that reads one. It has no dependencies and runs in a Worker, in
+Node and in the browser.
 
-## The idea
+To publish the file on your own site, use [`@ottabase/discover`](../discover/README.md), which is built on this.
 
-The product is the single source of truth and the tools are lenses. An app declares its facts once, in code, next to the
-code they describe. Everything else, the brief in Ottabuzz, the brand kit in Imageine, the press kit, the listings,
-pulls from that one address and follows it. Nothing is typed twice; a changed price shows up everywhere on the next
-read. Integrations between our products are great to have, never mandatory: a product with this file and no other Otta
-tool near it loses nothing, and a tool reading a site without the file reads the page instead.
+## Install
 
-## Write
+```bash
+pnpm --filter ./apps/my-app add "@ottabase/context@workspace:*"
+```
+
+Only `@ottabase/discover` has it by default. It is TypeScript source, so a Next.js app needs it in `transpilePackages`.
+
+## Quick example
 
 ```typescript
 import { defineProduct, ottaJson } from '@ottabase/context';
 
 const product = defineProduct({
-    name: 'Alpha',
-    url: 'https://alpha.test',
-    tagline: 'A SaaS starter for Cloudflare.',
-    whatItIs: 'Auth and billing in the box, on one Worker.',
-    whoItIsFor: 'founders who ship alone',
-    problem: 'Every SaaS needs the same plumbing first.',
-    features: ['Auth in the box', 'Billing in the box', 'One Worker'],
-    pricing: {
-        plans: [
-            { name: 'Hobby', price: 'free' },
-            { name: 'Pro', price: 15, period: 'month' },
-        ],
-    },
-    founder: { name: 'Dj', title: 'solo founder', place: 'www', socials: { x: 'https://x.com/thinkdj' } },
-    brand: { primary: '#f5a90a', fontHeading: 'Young Serif', logo: 'https://alpha.test/logo.png' },
-    facts: { founded: '2026', category: 'Developer tools', platforms: ['Web', 'CLI'], license: 'MIT' },
-    feeds: { releases: 'https://alpha.test/releases.xml' },
-    links: { repo: 'https://github.com/thinkdj/alpha', press: 'https://ottabuzz.com/b/alpha/press' },
-    screenshots: [{ url: 'https://alpha.test/1.png', caption: 'The radar at work' }],
-    neverClaim: ['Enterprise ready'], // owner scope only; never in the public file
-    updatedAt: '2026-10-01T10:00:00Z',
+    name: 'Acme',
+    url: 'https://acme.example',
+    tagline: 'Invoices that send themselves.',
+    features: ['Recurring invoices', 'Reminders'],
+    pricing: { plans: [{ name: 'Pro', price: 15, period: 'month' }] },
+    neverClaim: ['Accepted by every tax office'],
 });
 
-const file = ottaJson(product, { from: 'https://alpha.test/.well-known/otta.json' });
-const own = ottaJson(product, { from: '...', scope: 'owner' }); // adds neverClaim and the brief
+const file = ottaJson(product, { from: 'https://acme.example/.well-known/otta.json' });
 ```
 
-`defineProduct` clamps every field, drops what it cannot use (a relative address, a colour that is not `#rrggbb`, a plan
-without a price) and throws only without a name or an absolute URL. It never fills a blank.
+`defineProduct` shortens what is too long, and drops what it cannot use: a relative address, a colour that is not
+`#rrggbb`, a plan without a price. It throws only without a name or an absolute address, and never makes anything up.
 
-## Read
+`from` is where the file will be. `neverClaim` and `brief` are left out unless you add `scope: 'owner'`; such a file is
+not for the public.
+
+## Read somebody's file
 
 ```typescript
-import { fetchOtta, inherit, ottaJsonUrl, parseOttaJson } from '@ottabase/context';
+import { fetchOtta, ottaJsonUrl } from '@ottabase/context';
 
-const url = ottaJsonUrl('alpha.test'); // https://alpha.test/.well-known/otta.json
-// 'ottabuzz.com/b/alpha/press' becomes https://ottabuzz.com/b/alpha/context.json; a .json address is taken as is.
-// A private product's address keeps its owner key and loses every other query parameter:
-ottaJsonUrl('https://alpha.test/.well-known/otta.json?utm_source=x&key=s3cret');
-// https://alpha.test/.well-known/otta.json?key=s3cret
-// The founder keeps that address where the tool keeps its secrets, and the file the tool writes never repeats it.
+const url = ottaJsonUrl('acme.example');
+if (!url) return;
 
-const got = await fetchOtta(url, { etag: kept.etag, hash: kept.hash });
-if (got.status === 304 || !got.changed) return; // nothing moved
-const product = got.context!.product;
-
-// The inherit-or-pin rule: a local field that is empty follows upstream, a field the founder set is kept.
-const facts = inherit(mine.facts, product.facts);
+const found = await fetchOtta(url, { etag: kept.etag, hash: kept.hash });
+if (found.changed && found.context) {
+    console.log(found.context.product.name, found.context.product.plans);
+}
 ```
 
-`parseOttaJson` reads any file leniently, version 1 or 2, from any writer: a missing or odd field becomes empty, never a
-throw. A version 1 file comes back in the version 2 shape with the new blocks empty and a hash computed. `fetchOtta`
-never throws either: a network failure is status 0, a body over 1 MB is not a context file.
+- `ottaJsonUrl` makes an address from whatever a person typed: a domain, a page, or the file itself. It keeps the `key`
+  in an address and removes everything else after the `?`.
+- `fetchOtta` does not throw. A site that cannot be reached is status 0, and a file over 1 MB is not read.
+- Keep the `etag` and the `hash` with what you stored. The next time, `changed` is false when nothing moved, and the
+  site answers without sending the file.
 
-## The document
+`parseOttaJson(value)` reads one that you already have. A missing or strange field becomes empty. You get null only when
+it is no such file, or names no product.
 
-```text
-version 2, kind "otta-context", at (ISO), from (its own address), scope ("public" | "owner"), hash, product:
-  version 1, unchanged ........ name, url, tagline, stage, launchOn, whatItIs, whoItIsFor, problem, features,
-                                pricing (one line), different, objections, neverClaim, positioning, keywords, hero,
-                                brief, bio, contact, log, feed, press, card, logo, screenshots
-  version 2 ................... plans[], pricingNote, captions{url: caption}, sameAs[], docs, image,
-                                brand{primary, secondary, background, foreground, fontHeading, fontBody, logo,
-                                      logoDark, wordmark, icon, naming, pronounce}
-                                founder{name, title, url, bio, bioShort, photo, place, socials{key: url}}
-                                facts{founded, location, team, category, platforms[], license, stack}
-                                feeds{blog, releases, changelog, log}
-                                links{docs, repo, pricing, changelog, status, press, pressMarkdown, pressZip,
-                                      context, brand, card}
-                                copy{short, medium, long, boilerplate, taglines[], quotes[], angles[], story,
-                                     notA[], milestones[], coverage[], metaTitle, metaDescription}
-```
-
-Every key is present: a string is `''` when unset, a list `[]`, an address `null`. `hash` is a hash of `product` with
-keys in a fixed order, so the same facts give the same hash whoever wrote the file and whenever; `at` is the facts' own
-`updatedAt` when they have one. Each block has one home: facts and plans belong to the product's code, copy to whoever
-writes copy (Ottabuzz), brand to whoever holds the brand (Imageine). A reader takes each block from the file that owns
-it and uses `inherit` for the rest.
-
-`scope: "owner"` is the same document with the writer-only fields in: `neverClaim` and the whole `brief`. A site serves
-it only behind a capability token (see `@ottabase/discover`); the public file always has them empty.
-
-## The founder manifest
+## Follow the file, but keep what a person changed
 
 ```typescript
-import { founderJson, parseFounderJson } from '@ottabase/context';
+import { inherit } from '@ottabase/context';
 
-founderJson(
+const facts = inherit(mine, theirs);
+```
+
+A field that is empty in yours takes the value of theirs. A field that has a value keeps it.
+
+## List all products of one person
+
+```typescript
+import { founderJson } from '@ottabase/context';
+
+const file = founderJson(
     {
-        founder: { name: 'Dj', url: 'https://think.dj', socials: { x: 'https://x.com/thinkdj' } },
+        founder: { name: 'Ada Example', url: 'https://ada.example' },
         products: [
-            { name: 'Alpha', url: 'https://alpha.test' },
-            { name: 'Ottabuzz', url: 'https://ottabuzz.com' },
+            { name: 'Acme', url: 'https://acme.example' },
+            { name: 'Bolt', url: 'https://bolt.example' },
         ],
     },
-    { from: 'https://think.dj/.well-known/otta.json' },
+    { from: 'https://ada.example/.well-known/otta.json' },
 );
 ```
 
-`kind: "otta-founder"`: the person and every product, each with the address of its own context file (the product's
-`/.well-known/otta.json` when none is given). One address on the founder's domain lets a tool import the whole shelf.
-`fetchOtta` reads either kind and says which it found.
+Each product points to its own file. `fetchOtta` reads this kind too, and gives it as `founder` instead of `context`.
 
-## Why this is its own package
+## Reference
 
-`@ottabase/discover` had the schema and two consumers had their own copies of the reader, so each grew the shape alone
-and the copies drifted. This package has no dependencies on purpose, so Ottabuzz, Imageine and a Worker can all take it
-as is, and it is the only place the shape is defined. `@ottabase/discover` depends on it and adds the Worker routes,
-robots.txt, the sitemap and JSON-LD.
+### The file
+
+```json
+{
+    "version": 2,
+    "kind": "otta-context",
+    "at": "2026-10-01T10:00:00.000Z",
+    "from": "https://acme.example/.well-known/otta.json",
+    "scope": "public",
+    "hash": "…",
+    "product": {}
+}
+```
+
+`at` is when the facts changed, if they say so in `updatedAt`. `hash` depends on the product only, so the same facts
+give the same hash. Every field of `product` is there: an empty text, an empty list or null when it is not known.
+
+| Fields of `product`                                                                                         | About                                                                         |
+| ----------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `name`, `url`, `tagline`, `stage`, `launchOn`, `whatItIs`, `whoItIsFor`, `problem`, `features`, `different` | What it is                                                                    |
+| `positioning`, `objections`, `keywords`, `hero`, `neverClaim`, `brief`                                      | How to talk about it                                                          |
+| `pricing` (one line), `plans`, `pricingNote`                                                                | What it costs                                                                 |
+| `founder`, `bio`, `contact`, `sameAs`                                                                       | Who makes it                                                                  |
+| `brand`                                                                                                     | Two colours, page colours, two fonts, logos, how the name is written and said |
+| `logo`, `image`, `card`, `screenshots`, `captions`                                                          | Pictures                                                                      |
+| `facts`                                                                                                     | Founded, place, team, category, platforms, license, stack                     |
+| `log`, `feed`, `press`, `docs`, `feeds`, `links`                                                            | Where else to look                                                            |
+| `copy`                                                                                                      | Finished texts for the press: short to long, taglines, quotes, milestones     |
+
+The types are `ProductFacts` for what you write and `OttaContextProduct` for what is in the file.
+
+### Functions
+
+| Function                                                 | Does                                            |
+| -------------------------------------------------------- | ----------------------------------------------- |
+| `defineProduct(facts)`                                   | Checks and shortens                             |
+| `ottaJson(facts, options)`, `parseOttaJson(value)`       | Writes and reads a product                      |
+| `founderJson(facts, options)`, `parseFounderJson(value)` | Writes and reads a person's list                |
+| `ottaJsonUrl(text)`, `fetchOtta(url, options)`           | Finds and loads a file                          |
+| `inherit(local, upstream)`                               | Fills in what is empty                          |
+| `contextHash(product)`                                   | The hash                                        |
+| `pricingLine(pricing)`, `priceWords(plan)`               | Prices as words: "Hobby free; Pro $15 a month." |
+
+## Limits
+
+- A file of version 1 is read as version 2, with the newer fields empty. Version 1 is not written any more.
+- A list of products holds 50 at most.

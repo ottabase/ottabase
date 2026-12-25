@@ -180,7 +180,7 @@ export const GATEWAY_PROVIDERS: Readonly<Record<string, GatewayProviderAdapter>>
         auth: { header: 'x-goog-api-key', prefix: '' },
         path: ({ model, stream }) => {
             if (!model) {
-                return { ok: false, message: 'Google AI Studio requires a model — it is part of the request URL.' };
+                return { ok: false, message: 'Google AI Studio needs a model: it is part of the address.' };
             }
             const method = stream ? 'streamGenerateContent' : 'generateContent';
             // Encoded per segment: a model id reaches here from tenant input.

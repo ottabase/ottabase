@@ -86,8 +86,11 @@ export function useAiStatus(queryOptions?: Partial<UseQueryOptions<AiStatus, Err
  *
  * Save, activate, enable, disable and delete must ALL bust the status cache; missing one
  * means a user connects a key and stays blocked until reload.
+ *
+ * `meta` is added to every query and mutation here. A surface that shows its own failures passes
+ * `{ errorPresentation: 'local' }`, so the app's global handler does not say them a second time.
  */
-export function useAiCredentials() {
+export function useAiCredentials(options?: { meta?: Record<string, unknown> }) {
     const config = useAiProvisioningConfig();
     const queryClient = useQueryClient();
 
@@ -96,6 +99,7 @@ export function useAiCredentials() {
         queryFn: () => config.request<CredentialView[]>('/credentials'),
         staleTime: 15_000,
         refetchOnWindowFocus: true,
+        meta: options?.meta,
     });
 
     const invalidate = () => {
@@ -103,7 +107,7 @@ export function useAiCredentials() {
         void queryClient.invalidateQueries({ queryKey: aiQueryKeys.all() });
     };
 
-    const meta = { entity: AI_CREDENTIALS_ENTITY };
+    const meta = { entity: AI_CREDENTIALS_ENTITY, ...options?.meta };
 
     const create = useMutation<CredentialView, Error, SaveCredentialInput>({
         meta,
@@ -144,6 +148,7 @@ export function useAiCredentials() {
     >({
         // Deliberately NOT tagged with `meta.entity`: testing a key mutates nothing, and
         // busting the list on every Test click would refetch for no reason.
+        meta: options?.meta,
         mutationFn: (input) => config.request<VerifyResult>('/credentials/test', { method: 'POST', body: input }),
     });
 

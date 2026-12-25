@@ -122,7 +122,7 @@ export const AI_ERROR_HTTP_STATUS: Record<AiErrorCode, number> = {
  */
 export const AI_ERROR_MESSAGES: Record<AiErrorCode, string> = {
     INVALID_KEY: 'The provider rejected this API key.',
-    MODEL_NOT_FOUND: 'The provider could not find that model — check the model name.',
+    MODEL_NOT_FOUND: 'The provider could not find that model. Check the model name.',
     RATE_LIMITED: 'Your key works, but the provider is rate-limiting right now. Try again shortly.',
     TIMEOUT: 'The request to the provider timed out.',
     NOT_CONFIGURED: 'AI is not configured. Connect a provider to enable this feature.',

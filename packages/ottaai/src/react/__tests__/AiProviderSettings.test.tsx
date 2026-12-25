@@ -275,6 +275,95 @@ describe('a dormant deployment', () => {
     });
 });
 
+describe('failures are said where they happen', () => {
+    const failing = (match: RegExp, error: Error, method = 'GET') => {
+        const { request, client } = setup({ credentials: [credential()] });
+        const failingRequest = vi.fn(async (path: string, init?: { method?: string; body?: unknown }) => {
+            if (match.test(path) && (init?.method ?? 'GET') === method) throw error;
+            return request(path, init);
+        });
+        render(
+            <Wrapper client={client} request={failingRequest}>
+                <AiProviderSettings />
+            </Wrapper>,
+        );
+    };
+
+    it('a list that did not load is not shown as an empty one', async () => {
+        failing(/credentials$/, new Error('The database did not answer.'));
+        expect(await screen.findByText('The database did not answer.')).toBeTruthy();
+        expect(screen.queryByText('No key of your own yet')).toBeNull();
+    });
+
+    it('a test that was refused says so, in plain words', async () => {
+        failing(/test$/, Object.assign(new Error('Too many'), { status: 429, code: 'VERIFY_RATE_LIMITED' }), 'POST');
+        await screen.findByText('Work');
+        fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Test the saved key' }));
+        expect(await screen.findByText(/a lot of tests in a row/)).toBeTruthy();
+    });
+
+    it('a pause that did not work says so', async () => {
+        failing(/credentials\/cred-1$/, new Error('Only owners may change this key.'), 'PATCH');
+        await screen.findByText('Work');
+        fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+        expect(await screen.findByText('Only owners may change this key.')).toBeTruthy();
+    });
+});
+
+describe('testing a key', () => {
+    const testing = async (result: object) => {
+        const { request, calls, client } = setup();
+        const answering = vi.fn(async (path: string, init?: { method?: string; body?: unknown }) => {
+            const answer = await request(path, init);
+            return path.endsWith('/test') ? result : answer;
+        });
+        render(
+            <Wrapper client={client} request={answering}>
+                <AiProviderSettings />
+            </Wrapper>,
+        );
+        await openCreateForm();
+        fireEvent.change(await screen.findByLabelText('API key'), { target: { value: 'sk-typed' } });
+        fireEvent.click(screen.getByRole('button', { name: 'Test key' }));
+        return calls;
+    };
+
+    it('sends the typed key, and forgets the answer when the key changes', async () => {
+        const calls = await testing({ ok: true, code: 'OK', message: '', provider: 'openai', model: 'openai/gpt-4o' });
+        expect(await screen.findByText(/OpenAI answered with gpt-4o\. The key works\./)).toBeTruthy();
+        expect(calls.find((c) => c.path.endsWith('/test'))?.body).toMatchObject({ secret: 'sk-typed' });
+        // A green line under a different key would be a lie.
+        fireEvent.change(screen.getByLabelText('API key'), { target: { value: 'sk-other' } });
+        await waitFor(() => expect(screen.queryByText(/The key works/)).toBeNull());
+    });
+
+    it('says what to do about a key the provider refuses', async () => {
+        await testing({ ok: false, code: 'INVALID_KEY', message: 'raw', provider: 'openai', model: null });
+        expect(await screen.findByText(/OpenAI does not accept this key/)).toBeTruthy();
+        expect(screen.queryByText('raw')).toBeNull();
+    });
+});
+
+describe('deleting a key', () => {
+    it('asks first, and its way out is Cancel', async () => {
+        const { request, calls, client } = setup({ credentials: [credential()] });
+        render(
+            <Wrapper client={client} request={request}>
+                <AiProviderSettings />
+            </Wrapper>,
+        );
+        await screen.findByText('Work');
+        fireEvent.click(screen.getByRole('button', { name: 'Delete Work' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+        expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
+
+        fireEvent.click(screen.getByRole('button', { name: 'Delete Work' }));
+        fireEvent.click(await screen.findByRole('button', { name: 'Delete key' }));
+        await waitFor(() => expect(calls.some((c) => c.method === 'DELETE')).toBe(true));
+    });
+});
+
 describe('useAiGate fails closed', () => {
     function GateProbe({ taskKey }: { taskKey: string }) {
         const gate = useAiGate(taskKey);
