@@ -19,11 +19,11 @@ export type CommentType = Omit<CommentRecord, 'authorName' | 'authorEmail'> & {
     reactions?: ReactionsMap;
 };
 
+/** No delete hook: the API refuses DELETE, which would orphan the replies. Update `status` to `deleted` instead. */
 export const {
     useList: useComments,
     useDetail: useComment,
     useCreate: useCreateComment,
     useUpdate: useUpdateComment,
-    useDelete: useDeleteComment,
     useInfiniteList: useCommentsInfinite,
 } = createModelHooks<CommentType>({ entityName: 'comments' });
