@@ -119,7 +119,7 @@ export class Tag extends BaseModel {
             editable: false,
             sortable: true,
             uiConfig: {
-                label: 'Created At',
+                label: 'Created',
             },
             tableConfig: {
                 visible: true,
@@ -130,7 +130,7 @@ export class Tag extends BaseModel {
             editable: false,
             sortable: true,
             uiConfig: {
-                label: 'Updated At',
+                label: 'Updated',
             },
             tableConfig: {
                 visible: false,

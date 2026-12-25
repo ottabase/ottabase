@@ -5,7 +5,13 @@
 // ============================================================
 
 import { redactErrorForLog } from '@ottabase/utils/http-errors';
-import { ConcurrentMutationError, QueryBindingLimitError, type AtomicMutationGuard } from '../base/BaseModel';
+import { pageLinks } from '@ottabase/utils/pagination';
+import {
+    ConcurrentMutationError,
+    QueryBindingLimitError,
+    UnknownFieldError,
+    type AtomicMutationGuard,
+} from '../base/BaseModel';
 import { getModel, hasModel } from '../registry';
 import { normalizeValidationFailure } from '../validation';
 
@@ -41,6 +47,8 @@ export interface CrudRequest {
      * short-circuits with 400 when this is set — fail closed, not open.
      */
     parseError?: { message: string; code: string; status?: 400 | 413 };
+    /** The address as it was asked for, path and query: the links to the other pages keep its search and filters. */
+    address?: string;
     query?: {
         where?: Record<string, unknown>;
         orderBy?: string;
@@ -232,7 +240,6 @@ export async function handleCrud(request: CrudRequest): Promise<CrudResponse> {
 
         // GET without ID - list records
         if (method === 'GET') {
-            const basePath = `/api/ottaorm/${entityName}`;
             const search = query?.search?.trim();
             const searchableFields = typeof Model.getSearchableFields === 'function' ? Model.getSearchableFields() : [];
 
@@ -288,22 +295,21 @@ export async function handleCrud(request: CrudRequest): Promise<CrudResponse> {
                           });
 
                 const totalPages = Math.max(1, result.totalPages);
-                const currentPage = Math.min(Math.max(1, page), totalPages);
 
                 return {
                     success: true,
                     data: {
                         data: result.data.map((r: any) => r.toJson()),
                         pagination: {
-                            page: currentPage,
+                            page,
                             perPage,
                             total: result.total,
                             totalPages,
-                            next:
-                                currentPage < totalPages
-                                    ? `${basePath}?page=${currentPage + 1}&per_page=${perPage}`
-                                    : null,
-                            prev: currentPage > 1 ? `${basePath}?page=${currentPage - 1}&per_page=${perPage}` : null,
+                            ...pageLinks(request.address ?? `/api/ottaorm/${entityName}`, {
+                                page,
+                                perPage,
+                                totalPages,
+                            }),
                         },
                     },
                     status: 200,
@@ -454,6 +460,10 @@ export async function handleCrud(request: CrudRequest): Promise<CrudResponse> {
                 code: 'STALE_WRITE',
                 status: 409,
             };
+        }
+
+        if (error instanceof UnknownFieldError) {
+            return { success: false, error: error.message, code: 'INVALID_QUERY', status: 400 };
         }
 
         if (error instanceof QueryBindingLimitError) {
@@ -728,6 +738,7 @@ export async function parseCrudRequest(
         id,
         body,
         query: Object.keys(query).length > 0 ? query : undefined,
+        address: url.pathname + url.search,
         ...(parseError ? { parseError } : {}),
     };
 }

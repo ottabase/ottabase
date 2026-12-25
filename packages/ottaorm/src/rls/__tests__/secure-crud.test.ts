@@ -490,6 +490,37 @@ describe('RLS fails closed on misconfigured policy columns', () => {
         expect(handleCrudSpy).not.toHaveBeenCalled();
     });
 
+    it('GET links to the pages around it with the search and filter the caller asked for, never the scope', async () => {
+        registerModel(ScopedModel);
+        globalRLS.register({ model: 'scoped', policy: RLSPolicies.TenantScoped(false) });
+        vi.spyOn(ScopedModel, 'paginate').mockResolvedValue({ data: [], total: 45, totalPages: 3, page: 2 } as any);
+
+        const url = new URL('http://localhost/api/ottaorm/scoped?where=%7B%22id%22%3A%22a%22%7D&perPage=15&page=2');
+        const request = await crud.parseCrudRequest(new Request(url), url);
+        const result = await executeSecureCrudRequest(request!, {
+            organizationId: 'org-1',
+            memberOrganizationIds: ['org-1'],
+        });
+
+        const { next, prev } = (result.data as any).pagination;
+        expect(next).toBe('/api/ottaorm/scoped?where=%7B%22id%22%3A%22a%22%7D&page=3&per_page=15');
+        expect(prev).toBe('/api/ottaorm/scoped?where=%7B%22id%22%3A%22a%22%7D&page=1&per_page=15');
+    });
+
+    it('GET refuses a filter on a field that is not there', async () => {
+        registerModel(ScopedModel);
+        globalRLS.register({ model: 'scoped', policy: RLSPolicies.TenantScoped(false) });
+        vi.spyOn(ScopedModel as any, 'getDriver').mockReturnValue({
+            getDb: () => ({ select: () => ({ from: () => ({}) }) }),
+        });
+        const result = await executeSecureCrudRequest(
+            { method: 'GET', model: 'scoped', query: { where: { nmae: 'a' }, limit: 5 } },
+            { organizationId: 'org-1', memberOrganizationIds: ['org-1'] },
+        );
+        expect(result).toMatchObject({ success: false, status: 400, code: 'INVALID_QUERY' });
+        expect(result.error).toContain('"nmae"');
+    });
+
     it('GET proceeds with the scoped filter when the policy field IS a real column', async () => {
         registerModel(ScopedModel);
         globalRLS.register({ model: 'scoped', policy: RLSPolicies.TenantScoped(false) });

@@ -91,7 +91,7 @@ export class Account extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'Provider Account ID',
+                label: 'Provider account ID',
             },
             tableConfig: {
                 visible: true,

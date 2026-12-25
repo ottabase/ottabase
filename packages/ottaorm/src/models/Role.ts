@@ -172,7 +172,7 @@ export class Role extends BaseModel {
             type: 'boolean',
             editable: false,
             uiConfig: {
-                label: 'System Role',
+                label: 'System role',
                 description: 'System roles cannot be deleted',
             },
             formConfig: {
@@ -275,17 +275,17 @@ export class Role extends BaseModel {
     }> = [
         {
             name: PLATFORM_OWNER_ROLE_NAME,
-            description: 'Platform owner (bootstrapped app owner) with full privileges',
+            description: 'Runs the whole platform: every organization and every setting',
             permissions: ['*:*'],
         },
         {
             name: 'owner',
-            description: 'Organization owner — full org-level access (no system-level wildcard)',
+            description: 'Full access to the organization, and to nothing outside it',
             permissions: ORG_OWNER_PERMISSIONS,
         },
         {
             name: 'admin',
-            description: 'Organization administrator — full org-level access (no system-level wildcard)',
+            description: 'The same reach as the owner: everything in the organization',
             permissions: ORG_OWNER_PERMISSIONS,
         },
         {

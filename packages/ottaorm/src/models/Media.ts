@@ -87,7 +87,7 @@ export class Media extends BaseModel {
             editable: false,
             searchable: true,
             sortable: true,
-            uiConfig: { label: 'Original Name' },
+            uiConfig: { label: 'Original name' },
             tableConfig: { visible: true, colWidth: 'auto' },
         },
         purpose: {
@@ -117,14 +117,14 @@ export class Media extends BaseModel {
             type: 'string',
             editable: false,
             filterable: true,
-            uiConfig: { label: 'MIME Type' },
+            uiConfig: { label: 'MIME type' },
             tableConfig: { visible: false },
         },
         fileSize: {
             type: 'number',
             editable: false,
             sortable: true,
-            uiConfig: { label: 'File Size' },
+            uiConfig: { label: 'File size' },
             tableConfig: { visible: true, colWidth: 120 },
         },
         width: {
@@ -144,7 +144,7 @@ export class Media extends BaseModel {
         storageKey: {
             type: 'string',
             editable: false,
-            uiConfig: { label: 'Storage Key' },
+            uiConfig: { label: 'Storage key' },
             tableConfig: { visible: false },
         },
         extension: {
@@ -156,7 +156,7 @@ export class Media extends BaseModel {
         altText: {
             type: 'string',
             editable: true,
-            uiConfig: { label: 'Alt Text', description: 'Accessibility description' },
+            uiConfig: { label: 'Alt text', description: 'Accessibility description' },
             formConfig: { visible: true, fieldType: 'textarea' },
             tableConfig: { visible: false },
         },

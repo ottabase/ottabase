@@ -76,8 +76,8 @@ export { coreMigrations, rollbackMigrations, runMigrations } from './migrations'
 export type { Migration } from './migrations';
 
 // Automated migrations (NEW!)
-export { autoInit, collectTableSchemas, runAutoMigrations } from './migrations';
-export type { AutoInitConfig, RuntimeMigrationConfig } from './migrations';
+export { autoInit, collectTableSchemas, planInit, runAutoMigrations, withMigrationLease } from './migrations';
+export type { AutoInitConfig, MigrationOutcome, MigrationPlan, RuntimeMigrationConfig } from './migrations';
 
 // Runtime read-safety policy
 export {
@@ -96,6 +96,7 @@ export {
     BaseModel,
     ConcurrentMutationError,
     QueryBindingLimitError,
+    UnknownFieldError,
     QueryBuilder,
     RecordNotFoundError,
     MAX_SEARCH_TERM_BYTES,
@@ -130,7 +131,12 @@ export {
     validateField,
     validateWithSchema,
 } from './validation';
-export type { DomainValidationErrorOptions, NormalizedValidationFailure, ValidationResult } from './validation';
+export type {
+    DomainValidationErrorOptions,
+    FieldSchemaOptions,
+    NormalizedValidationFailure,
+    ValidationResult,
+} from './validation';
 
 // A model's fields as JSON Schema (agent tools, OpenAPI)
 export { fieldsToJsonSchema, visibleFieldNames } from './json-schema';

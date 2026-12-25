@@ -134,7 +134,7 @@ export class User extends BaseModel {
             type: 'datetime',
             editable: false,
             uiConfig: {
-                label: 'Email Verified',
+                label: 'Email verified',
                 description: 'Timestamp when the email was verified',
             },
             formConfig: {
@@ -184,7 +184,7 @@ export class User extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'Password Hash',
+                label: 'Password hash',
                 description: 'Hashed password (never exposed in UI)',
             },
             formConfig: {
@@ -199,7 +199,7 @@ export class User extends BaseModel {
             editable: true,
             unique: true,
             uiConfig: {
-                label: 'Referral Username',
+                label: 'Referral username',
                 description: 'Your unique referral identifier (3-20 chars, letters/numbers/underscore)',
             },
             formConfig: {
@@ -214,7 +214,7 @@ export class User extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'Referred By',
+                label: 'Referred by',
                 description: 'ID of the user who referred this user',
             },
             formConfig: {

@@ -77,7 +77,7 @@ export class AuditLog extends BaseModel {
             editable: false,
             searchable: true,
             uiConfig: {
-                label: 'User Email',
+                label: 'User email',
             },
             tableConfig: {
                 visible: true,
@@ -114,7 +114,7 @@ export class AuditLog extends BaseModel {
             searchable: true,
             filterable: true,
             uiConfig: {
-                label: 'Resource Type',
+                label: 'Resource type',
                 description: 'Type of resource affected',
             },
             tableConfig: {
@@ -158,7 +158,7 @@ export class AuditLog extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'IP Address',
+                label: 'IP address',
             },
             tableConfig: {
                 visible: true,
@@ -168,7 +168,7 @@ export class AuditLog extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'User Agent',
+                label: 'User agent',
             },
             tableConfig: {
                 visible: false,
@@ -189,7 +189,7 @@ export class AuditLog extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'Error Message',
+                label: 'Error message',
             },
             tableConfig: {
                 visible: false,
@@ -200,7 +200,7 @@ export class AuditLog extends BaseModel {
             editable: false,
             sortable: true,
             uiConfig: {
-                label: 'Created At',
+                label: 'Created',
             },
             tableConfig: {
                 visible: true,

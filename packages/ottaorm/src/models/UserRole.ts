@@ -115,7 +115,7 @@ export class UserRole extends BaseModel {
             editable: true,
             uiConfig: {
                 label: 'App ID',
-                description: 'App scoping (optional - null means all apps)',
+                description: 'The app it counts for. Empty means every app',
             },
             formConfig: {
                 visible: true,
@@ -129,7 +129,7 @@ export class UserRole extends BaseModel {
             type: 'date',
             editable: false,
             uiConfig: {
-                label: 'Assigned At',
+                label: 'Assigned',
             },
             tableConfig: {
                 visible: true,
@@ -139,7 +139,7 @@ export class UserRole extends BaseModel {
             type: 'string',
             editable: true,
             uiConfig: {
-                label: 'Assigned By',
+                label: 'Assigned by',
                 description: 'User ID of the person who assigned this role',
             },
             formConfig: {

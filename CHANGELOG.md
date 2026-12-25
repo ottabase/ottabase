@@ -19,6 +19,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       `PageSection`, `StatGroup`, `RollingNumber`, `Card interactive`, `TableRow interactive`, `Kbd live`, checks that
       draw themselves, a one-line spinner, and a theme switch that opens the new theme from the button where the browser
       can.
+- **A filter on a field that does not exist is refused** (400 `INVALID_QUERY`, `UnknownFieldError` in code). It was
+  skipped, so a typing mistake returned every row.
 - **Seven theme presets are new** (`default`, `neo`, `crisp`, `funky`, `artisan`, `midnight`, `rose`), with every colour
   the kit asks for and type, corners, shadows and motion of their own. Several could not be read under the new design:
   Rose drew white links on white. A test now measures every preset in light and dark. `visited` and `marquee` no longer
@@ -33,6 +35,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ui`**: menus of every kind look and behave the same and stay on a phone's screen, tooltips and hover
   cards are no longer cut off by the box they are in, `CommandDialog` has a `title`, and only a `destructive` `Alert`
   interrupts a screen reader (`role="status"` otherwise).
+- **`@ottabase/ottaorm`**: `collectTableSchemas` finds real tables, relations leave out soft-deleted rows.
 - **`@ottabase/utils`**: time zones under today's names (`Asia/Kolkata`), old ones still understood; `generateUUID()`
   gives a UUID; currencies use their own decimals.
 - **`@ottabase/i18n`**: `interface AppWords` types an app's own words.
@@ -41,6 +44,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Links to the next and previous page keep the search, filter and order**, and a page size over the limit gives the
   limit instead of the default.
 - **`toUTC` leaves text that names its own zone alone** (`2026-01-15T14:30:00Z`).
+- **`errorPresentation: 'inline'`** reports a query's error without a second notice, for components that show it
+  themselves.
 - **`relativeTime(date)`** in `@ottabase/utils/timezone`: "3 hours ago" in the person's locale. It replaces four private
   copies, one of them `ago` in `@ottabase/alerts/react`.
 - **Every titled button keeps its pointer.** `globals.css` gave the help cursor to anything with a `title` or an
@@ -1163,6 +1168,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   are closed when they lie outside the limits. The keyboard starts on the first day that can be picked, walks the months
   and years with the arrows and stays in the panel after choosing one. The panel has a name and closes when Tab leaves
   it.
+- **A failed save threw away what was typed.** The model hooks showed the new values before the server had answered, and
+  a form that follows the record took the rollback for a change made elsewhere. `useUpdate()` now waits for the answer;
+  `useUpdate({ optimistic: true })` is for a switch or a star. Names edited in place and a refused restore kept nothing
+  either, and do now.
 - **`@ottabase/api`**: an error answer without words gets a plain sentence ("The server could not do it. Try again in a
   moment.") instead of "Internal Server Error", or "HTTP 500" over HTTP/2. The same for a timeout and a lost connection;
   the browser's own words are in `details`.

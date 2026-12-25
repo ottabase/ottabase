@@ -125,8 +125,8 @@ function parseRules(rulesStr?: string): Map<string, number | boolean> {
     for (const rule of rulesStr.split('|')) {
         const [name, param] = rule.split(':');
         if (!name) continue;
-        // Skip server-only rules (unique, alpha_dash, etc. - not expressible in Zod client-side)
-        if (name === 'unique' || name === 'alpha_dash') continue;
+        // Only the server can answer this one
+        if (name === 'unique') continue;
 
         if (param === undefined) {
             // Flag-style rule (e.g., "required", "email")
@@ -143,10 +143,24 @@ function parseRules(rulesStr?: string): Map<string, number | boolean> {
     return map;
 }
 
+/** The values of `in:owner,admin,member`, or `null` without that rule. */
+function allowedValues(rulesStr?: string): string[] | null {
+    const rule = rulesStr?.split('|').find((part) => part.startsWith('in:'));
+    return rule ? rule.slice(3).split(',') : null;
+}
+
+export interface FieldSchemaOptions {
+    /**
+     * For a form in the browser: a `file` or `image` field may hold the `File` someone chose, until an upload or the
+     * submit handler turns it into the text that is stored. Leave it out on the server, which stores text.
+     */
+    acceptFiles?: boolean;
+}
+
 /**
  * Build a Zod type for a single field based on its descriptor
  */
-function buildFieldZod(field: ModelFieldDescriptor): z.ZodTypeAny {
+function buildFieldZod(field: ModelFieldDescriptor, options: FieldSchemaOptions = {}): z.ZodTypeAny {
     const rules = parseRules(field.validation?.rules);
     const msgs = field.validation?.messages || {};
     const isRequired = rules.has('required');
@@ -158,16 +172,35 @@ function buildFieldZod(field: ModelFieldDescriptor): z.ZodTypeAny {
     switch (field.type) {
         case 'string':
         case 'id': {
-            let s = z.string();
+            // An empty field often arrives as null: say what is missing, not which type was expected
+            let s = z.string({
+                errorMap: (issue, ctx) => ({
+                    message:
+                        issue.code === 'invalid_type' && ctx.data == null
+                            ? msgs.required || 'This field is required'
+                            : (issue.message ?? ctx.defaultError),
+                }),
+            });
             if (rules.has('email')) s = s.email(msgs.email || 'Invalid email format');
             if (rules.has('url')) s = s.url(msgs.url || 'Invalid URL format');
             if (typeof minVal === 'number') s = s.min(minVal, msgs.min || `Must be at least ${minVal} characters`);
             if (typeof maxVal === 'number') s = s.max(maxVal, msgs.max || `Must be at most ${maxVal} characters`);
+            if (rules.has('alpha_dash')) {
+                // `*`: an empty value is for `required` to judge
+                s = s.regex(/^[\w-]*$/, msgs.alpha_dash || 'Use letters, numbers, dashes and underscores only');
+            }
             if (isRequired && !minVal) s = s.min(1, msgs.required || 'This field is required');
+            const allowed = allowedValues(field.validation?.rules);
+            // An empty value is for `required` to judge
+            const listed = allowed
+                ? s.refine((value) => value === '' || allowed.includes(value), {
+                      message: msgs.in || `Must be one of: ${allowed.join(', ')}`,
+                  })
+                : s;
             schema = isRequired
-                ? s
+                ? listed
                 : z
-                      .union([s, z.literal('')])
+                      .union([listed, z.literal('')])
                       .optional()
                       .nullable();
             break;
@@ -235,6 +268,13 @@ function buildFieldZod(field: ModelFieldDescriptor): z.ZodTypeAny {
         }
     }
 
+    const fieldType = field.formConfig?.fieldType;
+    if (options.acceptFiles && (fieldType === 'file' || fieldType === 'image')) {
+        return z.union([z.instanceof(File), schema], {
+            errorMap: () => ({ message: msgs.required || 'This field is required' }),
+        });
+    }
+
     return schema;
 }
 
@@ -244,6 +284,7 @@ function buildFieldZod(field: ModelFieldDescriptor): z.ZodTypeAny {
  * @param fields - Model fields metadata
  * @param mode - 'create' or 'update' (update makes all fields optional)
  * @param writable - Optional writable field allowlists
+ * @param options - For a form in the browser, `acceptFiles`
  * @returns Zod object schema for validation
  *
  * @example
@@ -261,6 +302,7 @@ export function buildZodSchema(
     fields: ModelFields,
     mode: 'create' | 'update' = 'create',
     writable?: { create?: string[]; update?: string[] },
+    options?: FieldSchemaOptions,
 ): z.ZodObject<any> {
     const shape: Record<string, z.ZodTypeAny> = {};
 
@@ -278,7 +320,7 @@ export function buildZodSchema(
             if (allowList && !allowList.includes(key)) continue;
         }
 
-        shape[key] = buildFieldZod(field);
+        shape[key] = buildFieldZod(field, options);
     }
 
     if (mode === 'update') {
@@ -315,8 +357,12 @@ export function validateWithSchema(schema: z.ZodObject<any>, data: Record<string
  * Validate a single field value against its descriptor
  * Used for real-time per-field validation in forms
  */
-export function validateField(field: ModelFieldDescriptor, value: unknown): string | null {
-    const fieldSchema = buildFieldZod(field);
+export function validateField(
+    field: ModelFieldDescriptor,
+    value: unknown,
+    options?: FieldSchemaOptions,
+): string | null {
+    const fieldSchema = buildFieldZod(field, options);
     const result = fieldSchema.safeParse(value);
     if (result.success) return null;
 

@@ -1,1844 +1,988 @@
 # @ottabase/ottaorm
 
-An ORM for Cloudflare D1 and SQLite. Fat model pattern with all logic in one place.
+OttaORM is the data layer of an Ottabase app: one fat model class per table on Cloudflare D1, holding its queries,
+relationships, validation, permissions and form metadata. Reach for it whenever a feature stores something. The same
+class gives you automatic migrations, a REST API behind row-level security, and React hooks.
 
-## Features
+It is part of every Ottabase app, so there is nothing to install. In another workspace package, add
+`"@ottabase/ottaorm": "workspace:*"` and `drizzle-orm` to its `package.json`. The React hooks also need
+`@tanstack/react-query`.
 
-- **Fat Models** - All metadata, validation, relationships in model class
-- **Zod Validation** - Auto-generated Zod schemas from field metadata, validates in create/update
-- **Eloquent-like API** - `Model.find()`, `Model.where()`, `Model.create()`
-- **Automated Migrations** - Auto-creates tables from Models, no CLI needed
-- **Type-Safe** - Full TypeScript support with Drizzle ORM
-- **Relationships** - belongsTo, hasMany, hasOne, belongsToMany
-- **Eager Loading** - `instance.load('author', 'comments')` for relationship loading
-- **Soft Deletes** - Optional `deletedAt` support with `restore()`, `withTrashed()`, `onlyTrashed()`
-- **Batch Operations** - Atomic batch execution via D1's native batch API
-- **Optimistic Updates** - Built-in optimistic cache updates in TanStack Query mutation hooks
-- **Query Safeguards** - Lists default to page 1 with 15 rows; malformed or out-of-range pagination is rejected
-- **Bounded Collection Reads** - `all()` counts and uses a sentinel before materializing rows; `pages()` provides
-  explicit primary-key keyset scans
-- **Field Metadata** - UI config, validation, form/table config
-- **Type Casting** - Automatic boolean, date, json conversion
-- **Per-App Models** - Core models + app-specific models
+| Import                     | What it holds                                                         |
+| -------------------------- | --------------------------------------------------------------------- |
+| `@ottabase/ottaorm`        | Models, queries, validation, row-level security, migrations, CRUD API |
+| `@ottabase/ottaorm/client` | React hooks and the query provider                                    |
+| `@ottabase/ottaorm/models` | The core models alone                                                 |
+| `@ottabase/ottaorm/base`   | `BaseModel` and the query builder alone                               |
 
-## Installation
+## Add a model
 
-```bash
-pnpm add @ottabase/ottaorm @ottabase/db drizzle-orm
-```
+Four files and one request take you from nothing to a table with an API. Paths are inside your app, for example
+`apps/otta-web`.
 
-## Quick Start
+### Define the table
 
-### File layout: schema and model
-
-Table definitions live in **`ModelName.schema.ts`** next to the model file. The model file imports the table from
-`./ModelName.schema` and **re-exports** it, so the table and its types can be imported from the model
-(`from '../models/Todo'`) or from `@ottabase/ottaorm` — e.g. for migrations or schema collection.
-
-### 1. Define Your Model
-
-**Todo.schema.ts** – table and inferred types:
+The table lives in `Name.schema.ts`, next to its model.
 
 ```typescript
-import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
+// ottabase/models/Project.schema.ts
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 
-export const todosTable = sqliteTable('todos', {
+export const projectsTable = sqliteTable('projects', {
     id: text('id')
         .primaryKey()
         .$defaultFn(() => crypto.randomUUID()),
+    organizationId: text('organization_id').notNull(),
     title: text('title').notNull(),
-    completed: integer('completed', { mode: 'boolean' }).default(false).notNull(),
+    done: integer('done', { mode: 'boolean' }).default(false).notNull(),
     createdAt: integer('created_at')
         .$defaultFn(() => Date.now())
         .notNull(),
     updatedAt: integer('updated_at')
         .$defaultFn(() => Date.now())
-        .$onUpdateFn(() => Date.now())
         .notNull(),
 });
-
-export type TodoType = typeof todosTable.$inferSelect;
-export type NewTodoType = typeof todosTable.$inferInsert;
 ```
 
-**Todo.ts** – model class and re-exports:
+Keep dates in a plain `integer` column with a `date` cast on the model. OttaORM writes them as milliseconds, which
+Drizzle's `mode: 'timestamp'` does not accept.
+
+### Write the model
 
 ```typescript
-import { BaseModel } from '@ottabase/ottaorm';
-import { todosTable, type NewTodoType, type TodoType } from './Todo.schema';
+// ottabase/models/Project.ts
+import { BaseModel, type ModelFields, type PackageType } from '@ottabase/ottaorm';
+import { projectsTable } from './Project.schema';
 
-export { todosTable, type NewTodoType, type TodoType } from './Todo.schema';
+export { projectsTable } from './Project.schema';
 
-export class Todo extends BaseModel {
-    static entity = 'todos';
-    static table = todosTable;
-    static primaryKey = 'id';
+export class Project extends BaseModel {
+    static entity = 'projects';
+    static table = projectsTable;
+    static packageName = 'app';
+    static packageType: PackageType = 'app';
 
     static casts = {
-        completed: 'boolean' as const,
+        done: 'boolean' as const,
         createdAt: 'date' as const,
         updatedAt: 'date' as const,
     };
 
-    static async incomplete() {
-        return this.where({ completed: false });
+    protected static fields: ModelFields = {
+        title: {
+            type: 'string',
+            searchable: true,
+            uiConfig: { label: 'Title' },
+            validation: { rules: 'required|max:120' },
+        },
+        done: { type: 'boolean', uiConfig: { label: 'Done' } },
+    };
+
+    static async open() {
+        return this.where({ done: false }, { orderBy: 'createdAt', orderDirection: 'desc' });
     }
 
     async toggle() {
-        this.set('completed', !this.get('completed'));
+        this.set('done', !this.get('done'));
         return this.save();
     }
 }
 ```
 
-### 2. Export in Schema
+### Wire it into the app
+
+Add the table, the model and a policy to the app's own package. The policy says who may read and write the rows: without
+one, the API refuses the model.
 
 ```typescript
-// ottabase/db/schema.ts
-export { usersTable, postsTable } from '@ottabase/ottaorm'; // Core tables
-export { todosTable } from '../models/Todo'; // Your tables
-export { shortlinksTable } from '@ottabase/shortlinks'; // Package tables
-```
+// ottabase/packages/app.ts
+import { definePackage } from '@ottabase/kernel';
+import { RLSPolicies } from '@ottabase/ottaorm';
+import { Project, projectsTable } from '../models/Project';
 
-### 3. Initialize Database
-
-```typescript
-// app/api/ottaorm/init/route.ts
-import { autoInit, collectTableSchemas } from '@ottabase/ottaorm';
-import { createD1Driver } from '@ottabase/db/drizzle-d1';
-import * as schema from '../../../../ottabase/db/schema';
-
-const driver = createD1Driver(env.OBCF_D1);
-const result = await autoInit({
-    driver,
-    schema: collectTableSchemas(schema),
+export const appPackage = definePackage<CloudflareEnv>({
+    key: 'app',
+    name: 'My app',
+    version: '1.0.0',
+    tables: { projectsTable }, // the key must end in "Table"
+    models: [Project],
+    policies: [{ model: 'projects', policy: RLSPolicies.TenantScoped() }],
 });
-// ✅ All tables created automatically!
 ```
 
-### 4. Use Models
+Two more lines, when you need them:
 
-```typescript
-import { Todo } from './models/Todo';
-import { registerConnection } from '@ottabase/ottaorm';
+- Add `'projects'` to `GENERIC_CRUD_ALLOWLIST` in `worker/routes/ottaorm-crud.ts` to open the model to the REST API and
+  the React hooks. Every model is closed until it is listed.
+- Export the table from `ottabase/db/schema.ts` if you use drizzle-kit (the app's `db:push` and `db:studio` scripts).
 
-// Set driver once (in middleware or route)
-registerConnection('default', createD1Driver(env.OBCF_D1));
-
-// Use models anywhere
-const todo = await Todo.create({ title: 'Buy groceries' });
-await todo.toggle();
-const all = await Todo.all();
-```
-
-### Bounded collection reads
-
-`Model.all()` is protected by an immutable 10,000-row ceiling. The runtime request is configured with
-`configureOttaORM({ maxAllRows })`; values must be positive safe integers and are capped at 10,000. If no value is
-provided, the requested default is 20,000 and the effective ceiling remains 10,000. An implicit `all()` performs a count
-and a `max + 1` sentinel read before returning rows, so it fails closed instead of silently truncating a table.
-
-Use an explicit bounded limit for a deliberately partial read, or keyset pages for a complete scan:
-
-```typescript
-const preview = await Todo.all({ limit: 100 });
-
-for await (const page of Todo.pages({ perPage: 500, where: { completed: false } })) {
-    await processPage(page);
-}
-```
-
-`pages()` orders by the primary key and adds a caller filter with `$and`, so a scan cannot overwrite an existing
-primary-key predicate. Range operators (`$gt`, `$gte`, `$lt`, `$lte`) and nested `$and`/`$or` groups are supported.
-OttaORM budgets bindings for the whole D1 statement. Large lists are recursively planned whether they come from the
-array shorthand (`{ id: [..] }`), `$in`, nested boolean groups, or several lists in the same query; scalar bindings and
-search terms count against the same budget. Planned results are de-duplicated and receive the requested ordering,
-offset, and limit globally. Columns needed only to merge ordered chunks are loaded internally and remain absent from a
-projection. The same planner covers rows, counts, sums, and paginated totals. In the Worker template set
-`OTTAORM_MAX_ALL_ROWS` in the Wrangler environment; the generated ambient `CloudflareEnv` includes it.
-
-## D1 Database Setup
-
-### Local Development
-
-Ottabase uses Cloudflare D1 (SQLite) for data storage. Local development works without a Cloudflare account.
-
-#### 1. Configure D1 Binding
-
-Add D1 binding to your `wrangler.jsonc`:
-
-```jsonc
-{
-    "name": "your-app",
-    "compatibility_date": "2024-01-01",
-    "d1_databases": [
-        {
-            "binding": "OBCF_D1", // Accessible as env.OBCF_D1
-            "database_name": "your-app-db",
-            "database_id": "local", // Use "local" for dev
-        },
-    ],
-}
-```
-
-#### 2. Local Database Location
-
-Wrangler automatically creates a local SQLite database in:
-
-```
-.wrangler/state/v3/d1/
-```
-
-**Note**: This directory is auto-managed and git-ignored.
-
-#### 3. Run Migrations
-
-Initialize database via your API endpoint:
+### Create the table
 
 ```bash
-# Start dev server
-pnpm dev
-
-# Initialize database (creates all tables automatically)
 curl -X POST http://localhost:3004/api/ottaorm/init
 ```
 
-### Production Setup
+This creates missing tables, columns and indexes, and it is safe to run again. See [Migrations](#migrations) for
+production and for the changes it cannot make.
 
-#### 1. Create D1 Database
+### Use it
 
-```bash
-# Create production database
-wrangler d1 create your-app-db
-
-# Wrangler outputs:
-# database_id = "abc123-def456-ghi789"
-```
-
-#### 2. Update wrangler.jsonc
-
-Replace `database_id` with your production ID:
-
-```jsonc
-{
-    "d1_databases": [
-        {
-            "binding": "OBCF_D1",
-            "database_name": "your-app-db",
-            "database_id": "abc123-def456-ghi789", // ← Your production ID
-        },
-    ],
-}
-```
-
-#### 3. Deploy & Run Migrations
-
-```bash
-# Deploy your app (from the repo root)
-pnpm otta deploy <app>
-
-# Run migrations via deployed API
-curl -X POST https://your-app.workers.dev/api/ottaorm/init \
-  -H "Authorization: Bearer ${MIGRATION_SECRET}"
-```
-
-### Environment Variables
-
-No environment variables needed! D1 binding is configured via `wrangler.jsonc` and accessed as `env.OBCF_D1`.
-
-#### Next.js on Cloudflare (using @opennextjs/cloudflare)
+In a route handler the app has already connected the database, so you call the model.
 
 ```typescript
-import { getCloudflareContext } from '@opennextjs/cloudflare';
-import { registerConnection } from '@ottabase/ottaorm';
+import { Project } from '../../ottabase/models/Project';
 
-export async function GET() {
-    const { env } = getCloudflareContext();
-    const driver = createD1Driver(env.OBCF_D1);
-    registerConnection('default', driver);
+const project = await Project.create({ title: 'New site', organizationId });
+await project.toggle();
 
-    const users = await User.all();
-    return Response.json(users);
-}
+const open = await Project.open();
+return Response.json({ projects: open.map((row) => row.toJson()) });
 ```
 
-#### Cloudflare Workers
+A model call runs with the full rights of the server. Row-level security applies to requests that go through the REST
+API, not to your own calls, so filter by `organizationId` yourself.
+
+## Describe a model
+
+Everything about a model is a static property of its class.
+
+| Property                              | What it does                                                      |
+| ------------------------------------- | ----------------------------------------------------------------- |
+| `entity`, `table`                     | The table's name and its Drizzle definition. Required             |
+| `primaryKey`                          | Default `'id'`. A missing `id` is filled with a UUID on create    |
+| `connection`                          | Which registered database to use. Default `'default'`             |
+| `casts`                               | How a column is converted when it is read and written             |
+| `fields`                              | Labels, form and table settings, search and validation, per field |
+| `defaults`                            | Values merged into a new record                                   |
+| `hidden`                              | Fields left out of `toJson()`, the API and the admin screens      |
+| `writable`                            | `{ create: [], update: [] }`: the only fields the API may write   |
+| `deferred`                            | Large columns that lists do not load                              |
+| `softDeletes`                         | Mark rows as deleted instead of removing them                     |
+| `displayName`, `displayNamePlural`    | Names for the admin screens                                       |
+| `defaultSort`, `defaultSortDirection` | The order of generated lists                                      |
+| `admin`, `adminActions`               | The model's place in [CrudHub](#show-a-model-in-crudhub)          |
+
+### Casts
+
+| Cast                         | In the database     | From `get()`      |
+| ---------------------------- | ------------------- | ----------------- |
+| `boolean`                    | `INTEGER`           | `true` or `false` |
+| `date`, `datetime`           | `INTEGER` (ms)      | `Date`            |
+| `json`, `array`              | `TEXT`              | Object or array   |
+| `integer`, `number`, `float` | `INTEGER` or `REAL` | Number            |
+| `string`                     | `TEXT`              | String            |
+
+A `json` or `array` value is turned into text for you when it is saved. If the column uses Drizzle's `mode: 'json'`,
+Drizzle does it instead. A model with an `updatedAt` cast gets a new `updatedAt` on every update. `toJson()` returns
+dates as milliseconds.
+
+### Fields
+
+One entry in `fields` feeds the generated form, the data table, search and validation.
 
 ```typescript
-export default {
-    async fetch(request: Request, env: Env) {
-        const driver = createD1Driver(env.OBCF_D1);
-        registerConnection('default', driver);
+import type { ModelFieldDescriptor } from '@ottabase/ottaorm';
 
-        const users = await User.all();
-        return Response.json(users);
+const priority: ModelFieldDescriptor = {
+    type: 'string',
+    editable: true, // false: the API refuses to write it
+    searchable: true, // part of ?search=
+    sortable: true,
+    uiConfig: { label: 'Priority', description: 'How soon it matters', placeholder: 'Pick one' },
+    formConfig: {
+        fieldType: 'select',
+        options: [
+            { id: 'low', name: 'Low' },
+            { id: 'high', name: 'High' },
+        ],
     },
+    tableConfig: { visible: true, colWidth: 120 },
+    validation: { rules: 'required', messages: { required: 'Choose a priority' } },
 };
 ```
 
-## Zod Validation
+[`@ottabase/forms`](../forms/README.md) lists what each `fieldType` renders.
 
-Models auto-generate Zod schemas from field metadata. Validation runs automatically in `create()` and `update()`, and
-can be used client-side via `@ottabase/forms`.
+## Read records
 
-Model-owned business rules can throw `DomainValidationError`. Generic and secure CRUD recognize this framework error
-without depending on an application package and return its stable code and optional field errors as a 400 or 422:
+| Call                                                       | Returns                                        |
+| ---------------------------------------------------------- | ---------------------------------------------- |
+| `find(id)`                                                 | The record, or `null`                          |
+| `first(where)`                                             | The first match, or `null`                     |
+| `where(where, options)`, `whereIn(field, values, options)` | An array                                       |
+| `all(options)`                                             | Every row, up to a ceiling                     |
+| `paginate(page, perPage, where, options)`                  | One page with its totals                       |
+| `search(term, fields, where, options)`                     | Rows where any of the fields contains the term |
+| `searchPaginate(term, fields, page, perPage, where)`       | The same, one page at a time                   |
+| `pages({ perPage, where })`                                | An async iterator over a whole table           |
+| `count(where)`, `sums(fields, where)`                      | A number, or one number per field              |
+| `isUnique(field, value, { where, ignoreId })`              | `true` when nobody else has the value          |
+
+`options` takes `orderBy`, `orderDirection`, `limit`, `offset`, `select` and `withDeferred`. A page is
+`{ data, total, page, perPage, totalPages, hasNextPage, hasPrevPage }`, 15 rows by default.
 
 ```typescript
-import { DomainValidationError } from '@ottabase/ottaorm';
+const project = await Project.find(id);
+const recent = await Project.where({ organizationId }, { orderBy: 'createdAt', orderDirection: 'desc', limit: 10 });
+const page = await Project.paginate(1, 20, { organizationId, done: false });
+```
 
-throw new DomainValidationError('A published post needs a title', {
-    code: 'PUBLISHED_TITLE_REQUIRED',
-    status: 422,
-    fieldErrors: { title: 'Add a title before publishing' },
+A record is an instance, not a plain object: read a value with `get('title')`, get plain data with `toJson()`, and read
+the row again with `refresh()`.
+
+### Filter
+
+A where object is a set of conditions joined with AND. An array means "one of", and `null` means "is empty".
+
+```typescript
+await Project.where({
+    organizationId,
+    id: ['a', 'b'],
+    createdAt: { $gte: Date.now() - 7 * 86_400_000 },
+    $or: [{ done: true }, { title: { $contains: 'launch' } }],
 });
 ```
 
-### Automatic (in create/update)
-
-```typescript
-// Throws if validation fails
-const user = await User.create({ name: 'John', email: 'bad' });
-// → Error('Validation failed: Must be a valid email')
-```
-
-### Manual
-
-```typescript
-// Get Zod schema
-const schema = User.getZodSchema('create'); // or 'update'
-const result = schema.safeParse(data);
-
-// Validate with flat error map
-const { success, errors } = User.validate({ name: 'John', email: 'bad' }, 'create');
-// → { success: false, errors: { email: 'Must be a valid email' } }
-```
-
-### Schema Builder
-
-```typescript
-import { buildZodSchema, validateField } from '@ottabase/ottaorm';
-
-// Build from any field metadata
-const schema = buildZodSchema(fields, 'create');
-
-// Validate a single field
-const error = validateField(field, value); // null if valid
-```
-
-**Supported rules**: `required`, `email`, `url`, `min:N`, `max:N` (defined in `field.validation.rules`)
-
-## JSON Schema (agent tools, OpenAPI)
-
-```typescript
-import { fieldsToJsonSchema, visibleFieldNames } from '@ottabase/ottaorm';
-
-fieldsToJsonSchema(Post); // what a reader receives (open object)
-fieldsToJsonSchema(Post, 'create'); // what a create may send; `required` = NOT NULL columns without a default
-fieldsToJsonSchema(Post, 'update'); // what an update may send
-visibleFieldNames(Post); // the same visible set as a list, for refusing a filter or sort on anything else
-```
-
-Built from the Drizzle columns, refined by `casts` (what the API returns) and field metadata (labels, descriptions,
-select options as `enum`). Nullable columns allow `null`. `hidden` and password fields never appear. The write schemas
-are closed (`additionalProperties: false`), leave out `createdAt`/`updatedAt`/`deletedAt`, `editable: false` fields and
-a generated primary key, follow `static writable` when the model declares it, and leave out the columns RLS fills from
-the caller's security context (the policy's tenant, owner or app field, and its `contextFields`). `@ottabase/mcp` uses
-it for its tools and the OpenAPI document.
-
-## Fat Model Pattern
-
-Logic lives in the model class; the table schema lives in `ModelName.schema.ts` and is re-exported from the model file.
-
-**Todo.schema.ts** – table and types:
-
-```typescript
-import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
-
-export const todosTable = sqliteTable('todos', {
-    id: text('id')
-        .primaryKey()
-        .$defaultFn(() => crypto.randomUUID()),
-    title: text('title').notNull(),
-    completed: integer('completed', { mode: 'boolean' }).default(false).notNull(),
-    userId: text('user_id'),
-    createdAt: integer('created_at', { mode: 'timestamp' })
-        .$defaultFn(() => Date.now())
-        .notNull(),
-    updatedAt: integer('updated_at', { mode: 'timestamp' })
-        .$defaultFn(() => Date.now())
-        .notNull(),
-});
-
-export type TodoType = typeof todosTable.$inferSelect;
-export type NewTodoType = typeof todosTable.$inferInsert;
-```
-
-**Todo.ts** – model class (import table from schema, re-export for migrations/schema collection):
-
-```typescript
-import { BaseModel } from '@ottabase/ottaorm';
-import { todosTable, type NewTodoType, type TodoType } from './Todo.schema';
-
-export { todosTable, type NewTodoType, type TodoType } from './Todo.schema';
-
-export class Todo extends BaseModel {
-    static entity = 'todos';
-    static table = todosTable;
-    static primaryKey = 'id';
-
-    // Type casting
-    static casts = {
-        completed: 'boolean' as const,
-        createdAt: 'date' as const,
-        updatedAt: 'date' as const,
-    };
-
-    // Default values
-    protected static defaults = {
-        completed: false,
-    };
-
-    // Field metadata (for UI generation)
-    protected static fields = {
-        title: {
-            type: 'string',
-            editable: true,
-            searchable: true,
-            sortable: true,
-            uiConfig: {
-                label: 'Title',
-                placeholder: 'What needs to be done?',
-            },
-            validation: {
-                rules: 'required',
-                messages: {
-                    required: 'Title is required',
-                },
-            },
-        },
-        // ... more fields
-    };
-
-    // Relationships
-    async user(select?: string[]) {
-        const { User } = await import('@ottabase/ottaorm');
-        return this.belongsTo(User, 'userId', { select });
-    }
-
-    // Custom methods
-    static async incomplete() {
-        return this.where({ completed: false });
-    }
-
-    async toggle() {
-        this.set('completed', !this.get('completed'));
-        return this.save();
-    }
-}
-```
-
-## CRUD Operations
-
-### Creating Records
-
-```typescript
-// Create single record
-const todo = await Todo.create({
-    title: 'Buy groceries',
-    userId: 'user-123',
-});
-
-// Create multiple records
-const todos = await Todo.createMany([{ title: 'Task 1' }, { title: 'Task 2' }]);
-```
-
-### Reading Records
-
-```typescript
-// Find by primary key
-const todo = await Todo.find('todo-id');
-
-// Find or throw error
-const todo = await Todo.findOrFail('todo-id');
-
-// First record matching conditions
-const todo = await Todo.first({ completed: false });
-
-// All records
-const todos = await Todo.all();
-
-// Where conditions
-const todos = await Todo.where({ completed: true });
-
-// With ordering
-const todos = await Todo.where(
-    { userId: 'user-123' },
-    {
-        orderBy: 'createdAt',
-        orderDirection: 'desc',
-    },
-);
-
-// Pagination
-const result = await Todo.paginate(1, 10, undefined, {
-    orderBy: 'createdAt',
-    orderDirection: 'desc',
-});
-// result = { data, total, page, perPage, totalPages, hasNextPage, hasPrevPage }
-
-// Search + pagination (uses fields marked searchable: true)
-const searched = await Todo.searchPaginate('groceries', ['title', 'notes'], 1, 10);
-```
-
-### Updating Records
-
-```typescript
-// Update via instance
-const todo = await Todo.find('todo-id');
-todo.set('title', 'Updated title');
-await todo.save();
-
-// Update multiple fields
-todo.fill({ title: 'New title', completed: true });
-await todo.save();
-
-// Static update
-await Todo.update('todo-id', { completed: true });
-```
-
-### Deleting Records
-
-```typescript
-// Delete instance
-const todo = await Todo.find('todo-id');
-await todo.delete();
-
-// Static delete
-await Todo.destroy('todo-id');
-```
-
-### Deferred Columns
-
-Lists, feeds, and sitemaps rarely read a model's largest columns, but they pay for them on every row. Name those columns
-in `deferred` and collection reads leave them out of the `SELECT`.
-
-```typescript
-export class Post extends BaseModel {
-    static entity = 'posts';
-    static table = postsTable;
-    static deferred = ['content', 'footnotes']; // big JSON bodies no list renders
-}
-
-// Collection reads skip them — where, whereIn, all, search, searchPaginate, paginate
-const page = await Post.paginate(1, 15); // SELECT without content/footnotes
-
-// Single-record reads never defer, so a detail view always has the full row
-const post = await Post.find('post-id'); // content present
-
-// Opt back in for the rare collection read that needs them
-const withBodies = await Post.where({ status: 'published' }, { withDeferred: true });
-
-// Or project explicitly — an explicit select wins, and the primary key is always included
-const titles = await Post.where({}, { select: ['title', 'slug'] });
-```
-
-Reading a column that a collection read left behind **throws**:
-
-```typescript
-const [post] = await Post.where({});
-post.get('title'); // fine
-post.get('content'); // Error: Field "content" was not loaded: a collection read deferred it...
-```
-
-That is deliberate. Returning `undefined` would make `if (!post.get('content')) return;` a silent no-op, and
-`post.set('content', post.get('content') ?? null)` a silent way to blank the column. `toJson()` and `save()` walk
-attributes directly, so a deferred column is simply absent from both — saving a collection-loaded record leaves the
-column untouched rather than nulling it.
-
-Two rules worth internalizing:
-
-- **`deferred` is a denylist**, so a new column appears in lists by default and only expensive ones opt out. The reverse
-  silently drops new columns until somebody notices.
-- **`deferred` is not a privacy control.** It applies to collection reads only, so a single-record read still loads and
-  serializes the column. Use `hidden` for fields that must never reach a caller, and check what a model's own routes
-  strip before assuming a field is private.
-
-Before deferring a column, check whether any UI reads it from a _list_ response. `PostVersion`, for example,
-deliberately does not defer `content`: the editor's version restore and compare features read the body straight out of
-the version list.
-
-### Soft Deletes
-
-Enable soft deletes on a model by setting `softDeletes = true`. The table must have a `deletedAt` integer column.
-
-```typescript
-import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
-
-export const postsTable = sqliteTable('posts', {
-    id: text('id').primaryKey(),
-    title: text('title').notNull(),
-    deletedAt: integer('deleted_at'), // required for soft deletes
-});
-
-export class Post extends BaseModel {
-    static entity = 'posts';
-    static table = postsTable;
-    static softDeletes = true; // enables soft deletes
-}
-
-// Soft delete — sets deletedAt, row stays in DB
-await Post.delete('post-id');
-
-// Queries automatically exclude soft-deleted records
-const posts = await Post.where({}); // excludes deleted
-
-// Include soft-deleted records
-const allPosts = await Post.withTrashed().where({});
-
-// Query only soft-deleted records
-const trashed = await Post.onlyTrashed();
-
-// Restore a soft-deleted record
-await Post.restore('post-id');
-
-// Permanently delete (bypasses soft delete)
-await Post.forceDelete('post-id');
-```
-
-### Batch Operations
-
-Execute multiple SQL statements atomically using D1's native batch API:
-
-```typescript
-await BaseModel.batch([
-    "INSERT INTO todos (id, title) VALUES ('1', 'First')",
-    "INSERT INTO todos (id, title) VALUES ('2', 'Second')",
-]);
-// All succeed or all fail — atomic execution
-```
-
-### Eager Loading
-
-Load relationships after the initial query:
-
-```typescript
-// Single instance — loads each relation in parallel
-const post = await Post.find('post-id');
-await post.load('author', 'comments');
-console.log(post.get('author')); // { id: '...', name: '...' }
-console.log(post.get('comments')); // [{ id: '...', content: '...' }, ...]
-
-// Collection — loads each instance's relations in parallel (N queries per relation)
-// For truly batched loading, use whereIn directly on the related model
-const posts = await Post.where({});
-await Post.loadAll(posts, 'author', 'tags');
-```
-
-Relationship methods must be defined as instance methods on the model:
-
-```typescript
-export class Post extends BaseModel {
-    async author() {
-        return this.belongsTo(User, 'authorId');
-    }
-    async comments() {
-        return this.hasMany(Comment, 'postId');
-    }
-}
-```
-
-### Query builder (`Model.query()`)
-
-A chainable builder that compiles to the where object and options the statics above already run, so the binding budget,
-bounded reads, soft deletes and RLS keep working unchanged.
+| Operators                                  | Meaning                                     |
+| ------------------------------------------ | ------------------------------------------- |
+| `$eq`, `$ne`, `$gt`, `$gte`, `$lt`, `$lte` | Comparison                                  |
+| `$in`, `$nin`                              | In or not in a list                         |
+| `$null`                                    | `true` for empty, `false` for filled        |
+| `$contains`, `$startsWith`, `$endsWith`    | Text match. `%` and `_` are taken literally |
+| `$and`, `$or`                              | Groups of where objects                     |
+
+A key that is not a column of the table throws an `UnknownFieldError`, and the API answers it with 400 `INVALID_QUERY`.
+
+### Build a query step by step
+
+`query()` is the same thing as a chain. It is the easier way to write conditions that depend on input.
 
 ```typescript
 import { Post } from '@ottabase/ottablog';
 
 const page = await Post.query()
-    .where('status', 'published') // equality
-    .where('views', '>=', 100) // '=', '!=', '>', '>=', '<', '<=', 'in', 'notIn', 'contains', 'startsWith', 'endsWith'
+    .where('status', 'published')
+    .where('publishedAt', '>=', since)
     .whereIn('categoryId', ids)
-    .whereNull('deletedAt') // and whereNotNull, whereBetween
-    .whereContains('title', q) // escaped LIKE (also whereStartsWith / whereEndsWith)
-    .orWhere((q) => q.where('isFeatured', true).where('views', '>', 1000)) // a grouped OR branch
-    .search(q, ['title', 'excerpt']) // the same LIKE path as searchPaginate
-    .with('author:id{name,image}', 'tags:id{name,slug}', 'tags.category:id{name}') // eager load, nested too
+    .orWhere((q) => q.where('isFeatured', true).whereNotNull('publishedAt'))
+    .search(term, ['title', 'excerpt'])
+    .with('author:id{name,image}', 'tags:id{name,slug}')
     .orderBy('publishedAt', 'desc')
-    .select('id', 'title', 'slug')
-    .withTrashed()
     .paginate(1, 20);
 ```
 
-- Every call returns the builder; `clone()` branches. Repeated `where`s on one column AND together.
-- `orWhere` starts a new OR branch (`a AND b OR c` reads `(a AND b) OR (c)`); a callback adds a parenthesised group.
-- One `orderBy` column; the primary key is always the tie-breaker (a second `orderBy` on it is a no-op).
-- Terminals: `first`, `firstOrFail` (throws `RecordNotFoundError`), `get` (bounded like `all()` unless `limit` is set),
-  `paginate`, `count`, `exists`, `pluck(column)`, `pages(perPage)` (keyset iterator) and `chunk(size, fn)`.
-- `with('rel:key{a,b}')` runs the relation after the main read and keeps only the listed fields plus the key. Dotted
-  paths load nested relations (`'tags.category'`, `'tags.category:id{name}'`): each level calls the model's own
-  relationship method on the related instances, and a projection applies to the last segment (child relations are always
-  kept). Specs sharing a prefix load it once. A `belongsToMany` loaded with `withPivot` arrives as the related row plus
-  a `pivot` object. One relationship query per instance per level; `loadRelations(instances, specs)` is the same loader
-  for instances you already hold.
-- `makeVisible(...)` reveals `hidden` fields on the result. Server-side only: the generic CRUD API never exposes it.
-- `toWhere()` returns the compiled where object, handy in tests.
+| Step                                                                   | What it does                                                                                    |
+| ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `where(column, value)`, `where(column, operator, value)`               | Operators: `=`, `!=`, `>`, `>=`, `<`, `<=`, `in`, `notIn`, `contains`, `startsWith`, `endsWith` |
+| `whereIn`, `whereNotIn`, `whereNull`, `whereNotNull`, `whereBetween`   | Shorthands. Also `whereContains`, `whereStartsWith`, `whereEndsWith`                            |
+| `orWhere(...)`                                                         | Starts a new branch: `a AND b OR c` reads `(a AND b) OR (c)`                                    |
+| `orderBy(column, direction)`, `latest()`, `oldest()`                   | One column. The primary key breaks ties                                                         |
+| `select(...columns)`, `limit(n)`, `offset(n)`                          | The primary key is always selected                                                              |
+| `with(...relations)`                                                   | Loads [relationships](#load-relationships)                                                      |
+| `withTrashed()`, `onlyTrashed()`, `withDeferred()`, `makeVisible(...)` | Include what is normally left out                                                               |
+| `clone()`, `toWhere()`                                                 | Branch the query, or see the where object it compiles to                                        |
 
-New where operators the builder compiles to, usable in plain where objects too: `$nin`, `$null: true | false`,
-`$contains`, `$startsWith`, `$endsWith`. The LIKE operators escape `%`, `_` and `\` (with `ESCAPE '\'`) and refuse a
-pattern over 48 bytes (D1's limit is 50). SQLite's LIKE is ASCII case-insensitive. `$nin` is never split across
-statements like `$in` is; an oversized list fails with `QueryBindingLimitError`.
+End the chain with `get()`, `first()`, `firstOrFail()` (throws `RecordNotFoundError`), `paginate()`, `count()`,
+`exists()`, `pluck(column)`, `pages(perPage)` or `chunk(size, handler)`. `pages()` and `chunk()` go by primary key and
+ignore `search()`.
 
-### Relation writes (`attachPivot`, `detachPivot`, `syncPivot`)
+### Read a whole table
 
-Protected instance helpers for `belongsToMany`, wrapped by a named model method:
+`all()` counts first and throws `OttaORMAllRowsLimitError` when the table is larger than the ceiling, so you never get
+part of a table by accident. The template sets the ceiling to 5,000 with `OTTAORM_MAX_ALL_ROWS` in `wrangler.jsonc`. It
+cannot go above 10,000. For anything that can grow, walk the table instead:
 
 ```typescript
-export class Post extends BaseModel {
-    syncTags(ids: string[]) {
-        return this.syncPivot(PostTag, postTagLinksTable, ids);
-    }
-    attachTags(ids: string[], order?: number) {
-        return this.attachPivot(PostTag, postTagLinksTable, ids, { pivot: { order } });
-    }
-    detachTags(ids?: string[]) {
-        return this.detachPivot(PostTag, postTagLinksTable, ids);
-    }
+for await (const page of Project.pages({ perPage: 500, where: { done: false } })) {
+    await exportRows(page);
 }
 ```
 
-The names are deliberately specific, so they never collide with a model's own `sync()` or `attach()`. `syncPivot` diffs
-the current join rows against `ids`: rows that stay are untouched (their own pivot columns survive), the rest are
-deleted and inserted in one atomic D1 batch. Keys follow the `belongsToMany` inference (`postId` / `tagId`) and take the
-same `foreignKey` / `otherKey` overrides. `BaseModel.batch()` now accepts `{ sql, params }` statements (what Drizzle's
-`toSQL()` returns) next to raw strings.
+### Leave large columns out of lists
 
-### CrudHub opt-in (`static admin`)
-
-CrudHub is the generic admin data screen at `/admin/crudhub`. A model joins it by declaring:
+Name a model's heavy columns in `deferred` and lists stop loading them. `find()`, `first()` and `belongsToMany()` still
+do.
 
 ```typescript
-export class Post extends BaseModel {
-    static admin = {
-        enabled: true,
-        scope: 'org', // 'system' (default): platform admins only; 'org': org admins (their org's rows) and platform admins
-        permissions: { read: 'posts:read', write: 'posts:update' }, // optional RBAC keys on top of the scope
-        readOnly: true, // no generic create/edit/delete; declared actions and routes.edit still work
-        listFields: ['title', 'status', 'createdAt'], // list columns; defaults to tableConfig
-        searchField: 'title', // defaults to the first searchable field
-        titleField: 'title', // links, breadcrumbs, the details heading
-        routes: { view: '/blog/:slug', edit: '/admin/content/blog/:id/edit' }, // the row menu's View / Edit targets
-        description: 'Posts, drafts and scheduled articles.',
-    };
+import { BaseModel } from '@ottabase/ottaorm';
 
-    static adminActions = {
-        feature: {
-            title: 'Feature post',
-            when: (row) => row.isFeatured !== true, // evaluated server-side, for the list and before the run
-            confirm: 'Feature this post?', // ConfirmDialog text; required for destructive actions
-            run: async (row, ctx) => Post.update(String(row.id), { isFeatured: true }),
-        },
-    };
+export class Article extends BaseModel {
+    static entity = 'articles';
+    static table = articlesTable;
+    static deferred = ['content'];
 }
+
+const [article] = await Article.where({});
+article.get('content'); // throws: a collection read deferred it
+
+const full = await Article.where({}, { withDeferred: true });
+const titles = await Article.where({}, { select: ['title', 'slug'] });
 ```
 
-Grant and auth tables (`users`, `roles`, `user_roles`, `accounts`, `verification_tokens`, `audit_logs` and friends) are
-on a hard denylist (`CRUDHUB_DENYLIST`) and never appear, however `admin` is set. `hidden` fields are dropped from the
-descriptors the client receives (declare them `static hidden`; a per-instance hidden list is invisible to the
-descriptor), and the action functions never leave the server. `listCrudHubModels()`, `describeCrudHubModel()` and
-`getCrudHubModel()` build the descriptors the worker route serves.
+Reading a column that was not loaded throws instead of returning `undefined`, so a half-loaded record is never mistaken
+for an empty one. Saving such a record leaves the column alone. `deferred` saves time, it does not hide anything: use
+`hidden` for that.
 
-Hub writes go through secure CRUD with RLS, but **not** through the per-model guards of the public `/api/ottaorm` route
-(post content validation and publish rules, organization owner provisioning, comment org derivation and reaction
-cleanup). A model whose writes need such a guard is `readOnly: true` in the hub and exposes its changes as
-`adminActions` or a `routes.edit` page; posts, comments, media and organizations ship that way. `routes.edit` also
-replaces the generic edit page: opening `/admin/crudhub/:model/:id/edit` redirects there. `routes.view` is the row
-menu's View target; the hub's own details page stays reachable from the title link.
+## Write records
 
-`relations` lists what the details page shows under "Related", in `with()` spec syntax:
-`relations: ['author:id{name,image}', 'tags:id{name,slug}']`. They load through the model's relationship methods for a
-row the caller could read, but the related rows themselves are not filtered by RLS, so project to what an admin of this
-model may see. A relation into a denylisted table without a projection is cut to `id` and `name`. At most
-`CRUDHUB_RELATION_LIMIT` (50) rows per relation are shown; related rows of another hub model link to its details page.
+```typescript
+const project = await Project.create({ title: 'New site', organizationId });
+
+project.set('title', 'New website');
+await project.save();
+
+project.fill({ title: 'Relaunch', done: true });
+await project.save();
+
+await Project.update(id, { done: true });
+
+await project.destroy(); // an instance
+await Project.delete(id); // or by id
+```
+
+`create()`, `update()` and `save()` validate against the model's fields first and throw a `ValidationError` when a value
+does not fit.
+
+### Keep deleted rows
+
+Set `softDeletes` on the model and give the table a `deletedAt` integer column. Deleting then fills `deletedAt`, and
+every query leaves the row out.
+
+```typescript
+await Article.delete(id); // sets deletedAt
+await Article.withTrashed().where({}); // includes deleted rows
+await Article.onlyTrashed(); // only deleted rows
+await Article.restore(id);
+await Article.forceDelete(id); // removes the row
+```
+
+The relationship helpers leave deleted rows out too: `belongsTo()` then answers `null`.
+
+### Write several rows together
+
+`batch()` runs its statements as one D1 batch: all of them succeed or none does. A statement is a string or
+`{ sql, params }`, which is what Drizzle's `toSQL()` returns.
+
+```typescript
+import { BaseModel } from '@ottabase/ottaorm';
+
+await BaseModel.batch([
+    { sql: 'UPDATE projects SET done = 1 WHERE organization_id = ?', params: [organizationId] },
+    { sql: 'DELETE FROM project_notes WHERE organization_id = ?', params: [organizationId] },
+]);
+```
+
+### Adjust a change before it is saved
+
+Override `prepareUpdateMutation` for a rule that must hold for every update, whether it comes from your code or from the
+API. Do not override `update()`: the API refuses to write a model that does so without this hook.
+
+```typescript
+import { BaseModel, DomainValidationError, type UpdateMutationContext } from '@ottabase/ottaorm';
+
+export class Invoice extends BaseModel {
+    protected static async prepareUpdateMutation(data: Record<string, any>, context: UpdateMutationContext) {
+        if (context.currentData?.paidAt && 'amount' in data) {
+            throw new DomainValidationError('A paid invoice cannot change its amount', {
+                code: 'INVOICE_PAID',
+                fieldErrors: { amount: 'This invoice is paid' },
+            });
+        }
+        return data;
+    }
+}
+```
 
 ## Relationships
 
-### belongsTo (N:1)
+A relationship is a method on the model.
 
 ```typescript
-export class Post extends BaseModel {
-    async author(select?: string[]) {
-        const { User } = await import('./User');
-        return this.belongsTo(User, 'authorId', { select });
+import { BaseModel, Tag, User } from '@ottabase/ottaorm';
+
+export class Article extends BaseModel {
+    static entity = 'articles';
+    static table = articlesTable;
+
+    author() {
+        return this.belongsTo(User, 'authorId', { select: ['id', 'name', 'image'] });
+    }
+    notes() {
+        return this.hasMany(Note, 'articleId', { orderBy: 'createdAt', orderDirection: 'desc', limit: 20 });
+    }
+    summary() {
+        return this.hasOne(Summary, 'articleId');
+    }
+    tags() {
+        return this.belongsToMany(Tag, articleTagsTable, { withPivot: ['position'] });
     }
 }
-
-// Usage
-const post = await Post.find('post-id');
-const author = await post.author(['id', 'name', 'email']);
 ```
 
-### hasMany (1:N)
+| Method                            | Options                                                                                                |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `belongsTo(Model, foreignKey)`    | `ownerKey`, `select`                                                                                   |
+| `hasMany(Model, foreignKey)`      | `localKey`, `select`, `orderBy`, `orderDirection`, `limit`                                             |
+| `hasOne(Model, foreignKey)`       | `localKey`, `select`                                                                                   |
+| `belongsToMany(Model, joinTable)` | `foreignKey`, `otherKey`, `localKey`, `relatedKey`, `select`, `orderBy`, `orderDirection`, `withPivot` |
+
+`belongsToMany` works out the join columns from the entity names: `articles` and `tags` give `articleId` and `tagId`.
+Pass `foreignKey` and `otherKey` when yours are different.
+
+If two models import each other, import the related one inside the method: `const { Note } = await import('./Note')`.
+
+### Load relationships
 
 ```typescript
-export class User extends BaseModel {
-    async posts(options?: { select?: string[]; orderBy?: string; orderDirection?: 'asc' | 'desc'; limit?: number }) {
-        const { Post } = await import('./Post');
-        return this.hasMany(Post, 'authorId', options);
+const article = await Article.find(id);
+await article.load('author', 'tags');
+article.get('author'); // plain data, not an instance
+
+const articles = await Article.query().with('author:id{name,image}', 'tags.category:id{name}').get();
+```
+
+In `with()`, `author:id{name,image}` keeps only those fields plus the key, and a dot loads a relationship of a
+relationship. Extra join columns named in `withPivot` arrive under `pivot`.
+
+Both run one query per record and relationship. For a long list, fetch the related rows once with `whereIn()` and match
+them yourself.
+
+### Change a many-to-many relationship
+
+Three protected helpers write the join table. Wrap them in methods with names of your own.
+
+```typescript
+import { BaseModel, Tag } from '@ottabase/ottaorm';
+
+export class Article extends BaseModel {
+    static entity = 'articles';
+    static table = articlesTable;
+
+    setTags(ids: string[]) {
+        return this.syncPivot(Tag, articleTagsTable, ids);
+    }
+    addTags(ids: string[]) {
+        return this.attachPivot(Tag, articleTagsTable, ids, { pivot: { position: 0 } });
+    }
+    removeTags(ids?: string[]) {
+        return this.detachPivot(Tag, articleTagsTable, ids);
     }
 }
-
-// Usage
-const user = await User.find('user-id');
-const posts = await user.posts({
-    select: ['id', 'title', 'createdAt'],
-    orderBy: 'createdAt',
-    orderDirection: 'desc',
-    limit: 10,
-});
 ```
 
-### hasOne (1:1)
+`syncPivot` makes the list exactly `ids` in one batch and leaves the rows that stay untouched. `attachPivot` skips ids
+that are already there. `detachPivot` without ids removes them all.
+
+## Validation
+
+Rules come from `fields`, and the same rules check a form in the browser and a write on the server.
+
+| Rule             | Applies to                          |
+| ---------------- | ----------------------------------- |
+| `required`       | Any type                            |
+| `email`, `url`   | Text                                |
+| `min:N`, `max:N` | Length of text, or size of a number |
+| `alpha_dash`     | Text: letters, numbers, `-` and `_` |
+| `in:a,b`         | Text: one of the listed values      |
+
+Join rules with a pipe: `'required|min:2|max:120'`. A field's `type` is checked too, so an `integer` field refuses
+`1.5`. Any other rule name is ignored.
 
 ```typescript
-export class User extends BaseModel {
-    async profile() {
-        const { Profile } = await import('./Profile');
-        return this.hasOne(Profile, 'userId');
-    }
-}
+const { success, errors } = Project.validate({ title: '' }, 'create');
+// success: false, errors: { title: 'This field is required' }
 
-// Usage
-const user = await User.find('user-id');
-const profile = await user.profile();
+const schema = Project.getZodSchema('update'); // the Zod schema itself
 ```
 
-### belongsToMany (N:M)
+`buildZodSchema(fields, mode)` and `validateField(field, value)` do the same for field metadata without a model.
+
+For a rule that involves more than one field, throw a `DomainValidationError` from the model, as in
+[the example above](#adjust-a-change-before-it-is-saved). The API answers with its `code`, its `fieldErrors` and its
+`status` (422 unless you say 400).
+
+## Row-level security
+
+Row-level security decides which rows a request may read or write. You add it to a model with a policy, and the REST API
+applies the policy to every request. [Roles and tenants](../../docs/RBAC_MULTI_TENANT_GUIDE.md) explains the model of
+organizations, roles and permissions around it.
+
+### Choose a policy
+
+| Policy                               | Who reaches a row                                                       |
+| ------------------------------------ | ----------------------------------------------------------------------- |
+| `RLSPolicies.TenantScoped()`         | Members of the active organization, by `organizationId`                 |
+| `RLSPolicies.UserScoped()`           | The person in `userId`                                                  |
+| `RLSPolicies.OwnerOnly(field)`       | The person in another column, such as `createdBy`                       |
+| `RLSPolicies.Hierarchical()`         | The person, inside the active organization (and app, when there is one) |
+| `RLSPolicies.AppScoped()`            | Everyone, signed in or not, in the app named by `appId`                 |
+| `RLSPolicies.PublicReadOnly()`       | Everyone, to read. Nobody writes                                        |
+| `RLSPolicies.PermissionBased([...])` | Holders of every permission listed                                      |
+| `RLSPolicies.AdminOnly()`            | Platform administrators                                                 |
+
+`TenantScoped(true)` and `Hierarchical(true)` also allow rows that belong to no organization. Declare the policy in the
+package manifest (`policies: [...]`), or call `registerPolicy()` after `initRLS()`.
+
+On create, the scoping column is filled in from the caller. On any write, a different value is refused.
+
+### Write your own policy
 
 ```typescript
-export class Post extends BaseModel {
-    async tags(options?: { select?: string[]; orderBy?: string; withPivot?: string[] }) {
-        const { Tag } = await import('./Tag');
-        return this.belongsToMany(Tag, postTagsTable, {
-            foreignKey: 'postId',
-            otherKey: 'tagId',
-            ...options,
-        });
-    }
-}
+import { registerPolicy } from '@ottabase/ottaorm';
 
-// Usage
-const post = await Post.find('post-id');
-const tags = await post.tags({
-    select: ['id', 'name', 'slug'],
-    withPivot: ['createdAt'],
-});
-```
-
-## Automated Migrations
-
-**No CLI commands needed!** Just define Models and call `/api/ottaorm/init`:
-
-```bash
-# Development (no auth)
-curl -X POST http://localhost:3004/api/ottaorm/init
-
-# Production (requires MIGRATION_SECRET)
-curl -X POST https://your-app.com/api/ottaorm/init \
-  -H "Authorization: Bearer ${MIGRATION_SECRET}"
-```
-
-**What happens automatically:**
-
-- ✓ Creates tables that don't exist — including **composite primary keys** (`primaryKey({ columns })`) and table-level
-  `UNIQUE` constraints
-- ✓ Adds new columns to existing tables
-- ✓ Creates declared **indexes** (`index()` / `uniqueIndex()`, including composite unique indexes). Idempotent
-  (`IF NOT EXISTS`), so it also **backfills** missing indexes onto existing tables
-- ✓ Runs custom migrations (seeds, data backfills)
-- ✓ Tracks all migrations
-
-### Adding a New Field
-
-```typescript
-export const todosTable = sqliteTable('todos', {
-    id: text('id').primaryKey(),
-    title: text('title').notNull(),
-    priority: integer('priority').default(0).notNull(), // NEW!
-});
-
-// Call /api/ottaorm/init → Column added automatically ✅
-```
-
-## Auth Integration
-
-OttaORM core migrations include the auth tables used by `@ottabase/auth`:
-
-- `users`
-- `accounts` (OAuth identity links — no provider tokens)
-- `verification_tokens`
-
-Sessions are not a table: a session is a signed cookie plus a KV registry entry (see `@ottabase/auth`).
-
-Credentials auth uses `users.password_hash` (PBKDF2) and `users.email_verified` (optional).
-
-### Custom Migrations
-
-```typescript
-// ottabase/migrations/index.ts
-export const appMigrations: Migration[] = [
-    {
-        name: '0000_seed_admin',
-        // `db` is the DbDriver in both runMigrations() and autoInit()
-        up: async (db) => {
-            await db.executeRaw(`
-        INSERT OR IGNORE INTO users (id, name, email, created_at, updated_at)
-        VALUES ('admin-001', 'Admin', 'admin@example.com', ...)
-      `);
+registerPolicy({
+    model: 'projects',
+    policy: {
+        level: 'custom',
+        requiredPermissions: ['projects:edit'],
+        filter: (context) => {
+            if (!context.userId || !context.organizationId) return null; // refuse
+            return { organizationId: context.organizationId, ownerId: context.userId };
         },
     },
-];
-```
-
-### Limitations
-
-SQLite's `ALTER TABLE` can only add columns. So a **non-destructive** run (the default) **cannot**:
-
-- ✗ **Change column types** — requires a table rebuild
-- ✗ **Rename columns** — requires a table rebuild
-- ✗ **Drop columns** — requires a table rebuild
-- ◑ **Add NOT NULL columns** — must have a `DEFAULT` value
-
-For type changes, renames, and drops, run with `allowDestructive: true` (plus `renameMap` for renames). The generator
-rebuilds the table (create new → copy intersecting columns → drop old → rename), **preserving primary keys, unique
-constraints, and indexes**. Destructive rebuilds are **off by default** — enable them deliberately (ideally gated behind
-your `MIGRATION_SECRET`). For anything complex, prefer a custom migration.
-
-**Example:**
-
-```typescript
-// ✅ GOOD - Has default value
-status: text('status').default('active').notNull();
-
-// ❌ BAD - No default, will fail if table has data
-status: text('status').notNull();
-```
-
-For complex schema changes, use custom migrations. See
-[Migration README](../../apps/otta-web/ottabase/migrations/README.md) for examples.
-
-## Type Casting
-
-Automatic type conversion:
-
-```typescript
-export class Todo extends BaseModel {
-    static casts = {
-        completed: 'boolean' as const, // INTEGER -> boolean
-        createdAt: 'date' as const, // INTEGER -> Date
-        updatedAt: 'date' as const,
-        metadata: 'json' as const, // TEXT -> object
-        tags: 'array' as const, // TEXT -> array
-    };
-}
-
-const todo = await Todo.find('todo-id');
-console.log(typeof todo.get('completed')); // "boolean"
-console.log(todo.get('createdAt')); // Date object
-```
-
-Casting is symmetric: `json` / `array` casts are also **serialized on write**, so an object/array round-trips through a
-plain `TEXT` column without manual `JSON.stringify`. If a column uses Drizzle's `mode: 'json'`, serialization is left to
-Drizzle (no double-encoding). `number` casts use `parseFloat`, so decimals are preserved.
-
-## Field Metadata
-
-Define field metadata for UI generation:
-
-```typescript
-protected static fields = {
-  title: {
-    type: 'string',
-    editable: true,
-    searchable: true,
-    sortable: true,
-    uiConfig: {
-      label: 'Title',
-      description: 'Todo title',
-      placeholder: 'What needs to be done?',
-    },
-    formConfig: {
-      visible: true,
-      fieldType: 'input',
-    },
-    tableConfig: {
-      visible: true,
-      colWidth: 'auto',
-    },
-    validation: {
-      rules: "required",
-      messages: {
-        required: "Title is required",
-      }
-    }
-  }
-};
-
-// Access field metadata
-const fields = Todo.getFields();
-console.log(fields.title.uiConfig.label); // "Title"
-```
-
-## Core Models
-
-The package includes these core models (in `@ottabase/ottaorm`):
-
-- **User** - Users with name, email, the OAuth provider's picture (`image`) and an uploaded avatar (`avatarKey`)
-- **Account** - OAuth provider accounts
-- **Tag** - Tags with name and slug
-- **VerificationToken** - Email verification, password-reset and magic-link tokens (hash-stored)
-- **Media** - One row per stored file, written only by the files service (`@ottabase/ottaupload`)
-
-The blog/content `Post` model lives in `@ottabase/ottablog`.
-
-### Files: `Media`, `mediaFileStore` and user pictures
-
-`media` rows are `id` (32 hex chars, the same id as in the storage key), `appId`, `organizationId`, `userId`, `purpose`,
-`audience` (`public` | `members` | `owner`), `storageKey` (unique), the sniffed `mimeType`, `mediaKind`, `status`
-(`ready` | `quarantined`), `originalName`, `title`, `altText`, `caption`, `extension`, `fileSize`, `width`, `height`,
-`variants` (`{ thumb?, card?, full? }`, each `{ key, width, height, size }`) and `metadata`. URLs are never stored: the
-files service computes `url`, `thumbnailUrl` and `previewUrl` in its views. Deletes are real; the objects go with the
-row. `mediaFileStore` is the service's store over this model (`createFiles({ store: mediaFileStore })`), and the only
-writer: `Media.writable` lets a person change nothing but `title`, `altText` and `caption`.
-
-`User.imageUrl(row)` (and `user.imageUrl()`) is the picture every user view shows: the uploaded avatar at
-`publicFileUrl(avatarKey)` from `@ottabase/utils/media`, else the provider's `image`, else null. The base is the one the
-app sets with `configureMedia({ publicUrl })` (default `/api/files/public`).
-
-### Role grants (`User` RBAC methods, `UserRole`)
-
-Role grants are org-scoped: `user_roles` is keyed by `userId + roleId + organizationId` (platform grants use the
-`'system'` org). Every `User` RBAC method — `assignRole`, `removeRole`, `hasRole`/`hasAnyRole`/`hasAllRoles`, `roles`,
-`getPermissions`, `hasPermission`/`hasAnyPermission`/`hasAllPermissions` — takes a **required** `organizationId` and
-throws without one, so a grant in one tenant never applies in another.
-
-`UserRole` instance `destroy()`/`save()` address the full composite key. The static single-key mutators (`update`,
-`updateConstrained`, `delete`, `deleteConstrained`, `forceDelete`) throw, because `primaryKey = 'userId'` would hit
-every grant the user holds. Use `UserRole.removeRole(userId, roleId, organizationId)` or
-`UserRole.revokeAllForOrganization(userId, organizationId)`.
-
-## Multi-Tenant Models
-
-Ottabase includes built-in multi-tenant SaaS models following the **Tenant > App > User** hierarchy:
-
-- **Organization** - Tenants with plan, status, settings, metadata
-- **OrganizationMember** - User memberships with roles (owner, admin, member)
-
-### Organization Model
-
-Organizations represent tenants in your multi-tenant application:
-
-```typescript
-import { Organization } from '@ottabase/ottaorm';
-
-// Create organization (tenant)
-const org = await Organization.create({
-    name: 'Acme Corp',
-    slug: 'acme-corp',
-    ownerId: 'user-123',
-    plan: 'pro',
-    status: 'active',
-    settings: {
-        features: ['rbac', 'audit'],
-        maxMembers: 50,
-    },
-});
-
-// Find by slug
-const org = await Organization.first({ slug: 'acme-corp' });
-
-// Get all active organizations
-const activeOrgs = await Organization.where({ status: 'active' });
-```
-
-**Available Plans:** `free`, `pro`, `enterprise` **Available Statuses:** `active`, `suspended`, `deleted`
-
-### OrganizationMember Model
-
-Manage user memberships and roles within organizations:
-
-```typescript
-import { OrganizationMember } from '@ottabase/ottaorm';
-
-// Add member to organization
-const member = await OrganizationMember.create({
-    userId: 'user-456',
-    organizationId: org.id,
-    role: 'member',
-    status: 'active',
-    invitedBy: 'user-123',
-    joinedAt: Date.now(),
-});
-
-// Get all members of an organization
-const members = await OrganizationMember.where(
-    { organizationId: org.id, status: 'active' },
-    { orderBy: 'joinedAt', orderDirection: 'desc' },
-);
-
-// Check user's role in organization
-const membership = await OrganizationMember.first({
-    userId: 'user-456',
-    organizationId: org.id,
-});
-console.log(membership.get('role')); // 'admin', 'member', etc.
-
-// Admin roster writes are optimistic and atomic. Pass the role/status snapshot shown to the
-// administrator so a concurrent change cannot be overwritten.
-const changed = await OrganizationMember.updateRosterMembership(
-    'user-456',
-    org.id,
-    { role: 'admin' },
-    { role: membership.get('role'), status: membership.get('status') },
-);
-
-if (changed.status === 'updated') {
-    console.log(changed.member); // plain OrganizationMember row data
-} else {
-    console.log(changed.status); // not_found | stale | last_active_owner
-}
-
-const removed = await OrganizationMember.removeRosterMembership('user-456', org.id, {
-    role: 'admin',
-    status: 'active',
+    contextFields: ['organizationId'],
+    enforceOnWrite: { ownerId: 'userId' },
 });
 ```
 
-**Available Roles:** `platform_owner` (system-scoped, `*:*`), `owner` (org-scoped, scoped permissions), `admin`
-(system-scoped, `*:*`), `member` (read-only). **Available Statuses:** `active`, `invited`, `suspended`
+- `filter` returns a where object, or `null` to refuse the request. An array means "one of", and an empty array matches
+  nothing.
+- `contextFields` (`organizationId`, `appId`, `userId`) and `enforceOnWrite` (your column, then the context value) are
+  filled in on create and checked on every write. A custom policy needs them, because only the standard levels do it by
+  themselves.
+- `readOnly: true` blocks writes. `requirePlatformAdmin: true` asks for a platform administrator.
+- `requiredPermissions` understands wildcards: `projects:*`, `*:edit` and `*:*`. A single `*` grants nothing, and names
+  have two parts.
+- Avoid `requiredRoles`: it compares role names without asking in which organization the role was given.
 
-**Email-first invites.** A member is either a real user (`userId`) or a pending invite by email (`invitedEmail`, with
-`userId` null) — the same membership shape as `user_group_members`. Invites start `invited`; activate them when the
-person signs up:
+### What it guarantees
 
-```typescript
-// Invite by email (no account yet) — joinedAt is stamped on activation, not now
-await OrganizationMember.addMember({
-    organizationId: org.id,
-    invitedEmail: 'teammate@example.com',
-    role: 'member',
-    status: 'invited',
-    invitedBy: 'user-123',
-});
+- No policy means no access, and so does a policy that names a column the table does not have.
+- The policy's filter is applied last, so a caller's `where` can narrow the result and never widen it.
+- An organization in the context counts only when it is in `memberOrganizationIds`. If that list is missing, the request
+  is refused. Platform administrators are the exception.
+- An update or delete repeats the policy's conditions, and the `updatedAt` or `version` it read, in the statement that
+  writes. If the row changed in between, the answer is a 409 with the code `STALE_WRITE`.
+- A refusal is a plain 401 or 403. The reason goes to the audit log as `rls_security`, with field names and no values.
+  `getRecentViolations(50)` reads the latest ones, up to 1,000.
 
-// On sign-up / sign-in, claim any pending invites matching this email
-await OrganizationMember.activatePendingInvites(user.id, user.email);
+### The security context
 
-// Accessible org ids for the security context (active memberships + owned orgs)
-const orgIds = await OrganizationMember.organizationIdsForUser(user.id);
-```
+`SecurityContext` is what the policies see: `userId`, `organizationId`, `appId`, `roles`, `permissions`,
+`platformAdmin`, `memberOrganizationIds` and `memberGroupIds`. In the app, `getSecurityContext(request, session, env)`
+from `worker/lib/auth-utils.ts` builds it.
 
-**Roster mutation safety.** Use `updateRosterMembership` and `removeRosterMembership` for administrative membership
-writes. They run the membership mutation and any organization-scoped `user_roles` revocation in one transactional D1
-batch, with the expected role/status and last-active-owner guard repeated on every mutating statement. Role demotions
-revoke grants; removals always revoke; status-only suspension leaves grants untouched. A failed guard is classified as
-`not_found`, `stale`, or `last_active_owner` without performing an unsafe follow-up write.
-
-The fat model rejects invalid effective membership states with a framework `DomainValidationError` (safe HTTP 422 in
-generic CRUD), and SQLite checks remain the final integrity boundary: role/status must use the documented enums, and a
-row without `userId` must be an `invited` row with `invitedEmail`. This applies equally to direct model writes and
-generic OttaORM CRUD.
-
-### UserGroup Model (generic groups)
-
-`UserGroup` is a **reusable membership primitive**: a named group of users _within_ an organization (optionally scoped
-to one app). Instead of every feature re-implementing "members with roles and invites", an app entity attaches to a
-group via a `user_group_id` FK and inherits the whole member / role / invite machinery.
+If you build one yourself, take every value from a verified session, never from a header or the request body.
+`rlsMiddleware(request, env, getContext)` insists on a function for that reason.
 
 ```typescript
-// Your app entity owns one group for its membership:
-import { userGroupsTable } from '@ottabase/ottaorm';
+import { executeSecureCrudRequest, parseCrudRequest, type SecurityContext } from '@ottabase/ottaorm';
 
-export const expenseGroupsTable = sqliteTable('expense_groups', {
-    id: text('id')
-        .primaryKey()
-        .$defaultFn(() => crypto.randomUUID()),
-    name: text('name').notNull(),
-    userGroupId: text('user_group_id')
-        .notNull()
-        .references(() => userGroupsTable.id, { onDelete: 'cascade' }),
-    // ...feature-specific columns
-});
-```
-
-**Roles** are free-form (apps choose the vocabulary; defaults to `member` — e.g. `manager`/`member` or
-`owner`/`admin`/`member`). **Statuses** match `OrganizationMember`: `invited` → `active` → `suspended`. A member is
-either an existing user (`userId`) **or** an email invite (`invitedEmail`, with `userId` null until they sign up).
-
-```typescript
-import { UserGroup, UserGroupMember } from '@ottabase/ottaorm';
-
-// Create a group (org-scoped, optional app scope)
-const group = await UserGroup.create({
-    name: 'Trip to Japan',
-    slug: 'trip-to-japan',
-    organizationId: org.id,
-    appId: 'tuskly',
-    createdBy: userId,
-});
-
-// Add an existing user as an active member
-await UserGroupMember.addMember({
-    groupId: group.id,
-    organizationId: org.id,
-    userId: 'user-456',
-    role: 'manager',
-    status: 'active',
-});
-
-// Invite someone by email (no account yet) — joinedAt is stamped on activation, not now
-await UserGroupMember.addMember({
-    groupId: group.id,
-    organizationId: org.id,
-    invitedEmail: 'friend@example.com',
-    role: 'member',
-    status: 'invited',
-    invitedBy: userId,
-});
-
-// Role / membership checks (active members only)
-await UserGroupMember.isMember(group.id, 'user-456'); // true
-await UserGroupMember.hasRole(group.id, 'user-456', 'manager'); // true
-
-// Members of a group (with basic user info), and all groups in an org
-await UserGroupMember.getGroupMembers(group.id);
-await UserGroup.forOrganization(org.id, { appId: 'tuskly' });
-```
-
-**Activate email invites on sign-in.** When an invited user signs up, flip their pending invites to active and link the
-account — call this from your auth flow (the org-level equivalent lives on `OrganizationMember`):
-
-```typescript
-// worker/lib/auth-utils.ts (on sign-in / sign-up)
-await UserGroupMember.activatePendingInvites(user.id, user.email);
-```
-
-**Membership-scoped RLS.** Unlike org-wide tenant models, `user_groups` and `user_group_members` are filtered to the
-groups a user actually belongs to. The policy reads `SecurityContext.memberGroupIds`, so resolve it where you build the
-context (alongside `memberOrganizationIds`):
-
-```typescript
-const context: SecurityContext = {
-    userId,
-    organizationId,
-    memberOrganizationIds: await OrganizationMember.organizationIdsForUser(userId),
-    // active memberships + groups the user created
-    memberGroupIds: await UserGroup.groupIdsForUser(userId, organizationId),
-};
-```
-
-With `memberGroupIds` set, secure CRUD returns only the caller's groups (and only members of those groups). If it is
-absent the policy falls back to groups the user **created**, so a creator never loses access. On writes the policy
-enforces org isolation only — _who_ may add or remove members (group-admin authorization) is the app's call.
-
-### Multi-Tenant Setup
-
-```typescript
-// ottabase/db/schema.ts
-export {
-    usersTable,
-    organizationsTable, // Multi-tenant
-    organizationMembersTable, // Multi-tenant
-} from '@ottabase/ottaorm';
-
-// ottabase/middleware/tenant.ts
-import { Organization, OrganizationMember } from '@ottabase/ottaorm';
-
-export async function getTenantContext(userId: string, orgSlug: string) {
-    const org = await Organization.first({ slug: orgSlug });
-    if (!org) throw new Error('Organization not found');
-
-    const member = await OrganizationMember.first({
-        userId,
-        organizationId: org.id,
-        status: 'active',
-    });
-    if (!member) throw new Error('Not a member');
-
-    return {
-        organization: org,
-        role: member.get('role'),
-        userId,
-    };
+export async function handle(request: Request, context: SecurityContext) {
+    const crud = await parseCrudRequest(request, new URL(request.url), '/api/ottaorm');
+    if (!crud) return new Response(null, { status: 404 });
+    const result = await executeSecureCrudRequest(crud, context);
+    return Response.json(result.success ? result.data : { error: result.error }, { status: result.status });
 }
 ```
 
-For complete RBAC integration with these models, see the [@ottabase/rbac](../rbac/README.md) package.
-
-## Row-Level Security (RLS)
-
-OttaORM includes a built-in RLS engine that enforces data isolation at the query level. Policies are defined per-model
-and applied automatically by the secure CRUD handler.
-
-**Fail-closed by design:**
-
-- **No policy → no access.** A model without a registered policy throws, rather than returning unscoped rows.
-- **Required tenant means non-null.** `TenantScoped(false)` rejects both `undefined` and normalized `null` organization
-  IDs on reads and writes; only `TenantScoped(true)` permits system/single-founder rows.
-- **Unknown filter column → no access.** If a policy's filter field isn't a real column on the model, the secure CRUD
-  layer throws instead of silently dropping the filter (which would otherwise leak across tenants). Keep policy `field`
-  / `contextFields` / `enforceOnWrite` names in sync with your table columns.
-- **Caller `where` can't widen scope.** The RLS filter is merged last, so a client can't override a security field.
-- **Authorized snapshot plus atomic write.** Update/delete first load the complete record under the caller's RLS filter,
-  then carry those predicates and an available `updatedAt`/`version` value into the actual database mutation. A row that
-  leaves scope or changes between the read and write fails with a conflict instead of being mutated.
-- **Denials are opaque at the API boundary.** Unauthenticated callers receive a generic 401 and authenticated callers a
-  generic 403. Policy text, security context, attempted request data, and stack traces are never returned to clients.
-- **Unknown models stay private.** `MODEL_NOT_FOUND` never lists registered models or server registration paths.
-- **Runtime failures stay private.** Generic and secure CRUD return a stable, opaque 500 while emitting only bounded,
-  credential-redacted structured diagnostics on the server.
-
-### Policy Levels
-
-| Level    | Description                              | Filter field     |
-| -------- | ---------------------------------------- | ---------------- |
-| `tenant` | Scoped to an organization                | `organizationId` |
-| `user`   | Scoped to the authenticated user         | `userId`         |
-| `app`    | Scoped to an application context         | `appId`          |
-| `public` | No filter applied (read-only by default) | —                |
-| `custom` | Fully custom filter function             | —                |
-
-### Quick Setup
-
-```typescript
-import { RLSPolicies, type ModelRLSConfig } from '@ottabase/ottaorm';
-
-const policies: ModelRLSConfig[] = [
-    { model: 'posts', policy: RLSPolicies.TenantScoped(false) },
-    { model: 'todos', policy: RLSPolicies.UserScoped() },
-    { model: 'audit_logs', policy: { ...RLSPolicies.TenantScoped(true), readOnly: true } },
-    { model: 'config', policy: RLSPolicies.AdminOnly() },
-];
-```
-
-### Organization Membership Filter
-
-The built-in `organizations` policy is membership-only. The filter returns the orgs in `memberOrganizationIds`; an empty
-list **and** an unresolved (`undefined`) list both deny. There is no `ownerId` fallback, because `Organization.ownerId`
-is stamped at creation and never cleared when that owner is removed:
-
-```typescript
-// SecurityContext populated by your auth middleware:
-const context: SecurityContext = {
-    userId: 'user-123',
-    organizationId: 'org-1',
-    memberOrganizationIds: ['org-1', 'org-2', 'org-3'], // active memberships, resolved from D1
-};
-
-// The organizations RLS filter will return:
-// { id: ['org-1', 'org-2', 'org-3'] }   ← inArray query
-```
-
-### Array Filters (IN queries)
-
-`buildWhereConditions` supports array values, translating them to `inArray()` queries:
-
-```typescript
-// In a custom RLS filter:
-filter: (context) => ({
-    id: context.memberOrganizationIds, // → WHERE id IN ('org-1', 'org-2', ...)
-});
-```
-
-### Slug uniqueness (`GET /api/ottaorm/posts/unique`)
-
-The `posts` model uses **Hierarchical** RLS (`organizationId` + `userId` + `appId`). For `GET …/unique`, user-scoped
-reads would make slug checks see only the current author’s rows. **Secure CRUD** therefore drops `userId` from the
-merged `where` for `model === 'posts'` and `id === 'unique'` only, so `BaseModel.isUnique` matches **organization +
-app** scope (aligned with composite unique indexes on posts).
-
-### SQLite `UNIQUE` errors
-
-`executeSecureCrudRequest` maps `UNIQUE constraint failed` (including **composite** indexes) to HTTP **409** with
-`fieldErrors`. `parseSqliteUniqueConstraintForApi()` prefers meaningful columns (e.g. `slug`) when SQLite lists several.
-
-### Malformed request payloads
-
-`parseCrudRequest` **fails closed** when it can't parse user input, attaching a `parseError` to the returned
-`CrudRequest`. Both `handleCrud` and `executeSecureCrudRequest` short-circuit with **HTTP 400** when `parseError` is
-present, so malformed input never silently degrades into an empty-body no-op or an unfiltered query:
-
-| Scenario                        | Code            | Status |
-| ------------------------------- | --------------- | ------ |
-| Invalid JSON in `?where=` param | `INVALID_QUERY` | 400    |
-| Invalid JSON body on POST/PATCH | `INVALID_BODY`  | 400    |
-
-### SecurityContext
-
-The security context is passed to all RLS operations:
-
-```typescript
-interface SecurityContext {
-    userId?: string;
-    organizationId?: string | null;
-    appId?: string;
-    roles?: string[];
-    permissions?: string[];
-    memberOrganizationIds?: string[]; // active memberships — REQUIRED whenever organizationId is set
-}
-```
-
-The engine treats `memberOrganizationIds` as the only evidence that a caller may act in `organizationId`. An org-scoped
-read or write whose context has no resolved list (`undefined`) or an empty one is **denied** — a context builder that
-forgets to resolve membership fails loudly instead of running unscoped. Platform admins are exempt; anonymous callers
-never carry an org, so they never need the list. Server code that derives an org itself (a comment inherits its post's
-org) says so by adding that org to a local copy of the list.
-
-> **▲ Build the context from a trusted source.** Derive `SecurityContext` from a **verified session or JWT** — never
-> from raw client input. `rlsMiddleware` therefore **requires** an explicit `getContext(request, env)` resolver:
->
-> ```typescript
-> return rlsMiddleware(request, env, async (req) => {
->     const session = await getVerifiedSession(req); // your auth
->     return { userId: session.userId, organizationId: session.orgId, appId: 'web', roles: session.roles };
-> });
-> ```
->
-> OttaORM intentionally does not construct a security context from request headers. Identity, organization, roles,
-> permissions, and app scope must come from a verified session/token and trusted server configuration before being
-> passed to `executeSecureCrudRequest` or the `rlsMiddleware` context callback.
-
-### Permission Wildcards
-
-When a policy uses `requiredPermissions` (e.g. `['brand:edit']`), the RLS engine supports wildcard matching:
-
-| Pattern   | Matches              | Example                                   |
-| --------- | -------------------- | ----------------------------------------- |
-| `*:*`     | All permissions      | Super-admin bypasses any permission check |
-| `brand:*` | All brand actions    | Satisfies `brand:edit`, `brand:read`      |
-| `*:edit`  | Edit on any resource | Satisfies `posts:edit`, `brand:edit`      |
-
-Admins with `*:*` or `brand:*` will pass policies requiring `brand:edit`. OttaORM, auth, RBAC, and client route guards
-all call the same matcher from `@ottabase/utils/permissions`, so these semantics cannot drift between UI and server
-enforcement.
-
-**Limits:** Only 2-segment `resource:action` format is supported. Bare `*` does not grant—use `*:*`. 3+ segments (e.g.
-`brand:edit:admin`) are not matched by wildcards; only exact match applies.
-
-### Audit Integration
-
-RLS violations are persisted to the `audit_logs` table via the `AuditLog` model. Logging happens at the secure-CRUD
-boundary (awaited as part of the request), so it is reliable on edge runtimes. Console and D1 audit entries retain only
-bounded scope identifiers, the operation, and attempted field names; request values, roles, and permissions are
-discarded before logging. `getRecentViolations(n)` returns the **most recent `n`** violations, ordered and limited at
-the database layer (it does not load the whole table); the framework caps `n` at 1,000:
-
-```typescript
-import { getRecentViolations } from '@ottabase/ottaorm';
-
-const violations = await getRecentViolations(50); // newest 50, ordered by createdAt desc
-```
-
-## Architecture
-
-```
-@ottabase/ottaorm (CORE)
-├── User, Tag, Account (Models)
-├── Auto-migration system
-├── RLS engine & policies
-└── Base model & utilities
-
-@ottabase/ottablog (CONTENT)
-├── Post, PostCategory, PostVersion, PostSeries (Models)
-├── Tag system with type support
-└── Content management utilities
-
-Your App
-├── ottabase/
-│   ├── models/Todo.ts           # App-specific models
-│   ├── db/schema.ts             # Core + blog + app tables
-│   └── migrations/index.ts      # Custom migrations
-└── /api/ottaorm/init            # Auto-creates everything!
-```
-
-**Core + Per-App Architecture:**
-
-- Core models exported from `@ottabase/ottaorm` (User, Account, Tag, etc.)
-- Blog/Content models exported from `@ottabase/ottablog` (Post, PostCategory, etc.)
-- Each app defines its own models in `ottabase/models/`
-- Schema combines core + blog + app tables
-- Migrations run per-app against separate databases
-- Type column on categories/tags enables multi-content-type support
-
-## Generic CRUD API
-
-OttaORM provides a generic CRUD endpoint that works with all registered models:
-
-```
-/api/ottaorm/{model}/{id?}
-```
-
-### Supported Operations
-
-| Method   | URL                                           | Description                |
-| -------- | --------------------------------------------- | -------------------------- |
-| `GET`    | `/api/ottaorm/posts`                          | List all (paginated)       |
-| `GET`    | `/api/ottaorm/posts/123`                      | Get single by ID           |
-| `GET`    | `/api/ottaorm/posts?field=slug&value=my-post` | Get single by field/value  |
-| `GET`    | `/api/ottaorm/posts?search=hello`             | Search (searchable fields) |
-| `POST`   | `/api/ottaorm/posts`                          | Create new                 |
-| `PATCH`  | `/api/ottaorm/posts/123`                      | Update existing            |
-| `DELETE` | `/api/ottaorm/posts/123`                      | Delete                     |
-
-### Find by Field/Value
-
-Find a single record by any field (e.g., slug, email, code):
-
-```bash
-# API endpoint
-GET /api/ottaorm/posts?field=slug&value=my-post-slug
-```
-
-**Response:** Returns the object directly (not wrapped):
-
-```json
-{
-  "id": "123",
-  "slug": "my-post-slug",
-  "title": "My Post",
-  ...
-}
-```
-
-### Search
-
-Search uses fields marked `searchable: true` in model metadata and supports pagination.
-
-```bash
-GET /api/ottaorm/posts?search=hello&orderBy=createdAt&orderDirection=desc&page=1&perPage=10
-```
-
-Applications that need caller-aware mutation preparation can pass `prepareAuthorizedMutation` to
-`executeSecureCrudRequest`. For updates it runs only after RLS has loaded the authorized, complete current row, and
-before model validation and the atomic write. It may return a replacement body or a CRUD response. Keep reusable
-business rules in the model's `prepareUpdateMutation` hook; use this boundary callback only for request/session concerns
-such as permission checks or normalizing server-owned tenant/author fields.
-
-### Query Limits
-
-Every list is bounded. With no window parameters the endpoint uses `page=1&perPage=15`; an explicit `offset` without a
-`limit` uses the maximum non-paginated window of 1,000 rows. Pagination (`page`/`perPage`) cannot be mixed with
-windowing (`limit`/`offset`). Values must be base-10 safe integers in these ranges:
-
-| Parameter | Minimum | Maximum      |
-| --------- | ------- | ------------ |
-| `page`    | 1       | safe integer |
-| `perPage` | 1       | 100          |
-| `limit`   | 1       | 1,000        |
-| `offset`  | 0       | 100,000      |
-
-Malformed, fractional, negative, mixed-mode, or out-of-range inputs return a 400 response; values are never silently
-coerced or capped.
-
-### Client Hooks
-
-TanStack Query hooks for React components. Mutations include built-in optimistic updates — `useUpdate` patches the
-detail cache immediately and rolls back on error, `useDelete` removes the cached item and restores it on failure.
-
-#### Provider and visibility scope
-
-`OttaQueryProvider` requires the configured `@ottabase/api` client and the complete visibility scope used by server-side
-authorization. It creates a separate `QueryClient` for each stable app, organization, principal, and authorization
-version. When any scope field changes, in-flight queries are cancelled and the previous cache is cleared before it can
-be observed in the new scope. The scoped subtree is remounted so existing query observers and component-local server
-data cannot remain attached to the prior authorization boundary.
-
-The provider deliberately does not accept a pre-built `QueryClient`. Supplying one would make cache ownership ambiguous
-across visibility scopes and could bypass the framework-owned retry, mutation, and terminal-error policies. Customize
-safe options through `config`, inject a test or subtree transport through `apiClient`, and use a single provider above
-multiple component trees that must share one scope-local cache.
+`executeSecureCrudRequest` takes `{ prepareAuthorizedMutation }` as a third argument. It runs after the row has been
+authorized and before it is validated, and returns the body to save or a response. Use it for rules that need the
+session, and `prepareUpdateMutation` for rules of the model.
+
+## REST API
+
+A model listed in `GENERIC_CRUD_ALLOWLIST` is served at `/api/ottaorm/{model}`.
+
+| Request                                           | Result                                                           |
+| ------------------------------------------------- | ---------------------------------------------------------------- |
+| `GET /api/ottaorm/projects`                       | A page: `{ data, pagination }`                                   |
+| `GET /api/ottaorm/projects/123`                   | One record                                                       |
+| `GET /api/ottaorm/projects?field=slug&value=site` | One record by another field                                      |
+| `GET /api/ottaorm/projects?search=launch`         | A page of matches in the `searchable` fields                     |
+| `GET /api/ottaorm/projects/unique`                | `{ unique }`, for `uniqueField`, `uniqueValue`, `uniqueIgnoreId` |
+| `POST /api/ottaorm/projects`                      | Creates a record. Status 201                                     |
+| `PATCH /api/ottaorm/projects/123`                 | Updates it. `PUT` does the same                                  |
+| `DELETE /api/ottaorm/projects/123`                | Deletes it                                                       |
+
+Lists also take `where` (JSON), `orderBy` and `orderDirection`. [API pagination](../../docs/API_PAGINATION.md) shows the
+response in full.
+
+| Parameter or part      | Allowed                                     |
+| ---------------------- | ------------------------------------------- |
+| `page`                 | 1 to 1,000. Default 1                       |
+| `perPage`              | 1 to 100. Default 15                        |
+| `page` times `perPage` | At most 10,000 rows deep                    |
+| `limit`                | 1 to 1,000, instead of `page` and `perPage` |
+| `offset`               | 0 to 100,000. Without `limit`, 1,000 rows   |
+| `search`               | 48 bytes                                    |
+| Request body           | 1 MiB                                       |
+
+A value out of range is a 400, never a silent correction. With `limit` or `offset`, `pagination.total` is the number of
+rows returned, not the number that match.
+
+| Status   | Code                            | Why                                                         |
+| -------- | ------------------------------- | ----------------------------------------------------------- |
+| 400      | `INVALID_QUERY`, `INVALID_BODY` | Bad parameter or JSON                                       |
+| 400      | `FIELD_NOT_WRITABLE`            | The body names a field the model does not let callers write |
+| 401, 403 | `UNAUTHORIZED`, `FORBIDDEN`     | The policy refused the request                              |
+| 403      | `CRUD_NOT_ALLOWED`              | The model is not in the allowlist                           |
+| 404      | `MODEL_NOT_FOUND`, or none      | No such model, or no such row for this person               |
+| 409      | `UNIQUE_CONSTRAINT_VIOLATION`   | The value is taken. `fieldErrors` names the field           |
+| 409      | `STALE_WRITE`                   | Somebody changed the row first                              |
+| 413      | `PAYLOAD_TOO_LARGE`             | The body is over 1 MiB                                      |
+| 422      | `VALIDATION_ERROR` or your own  | `fieldErrors` holds the messages                            |
+
+## React hooks
+
+`createModelHooks` gives a component everything the API offers for one model. The app already wraps its pages in the
+provider the hooks need.
 
 ```tsx
-import { createApiClient } from '@ottabase/api';
-import { OttaQueryProvider } from '@ottabase/ottaorm/client';
-import type { ReactNode } from 'react';
+import { createModelHooks } from '@ottabase/ottaorm/client';
 
-// The transport always performs one attempt; TanStack Query owns safe-read retries.
-const api = createApiClient();
-
-interface AppDataProviderProps {
-    children: ReactNode;
-    appId: string;
-    organizationId: string | null;
-    userId: string | null;
-    authorizationVersion: number;
+interface Project {
+    id: string;
+    title: string;
+    done: boolean;
 }
 
-export function AppDataProvider({
-    children,
-    appId,
-    organizationId,
-    userId,
-    authorizationVersion,
-}: AppDataProviderProps) {
+const projects = createModelHooks<Project>({ entityName: 'projects' });
+
+export function ProjectList() {
+    const { data = [], isLoading } = projects.useList({ orderBy: 'createdAt', orderDirection: 'desc', limit: 50 });
+    const update = projects.useUpdate();
+
+    if (isLoading) return <p>Loading projects</p>;
     return (
-        <OttaQueryProvider
-            apiClient={api}
-            visibilityScope={{
-                appId,
-                organizationId,
-                principalId: userId,
-                authorizationVersion,
-            }}
-            errorReporter={(error, context) => {
-                // Called once for a terminal query/mutation failure.
-                console.error(`[${context.source}]`, error);
-            }}
-        >
-            {children}
-        </OttaQueryProvider>
+        <ul>
+            {data.map((project) => (
+                <li key={project.id}>
+                    <button onClick={() => update.mutate({ id: project.id, data: { done: !project.done } })}>
+                        {project.title}
+                    </button>
+                </li>
+            ))}
+        </ul>
     );
 }
 ```
 
-Queries retry only when `@ottabase/api` marks a safe request error as `retryable`. The framework permits at most three
-total attempts for network failures and HTTP 408, 429, 502, 503, and 504. `Retry-After` is honored; other retries use
-full-jitter exponential delay. Deterministic failures do not retry or automatically refetch on focus, reconnect, or
-remount. Framework query functions let React StrictMode's simulated effect cycle settle for one microtask before reading
-TanStack's abort signal, so the second subscription reuses the same request; real unmounts and scope changes still
-cancel it. Mutations never retry, and the transport never coalesces requests.
+| Hook                                                   | What it does                                                                                                                                                                                     |
+| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `useList(options)`                                     | An array. Without `limit` it is the first 15 rows, with no total                                                                                                                                 |
+| `useInfiniteList(options, perPage, { enabled, meta })` | Pages with `total` and `hasNextPage`. Use it for anything that grows. 10 a page                                                                                                                  |
+| `useDetail(id)`                                        | One record, or `null` when it does not exist                                                                                                                                                     |
+| `useFind(field, value)`                                | One record by another field                                                                                                                                                                      |
+| `useCreate()`                                          | `mutate(data)`                                                                                                                                                                                   |
+| `useUpdate()`                                          | `mutate({ id, data })`. The cached record changes when the server has answered. `useUpdate({ optimistic: true })` changes it at once and takes it back on an error: for a switch, not for a form |
+| `useDelete()`                                          | `mutate(id)`                                                                                                                                                                                     |
+| `usePrefetch()`, `useInvalidate()`                     | Load ahead, or mark as stale                                                                                                                                                                     |
 
-The terminal reporter is the default presentation boundary. A consumer mutation `onError` conventionally owns local
-presentation; `meta: { errorPresentation: 'global' }` opts back into the reporter when a callback only performs rollback
-or analytics. Query or mutation metadata may explicitly use `'local'` or `'silent'` to suppress global presentation.
-OttaORM's internal optimistic rollback callbacks stamp this metadata automatically so they never hide an unhandled
-error.
+`useList` takes `where`, `search`, `orderBy`, `orderDirection`, `limit` and `offset`. For a searchable, sortable table
+with server paging, use [`@ottabase/ui-datatable`](../ui-datatable/README.md).
 
-```typescript
-import { createModelHooks } from '@ottabase/ottaorm/client';
+### Call an endpoint of your own
 
-const blogPostHooks = createModelHooks<BlogPost>({ entityName: 'posts' });
-
-// In your component
-function BlogDetailPage() {
-    const { data: post, isLoading } = blogPostHooks.useFind('slug', 'my-post-slug');
-
-    // Or by ID
-    const { data: postById } = blogPostHooks.useDetail('123');
-
-    // List all
-    const { data: posts } = blogPostHooks.useList();
-
-    // Mutations (with built-in optimistic updates)
-    const createPost = blogPostHooks.useCreate();
-    const updatePost = blogPostHooks.useUpdate();
-    const deletePost = blogPostHooks.useDelete();
-}
-```
-
-**Available hooks:**
-
-- `useList()` - List records. Without `limit` or `page` it returns the route's first page (15 rows) and no total, so use
-  it for lists known to be short, and `useInfiniteList()` for anything that can grow
-- `useDetail(id)` - Get by primary key
-- `useFind(field, value)` - Get by field/value
-- `useCreate()` - Create new record
-- `useUpdate()` - Update existing record
-- `useDelete()` - Delete record
-- `useInfiniteList(options, perPage, { enabled })` - One page at a time, for "show more" and infinite scroll. Every page
-  carries `total` and `hasNextPage`
-
-### Cache & Invalidation
-
-Queries use entity-namespaced keys inside their visibility-scoped `QueryClient`. Mutation hooks explicitly invalidate
-the families they affect; there is no provider-level mutation observer or hidden `meta.entity` behavior.
-
-#### How it works
-
-Every query belonging to an entity is namespaced under `[entityName, ...]`. `createModelHooks` applies
-operation-specific cache behavior:
-
-- Create stores the returned detail and invalidates list, infinite-list, and find families.
-- Update replaces the optimistic detail with the canonical server record and invalidates collection/find families.
-- Delete removes the detail and invalidates collection/find families.
-
-This avoids refetching unrelated detail records while keeping every collection representation current.
-
-The model hooks refresh only the `[entityName, 'list']`, `[entityName, 'infinite']` and `[entityName, 'find']` keys. A
-list of the same entity read with `useApiQuery` (a custom endpoint or extra filters) is refreshed by them only when its
-key sits under one of those, `useApiQuery` putting the entity in front:
+| You have                               | Use                                                        |
+| -------------------------------------- | ---------------------------------------------------------- |
+| A route declared with `defineEndpoint` | `useEndpointQuery`, `useEndpointMutation`                  |
+| Any other `GET` route                  | `useApiQuery({ entity, queryKey, endpoint })`              |
+| Any other write                        | `useApiMutation({ endpoint, method, invalidateEntities })` |
+| A read that needs several requests     | `useEntityQuery(entity, queryFn, { subKey })`              |
 
 ```typescript
-// Stored as ['posts', 'list', 'admin', params]: a delete or update through the posts hooks reloads it.
-useApiQuery({ entity: 'posts', queryKey: ['list', 'admin', params], endpoint: `/api/ottaorm/posts?${params}` });
-```
+import {
+    endpointQueryKey,
+    useApiMutation,
+    useApiQuery,
+    useEndpointMutation,
+    useEndpointQuery,
+} from '@ottabase/ottaorm/client';
+import { listSessions, renameSession } from '../../ottabase/endpoints/sessions';
 
-A key outside those families (`['posts', 'admin-posts', params]`) stays stale after the hooks' writes until the page
-invalidates it itself.
+const stats = useApiQuery({ entity: 'projects', queryKey: ['stats'], endpoint: '/api/projects/stats' });
+const archive = useApiMutation({ endpoint: '/api/projects/archive', invalidateEntities: ['projects'] });
 
-#### `createModelHooks` — automatic, zero config
-
-All model hooks use the mandatory provider client, forward TanStack cancellation signals for reads, URL-encode resource
-IDs, and preserve framework mutation behavior when consumer lifecycle callbacks are supplied.
-
-```typescript
-const blogPostHooks = createModelHooks<BlogPost>({ entityName: 'posts' });
-
-// Deleting a post removes its detail and invalidates post collections/finds.
-const deletePost = blogPostHooks.useDelete();
-await deletePost.mutateAsync(id);
-```
-
-#### `useApiQuery` — custom endpoints, same invalidation
-
-Use the `entity` option for any custom endpoint query. The key is namespaced as `[entity, ...queryKey]`, so it's busted
-by a custom mutation that declares the entity. `useApiQuery` is GET-only. Use `select` for observer-local projections;
-the shared cache always retains the endpoint response type.
-
-```typescript
-// Key becomes ['posts', 'list', { page, contentType }]
-const { data } = useApiQuery<BlogListResponse, BlogPost[]>({
-    entity: 'posts',
-    queryKey: ['list', { page, contentType }],
-    endpoint: `/api/blog/posts?page=${page}`,
-    select: (response) => response.data,
-    queryOptions: BLOG_LIST_QUERY_CONFIG,
-});
-```
-
-#### `useEntityQuery` — custom queryFn, same invalidation
-
-When you need a fully custom `queryFn`, use `useEntityQuery`. Its non-empty `subKey` is required, and the provided API
-function is automatically bound to the active query cancellation signal.
-
-```typescript
-const { data } = useEntityQuery<BlogPost>('posts', (api) => api(`/api/blog/posts/by-slug/${slug}`), {
-    subKey: ['by-slug', slug],
-    enabled: !!slug,
-    ...BLOG_DETAIL_QUERY_CONFIG,
-});
-```
-
-#### `useApiMutation` — custom mutations with entity invalidation
-
-Invalidation runs on success only. Consumer `onSuccess` handlers are composed after framework invalidation and cannot
-replace it.
-
-```typescript
-const publishAll = useApiMutation({
-    endpoint: '/api/blog/publish-all',
-    method: 'POST',
-    invalidateEntities: ['posts'],
-});
-```
-
-#### `useEndpointQuery` / `useEndpointMutation`: typed endpoints
-
-For a route declared with `defineEndpoint` (`@ottabase/utils/endpoint`), the URL, the input and the data are typed by
-the same declaration the Worker serves. The variables of a mutation are the call: `{ params, input }`.
-
-```typescript
-import { endpointQueryKey, useEndpointMutation, useEndpointQuery } from '@ottabase/ottaorm/client';
-import { listSessions, renameSession } from '../ottabase/endpoints/sessions';
-
-const sessions = useEndpointQuery(listSessions, {}, { select: (r) => r.sessions });
+const sessions = useEndpointQuery(listSessions, {}, { select: (result) => result.sessions });
 const rename = useEndpointMutation(renameSession, { invalidateKeys: [endpointQueryKey(listSessions)] });
-rename.mutate({ params: { id }, input: { name } }); // a typo in either is a type error
+rename.mutate({ params: { id }, input: { name } });
 ```
 
-Both are `useApiQuery` / `useApiMutation` underneath: same cache scope, retries and invalidation. A GET endpoint takes
-`useEndpointQuery` (its input goes in the query string, a `string[]` repeating its key), any other method
-`useEndpointMutation`; the wrong one is a type error (and throws at runtime for untyped callers).
+[`@ottabase/utils`](../utils/README.md) explains `defineEndpoint`. The input of a typed `GET` goes in the query string.
+The URL is built when the query runs, so a disabled query may still lack a parameter.
 
-- **Cache key**: `[...prefix, params, input]`, so each distinct call is its own entry. The prefix is `queryKey` when you
-  pass one, else `[method, path]`. `endpointQueryKey(endpoint)` is the prefix alone (invalidates every call),
-  `endpointQueryKey(endpoint, call, queryKey?)` one call's key.
-- **Lazy URL**: the URL is built when the query runs, so `queryOptions: { enabled: false }` with a param not known yet
-  does not throw during render.
-- **Wire types**: `input` is the parser's input type, so a zod field with `.default()` may be left out by the caller.
+### What refreshes after a write
 
-#### Convention: always declare `entity`
+Every key starts with the entity: `['projects', 'list', ...]`.
 
-| Scenario                 | Correct hook                                  |
-| ------------------------ | --------------------------------------------- |
-| Standard CRUD on a model | `createModelHooks`                            |
-| Typed custom endpoint    | `useEndpointQuery` / `useEndpointMutation`    |
-| Custom GET endpoint      | `useApiQuery({ entity, queryKey, endpoint })` |
-| Custom query function    | `useEntityQuery(entity, queryFn, { subKey })` |
-| Custom mutation          | `useApiMutation({ invalidateEntities })`      |
+- `useCreate`, `useUpdate` and `useDelete` refresh the `list`, `infinite` and `find` keys of their entity, and set or
+  remove the one record they changed.
+- `useApiMutation({ invalidateEntities: ['projects'] })` refreshes every key under `projects`.
+- A list you read with `useApiQuery` follows the model hooks only when its key starts with `'list'`:
+  `queryKey: ['list', 'admin', params]`. With any other key, invalidate it yourself.
 
-Queries without an `entity` declaration are not invalidated by any mutation. This is intentional for truly static or
-cross-entity data (e.g. config, stats).
+### The provider
 
-## Complete Example: API Route
+The app mounts `OttaQueryProvider` with its API client and a `visibilityScope`: the app, the organization, the person
+and a version of their permissions. When any of them changes, the cache is thrown away and the tree below is mounted
+again, so one person's data is never shown to the next.
+
+- A read is tried at most three times, and only when the API marks the failure as temporary (no connection, 408, 429,
+  502, 503, 504). A write is never repeated.
+- A failed read or write reaches the provider's `errorReporter` once. Set `meta: { errorPresentation: 'local' }` when
+  your component shows the error itself, or `'inline'` when it does but the app should still hear about it. A mutation
+  with its own `onError` counts as local, unless you set `'global'`.
+- Data is fresh for 30 seconds. Change that per query with `staleTime`.
+
+## Migrations
+
+`POST /api/ottaorm/init` compares your tables with the database and closes the gap. It runs without a secret only where
+`ENVIRONMENT` is `development`.
+
+```bash
+curl -X POST https://your-app.example.com/api/ottaorm/init \
+  -H "Authorization: Bearer $MIGRATION_SECRET"
+```
+
+The answer names what changed under `changes`, by kind, and what did not work under `failures`. One run goes at a time:
+it holds a lease in `_ottabase_migration_lease`, and a second request that arrives meanwhile waits for it, then finds
+nothing left to do. After ten seconds of waiting it gets a 409 with the code `MIGRATION_RUNNING`.
+
+| Change                                      | Handled by                                                       |
+| ------------------------------------------- | ---------------------------------------------------------------- |
+| New table, composite key, unique constraint | Automatic                                                        |
+| New column                                  | Automatic, if it is nullable or has a `.default()`               |
+| New index, also on an old table             | Automatic                                                        |
+| Removed column                              | A destructive run. Until then the result lists it under `errors` |
+| Renamed column                              | A custom migration                                               |
+| Changed type                                | A custom migration. A type change is not detected                |
+| New rows, corrected values                  | A custom migration                                               |
+
+A new `NOT NULL` column needs a database default. `$defaultFn` does not count, because it runs in your code. Without a
+default the column is skipped with a warning in the log.
+
+### See it first
+
+Send `{ "dryRun": true }` and nothing is changed. The same planning code answers with `plan`: the tables to create, the
+columns and indexes to add, the custom migrations to run, and what stays as it is and why. `pending` lists the tasks and
+package steps that come after the tables. It needs the same permission as a real run. Admin > Infrastructure >
+Migrations shows this answer when it opens.
+
+### Drop a column
+
+Send `{ "allowDestructive": true }` in the body, or set `MIGRATION_ALLOW_DESTRUCTIVE=true`. OttaORM then builds a new
+table, copies the columns that remain, and swaps it in, keeping keys, constraints and indexes. Take a backup first.
+
+### Write a custom migration
+
+Add it to `ottabase/migrations/index.ts`, or to a package's `migrations`. Each one runs once, after the tables are up to
+date, and is remembered by name in `_ottabase_migrations`.
 
 ```typescript
-// app/api/ottaorm/init/route.ts
-import { NextResponse } from 'next/server';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
-import { createD1Driver } from '@ottabase/db/drizzle-d1';
-import { autoInit, collectTableSchemas } from '@ottabase/ottaorm';
-import * as schema from '../../../../ottabase/db/schema';
-import { appMigrations } from '../../../../ottabase/migrations';
+import type { Migration } from '@ottabase/ottaorm';
 
-export const runtime = 'edge';
-
-export async function POST(request) {
-    const { env } = getCloudflareContext();
-
-    const driver = createD1Driver(env.OBCF_D1);
-    const tables = collectTableSchemas(schema);
-
-    const result = await autoInit({
-        driver,
-        schema: tables,
-        customMigrations: appMigrations,
-    });
-
-    return NextResponse.json(result);
-}
+const appMigrations: Migration[] = [
+    {
+        name: '0001_rename_project_status',
+        up: async (db) => {
+            await db.executeRaw(`UPDATE projects SET status = 'active' WHERE status = 'open'`);
+        },
+    },
+];
 ```
+
+If a migration only creates indexes or constraints, and can run twice, name its tables in `affectedTables`. It then runs
+again after a destructive run has rebuilt one of them. The
+[migrations guide](../../apps/otta-web/ottabase/migrations/README.md) has more examples.
+
+### Run it yourself
+
+`autoInit({ driver, schema, customMigrations, allowDestructive, renameMap, suppressIndexes })` is what the route calls.
+`planInit` takes the same object and returns a `MigrationPlan` without writing anything. If two processes could migrate
+at once, wrap the call: `withMigrationLease(driver, () => autoInit(config))`.
+
+`schema` is an object of tables. `renameMap` (`{ projects: { old_name: 'new_name' } }`) copies a column under its new
+name during a destructive run. The route does not take it, so a rename needs your own call or a custom migration.
+
+## Show a model in CrudHub
+
+CrudHub is the generic admin screen at `/admin/crudhub`. A model joins it with `static admin`.
 
 ```typescript
-// app/api/ottaorm/todos/route.ts
-import { NextResponse } from 'next/server';
-import { getCloudflareContext } from '@opennextjs/cloudflare';
-import { createD1Driver } from '@ottabase/db/drizzle-d1';
-import { registerConnection } from '@ottabase/ottaorm';
-import { Todo } from '../../../../ottabase/models/Todo';
+import { BaseModel, type AdminAction, type AdminModelConfig } from '@ottabase/ottaorm';
 
-export const runtime = 'edge';
+export class Project extends BaseModel {
+    static admin: AdminModelConfig = {
+        enabled: true,
+        scope: 'org',
+        permissions: { read: 'projects:read', write: 'projects:edit' },
+        listFields: ['title', 'done', 'createdAt'],
+        relations: ['owner:id{name,image}'],
+    };
 
-export async function GET() {
-    const { env } = getCloudflareContext();
-    registerConnection('default', createD1Driver(env.OBCF_D1));
-
-    const todos = await Todo.all();
-    return NextResponse.json({ todos: todos.map((t) => t.toJson()) });
-}
-
-export async function POST(request: Request) {
-    const { env } = getCloudflareContext();
-    registerConnection('default', createD1Driver(env.OBCF_D1));
-
-    const body = await request.json();
-    const todo = await Todo.create(body);
-
-    return NextResponse.json({ todo: todo.toJson() });
+    static adminActions: Record<string, AdminAction> = {
+        finish: {
+            title: 'Mark as done',
+            when: (row) => row.done !== true,
+            confirm: 'Mark this project as done?',
+            run: (row) => Project.update(String(row.id), { done: true }),
+        },
+    };
 }
 ```
 
-## Benefits
+| Setting                     | What it does                                                                                                 |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `scope`                     | `'system'` (default): platform administrators. `'org'`: also organization administrators, for their own rows |
+| `permissions`               | Permission keys asked for on top of the scope                                                                |
+| `readOnly`                  | No generic create, edit or delete. Actions and `routes.edit` still work                                      |
+| `listFields`                | The columns of the list. Default: the model's `tableConfig`                                                  |
+| `titleField`, `searchField` | Default: `name` or `title`, and the first searchable field                                                   |
+| `routes`                    | `{ view, edit }` with `:field` tokens, to send people to a page of your own                                  |
+| `relations`                 | Related rows on the details page, written as in `with()`. At most 50 each                                    |
+| `description`               | One line for the directory                                                                                   |
 
-- **Simple** - No complex configuration, just set driver and use models
-- **Type-Safe** - Full TypeScript with IDE autocomplete
-- **Self-Contained** - Each model has everything in one place
-- **Automated** - Migrations run automatically from Model definitions
-- **Extensible** - Easy to add custom methods and relationships
-- **Familiar** - Laravel Eloquent-like API developers know
-- **Cloudflare-First** - Built specifically for D1 and Edge runtime
+An action has a `title`, a `run(row, context)`, and optionally `when`, `confirm`, `permission`, `destructive` and
+`bulk`. `when` is checked again right before it runs. A destructive action must have a `confirm` text.
 
-## License
+- Related rows are not filtered by row-level security. List only fields that an administrator of this model may see.
+- Edits made in CrudHub respect the policy but skip the extra rules that `/api/ottaorm` has for posts, comments,
+  organizations and media. Those models are `readOnly` here. Do the same for a model with rules of its own.
+- Users, accounts, roles, permissions, groups, memberships, verification tokens and the audit log never appear, whatever
+  you set (`CRUDHUB_DENYLIST`).
 
-MIT
+## Describe a model to other programs
+
+`fieldsToJsonSchema(Model, mode)` returns JSON Schema for `'read'` (default), `'create'` or `'update'`. Hidden and
+password fields are never in it. The write schemas also leave out what the server fills in.
+[`@ottabase/mcp`](../mcp/README.md) uses it for agent tools and the OpenAPI document. `visibleFieldNames(Model)` is the
+same set of names as a list.
+
+## Core models
+
+| Model                                | What it stores                                                                                               |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `User`, `Account`                    | People, and the outside accounts they sign in with                                                           |
+| `Authenticator`, `VerificationToken` | Passkeys and authenticator apps, and one-time links. Only [`@ottabase/auth`](../auth/README.md) touches them |
+| `Organization`, `OrganizationMember` | Tenants and who belongs to them                                                                              |
+| `Role`, `Permission`, `UserRole`     | What people may do. See [`@ottabase/rbac`](../rbac/README.md)                                                |
+| `UserGroup`, `UserGroupMember`       | Named groups of people inside an organization                                                                |
+| `Media`                              | One row per stored file. See [`@ottabase/ottaupload`](../ottaupload/README.md)                               |
+| `Tag`                                | Tags with a slug                                                                                             |
+| `AuditLog`                           | Who did what. See [`@ottabase/audit`](../audit/README.md)                                                    |
+| `ScheduledTask`                      | Cron tasks. See [`@ottabase/cron`](../cron/README.md)                                                        |
+
+Sessions are not a table: they are a signed cookie and an entry in KV. Blog posts are in
+[`@ottabase/ottablog`](../ottablog/README.md).
+
+`User.imageUrl(row)` returns the picture to show for a person: their uploaded avatar, else the one from their sign-in
+provider, else `null`.
+
+### Organizations and members
+
+```typescript
+import { Organization, OrganizationMember } from '@ottabase/ottaorm';
+
+const org = await Organization.create({ name: 'Acme', slug: 'acme', ownerId: userId });
+const organizationId = org.get('id') as string;
+
+await OrganizationMember.addMember({ organizationId, userId, role: 'owner' });
+await OrganizationMember.addMember({
+    organizationId,
+    invitedEmail: 'teammate@example.com',
+    role: 'member',
+    status: 'invited',
+    invitedBy: userId,
+});
+```
+
+- An organization has a `plan` (`free`, `pro`, `enterprise`) and a `status` (`active`, `suspended`, `cancelled`).
+- A member has a `role` (`owner`, `admin`, `member`) and a `status` (`active`, `invited`, `suspended`). The database
+  refuses anything else, and an invited row must have an email address and no user.
+- `activatePendingInvites(userId, email)` turns an invitation into a membership. The app calls it at sign-in.
+- `organizationIdsForUser(userId)` lists the active memberships. Being an organization's `ownerId` is not enough.
+
+Change or remove a member with `updateRosterMembership` and `removeRosterMembership`. You pass the role and status you
+showed the administrator, so a change made in the meantime is not overwritten.
+
+```typescript
+const result = await OrganizationMember.updateRosterMembership(
+    memberId,
+    organizationId,
+    { role: 'member' },
+    { role: 'admin', status: 'active' }, // what the administrator saw
+);
+if (result.status !== 'updated') {
+    // 'not_found', 'stale' or 'last_active_owner'
+}
+```
+
+A lower role, or a removal, also takes away the roles granted in that organization, in the same transaction. The last
+active owner cannot be removed or lowered.
+
+### Role grants
+
+Every role method of `User` needs an organization, so a grant in one tenant never counts in another. Platform grants use
+the organization `'system'`.
+
+```typescript
+await user.assignRole(roleId, assignedBy, organizationId);
+await user.hasPermission('projects:edit', { organizationId });
+await user.removeRole(roleId, organizationId);
+```
+
+A grant has a three-part key, so `UserRole.update()`, `delete()` and `forceDelete()` throw. Use
+`UserRole.removeRole(userId, roleId, organizationId)` or `UserRole.revokeAllForOrganization(userId, organizationId)`.
+
+### Groups of people
+
+`UserGroup` saves you from building "members with roles and invitations" for each feature. Give your table a
+`user_group_id` column and let the group hold the people.
+
+```typescript
+import { UserGroup, UserGroupMember } from '@ottabase/ottaorm';
+
+const group = await UserGroup.create({ name: 'Trip to Japan', organizationId, createdBy: userId });
+const groupId = group.get('id') as string;
+
+await UserGroupMember.addMember({ groupId, organizationId, userId, role: 'manager', status: 'active' });
+await UserGroupMember.hasRole(groupId, userId, 'manager');
+await UserGroupMember.getGroupMembers(groupId);
+await UserGroup.forOrganization(organizationId);
+```
+
+- Roles are words of your choice. Statuses, invitations by email and `activatePendingInvites` work as they do for
+  organizations.
+- Through the API, a person sees the groups they belong to or created, from `memberGroupIds` in the security context.
+- The policy keeps writes inside the organization. Who may add or remove people is for your code to decide.
+
+## Use it outside the app
+
+A script, a cron Worker or a test connects the database itself. Models look it up by name, so you do it once.
+
+```typescript
+import { createD1Driver } from '@ottabase/db/drizzle-d1';
+import { registerConnection, User } from '@ottabase/ottaorm';
+
+export default {
+    async fetch(_request: Request, env: { OBCF_D1: D1Database }) {
+        registerConnection('default', createD1Driver(env.OBCF_D1));
+        return Response.json({ users: await User.count() });
+    },
+};
+```
+
+For a second database, register another name and set `static connection` on its models. Call `registerModels([...])` for
+the models `getModel()` and the CRUD functions should know, and `initRLS()` for the built-in policies.
+
+## Limits
+
+- D1 allows 100 bound values in a statement. A long `$in` list is split over several queries for you, up to 16. A filter
+  that cannot be split, such as a long `$nin`, throws `QueryBindingLimitError`.
+- A text match is limited to 48 bytes and ignores case only for unaccented Latin letters.
+- `orderBy` takes one column.
+- `page` and `offset` get slower the deeper you go. For a full scan, use `pages()`.
+- The binding is configured in `wrangler.jsonc`. See
+  [Cloudflare configuration](../../docs/CLOUDFLARE_CONFIGURATION_GUIDE.md) and
+  [Deploying](../../docs/CLOUDFLARE_DEPLOY.md).

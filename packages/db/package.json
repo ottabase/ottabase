@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/db",
     "version": "1.0.0",
-    "description": "Shared database layer for Ottabase applications - Drizzle driver support and ORM setup for Cloudflare D1",
+    "description": "The Drizzle driver for D1.",
     "keywords": [
         "database",
         "drizzle",

@@ -136,7 +136,7 @@ export class OrganizationMember extends BaseModel {
             editable: true,
             searchable: true,
             uiConfig: {
-                label: 'Invited Email',
+                label: 'Invited email',
             },
             tableConfig: {
                 visible: true,
@@ -210,7 +210,7 @@ export class OrganizationMember extends BaseModel {
             type: 'string',
             editable: false,
             uiConfig: {
-                label: 'Invited By',
+                label: 'Invited by',
             },
             tableConfig: {
                 visible: false,
@@ -220,7 +220,7 @@ export class OrganizationMember extends BaseModel {
             type: 'date',
             editable: false,
             uiConfig: {
-                label: 'Invited At',
+                label: 'Invited',
             },
             tableConfig: {
                 visible: false,
@@ -230,7 +230,7 @@ export class OrganizationMember extends BaseModel {
             type: 'date',
             editable: false,
             uiConfig: {
-                label: 'Joined At',
+                label: 'Joined',
             },
             tableConfig: {
                 visible: true,

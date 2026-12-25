@@ -37,8 +37,6 @@ export interface RelationshipConfig {
     labelField?: string;
     /** Field to use as value (defaults to "id") */
     valueField?: string;
-    /** Additional fields to include in search */
-    searchFields?: string[];
     /** Pre-filter options */
     where?: Record<string, unknown>;
 }
@@ -103,8 +101,13 @@ export interface ModelFieldDescriptor {
         step?: number;
         /** Show password strength hints (for password fields) */
         showPasswordHints?: boolean;
-        /** Custom upload endpoint for file/image fields */
+        /** Where a file/image field sends the chosen file, such as `/api/files`. Without it the value is the `File`. */
         uploadEndpoint?: string;
+        /**
+         * What the uploaded file is for: a files purpose, which decides who may read it. Default `media` (everyone) for
+         * `image` and `attachment` (members of the organization) for `file`.
+         */
+        uploadPurpose?: string;
     };
     tableConfig?: {
         visible?: boolean;

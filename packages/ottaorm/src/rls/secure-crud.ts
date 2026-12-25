@@ -213,6 +213,7 @@ export async function secureCrud(options: SecureCrudOptions): Promise<Response> 
             id,
             body,
             query,
+            address: url.pathname + url.search,
             context,
             prepareAuthorizedMutation,
         });
@@ -292,6 +293,7 @@ export async function executeSecureCrudRequest(
             id,
             body,
             query,
+            address: crudRequest.address,
             context,
             prepareAuthorizedMutation: hooks.prepareAuthorizedMutation,
         });
@@ -400,10 +402,11 @@ async function executeSecureCrud(params: {
     id?: string;
     body?: any;
     query?: any;
+    address?: string;
     context: SecurityContext;
     prepareAuthorizedMutation?: PrepareAuthorizedMutation;
 }): Promise<CrudResponse> {
-    const { method, model, id, body, query, context, prepareAuthorizedMutation } = params;
+    const { method, model, id, body, query, address, context, prepareAuthorizedMutation } = params;
 
     const prepareMutation = async (
         mutationMethod: 'POST' | 'PATCH' | 'PUT',
@@ -460,6 +463,7 @@ async function executeSecureCrud(params: {
                 ...query,
                 where: rlsWhere,
             },
+            address,
         };
 
         return handleCrud(crudRequest);

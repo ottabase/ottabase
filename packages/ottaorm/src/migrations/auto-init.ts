@@ -12,9 +12,10 @@
 // ============================================================
 
 import type { DbDriver } from '@ottabase/db/drizzle';
-import type { SQLiteTable } from 'drizzle-orm/sqlite-core';
+import { is } from 'drizzle-orm';
+import { SQLiteTable } from 'drizzle-orm/sqlite-core';
 import { Migration } from './index';
-import { runAutoMigrations } from './runtime-generator';
+import { planMigrations, runAutoMigrations, type MigrationOutcome, type MigrationPlan } from './runtime-generator';
 
 export interface AutoInitConfig {
     /**
@@ -98,16 +99,7 @@ export interface AutoInitConfig {
 export async function autoInit(config: AutoInitConfig): Promise<{
     success: boolean;
     message: string;
-    details: {
-        tablesCreated: string[];
-        columnsAdded: string[];
-        indexesEnsured: string[];
-        customMigrationsRun: string[];
-        customMigrationsSkipped: string[];
-        tablesDetected: string[];
-        tablesSkipped: string[];
-        errors: string[];
-    };
+    details: MigrationOutcome & { tablesDetected: string[] };
     timestamp: number;
 }> {
     const {
@@ -145,10 +137,15 @@ export async function autoInit(config: AutoInitConfig): Promise<{
                 tablesCreated: [],
                 columnsAdded: [],
                 indexesEnsured: [],
+                indexesCreated: [],
+                tablesRebuilt: [],
+                columnsDropped: [],
+                columnsBlocked: [],
                 customMigrationsRun: [],
                 customMigrationsSkipped: [],
                 tablesDetected: [],
                 tablesSkipped: [],
+                failures: [message],
                 errors: [message],
             },
             timestamp: Date.now(),
@@ -176,7 +173,10 @@ export async function autoInit(config: AutoInitConfig): Promise<{
         console.log(`  Tables created: ${result.details.tablesCreated.length}`);
         console.log(`  Tables skipped (already exist): ${result.details.tablesSkipped.length}`);
         console.log(`  Columns added: ${result.details.columnsAdded.length}`);
-        console.log(`  Indexes ensured: ${result.details.indexesEnsured.length}`);
+        console.log(`  Columns dropped: ${result.details.columnsDropped.length}`);
+        console.log(
+            `  Indexes ensured: ${result.details.indexesEnsured.length} (${result.details.indexesCreated.length} new)`,
+        );
         console.log(`  Custom migrations run: ${result.details.customMigrationsRun.length}`);
         console.log(`  Custom migrations skipped: ${result.details.customMigrationsSkipped.length}`);
 
@@ -194,6 +194,25 @@ export async function autoInit(config: AutoInitConfig): Promise<{
         },
         timestamp: Date.now(),
     };
+}
+
+/**
+ * What `autoInit` would do with the same config, without doing it: the database is only read.
+ *
+ * @example
+ * const plan = await planInit({ driver, schema, customMigrations });
+ * plan.addColumns; // [{ table: 'posts', column: 'subtitle', type: 'text', sql: 'ALTER TABLE …' }]
+ */
+export function planInit(config: Omit<AutoInitConfig, 'verbose'>): Promise<MigrationPlan> {
+    const { driver, schema, customMigrations, allowDestructive, renameMap, suppressIndexes } = config;
+    return planMigrations({
+        driver,
+        tables: schema,
+        customMigrations,
+        allowDestructive,
+        renameMap,
+        suppressIndexes,
+    });
 }
 
 /**
@@ -217,33 +236,10 @@ export function collectTableSchemas(schemaObject: Record<string, unknown> | any)
     }
 
     for (const [key, value] of Object.entries(schemaObject)) {
-        // Check if this is a table (convention: ends with 'Table') and has a table-like shape
-        if (key.endsWith('Table') && isSQLiteTableLike(value)) {
+        if (key.endsWith('Table') && is(value, SQLiteTable)) {
             tables[key] = value;
         }
     }
 
     return tables;
-}
-
-/**
- * Type guard to check if a value is a SQLite table-like object
- * Uses duck typing to check for Drizzle table characteristics
- */
-function isSQLiteTableLike(value: unknown): value is SQLiteTable {
-    if (!value || typeof value !== 'object') {
-        return false;
-    }
-
-    const obj = value as Record<string, unknown>;
-
-    // Drizzle tables have these characteristics:
-    // - name: string (table name)
-    // - They are not plain objects (have symbols or are class instances)
-    return (
-        'name' in obj &&
-        typeof obj.name === 'string' &&
-        // Check that it's not a plain object literal
-        (Object.getOwnPropertySymbols(obj).length > 0 || obj.constructor !== Object)
-    );
 }

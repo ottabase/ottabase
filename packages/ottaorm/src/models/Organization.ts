@@ -63,7 +63,7 @@ export class Organization extends BaseModel {
             formConfig: {
                 visible: true,
                 fieldType: 'input',
-                placeholder: 'Enter organization name',
+                placeholder: 'Acme',
             },
             tableConfig: {
                 visible: true,
@@ -190,7 +190,7 @@ export class Organization extends BaseModel {
             type: 'date',
             editable: false,
             uiConfig: {
-                label: 'Created At',
+                label: 'Created',
             },
             tableConfig: {
                 visible: true,
@@ -200,7 +200,7 @@ export class Organization extends BaseModel {
             type: 'date',
             editable: false,
             uiConfig: {
-                label: 'Updated At',
+                label: 'Updated',
             },
             tableConfig: {
                 visible: false,

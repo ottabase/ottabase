@@ -112,6 +112,14 @@ export class QueryBindingLimitError extends Error {
     }
 }
 
+/** A filter names a field the table does not have: refused, because leaving it out would widen the answer. */
+export class UnknownFieldError extends Error {
+    constructor(field: string, entity: string) {
+        super(`Cannot filter ${entity} by "${field.slice(0, 64)}": it has no such field`);
+        this.name = 'UnknownFieldError';
+    }
+}
+
 const DEFAULT_KEYSET_PAGE_SIZE = 1000;
 const D1_BOUND_PARAMETER_LIMIT = 100;
 /** LIMIT and OFFSET can each be emitted as a bound parameter by Drizzle. */
@@ -235,7 +243,7 @@ export class BaseModel extends AbstractBaseModel {
      */
     static hasColumn(field: string): boolean {
         const table = this.table as any;
-        return !!table && !!table[field];
+        return !!table && Object.prototype.hasOwnProperty.call(table, field) && !!table[field];
     }
 
     /**
@@ -1046,10 +1054,10 @@ export class BaseModel extends AbstractBaseModel {
                     conditions.push(sql`0 = 1`);
                 }
                 continue;
-            }
-
-            const column = (table as any)[key];
-            if (!column) continue;
+            } // Own columns only: a table also inherits names such as `constructor`
+            const column = this.hasColumn(key) ? (table as any)[key] : undefined;
+            // Skipping it would drop the filter and answer with every row
+            if (!column) throw new UnknownFieldError(key, this.entity);
 
             if (rawValue === null || rawValue === undefined) {
                 // Treat undefined like null → `IS NULL`. Never emit eq(col,
@@ -2105,7 +2113,9 @@ export class BaseModel extends AbstractBaseModel {
             throw new Error(`Owner key ${ownerKey} not found in ${relatedModel.entity}`);
         }
 
-        const results = await query.where(eq(pkColumn, foreignValue)).limit(1);
+        const results = await query
+            .where(and(eq(pkColumn, foreignValue), relatedModel.getSoftDeleteCondition() ?? undefined))
+            .limit(1);
 
         if (results.length === 0) return null;
 
@@ -2184,7 +2194,7 @@ export class BaseModel extends AbstractBaseModel {
             throw new Error(`Foreign key ${foreignKey} not found in ${relatedModel.entity}`);
         }
 
-        query = query.where(eq(fkColumn, localValue));
+        query = query.where(and(eq(fkColumn, localValue), relatedModel.getSoftDeleteCondition() ?? undefined));
 
         // Apply ordering
         if (options?.orderBy) {

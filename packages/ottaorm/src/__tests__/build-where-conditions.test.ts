@@ -1,7 +1,7 @@
 import { and, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, ne } from 'drizzle-orm';
 import { integer, sqliteTable, SQLiteSyncDialect, text } from 'drizzle-orm/sqlite-core';
 import { describe, expect, it } from 'vitest';
-import { BaseModel } from '../base/BaseModel';
+import { BaseModel, UnknownFieldError } from '../base/BaseModel';
 
 const testTable = sqliteTable('where_test', {
     id: text('id').primaryKey(),
@@ -86,9 +86,15 @@ describe('buildWhereConditions', () => {
         expect(conditionSql(actual)).toBe(conditionSql(expected));
     });
 
-    it('should skip unknown columns', () => {
-        const conditions = TestableModel.testBuildWhere({ nonExistent: 'value' });
-        expect(conditions).toHaveLength(0);
+    it('refuses a field the table does not have, at any depth: skipping it would answer with every row', () => {
+        expect(() => TestableModel.testBuildWhere({ nonExistent: 'value' })).toThrow(UnknownFieldError);
+        // A table inherits these names, and none of them is a column
+        for (const name of ['constructor', 'getSQL', 'toString', '__proto__x']) {
+            expect(() => TestableModel.testBuildWhere({ [name]: 1 })).toThrow(UnknownFieldError);
+        }
+        expect(() => TestableModel.testBuildWhere({ $or: [{ status: 'x' }, { nmae: 'y' }] })).toThrow(
+            'Cannot filter where_test by "nmae": it has no such field',
+        );
     });
 
     it('should treat undefined like null → IS NULL (never eq(col, undefined), which crashes D1)', () => {

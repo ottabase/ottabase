@@ -8,10 +8,20 @@
 import type { DbDriver } from '@ottabase/db/drizzle';
 
 // Export runtime migration generator
-export { autoMigrate, runAutoMigrations, type RuntimeMigrationConfig } from './runtime-generator';
+export {
+    autoMigrate,
+    planMigrations,
+    runAutoMigrations,
+    type MigrationOutcome,
+    type MigrationPlan,
+    type RuntimeMigrationConfig,
+} from './runtime-generator';
 
 // Export automatic initialization (THE MAIN API!)
-export { autoInit, collectTableSchemas, type AutoInitConfig } from './auto-init';
+export { autoInit, collectTableSchemas, planInit, type AutoInitConfig } from './auto-init';
+
+// One run at a time
+export { withMigrationLease, type MigrationLeaseOptions, type MigrationLeaseResult } from './lease';
 
 /**
  * Migration interface

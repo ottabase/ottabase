@@ -178,7 +178,7 @@ export function createModelClient<T extends { id: string | number }>(
             appendListOptions(params, options);
             const queryString = params.toString();
             const url = queryString ? `${apiPath}?${queryString}` : apiPath;
-            const result = await apiClient<unknown>(url, { method: 'GET', signal });
+            const result = await apiClient<unknown>(url, { method: 'GET', signal, headers: options?.headers });
             return normalizeListResponse<T>(result, entityName);
         },
 
@@ -224,6 +224,7 @@ export function createModelClient<T extends { id: string | number }>(
             const result = await apiClient<unknown>(`${apiPath}?${params.toString()}`, {
                 method: 'GET',
                 signal,
+                headers: options?.headers,
             });
             return normalizePaginatedResponse<T>(result, entityName);
         },
@@ -315,7 +316,7 @@ export function createModelHooks<T extends { id: string | number }>(config: Mode
     function useInfiniteList(
         options?: Omit<QueryOptions, 'offset' | 'limit'>,
         perPage = 10,
-        queryOptions?: { enabled?: boolean },
+        queryOptions?: { enabled?: boolean; meta?: Record<string, unknown> },
     ) {
         const client = useModelClient();
         return useInfiniteQuery<
@@ -327,6 +328,7 @@ export function createModelHooks<T extends { id: string | number }>(config: Mode
         >({
             queryKey: queryKeys.infinite(options, perPage),
             enabled: queryOptions?.enabled !== false,
+            meta: queryOptions?.meta,
             queryFn: async (context) =>
                 client.fetchPaginated(context.pageParam, perPage, options, await getStableQuerySignal(context)),
             initialPageParam: 1,
@@ -360,11 +362,19 @@ export function createModelHooks<T extends { id: string | number }>(config: Mode
     }
 
     function useUpdate(
-        mutationOptions?: ModelMutationHookOptions<T, { id: string | number; data: Partial<T> }, MutationContext<T>>,
+        mutationOptions?: ModelMutationHookOptions<T, { id: string | number; data: Partial<T> }, MutationContext<T>> & {
+            /**
+             * Show the new values in the cached record before the server has answered, and take them back if it refuses. For a
+             * switch or a star. Not for a form: one that follows the record takes the way back for a change made elsewhere,
+             * and drops what was typed. Default false.
+             */
+            optimistic?: boolean;
+        },
     ) {
         const client = useModelClient();
         const queryClient = useQueryClient();
         const {
+            optimistic = false,
             onMutate: consumerOnMutate,
             onError: consumerOnError,
             onSuccess: consumerOnSuccess,
@@ -383,7 +393,9 @@ export function createModelHooks<T extends { id: string | number }>(config: Mode
             retry: false,
             onMutate: async (variables, mutationContext) => {
                 await queryClient.cancelQueries({ queryKey: queryKeys.detail(variables.id) });
-                const previousItem = queryClient.getQueryData<T>(queryKeys.detail(variables.id)) ?? undefined;
+                const previousItem = optimistic
+                    ? (queryClient.getQueryData<T>(queryKeys.detail(variables.id)) ?? undefined)
+                    : undefined;
                 if (previousItem) {
                     queryClient.setQueryData<T>(queryKeys.detail(variables.id), {
                         ...previousItem,

@@ -207,353 +207,371 @@ function generateIndexStatements(table: SQLiteTable, tableNameOverride?: string)
 }
 
 /**
- * Get list of existing tables in the database
+ * The tables the database has, without the ones SQLite and Cloudflare keep there for themselves. A read that fails throws:
+ * taken for "no tables", it would plan to create every one of them.
  */
 async function getExistingTables(driver: DbDriver): Promise<Set<string>> {
-    try {
-        if (!driver.executeRaw) {
-            throw new Error('Driver does not support executeRaw - required for automated migrations');
-        }
-        // Query system tables to get list of user tables
-        // Exclude system tables (sqlite_*) and migration tracking tables (_ottabase_*)
-        const result = await driver.executeRaw(`
-      SELECT name FROM sqlite_master
-      WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_ottabase_%'
-    `);
-
-        const tables = new Set<string>();
-        if (result.results && Array.isArray(result.results)) {
-            for (const row of result.results) {
-                if (row.name) {
-                    tables.add(row.name as string);
-                }
-            }
-        }
-
-        return tables;
-    } catch (error) {
-        console.error('Error fetching existing tables:', error);
-        return new Set();
-    }
+    if (!driver.executeRaw) throw new Error('Driver does not support executeRaw - required for automated migrations');
+    const names = namesIn(await driver.executeRaw(`SELECT name FROM sqlite_master WHERE type='table'`));
+    return new Set([...names].filter((name) => !/^(sqlite|_cf)_/.test(name)));
 }
 
-/**
- * Get column information for an existing table
- */
+/** The indexes the database has, by name. */
+async function getExistingIndexes(driver: DbDriver): Promise<Set<string>> {
+    return namesIn(await driver.executeRaw(`SELECT name, tbl_name FROM sqlite_master WHERE type='index'`));
+}
+
+/** The columns a table has. */
 async function getTableColumns(driver: DbDriver, tableName: string): Promise<Set<string>> {
-    try {
-        const quotedTableName = quoteIdentifier(tableName);
-        const result = await driver.executeRaw(`PRAGMA table_info(${quotedTableName})`);
+    return namesIn(await driver.executeRaw(`PRAGMA table_info(${quoteIdentifier(tableName)})`));
+}
 
-        const columns = new Set<string>();
-        if (result.results && Array.isArray(result.results)) {
-            for (const row of result.results) {
-                if (row.name) {
-                    columns.add(row.name as string);
-                }
-            }
+function namesIn(result: unknown): Set<string> {
+    const rows = (result as { results?: unknown } | null | undefined)?.results;
+    if (!Array.isArray(rows)) return new Set();
+    return new Set(rows.map((row) => row?.name).filter((name): name is string => typeof name === 'string' && !!name));
+}
+
+/** What a table that exists is missing. SQLite cannot add a NOT NULL column without a DEFAULT, so those are `blocked`. */
+function planColumns(
+    tableName: string,
+    table: SQLiteTable,
+    existingColumns: Set<string>,
+): { add: MigrationPlan['addColumns']; blocked: MigrationPlan['blockedColumns'] } {
+    const add: MigrationPlan['addColumns'] = [];
+    const blocked: MigrationPlan['blockedColumns'] = [];
+
+    for (const col of getTableConfig(table).columns) {
+        if (existingColumns.has(col.name)) continue;
+        const type = col.getSQLType();
+        if (col.notNull && col.default === undefined) {
+            blocked.push({ table: tableName, column: col.name, type });
+            continue;
         }
 
-        return columns;
-    } catch (error) {
-        console.error(`Error fetching columns for table ${tableName}:`, error);
-        return new Set();
+        let def = `${quoteIdentifier(col.name)} ${type}`;
+        if (col.default !== undefined && col.default !== null) {
+            if (typeof col.default === 'string') {
+                def += ` DEFAULT '${escapeSQLString(col.default)}'`;
+            } else if (typeof col.default === 'number') {
+                def += ` DEFAULT ${col.default}`;
+            } else if (typeof col.default === 'boolean') {
+                def += ` DEFAULT ${col.default ? 1 : 0}`;
+            }
+        }
+        if (col.notNull) def += ' NOT NULL';
+
+        add.push({
+            table: tableName,
+            column: col.name,
+            type,
+            sql: `ALTER TABLE ${quoteIdentifier(tableName)} ADD COLUMN ${def}`,
+        });
     }
+
+    return { add, blocked };
 }
 
 /**
- * Generate ALTER TABLE SQL for new columns
+ * The statements that rebuild a table without the columns its model no longer has: create a new one, copy what both have
+ * (through `renames`, old name to new), drop the old, rename the new. They run as one batch.
  */
-function generateAddColumnSQL(tableName: string, table: SQLiteTable, existingColumns: Set<string>): string[] {
-    const config = getTableConfig(table);
-    const columns = config.columns;
-    const alterStatements: string[] = [];
+function rebuildStatements(
+    tableName: string,
+    table: SQLiteTable,
+    existingColumns: Set<string>,
+    renames: Record<string, string>,
+): string[] {
+    const newTableName = `${tableName}__new`;
+    const insertCols: string[] = [];
+    const selectExprs: string[] = [];
 
-    for (const col of columns) {
-        if (!existingColumns.has(col.name)) {
-            let def = `${quoteIdentifier(col.name)} ${col.getSQLType()}`;
+    for (const { name } of getTableConfig(table).columns) {
+        const renamedFrom = Object.keys(renames).find((old) => renames[old] === name);
+        if (renamedFrom && existingColumns.has(renamedFrom)) {
+            insertCols.push(name);
+            selectExprs.push(`${quoteIdentifier(renamedFrom)} AS ${quoteIdentifier(name)}`);
+        } else if (existingColumns.has(name)) {
+            insertCols.push(name);
+            selectExprs.push(quoteIdentifier(name));
+        }
+        // A column with no source is left out of the INSERT, so SQLite applies its default
+    }
 
-            // Note: SQLite has limitations on ALTER TABLE
-            // We can't add NOT NULL columns without a DEFAULT value
-            if (!col.notNull || col.default !== undefined) {
-                if (col.default !== undefined && col.default !== null) {
-                    if (typeof col.default === 'string') {
-                        const escapedDefault = escapeSQLString(col.default);
-                        def += ` DEFAULT '${escapedDefault}'`;
-                    } else if (typeof col.default === 'number') {
-                        def += ` DEFAULT ${col.default}`;
-                    } else if (typeof col.default === 'boolean') {
-                        def += ` DEFAULT ${col.default ? 1 : 0}`;
-                    }
-                }
+    return [
+        // Left behind by a run that failed half way
+        `DROP TABLE IF EXISTS ${quoteIdentifier(newTableName)}`,
+        generateCreateTableSQL(table, newTableName),
+        ...(insertCols.length > 0
+            ? [
+                  `INSERT INTO ${quoteIdentifier(newTableName)} (${insertCols
+                      .map(quoteIdentifier)
+                      .join(', ')}) SELECT ${selectExprs.join(', ')} FROM ${quoteIdentifier(tableName)}`,
+              ]
+            : []),
+        `DROP TABLE ${quoteIdentifier(tableName)}`,
+        `ALTER TABLE ${quoteIdentifier(newTableName)} RENAME TO ${quoteIdentifier(tableName)}`,
+    ];
+}
 
-                if (col.notNull) {
-                    def += ' NOT NULL';
-                }
+/** What a run would do to this database, and what it would leave alone. */
+export interface MigrationPlan {
+    /** Every table the code describes, by its name in the database. */
+    tables: string[];
+    /** Tables the database has and the code does not describe, the framework's own notes (`_ottabase_*`) among them. */
+    otherTables: string[];
+    createTables: { table: string; columns: string[]; sql: string }[];
+    addColumns: { table: string; column: string; type: string; sql: string }[];
+    createIndexes: { table: string; index: string; sql: string }[];
+    /** Migrations with code of their own that have not run. What they do is in their code, not here. */
+    runMigrations: string[];
+    doneMigrations: string[];
+    /** Columns no run can add: NOT NULL without a DEFAULT, on a table that exists. */
+    blockedColumns: { table: string; column: string; type: string }[];
+    /** Columns the database has and the code does not. They stay unless destructive changes are allowed. */
+    leftoverColumns: { table: string; columns: string[] }[];
+    /** With destructive changes allowed: the tables rebuilt without their leftover columns. Empty otherwise. */
+    rebuildTables: { table: string; dropped: string[]; sql: string[] }[];
+}
 
-                alterStatements.push(`ALTER TABLE ${quoteIdentifier(tableName)} ADD COLUMN ${def}`);
+/**
+ * Compare the database with the code and say what `autoMigrate` would do, without doing any of it. It only reads, and it
+ * is the first half of `autoMigrate`, so the two cannot disagree.
+ */
+export async function planMigrations(config: RuntimeMigrationConfig): Promise<MigrationPlan> {
+    const { driver, tables, customMigrations = [], allowDestructive = false, renameMap = {} } = config;
+    const suppressed = new Set(config.suppressIndexes);
+    const existingTables = await getExistingTables(driver);
+    const existingIndexes = await getExistingIndexes(driver);
+
+    const plan: MigrationPlan = {
+        tables: [],
+        otherTables: [],
+        createTables: [],
+        addColumns: [],
+        createIndexes: [],
+        runMigrations: [],
+        doneMigrations: [],
+        blockedColumns: [],
+        leftoverColumns: [],
+        rebuildTables: [],
+    };
+
+    for (const table of Object.values(tables)) {
+        const { name: tableName, columns } = getTableConfig(table);
+        // Two keys may describe one table: the first says it
+        if (plan.tables.includes(tableName)) continue;
+        plan.tables.push(tableName);
+
+        if (!existingTables.has(tableName)) {
+            plan.createTables.push({
+                table: tableName,
+                columns: columns.map((col) => col.name),
+                sql: generateCreateTableSQL(table),
+            });
+        } else {
+            const existingColumns = await getTableColumns(driver, tableName);
+            const { add, blocked } = planColumns(tableName, table, existingColumns);
+            plan.addColumns.push(...add);
+
+            const wanted = new Set(columns.map((col) => col.name));
+            const leftover = [...existingColumns].filter((column) => !wanted.has(column));
+            if (leftover.length > 0) plan.leftoverColumns.push({ table: tableName, columns: leftover });
+
+            if (leftover.length > 0 && allowDestructive) {
+                const renames = renameMap[tableName] ?? {};
+                plan.rebuildTables.push({
+                    table: tableName,
+                    dropped: leftover.filter((column) => !wanted.has(renames[column])),
+                    sql: rebuildStatements(tableName, table, existingColumns, renames),
+                });
             } else {
-                console.warn(
-                    `⚠️  Cannot add NOT NULL column '${col.name}' to existing table '${tableName}' without DEFAULT value`,
-                );
-                console.warn(`   Add a DEFAULT value to the column definition or handle the migration manually`);
+                // A rebuild makes these with the table, or fails out loud
+                plan.blockedColumns.push(...blocked);
+            }
+        }
+
+        for (const { name, sql } of generateIndexStatements(table)) {
+            if (!suppressed.has(name) && !existingIndexes.has(name)) {
+                plan.createIndexes.push({ table: tableName, index: name, sql });
             }
         }
     }
 
-    return alterStatements;
+    plan.otherTables = [...existingTables].filter((name) => !plan.tables.includes(name));
+
+    // A rebuild takes the table's indexes with it, the ones a migration made included: that migration runs again
+    const rebuilt = new Set(plan.rebuildTables.map(({ table }) => table));
+    for (const migration of customMigrations) {
+        const done =
+            (await isRecorded(driver, migration.name)) &&
+            !(migration.affectedTables ?? []).some((table) => rebuilt.has(table));
+        (done ? plan.doneMigrations : plan.runMigrations).push(migration.name);
+    }
+
+    return plan;
 }
 
-/**
- * Apply schema changes automatically (like drizzle-kit push)
- */
-export async function autoMigrate(config: RuntimeMigrationConfig): Promise<{
+/** Whether a migration has run here. Before the first run there is no table to ask, and then none has. */
+async function isRecorded(driver: DbDriver, name: string): Promise<boolean> {
+    try {
+        const found = await driver.executeRaw(
+            `SELECT name FROM ${quoteIdentifier(MIGRATION_TABLE_NAME)} WHERE name = ?`,
+            [name],
+        );
+        return Boolean(found?.results?.length);
+    } catch (error) {
+        if (error instanceof Error && /no such table/i.test(error.message)) return false;
+        throw error;
+    }
+}
+
+/** What a run did. */
+export interface MigrationOutcome {
     tablesCreated: string[];
+    /** `table.column` */
     columnsAdded: string[];
+    /** `table.index`: every declared index that is there after the run, new or not. */
     indexesEnsured: string[];
+    /** `table.index`: the ones that were missing before it. */
+    indexesCreated: string[];
+    /** Tables rebuilt without the columns the code no longer has. Only with destructive changes allowed. */
+    tablesRebuilt: string[];
+    /** `table.column`: dropped, with everything that was in them. */
+    columnsDropped: string[];
+    /** `table.column`: wanted by the code and not addable, NOT NULL without a DEFAULT. */
+    columnsBlocked: string[];
     customMigrationsRun: string[];
     customMigrationsSkipped: string[];
     tablesSkipped: string[];
+    /** What went wrong. */
+    failures: string[];
+    /** `failures`, and a line for each table with columns the code no longer has and this run was not allowed to drop. */
     errors: string[];
-}> {
-    const {
-        driver,
-        tables,
-        customMigrations = [],
-        verbose = false,
-        allowDestructive = false,
-        renameMap = {},
-        suppressIndexes = [],
-    } = config;
-    const suppressedIndexNames = new Set(suppressIndexes);
-    // Tables destructively rebuilt (DROP + RENAME) this run — the rebuild takes any
-    // migration-owned indexes on that table with it, and generateIndexStatements only
-    // knows schema-declared ones, so a migration marked affectedTables for one of these
-    // must re-run below even though _ottabase_migrations already has it recorded.
-    const rebuiltTables = new Set<string>();
+}
 
-    const result = {
-        tablesCreated: [] as string[],
-        columnsAdded: [] as string[],
-        indexesEnsured: [] as string[],
-        customMigrationsRun: [] as string[],
-        customMigrationsSkipped: [] as string[],
-        tablesSkipped: [] as string[],
-        errors: [] as string[],
+/**
+ * Apply schema changes automatically (like drizzle-kit push): plan, then carry out the plan. A statement that fails is
+ * an entry in `errors` and does not stop the rest.
+ */
+export async function autoMigrate(config: RuntimeMigrationConfig): Promise<MigrationOutcome> {
+    const { driver, tables, customMigrations = [], verbose = false, allowDestructive = false } = config;
+    const suppressed = new Set(config.suppressIndexes);
+    const log = (line: string) => {
+        if (verbose) console.log(line);
+    };
+
+    const result: MigrationOutcome = {
+        tablesCreated: [],
+        columnsAdded: [],
+        indexesEnsured: [],
+        indexesCreated: [],
+        tablesRebuilt: [],
+        columnsDropped: [],
+        columnsBlocked: [],
+        customMigrationsRun: [],
+        customMigrationsSkipped: [],
+        tablesSkipped: [],
+        failures: [],
+        errors: [],
+    };
+    const failed = (what: string, error: unknown) => {
+        const message = `${what}: ${error instanceof Error ? error.message : String(error)}`;
+        result.failures.push(message);
+        result.errors.push(message);
+        console.error(`❌ ${message}`);
     };
 
     try {
-        // Get existing tables
-        const existingTables = await getExistingTables(driver);
+        const plan = await planMigrations(config);
+        const missing = new Set(plan.createTables.map(({ table }) => table));
+        result.tablesSkipped = plan.tables.filter((table) => !missing.has(table));
 
-        if (verbose) {
-            console.log('📊 Existing tables:', Array.from(existingTables));
-        }
-
-        // Process each table from Models
-        for (const table of Object.values(tables)) {
-            const config = getTableConfig(table);
-            const tableName = config.name;
-
-            if (!existingTables.has(tableName)) {
-                // Create new table
-                const createSQL = generateCreateTableSQL(table);
-
-                if (verbose) {
-                    console.log(`\n🆕 Creating table: ${tableName}`);
-                    console.log(createSQL);
-                }
-
-                try {
-                    await driver.executeRaw(createSQL);
-                    result.tablesCreated.push(tableName);
-                } catch (error: any) {
-                    const errorMsg = `Failed to create table ${tableName}: ${error.message}`;
-                    result.errors.push(errorMsg);
-                    console.error(`❌ ${errorMsg}`);
-                }
-            } else {
-                // Track as skipped (already exists)
-                result.tablesSkipped.push(tableName);
-
-                // Check for new columns
-                const existingColumns = await getTableColumns(driver, tableName);
-                const alterStatements = generateAddColumnSQL(tableName, table, existingColumns);
-
-                for (const alterSQL of alterStatements) {
-                    if (verbose) {
-                        console.log(`\n➕ Adding column to ${tableName}`);
-                        console.log(alterSQL);
-                    }
-
-                    try {
-                        await driver.executeRaw(alterSQL);
-                        // Extract column name from ALTER TABLE ... ADD COLUMN statement
-                        const columnMatch = alterSQL.match(
-                            /ADD\s+COLUMN\s+("(?:""|[^"])*"|`(?:``|[^`])*`|\[(?:\]\]|[^\]])*\]|\S+)/i,
-                        );
-                        const rawColumnName = columnMatch?.[1];
-                        let cleanedColumnName = 'unknown_column';
-
-                        if (rawColumnName) {
-                            // Remove quotes/brackets and unescape internal doubled characters
-                            if (rawColumnName.startsWith('"') && rawColumnName.endsWith('"')) {
-                                // Double-quoted identifier: "" inside becomes "
-                                cleanedColumnName = rawColumnName.slice(1, -1).replace(/""/g, '"');
-                            } else if (rawColumnName.startsWith('`') && rawColumnName.endsWith('`')) {
-                                // Backtick-quoted identifier: `` inside becomes `
-                                cleanedColumnName = rawColumnName.slice(1, -1).replace(/``/g, '`');
-                            } else if (rawColumnName.startsWith('[') && rawColumnName.endsWith(']')) {
-                                // Bracket-quoted identifier: ]] inside becomes ]
-                                cleanedColumnName = rawColumnName.slice(1, -1).replace(/]]/g, ']');
-                            } else {
-                                cleanedColumnName = rawColumnName;
-                            }
-                        }
-                        result.columnsAdded.push(`${tableName}.${cleanedColumnName}`);
-                    } catch (error: any) {
-                        const errorMsg = `Failed to alter table ${tableName}: ${error.message}`;
-                        result.errors.push(errorMsg);
-                        console.error(`❌ ${errorMsg}`);
-                    }
-                }
-                // Check for removed columns (columns present in DB but not in model)
-                const desiredColumns = new Set(getTableConfig(table).columns.map((c) => c.name));
-                const removedColumns = Array.from(existingColumns).filter((c) => !desiredColumns.has(c));
-
-                if (removedColumns.length > 0) {
-                    if (!allowDestructive) {
-                        const msg = `⚠️  Detected removed columns on ${tableName}: ${removedColumns.join(', ')} (skipped - destructive ops disabled)`;
-                        console.warn(msg);
-                        result.errors.push(msg);
-                    } else {
-                        if (verbose) {
-                            console.log(
-                                `\n🗑️  Destructive changes detected for ${tableName}: ${removedColumns.join(', ')}`,
-                            );
-                        }
-
-                        // Recreate table strategy: create a new table, copy intersecting columns (respecting renameMap), drop old, rename new
-                        const tableRenameMap = renameMap[tableName] || {};
-
-                        const recreateSQLs: string[] = [];
-
-                        // 0) DROP any pre-existing __new table from a previous failed run
-                        const newTableName = `${tableName}__new`;
-                        recreateSQLs.push(`DROP TABLE IF EXISTS ${quoteIdentifier(newTableName)}`);
-
-                        // 1) CREATE new table with desired schema
-                        const createSQL = generateCreateTableSQL(table, newTableName);
-                        recreateSQLs.push(createSQL);
-
-                        // 2) INSERT INTO new (...) SELECT ... FROM old
-                        // Only insert columns that can be mapped from the existing table (including renames).
-                        // New columns without a source are omitted so that SQLite applies column defaults.
-                        const config = getTableConfig(table);
-
-                        const insertCols: string[] = [];
-                        const selectExprs: string[] = [];
-
-                        for (const col of config.columns) {
-                            const colName = col.name;
-
-                            // If old column was renamed to new name
-                            const mappedOld = Object.keys(tableRenameMap).find(
-                                (old) => tableRenameMap[old] === colName,
-                            );
-                            if (mappedOld && existingColumns.has(mappedOld)) {
-                                insertCols.push(colName);
-                                selectExprs.push(`${quoteIdentifier(mappedOld)} AS ${quoteIdentifier(colName)}`);
-                                continue;
-                            }
-
-                            // If column exists with the same name in the old table, copy it directly
-                            if (existingColumns.has(colName)) {
-                                insertCols.push(colName);
-                                selectExprs.push(`${quoteIdentifier(colName)}`);
-                                continue;
-                            }
-
-                            // Column does not exist in the old table; omit it from INSERT so SQLite defaults apply.
-                        }
-
-                        if (insertCols.length > 0) {
-                            recreateSQLs.push(
-                                `INSERT INTO ${quoteIdentifier(newTableName)} (${insertCols
-                                    .map(quoteIdentifier)
-                                    .join(', ')}) SELECT ${selectExprs.join(', ')} FROM ${quoteIdentifier(tableName)}`,
-                            );
-                        }
-
-                        // 3) DROP old table
-                        recreateSQLs.push(`DROP TABLE ${quoteIdentifier(tableName)}`);
-
-                        // 4) RENAME new -> original
-                        recreateSQLs.push(
-                            `ALTER TABLE ${quoteIdentifier(newTableName)} RENAME TO ${quoteIdentifier(tableName)}`,
-                        );
-
-                        // Execute recreate statements as a batch/transaction
-                        if (verbose) {
-                            console.log('Executing destructive migration as batch:');
-                            recreateSQLs.forEach((sql) => console.log(`  ${sql}`));
-                        }
-
-                        try {
-                            if (driver.executeBatch) {
-                                // Use batch for atomicity
-                                await driver.executeBatch(recreateSQLs);
-                            } else {
-                                // Fallback: execute one by one (less safe)
-                                console.warn(
-                                    '⚠️  Driver does not support executeBatch; running statements sequentially (not atomic)',
-                                );
-                                for (const sql of recreateSQLs) {
-                                    await driver.executeRaw(sql);
-                                }
-                            }
-                            rebuiltTables.add(tableName);
-                            if (verbose) console.log(`✅ Successfully recreated table ${tableName}`);
-                        } catch (error: any) {
-                            const errorMsg = `Failed destructive migration on ${tableName}: ${error.message}`;
-                            result.errors.push(errorMsg);
-                            console.error(`❌ ${errorMsg}`);
-                        }
-                    }
-                }
+        for (const { table, sql } of plan.createTables) {
+            log(`\n🆕 Creating table: ${table}\n${sql}`);
+            try {
+                await driver.executeRaw(sql);
+                result.tablesCreated.push(table);
+            } catch (error) {
+                failed(`Failed to create table ${table}`, error);
             }
         }
 
-        // Ensure declared indexes exist for all desired tables. Idempotent (IF NOT EXISTS),
-        // so it also backfills indexes onto pre-existing tables and recreates them after a
-        // destructive table rebuild (which drops the old table's indexes along with it).
+        for (const { table, column, sql } of plan.addColumns) {
+            log(`\n➕ Adding column to ${table}\n${sql}`);
+            try {
+                await driver.executeRaw(sql);
+                result.columnsAdded.push(`${table}.${column}`);
+            } catch (error) {
+                // Another run was faster: the column is there, which is all this one wanted
+                if (error instanceof Error && /duplicate column name/i.test(error.message)) continue;
+                failed(`Failed to alter table ${table}`, error);
+            }
+        }
+
+        for (const { table, column } of plan.blockedColumns) {
+            result.columnsBlocked.push(`${table}.${column}`);
+            console.warn(
+                `⚠️  Cannot add NOT NULL column '${column}' to existing table '${table}' without DEFAULT value\n   Add a DEFAULT value to the column definition or handle the migration manually`,
+            );
+        }
+
+        if (!allowDestructive) {
+            for (const { table, columns } of plan.leftoverColumns) {
+                const message = `⚠️  Detected removed columns on ${table}: ${columns.join(', ')} (skipped - destructive ops disabled)`;
+                console.warn(message);
+                result.errors.push(message);
+            }
+        }
+
+        // What a rebuild takes with it (indexes, a migration's own included) is made again below
+        const rebuilt = new Set<string>();
+        for (const { table, dropped, sql } of plan.rebuildTables) {
+            log(`\n🗑️  Destructive changes on ${table}: ${dropped.join(', ')}\n  ${sql.join('\n  ')}`);
+            try {
+                if (driver.executeBatch) {
+                    await driver.executeBatch(sql); // all of it or none of it
+                } else {
+                    console.warn(
+                        '⚠️  Driver does not support executeBatch; running statements sequentially (not atomic)',
+                    );
+                    for (const statement of sql) await driver.executeRaw(statement);
+                }
+                rebuilt.add(table);
+                result.tablesRebuilt.push(table);
+                result.columnsDropped.push(...dropped.map((column) => `${table}.${column}`));
+            } catch (error) {
+                failed(`Failed destructive migration on ${table}`, error);
+            }
+        }
+
+        // Every declared index: the missing ones are made, and so are those a rebuild just dropped
+        const planned = new Set(plan.createIndexes.map(({ index }) => index));
+        const seen = new Set<string>();
         for (const table of Object.values(tables)) {
             const tableName = getTableConfig(table).name;
             for (const { name, sql } of generateIndexStatements(table)) {
-                if (suppressedIndexNames.has(name)) {
-                    if (verbose) {
-                        console.log(`\n⏭️  Skipping suppressed index ${name} on ${tableName} (migration-owned)`);
-                    }
+                if (seen.has(name)) continue;
+                seen.add(name);
+                if (suppressed.has(name)) {
+                    log(`\n⏭️  Skipping suppressed index ${name} on ${tableName} (migration-owned)`);
                     continue;
                 }
-                if (verbose) {
-                    console.log(`\n🔎 Ensuring index ${name} on ${tableName}`);
-                    console.log(sql);
+                if (planned.has(name) || rebuilt.has(tableName)) {
+                    log(`\n🔎 Ensuring index ${name} on ${tableName}\n${sql}`);
+                    try {
+                        await driver.executeRaw(sql);
+                    } catch (error) {
+                        failed(`Failed to ensure index ${name} on ${tableName}`, error);
+                        continue;
+                    }
+                    if (planned.has(name)) result.indexesCreated.push(`${tableName}.${name}`);
                 }
-                try {
-                    await driver.executeRaw(sql);
-                    result.indexesEnsured.push(`${tableName}.${name}`);
-                } catch (error: any) {
-                    const errorMsg = `Failed to ensure index ${name} on ${tableName}: ${error.message}`;
-                    result.errors.push(errorMsg);
-                    console.error(`❌ ${errorMsg}`);
-                }
+                result.indexesEnsured.push(`${tableName}.${name}`);
             }
         }
 
-        // Run custom migrations
         if (customMigrations.length > 0) {
-            // Ensure migration tracking table exists
             const quotedMigrationTable = quoteIdentifier(MIGRATION_TABLE_NAME);
             await driver.executeRaw(`
         CREATE TABLE IF NOT EXISTS ${quotedMigrationTable} (
@@ -565,57 +583,37 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<{
       `);
 
             for (const migration of customMigrations) {
-                // Check if already executed
-                const existingResult = await driver.executeRaw(
-                    `SELECT name FROM ${quotedMigrationTable} WHERE name = ?`,
-                    [migration.name],
+                const recorded = await isRecorded(driver, migration.name);
+                // Its indexes went with a table this run rebuilt: `up()` is pure, idempotent DDL and runs again.
+                // Asked of what was rebuilt, not of what was planned, so a rebuild that failed repeats nothing.
+                const again = recorded && (migration.affectedTables ?? []).some((table) => rebuilt.has(table));
+                if (recorded && !again) {
+                    log(`⏭️  Skipping already executed migration: ${migration.name}`);
+                    result.customMigrationsSkipped.push(migration.name);
+                    continue;
+                }
+
+                log(
+                    again
+                        ? `\n🔧 Re-running migration after destructive rebuild: ${migration.name}`
+                        : `\n🔧 Running custom migration: ${migration.name}`,
                 );
-
-                const alreadyRecorded = Boolean(existingResult.results && existingResult.results.length > 0);
-                // A destructive rebuild of one of this migration's affected tables just wiped
-                // any indexes/constraints that migration created — re-apply its (pure, idempotent
-                // DDL) `up()` even though it is already recorded, instead of leaving them lost.
-                const needsRerunAfterRebuild =
-                    alreadyRecorded && (migration.affectedTables ?? []).some((t) => rebuiltTables.has(t));
-
-                if (!alreadyRecorded || needsRerunAfterRebuild) {
-                    if (verbose) {
-                        console.log(
-                            needsRerunAfterRebuild
-                                ? `\n🔧 Re-running migration after destructive rebuild: ${migration.name}`
-                                : `\n🔧 Running custom migration: ${migration.name}`,
+                try {
+                    await migration.up(driver);
+                    if (!recorded) {
+                        await driver.executeRaw(
+                            `INSERT INTO ${quotedMigrationTable} (name, executed_at) VALUES (?, ?)`,
+                            [migration.name, Date.now()],
                         );
                     }
-
-                    try {
-                        await migration.up(driver);
-
-                        if (!alreadyRecorded) {
-                            // Record execution
-                            await driver.executeRaw(
-                                `INSERT INTO ${quotedMigrationTable} (name, executed_at) VALUES (?, ?)`,
-                                [migration.name, Date.now()],
-                            );
-                        }
-
-                        result.customMigrationsRun.push(migration.name);
-                    } catch (error: any) {
-                        const errorMsg = `Failed to run migration ${migration.name}: ${error.message}`;
-                        result.errors.push(errorMsg);
-                        console.error(`❌ ${errorMsg}`);
-                    }
-                } else {
-                    if (verbose) {
-                        console.log(`⏭️  Skipping already executed migration: ${migration.name}`);
-                    }
-                    result.customMigrationsSkipped.push(migration.name);
+                    result.customMigrationsRun.push(migration.name);
+                } catch (error) {
+                    failed(`Failed to run migration ${migration.name}`, error);
                 }
             }
         }
-    } catch (error: any) {
-        const errorMsg = `Auto-migration failed: ${error.message}`;
-        result.errors.push(errorMsg);
-        console.error(`❌ ${errorMsg}`);
+    } catch (error) {
+        failed('Auto-migration failed', error);
     }
 
     return result;
@@ -637,19 +635,7 @@ export async function runAutoMigrations(
         renameMap?: Record<string, Record<string, string>>;
         suppressIndexes?: string[];
     },
-): Promise<{
-    success: boolean;
-    message: string;
-    details: {
-        tablesCreated: string[];
-        columnsAdded: string[];
-        indexesEnsured: string[];
-        customMigrationsRun: string[];
-        customMigrationsSkipped: string[];
-        tablesSkipped: string[];
-        errors: string[];
-    };
-}> {
+): Promise<{ success: boolean; message: string; details: MigrationOutcome }> {
     const result = await autoMigrate({
         driver,
         tables,
@@ -660,9 +646,14 @@ export async function runAutoMigrations(
         suppressIndexes: options?.suppressIndexes,
     });
 
-    const { tablesCreated, columnsAdded, customMigrationsRun, errors } = result;
-
-    const totalChanges = tablesCreated.length + columnsAdded.length + customMigrationsRun.length;
+    const { errors } = result;
+    const totalChanges = [
+        result.tablesCreated,
+        result.columnsAdded,
+        result.indexesCreated,
+        result.tablesRebuilt,
+        result.customMigrationsRun,
+    ].reduce((sum, names) => sum + names.length, 0);
 
     return {
         success: errors.length === 0,

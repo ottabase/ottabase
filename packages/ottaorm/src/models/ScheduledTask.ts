@@ -105,7 +105,7 @@ export class ScheduledTask extends BaseModel {
             type: 'string',
             editable: true,
             uiConfig: {
-                label: 'Task Type',
+                label: 'Task type',
                 description: 'Registered handler',
             },
             formConfig: {
@@ -159,37 +159,37 @@ export class ScheduledTask extends BaseModel {
         lastRunAt: {
             type: 'date',
             editable: false,
-            uiConfig: { label: 'Last Run' },
+            uiConfig: { label: 'Last run' },
             tableConfig: { visible: true },
         },
         nextRunAt: {
             type: 'date',
             editable: false,
-            uiConfig: { label: 'Next Run' },
+            uiConfig: { label: 'Next run' },
             tableConfig: { visible: true },
         },
         lastStatus: {
             type: 'string',
             editable: false,
-            uiConfig: { label: 'Last Status' },
+            uiConfig: { label: 'Last status' },
             tableConfig: { visible: true },
         },
         lastError: {
             type: 'string',
             editable: false,
-            uiConfig: { label: 'Last Error' },
+            uiConfig: { label: 'Last error' },
             tableConfig: { visible: false },
         },
         runCount: {
             type: 'number',
             editable: false,
-            uiConfig: { label: 'Run Count' },
+            uiConfig: { label: 'Run count' },
             tableConfig: { visible: true },
         },
         failCount: {
             type: 'number',
             editable: false,
-            uiConfig: { label: 'Fail Count' },
+            uiConfig: { label: 'Fail count' },
             tableConfig: { visible: true },
         },
         appId: {

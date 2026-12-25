@@ -29,7 +29,7 @@ describe('User RBAC methods are org-scoped', () => {
     it('assignRole checks the FULL grant key, so a grant in another org does not count', async () => {
         const first = vi.spyOn(UserRole as any, 'first').mockResolvedValue(null);
         const create = vi.spyOn(UserRole as any, 'create').mockResolvedValue({});
-        const cache = { invalidateOrganization: vi.fn(), invalidateUser: vi.fn() };
+        const cache = { invalidateOrganization: vi.fn() };
 
         await user().assignRole('r1', 'admin-1', 'org-2', { cache });
 
@@ -40,9 +40,7 @@ describe('User RBAC methods are org-scoped', () => {
             assignedBy: 'admin-1',
             organizationId: 'org-2',
         });
-        // invalidateUser(userId) without an org always threw (and was swallowed); bump the org version.
         expect(cache.invalidateOrganization).toHaveBeenCalledWith('org-2');
-        expect(cache.invalidateUser).not.toHaveBeenCalled();
     });
 
     it('removeRole revokes in the given org and invalidates that org', async () => {
