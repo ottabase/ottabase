@@ -7,8 +7,16 @@ const mocks = vi.hoisted(() => ({
     sendTemplatedEmail: vi.fn(),
     resolveAppMailer: vi.fn(),
     emit: vi.fn(),
+    recordAudit: vi.fn(),
+    sessionOrganizationOf: vi.fn(),
 }));
 
+vi.mock('@ottabase/auth/backend', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@ottabase/auth/backend')>()),
+    sessionOrganizationOf: mocks.sessionOrganizationOf,
+}));
+
+vi.mock('../audit-record', () => ({ recordAudit: mocks.recordAudit }));
 vi.mock('../user-provisioning', () => ({ ensurePersonalOrganization: mocks.ensurePersonalOrganization }));
 vi.mock('../email-provider', () => ({ resolveAppMailer: mocks.resolveAppMailer }));
 vi.mock('@ottabase/email', () => ({ sendTemplatedEmail: mocks.sendTemplatedEmail }));
@@ -55,6 +63,37 @@ describe('onSignIn: every account gets a workspace', () => {
         mocks.emit.mockResolvedValue({ delivered: 0 });
     });
 
+    it('leaves an audit row for a sign-in and for a new account, with the request it came on', async () => {
+        mocks.ensurePersonalOrganization.mockResolvedValue('org-new');
+        const request = new Request('https://demo.example.com/api/auth/callback/github');
+        const options = getAuthOptions(env(), request);
+
+        await options.onSignIn!({ userId: 'user-1', email: 'new@example.com' });
+        expect(mocks.recordAudit).toHaveBeenCalledWith(
+            expect.anything(),
+            request,
+            expect.objectContaining({
+                action: 'login',
+                userId: 'user-1',
+                organizationId: 'org-new',
+                status: 'success',
+            }),
+        );
+
+        mocks.recordAudit.mockClear();
+        const account = { userId: 'user-2', email: 'b@example.com', name: null, organizationId: null, at: 1 };
+        await options.emit!({} as never, 'user.created', { ...account, method: 'oauth' });
+        expect(mocks.recordAudit).toHaveBeenCalledWith(
+            expect.anything(),
+            request,
+            expect.objectContaining({ action: 'signup', userId: 'user-2', metadata: { with: 'oauth' } }),
+        );
+
+        mocks.recordAudit.mockClear();
+        await options.emit!({} as never, 'user.verified', { userId: 'user-2', email: 'b@example.com', at: 1 });
+        expect(mocks.recordAudit).not.toHaveBeenCalled();
+    });
+
     it('tells the bus about every sign-in, after the workspace exists', async () => {
         mocks.ensurePersonalOrganization.mockResolvedValue('org-new');
 
@@ -69,6 +108,23 @@ describe('onSignIn: every account gets a workspace', () => {
         expect(mocks.emit.mock.invocationCallOrder[0]).toBeGreaterThan(
             mocks.ensurePersonalOrganization.mock.invocationCallOrder[0]!,
         );
+    });
+
+    it('records the sign-in on the trail of the organization the session is for, first time or not', async () => {
+        const rowOf = async () => {
+            mocks.recordAudit.mockClear();
+            await getAuthOptions(env()).onSignIn!({ userId: 'user-1', email: 'new@example.com' });
+            return mocks.recordAudit.mock.calls.at(-1)![2];
+        };
+        mocks.ensurePersonalOrganization.mockResolvedValue('org-new');
+        expect(await rowOf()).toMatchObject({ action: 'login', organizationId: 'org-new' });
+
+        mocks.ensurePersonalOrganization.mockResolvedValue(null);
+        mocks.sessionOrganizationOf.mockResolvedValue('org-home');
+        expect(await rowOf()).toMatchObject({ action: 'login', organizationId: 'org-home' });
+
+        mocks.sessionOrganizationOf.mockRejectedValue(new Error('D1 is away'));
+        expect(await rowOf()).toMatchObject({ action: 'login', organizationId: undefined });
     });
 
     it('never fails the sign-in over a listener', async () => {

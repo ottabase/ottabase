@@ -62,9 +62,9 @@ export async function sendDemoWelcomeEmail(env: CloudflareEnv, to: string): Prom
             from,
             to,
             template: 'minimalist',
-            subject: `Welcome to ${appName}`,
+            subject: `Your ${appName} demo account is ready`,
             variables: {
-                subject: `Welcome to ${appName}`,
+                subject: `Your ${appName} demo account is ready`,
                 header: 'Your demo account is ready',
                 body: `<p>You have a workspace of your own, and the demos that need an account are open to you now: realtime pub/sub, screenshots, AI, PDF rendering and uploads.</p>
 ${demoLink}${cta}`,
@@ -113,16 +113,12 @@ export function getAuthOptions(env: CloudflareEnv, request?: Request): CreateAut
         supportedLanguages: SUPPORTED_LANGUAGES,
     };
 
-    const maxAge = Number(env.AUTH_SESSION_MAX_AGE);
-    if (Number.isFinite(maxAge) && maxAge > 0) {
-        options.sessionMaxAge = maxAge;
-    }
-
-    // The two sign-in rules come from the resolved config: the env var where one is set
-    // (AUTH_REQUIRE_EMAIL_VERIFIED, AUTH_DISABLE_CREDENTIALS), else `features.authBehavior` in
+    // The session length and the two sign-in rules come from the resolved config: the env var where one is set
+    // (AUTH_SESSION_MAX_AGE, AUTH_REQUIRE_EMAIL_VERIFIED, AUTH_DISABLE_CREDENTIALS), else `features.authBehavior` in
     // ottabase.config.ts. Reading only the env vars left the file's values with no effect. Every
     // route that asks one of these questions asks it here, so the answers cannot drift.
     const behavior = getOttabaseConfig(env).features.authBehavior;
+    if (behavior.sessionMaxAge > 0) options.sessionMaxAge = behavior.sessionMaxAge;
     if (behavior.requireEmailVerified) {
         options.requireVerifiedEmail = true;
     }
@@ -386,7 +382,8 @@ export async function invalidateMembershipCache(
 export async function bumpProfileVersion(env: CloudflareEnv, userId: string | undefined | null): Promise<void> {
     if (!env.OBCF_KV || !userId) return;
     try {
-        await bumpSessionProfileVersion(userId, env as never);
+        // With the options, so the key lives as long as the longest session it has to refresh
+        await bumpSessionProfileVersion(userId, env as never, getAuthOptions(env));
     } catch (error) {
         console.warn(
             JSON.stringify({

@@ -187,10 +187,10 @@ export async function handleVerifyEmailResend(context: AuthRouteContext): Promis
         variables: {
             subject: 'Verify your email',
             header: 'Verify your email',
-            body: `<p>Welcome! Please verify your email to activate your account.</p>
+            body: `<p>Verify this address to finish making your account.</p>
 <p><a href="${verifyUrl.toString()}">Verify email</a></p>
-<p>If you did not create this account, you can ignore this email.</p>`,
-            footer: `<p>For security, this link expires in 24 hours.</p>`,
+<p>If you did not ask for an account, ignore this email. Nothing happens without the link.</p>`,
+            footer: `<p>The link works for 24 hours.</p>`,
         },
     });
     // Logged only: the answer and the cooldown stay the same for every address (no enumeration).
@@ -947,10 +947,10 @@ export async function handleAuthRegister(context: AuthRouteContext): Promise<Res
                 variables: {
                     subject: 'Verify your email',
                     header: 'Verify your email',
-                    body: `<p>Thanks for signing up! Please verify your email to activate your account.</p>
+                    body: `<p>Verify this address to finish making your account.</p>
 <p><a href="${verifyUrl.toString()}">Verify email</a></p>
-<p>If you did not create this account, you can ignore this email.</p>`,
-                    footer: `<p>This link expires in 24 hours.</p>`,
+<p>If you did not ask for an account, ignore this email. Nothing happens without the link.</p>`,
+                    footer: `<p>The link works for 24 hours.</p>`,
                 },
             });
             // The page says the mail went out only when it did (it offers a resend otherwise).

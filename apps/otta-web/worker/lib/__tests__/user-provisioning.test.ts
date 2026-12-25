@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('@ottabase/brand-engine', () => ({
     DEFAULT_ROUTE_MAPPINGS: [],
+    UNNAMED_BRAND: 'My App',
 }));
 
 vi.mock('@ottabase/brand-engine/persistence', () => ({
@@ -110,6 +111,24 @@ describe('provisionDefaultOrganizationForUser', () => {
         );
         expect(user.assignRole).toHaveBeenCalledWith('owner-role', 'system', 'org-1');
         expect(mocks.organizationDelete).not.toHaveBeenCalled();
+    });
+
+    it('takes a name of any length, and leaves the brand kit without a name of its own', async () => {
+        const name = 'Alexander Maximilian Theodore Ravindranathan Iyer '.repeat(3).trim();
+        mocks.brandKitFirst.mockResolvedValue(undefined);
+        await provisionDefaultOrganizationForUser({
+            user: createUser(),
+            name,
+            assignedBy: 'system',
+            appId: 'otta-web',
+        });
+
+        const created = mocks.organizationCreate.mock.calls[0]![0] as { name: string; slug: string };
+        // The model's limits (Organization.fields): 100 and 50, with room for a number after the slug
+        expect(created.name.length).toBeLessThanOrEqual(100);
+        expect(created.slug.length).toBeLessThanOrEqual(42);
+        expect(created.slug).toMatch(/^[a-z0-9]+(-[a-z0-9]+)*$/);
+        expect(mocks.brandKitCreate).toHaveBeenCalledWith(expect.objectContaining({ brandName: 'My App' }));
     });
 
     it('deletes a newly-created organization and rejects when membership creation fails', async () => {

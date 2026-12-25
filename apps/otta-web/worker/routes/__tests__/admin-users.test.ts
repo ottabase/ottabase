@@ -1,6 +1,6 @@
-import { OrganizationMember, User } from '@ottabase/ottaorm/models';
+import { OrganizationMember, Role, User, UserRole } from '@ottabase/ottaorm/models';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { handleAdminUserById, handleAdminUserSearch } from '../admin-users';
+import { handleAdminUserById, handleAdminUsers, handleAdminUserSearch } from '../admin-users';
 
 vi.mock('../../lib/admin-guard', () => ({
     requireAdminAccess: vi.fn(),
@@ -182,6 +182,7 @@ describe('handleAdminUserSearch', () => {
 describe('handleAdminUserById', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.spyOn(UserRole, 'where').mockResolvedValue([]);
     });
 
     it('exposes only memberships for organizations the caller also belongs to', async () => {
@@ -202,6 +203,18 @@ describe('handleAdminUserById', () => {
             { toJson: () => ({ userId: 'target-user', organizationId: 'org-shared', role: 'member' }) },
             { toJson: () => ({ userId: 'target-user', organizationId: 'org-secret', role: 'owner' }) },
         ] as any);
+        const row = (values: Record<string, unknown>) => ({ get: (key: string) => values[key] });
+        const grants = vi
+            .spyOn(UserRole, 'where')
+            .mockImplementation(
+                async (where: any) =>
+                    (where.organizationId.$in.includes('org-shared')
+                        ? [row({ userId: 'target-user', organizationId: 'org-shared', roleId: 'r-editor' })]
+                        : []) as any,
+            );
+        vi.spyOn(Role, 'where').mockResolvedValue([
+            { ...row({ id: 'r-editor', name: 'editor' }), getPermissions: () => ['posts:*'] },
+        ] as any);
 
         const response = await handleAdminUserById(
             { request: new Request('http://localhost/api/admin/users/target-user'), env: {} } as any,
@@ -210,9 +223,12 @@ describe('handleAdminUserById', () => {
 
         expect(response.status).toBe(200);
         const body = (await response.json()) as any;
+        // A member of the team who was granted another role: the page answers from the grant
         expect(body.data.memberships).toEqual([
-            { userId: 'target-user', organizationId: 'org-shared', role: 'member' },
+            { userId: 'target-user', organizationId: 'org-shared', role: 'member', grantedRoles: ['editor'] },
         ]);
+        // Nothing was asked about the organization the caller is not in
+        expect(JSON.stringify(grants.mock.calls)).not.toContain('org-secret');
     });
 
     it('returns no memberships when the caller shares no organization with the target', async () => {
@@ -240,5 +256,38 @@ describe('handleAdminUserById', () => {
         expect(response.status).toBe(200);
         const body = (await response.json()) as any;
         expect(body.data.memberships).toEqual([]);
+    });
+});
+
+describe('handleAdminUsers', () => {
+    it('says who runs the platform, from system roles alone and in one query for the page', async () => {
+        vi.clearAllMocks();
+        vi.mocked(requireAdminAccess).mockResolvedValue({ userId: 'platform-owner-1' } as any);
+        const row = (values: Record<string, unknown>) => ({ get: (key: string) => values[key], toJson: () => values });
+        vi.spyOn(User, 'paginate').mockResolvedValue({
+            data: [row({ id: 'u1' }), row({ id: 'u2' })],
+            total: 2,
+            page: 1,
+            perPage: 25,
+        } as any);
+        const grants = vi
+            .spyOn(UserRole, 'where')
+            .mockResolvedValue([row({ userId: 'u1', organizationId: 'system', roleId: 'r1' })] as any);
+        vi.spyOn(Role, 'where').mockResolvedValue([
+            { ...row({ id: 'r1', name: 'platform_owner' }), getPermissions: () => ['*:*'] },
+        ] as any);
+
+        const response = await handleAdminUsers({
+            request: new Request('http://localhost/api/admin/users'),
+            env: {},
+        } as any);
+        const { data } = (await response.json()) as any;
+
+        expect(data).toEqual([
+            expect.objectContaining({ id: 'u1', systemRoles: ['platform_owner'], platformAdmin: true }),
+            expect.objectContaining({ id: 'u2', systemRoles: [], platformAdmin: false }),
+        ]);
+        expect(grants).toHaveBeenCalledOnce();
+        expect(grants.mock.calls[0][0]).toMatchObject({ organizationId: { $in: ['system'] } });
     });
 });

@@ -82,6 +82,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   interrupts a screen reader (`role="status"` otherwise).
 - **Shortening the session length ends older sessions.** They would otherwise outlive the record that they were signed
   out, and work again.
+- **A long name no longer refuses the account.** Somebody whose name made the workspace's address longer than 50
+  characters could not sign up.
 - **An analytics filter that cannot be used is refused** (400 `INVALID_FILTER`) instead of answering with everything,
   and a 90-day chart includes today.
 - **Forms and tables**: a file field uploads (it sent no `purpose` and could not read the answer;
@@ -107,6 +109,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/audit`**: a failed audit row is logged and no longer fails the request. `includeResponseBody` is gone.
 - **`@ottabase/meter`**: `GET /me` includes the organization's credits, marked `organizationWide`.
 - **`@ottabase/i18n`**: `interface AppWords` types an app's own words.
+- **`authBehavior.sessionMaxAge` works.** Only `AUTH_SESSION_MAX_AGE` did, which still wins.
 - **Removed, because nothing could call them**: `RBACCache.invalidateUser`, `LifecycleHooks.onUninstall` for free
   packages.
 - **The browser logger sends nothing** unless `VITE_LOG_ENDPOINT` is set. It posted to `/api/logs`, which does not
@@ -133,6 +136,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   themselves.
 - **`relativeTime(date)`** in `@ottabase/utils/timezone`: "3 hours ago" in the person's locale. It replaces four private
   copies, one of them `ago` in `@ottabase/alerts/react`.
+- **The users API says who runs the platform**: `systemRoles` and `platformAdmin` on `GET /api/admin/users` and
+  `/api/admin/users/:id`, worked out from system roles as the session does.
 - **Every titled button keeps its pointer.** `globals.css` gave the help cursor to anything with a `title` or an
   `aria-describedby`, buttons and fields included.
 - **Comments can be checked before they go live.** A signed-in member's comment used to publish at once, with no check;

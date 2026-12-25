@@ -52,12 +52,16 @@ function useSessionRefreshAfterRbacChange() {
 // Organizations — Query Hooks
 // ============================================================================
 
+/** The pages that use these say on the spot what went wrong, so no toast repeats it. */
+const INLINE = { errorPresentation: 'inline' } as const;
+
+/** Every organization the caller may work in, by name: the API's most in one page, since the switcher has a search. */
 export function useOrganizations() {
-    return organizationHooks.useList();
+    return organizationHooks.useList({ limit: 100, orderBy: 'name', orderDirection: 'asc' });
 }
 
 export function useOrganization(id: string) {
-    return organizationHooks.useDetail(id);
+    return organizationHooks.useDetail(id, { meta: INLINE });
 }
 
 // ============================================================================
@@ -69,7 +73,7 @@ export function useCreateOrganization() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        meta: { entity: 'organizations' },
+        meta: { entity: 'organizations', ...INLINE },
         mutationFn: async (data: Partial<OrganizationRecord>) => {
             const createdOrg = await api<OrganizationRecord>('/api/ottaorm/organizations', {
                 method: 'POST',
@@ -95,7 +99,7 @@ export function useUpdateOrganization() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        meta: { entity: 'organizations' },
+        meta: { entity: 'organizations', ...INLINE },
         mutationFn: async ({ id, data }: { id: string; data: Partial<OrganizationRecord> }) => {
             const updatedOrg = await api<OrganizationRecord>(`/api/ottaorm/organizations/${encodeURIComponent(id)}`, {
                 method: 'PATCH',
@@ -109,21 +113,11 @@ export function useUpdateOrganization() {
             return updatedOrg;
         },
         onMutate: async ({ id, data }) => {
-            await queryClient.cancelQueries({ queryKey: organizationHooks.queryKeys.detail(id) });
             await queryClient.cancelQueries({ queryKey: organizationHooks.queryKeys.lists() });
-
-            const previousOrg = queryClient.getQueryData<OrganizationRecord>(organizationHooks.queryKeys.detail(id));
             const previousOrgs = queryClient.getQueryData<OrganizationRecord[]>(organizationHooks.queryKeys.lists());
 
-            // Optimistically update single org
-            if (previousOrg) {
-                queryClient.setQueryData<OrganizationRecord>(organizationHooks.queryKeys.detail(id), {
-                    ...previousOrg,
-                    ...data,
-                });
-            }
-
-            // Optimistically update list
+            // The list only. The record stays what the server has: the settings form compares with it, and would take a
+            // rollback for a change made elsewhere and drop what was typed.
             if (previousOrgs) {
                 queryClient.setQueryData<OrganizationRecord[]>(
                     organizationHooks.queryKeys.lists(),
@@ -131,18 +125,14 @@ export function useUpdateOrganization() {
                 );
             }
 
-            return { previousOrg, previousOrgs };
+            return { previousOrgs };
         },
-        onError: (err, { id }, context) => {
-            if (context?.previousOrg) {
-                queryClient.setQueryData(organizationHooks.queryKeys.detail(id), context.previousOrg);
-            }
+        onError: (_err, _variables, context) => {
             if (context?.previousOrgs) {
                 queryClient.setQueryData(organizationHooks.queryKeys.lists(), context.previousOrgs);
             }
         },
         onSuccess: async (updatedOrg) => {
-            // Reconcile the optimistic patch with the server's canonical record.
             await queryClient.invalidateQueries({ queryKey: organizationHooks.queryKeys.detail(updatedOrg.id) });
             await queryClient.invalidateQueries({ queryKey: organizationHooks.queryKeys.lists() });
         },
@@ -154,7 +144,7 @@ export function useDeleteOrganization() {
     const queryClient = useQueryClient();
 
     return useMutation({
-        meta: { entity: 'organizations' },
+        meta: { entity: 'organizations', ...INLINE },
         mutationFn: async (id: string) => {
             await api(`/api/ottaorm/organizations/${encodeURIComponent(id)}`, {
                 method: 'DELETE',
@@ -213,9 +203,7 @@ export function useOrganizationMembers(organizationId: string, page = 1, perPage
         // useApiQuery puts the entity in front, which gives organizationMembersKey(organizationId).
         queryKey: ['admin-organization-members', organizationId, page, perPage],
         endpoint: `/api/admin/organizations/${organizationId}/members?${queryParams}`,
-        queryOptions: {
-            enabled: !!organizationId,
-        },
+        queryOptions: { enabled: !!organizationId, meta: INLINE },
     });
 }
 
@@ -233,7 +221,7 @@ export function useInviteMember() {
     const refreshSessionAfterRbacChange = useSessionRefreshAfterRbacChange();
 
     return useMutation({
-        meta: { entity: 'organization_members' },
+        meta: { entity: 'organization_members', ...INLINE },
         mutationFn: async ({
             organizationId,
             userId,
@@ -276,7 +264,7 @@ export function useUpdateMember() {
     const refreshSessionAfterRbacChange = useSessionRefreshAfterRbacChange();
 
     return useMutation({
-        meta: { entity: 'organization_members' },
+        meta: { entity: 'organization_members', ...INLINE },
         mutationFn: async ({
             organizationId,
             userId,
@@ -315,7 +303,7 @@ export function useUpdateMemberRole() {
     const refreshSessionAfterRbacChange = useSessionRefreshAfterRbacChange();
 
     return useMutation({
-        meta: { entity: 'organization_members' },
+        meta: { entity: 'organization_members', ...INLINE },
         mutationFn: async ({
             userId,
             role,
@@ -349,7 +337,7 @@ export function useUpdateMemberStatus() {
     const refreshSessionAfterRbacChange = useSessionRefreshAfterRbacChange();
 
     return useMutation({
-        meta: { entity: 'organization_members' },
+        meta: { entity: 'organization_members', ...INLINE },
         mutationFn: async ({
             userId,
             status,
@@ -383,7 +371,7 @@ export function useRemoveMember() {
     const refreshSessionAfterRbacChange = useSessionRefreshAfterRbacChange();
 
     return useMutation({
-        meta: { entity: 'organization_members' },
+        meta: { entity: 'organization_members', ...INLINE },
         mutationFn: async ({
             memberId,
             organizationId,
@@ -413,7 +401,7 @@ export function useRemoveMember() {
 // ============================================================================
 
 export function useRoles() {
-    return roleHooks.useList();
+    return roleHooks.useList(undefined, { meta: INLINE });
 }
 
 // ============================================================================
@@ -421,7 +409,7 @@ export function useRoles() {
 // ============================================================================
 
 export function useCreateRole() {
-    return roleHooks.useCreate();
+    return roleHooks.useCreate({ meta: INLINE });
 }
 
 export function useUpdateRole() {
@@ -430,7 +418,7 @@ export function useUpdateRole() {
     const refreshSessionAfterRbacChange = useSessionRefreshAfterRbacChange();
 
     return useMutation({
-        meta: { entity: 'roles' },
+        meta: { entity: 'roles', ...INLINE },
         mutationFn: async ({ id, data }: { id: string; data: Partial<RoleRecord> }) => {
             const response = await api<{ data: RoleRecord }>(`/api/admin/roles/${encodeURIComponent(id)}`, {
                 method: 'PATCH',
@@ -469,7 +457,7 @@ export function useDeleteRole() {
     const refreshSessionAfterRbacChange = useSessionRefreshAfterRbacChange();
 
     return useMutation({
-        meta: { entity: 'roles' },
+        meta: { entity: 'roles', ...INLINE },
         mutationFn: async (id: string) => {
             await api(`/api/admin/roles/${encodeURIComponent(id)}`, { method: 'DELETE' });
         },
@@ -486,7 +474,7 @@ export function useTogglePermission() {
     const refreshSessionAfterRbacChange = useSessionRefreshAfterRbacChange();
 
     return useMutation({
-        meta: { entity: 'roles' },
+        meta: { entity: 'roles', ...INLINE },
         mutationFn: async ({
             roleId,
             permissionId,
@@ -560,6 +548,7 @@ export function useAuditLogs(filters?: Record<string, string>) {
         endpoint: `/api/audit/logs?${params.toString()}`,
         queryOptions: {
             staleTime: 1 * 60 * 1000, // 1 minute
+            meta: INLINE,
         },
     });
 }

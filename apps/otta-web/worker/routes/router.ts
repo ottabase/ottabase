@@ -16,7 +16,7 @@
 // by mountPackages() and mountPremiumPackages() below.
 // ============================================================
 
-import { isTwoFactorSetupPending, sessionRefusal, wasSessionRevoked } from '@ottabase/auth/backend';
+import { getSession, isTwoFactorSetupPending, sessionRefusal, wasSessionRevoked } from '@ottabase/auth/backend';
 import { handleAnalyticsTrack } from '@ottabase/analytics/server';
 import { mountPackages, runHealth } from '@ottabase/kernel';
 import { Router } from '@ottabase/ottarouter';
@@ -434,11 +434,11 @@ apiRouter.mount(
             const auth = await requireAdminAccess(ctxOf(c), { scope: 'system' });
             return auth instanceof Response ? auth : null;
         },
-        // Reads are open to any admin of either scope: the client needs entitlement state
-        // to render gates, and the payload is plan/limits — never a license key.
+        // Reads are open to anyone signed in: a page's gate (`PremiumGate`) asks them which features are on.
+        // Who holds the license and until when goes to platform admins only (`createPremiumAdminRouter`).
         requireViewer: async (c) => {
-            const auth = await requireAdminAccess(ctxOf(c), { scope: 'either' });
-            return auth instanceof Response ? auth : null;
+            const session = await getSession(c.req, c.env as never, getAuthOptions(c.env));
+            return requireSignedIn(session?.user?.id);
         },
     }),
 );

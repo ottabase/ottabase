@@ -71,7 +71,13 @@ async function call(path: string, as: string | null, init: RequestInit = {}) {
 async function auditIds(as: string, query = '') {
     const res = await call(`/api/audit/logs${query}`, as);
     const ids =
-        res.status === 200 ? (res.body.data as Array<{ resource_id: string }>).map((r) => r.resource_id).sort() : [];
+        res.status === 200
+            ? (res.body.data as Array<{ resource_id: string; resource_type: string }>)
+                  // The seeded rows only: what these requests do is on the trail as well (lib/audit-trail)
+                  .filter((r) => r.resource_type === 'test')
+                  .map((r) => r.resource_id)
+                  .sort()
+            : [];
     return { status: res.status, ids };
 }
 

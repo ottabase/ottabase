@@ -27,8 +27,13 @@ vi.mock('@ottabase/ottaorm/models', () => ({
 }));
 vi.mock('@ottabase/ottaorm', () => ({ registerConnection: vi.fn() }));
 vi.mock('@ottabase/db/drizzle-d1', () => ({ createD1Driver: vi.fn() }));
+const behavior = vi.hoisted(() => ({ sessionMaxAge: undefined as number | undefined }));
 vi.mock('../../../ottabase/config.loader', () => ({
-    getOttabaseConfig: vi.fn(() => ({ appId: 'test-app' })),
+    // As the real loader: the env var wins over the file
+    getOttabaseConfig: (env: { AUTH_SESSION_MAX_AGE?: string }) => ({
+        appId: 'test-app',
+        features: { authBehavior: { sessionMaxAge: Number(env?.AUTH_SESSION_MAX_AGE) || behavior.sessionMaxAge } },
+    }),
 }));
 vi.mock('../email-provider', () => ({ resolveAppMailer: vi.fn() }));
 vi.mock('../user-provisioning', () => ({ ensurePersonalOrganization: vi.fn() }));
@@ -221,6 +226,16 @@ describe('bumpProfileVersion', () => {
         await bumpProfileVersion({ OBCF_KV: kv } as any, 'user-1');
         expect(kv.put).toHaveBeenCalledWith('auth:usr:user-1:profile:version', expect.any(String), {
             expirationTtl: 30 * 24 * 60 * 60,
+        });
+    });
+
+    it('follows the length in ottabase.config.ts: a key that ends before a session would leave it unrefreshed', async () => {
+        behavior.sessionMaxAge = 90 * 24 * 60 * 60;
+        const kv = makeKv();
+        await bumpProfileVersion({ OBCF_KV: kv } as any, 'user-1');
+        behavior.sessionMaxAge = undefined;
+        expect(kv.put).toHaveBeenCalledWith('auth:usr:user-1:profile:version', expect.any(String), {
+            expirationTtl: 90 * 24 * 60 * 60,
         });
     });
 

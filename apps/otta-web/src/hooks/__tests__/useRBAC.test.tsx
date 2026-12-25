@@ -81,6 +81,24 @@ describe('useRBAC organization mutations — post-success cache reconciliation',
         expect(result.current.queryClient.getQueryState(organizationQueryKeys.lists())?.isInvalidated).toBe(true);
     });
 
+    it('leaves the record alone until the server has answered, so a form keeps what was typed after a failure', async () => {
+        let refuse!: (reason: Error) => void;
+        mocks.api.mockReturnValueOnce(new Promise((_, reject) => (refuse = reject)));
+        const { result } = renderHook(() => ({ queryClient: useQueryClient(), mutation: useUpdateOrganization() }), {
+            wrapper: createWrapper(),
+        });
+        const record = { id: 'org-1', name: 'Acme' };
+        const seen = () => result.current.queryClient.getQueryData(organizationQueryKeys.detail('org-1'));
+        result.current.queryClient.setQueryData(organizationQueryKeys.detail('org-1'), record);
+
+        const save = result.current.mutation.mutateAsync({ id: 'org-1', data: { name: 'Acme Renamed' } });
+        await vi.waitFor(() => expect(mocks.api).toHaveBeenCalled());
+        expect(seen()).toEqual(record);
+        refuse(new Error('The database did not answer'));
+        await expect(save).rejects.toThrow('The database did not answer');
+        expect(seen()).toEqual(record);
+    });
+
     it('useDeleteOrganization removes the deleted detail entry and invalidates the list on success', async () => {
         mocks.api.mockResolvedValueOnce(undefined);
         const { result } = renderHook(() => ({ queryClient: useQueryClient(), mutation: useDeleteOrganization() }), {

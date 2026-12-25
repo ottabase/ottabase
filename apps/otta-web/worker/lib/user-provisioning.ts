@@ -1,4 +1,4 @@
-import { DEFAULT_ROUTE_MAPPINGS } from '@ottabase/brand-engine';
+import { DEFAULT_ROUTE_MAPPINGS, UNNAMED_BRAND } from '@ottabase/brand-engine';
 import { BrandKit, LayoutRouteMapping } from '@ottabase/brand-engine/persistence';
 import { Organization, OrganizationMember, Role, User } from '@ottabase/ottaorm/models';
 import { redactErrorForLog } from '@ottabase/utils/http-errors';
@@ -34,12 +34,10 @@ function logProvisioningFailure(event: string, error: unknown): void {
  * Ensure brand defaults exist for the given app.
  * Uses BrandKit + DEFAULT_ROUTE_MAPPINGS — saves to DB via ORM.
  * Call after tables exist and ORM connection is registered.
- *
- * @param fallbackBrandName — Used when creating a new kit
- * @param appId — App to seed. When provided, creates app-scoped kit + mappings.
+ ** @param appId — App to seed. When provided, creates app-scoped kit + mappings.
  *               When null, creates system fallback (appId=null). Pass env.APP_ID for current app.
  */
-export async function ensureAppBrandDefaults(fallbackBrandName: string, appId: string | null = null): Promise<void> {
+export async function ensureAppBrandDefaults(appId: string | null = null): Promise<void> {
     const targetAppId = appId ?? null;
 
     let kit = (await BrandKit.first({ appId: targetAppId, isDefault: true })) as BrandKit | null;
@@ -51,8 +49,8 @@ export async function ensureAppBrandDefaults(fallbackBrandName: string, appId: s
         kit = (await BrandKit.create({
             appId: targetAppId,
             isDefault: true,
-            name: 'Default',
-            brandName: fallbackBrandName || 'My App',
+            name: 'Default', // No name of its own: the app keeps the one in its config until somebody names the kit
+            brandName: UNNAMED_BRAND,
             themePresetId: 'verdant',
             defaultColorScheme: 'system',
             allowDarkModeToggle: true,
@@ -115,8 +113,6 @@ export async function provisionDefaultOrganizationForUser(params: {
     let organizationId: string | null = null;
     let createdOrganizationId: string | null = null;
     let resolvedOrganizationRole: 'owner' | 'member' = organizationRole;
-    const fallbackBrandName = (name || email?.split('@')[0] || 'My App').trim() || 'My App';
-
     const [existingMembership] = await OrganizationMember.where(
         { userId, status: 'active', role: organizationRole },
         { orderBy: 'createdAt', orderDirection: 'asc', limit: 1 },
@@ -130,9 +126,9 @@ export async function provisionDefaultOrganizationForUser(params: {
     }
 
     if (!organizationId) {
-        const baseName = (name || email?.split('@')[0] || 'Workspace').trim();
-        const orgName = `${baseName}'s Workspace`;
-        const baseSlug = makeSlug(orgName) || `org-${userId.slice(0, 8)}`;
+        const baseName = (name || email?.split('@')[0] || 'Workspace').trim(); // Both have a limit in the model (100 and 50), and a long name must not refuse the account
+        const orgName = `${baseName.slice(0, 80).trim()}'s Workspace`;
+        const baseSlug = makeSlug(orgName).slice(0, 40).replace(/-+$/, '') || `org-${userId.slice(0, 8)}`;
 
         // Resolve a unique slug, then create with retry on unique-constraint conflict (TOCTOU guard)
         let slug = baseSlug;
@@ -232,7 +228,7 @@ export async function provisionDefaultOrganizationForUser(params: {
     // tenant and RBAC facts exist, and never turn a successful security boundary into
     // a failed registration because presentation setup is temporarily unavailable.
     try {
-        await ensureAppBrandDefaults(fallbackBrandName, appId ?? null);
+        await ensureAppBrandDefaults(appId ?? null);
     } catch (brandError) {
         logProvisioningFailure('user_provisioning_default_brand_setup_failed', brandError);
     }

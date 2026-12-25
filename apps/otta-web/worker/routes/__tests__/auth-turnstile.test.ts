@@ -41,6 +41,7 @@ vi.mock('@ottabase/auth/config', () => ({ getLoginConfig: vi.fn(() => ({})) }));
 vi.mock('@ottabase/db/drizzle-d1', () => ({ createD1Driver: vi.fn(() => ({})) }));
 vi.mock('@ottabase/email', () => ({ sendTemplatedEmail: mocks.sendTemplatedEmail }));
 vi.mock('@ottabase/ottaorm', () => ({ registerConnection: vi.fn() }));
+vi.mock('../../lib/email-brand', () => ({ applyEmailBrand: vi.fn() }));
 vi.mock('@ottabase/ottaorm/models', () => ({
     OrganizationMember: {},
     User: { first: mocks.userFirst, create: mocks.userCreate, delete: vi.fn() },
@@ -57,6 +58,7 @@ vi.mock('../../lib/auth-utils', () => ({
     bumpProfileVersion: vi.fn(),
     createVerificationToken: vi.fn(async () => ({ token: 'mail-token' })),
     emitAccountEvent: vi.fn(),
+    recordSignUp: vi.fn(),
     // The real one answers from the resolved config; here the env var stands in for it.
     getAuthOptions: vi.fn((env: { AUTH_REQUIRE_EMAIL_VERIFIED?: string }) =>
         env?.AUTH_REQUIRE_EMAIL_VERIFIED === 'true' ? { requireVerifiedEmail: true } : {},

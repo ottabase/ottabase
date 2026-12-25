@@ -53,7 +53,7 @@ export default defineOttabaseConfig({
         },
         spotlight: {
             enabled: true,
-            shortcuts: ['/'],
+            shortcuts: ['mod+k', '/'],
         },
         pagination: {
             defaultPageSize: 10,
@@ -107,10 +107,9 @@ export default defineOttabaseConfig({
         },
 
         // ── Auth behaviour (non-secret flags) ──────────────────
-        // `requireEmailVerified` and `disableCredentials` take effect from here: sign-in, registration
-        // and the login page all read them. An env var of the same meaning (AUTH_REQUIRE_EMAIL_VERIFIED,
-        // AUTH_DISABLE_CREDENTIALS) wins over this file when it is set, `false` included.
-        // The session length still comes from AUTH_SESSION_MAX_AGE only.
+        // `sessionMaxAge`, `requireEmailVerified` and `disableCredentials` take effect from here: sign-in,
+        // registration and the login page all read them. An env var of the same meaning (AUTH_SESSION_MAX_AGE,
+        // AUTH_REQUIRE_EMAIL_VERIFIED, AUTH_DISABLE_CREDENTIALS) wins over this file when it is set.
         // Secrets (AUTH_SECRET, OAuth credentials) still go in env vars.
         authBehavior: {
             sessionMaxAge: 30 * 24 * 60 * 60, // 30 days in seconds

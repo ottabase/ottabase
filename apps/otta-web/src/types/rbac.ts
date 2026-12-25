@@ -63,6 +63,8 @@ export interface OrganizationMemberRecord {
     invitedAt?: string;
     joinedAt?: string;
     metadata?: Record<string, unknown>;
+    /** Names of the roles granted to this person in this organization. `role` is the place on the team and grants nothing. */
+    grantedRoles?: string[];
     user?: {
         id: string | null;
         name: string | null;

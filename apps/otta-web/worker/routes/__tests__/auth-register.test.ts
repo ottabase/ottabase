@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
     enforceRateLimit: vi.fn(),
     sendDemoWelcomeEmail: vi.fn(),
     emitAccountEvent: vi.fn(),
+    recordSignUp: vi.fn(),
     consumeToken: vi.fn(),
     userFind: vi.fn(),
     getSession: vi.fn(),
@@ -51,6 +52,8 @@ vi.mock('@ottabase/ottaorm', () => ({
     registerConnection: vi.fn(),
 }));
 
+vi.mock('../../lib/email-brand', () => ({ applyEmailBrand: vi.fn() }));
+
 vi.mock('@ottabase/ottaorm/models', () => ({
     OrganizationMember: {},
     User: {
@@ -81,6 +84,7 @@ vi.mock('../../lib/auth-utils', () => ({
     bumpProfileVersion: vi.fn(),
     createVerificationToken: vi.fn(),
     emitAccountEvent: mocks.emitAccountEvent,
+    recordSignUp: mocks.recordSignUp,
     getAuthOptions: vi.fn(() => ({})),
     getUserLinkedAccounts: vi.fn(),
     resolveMailer: vi.fn(),
@@ -216,6 +220,12 @@ describe('account events from the app’s own auth routes', () => {
             method: 'credentials',
             at: expect.any(Number),
         });
+        // and it is on the audit trail, with the request it came on
+        expect(mocks.recordSignUp).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.any(Request),
+            expect.objectContaining({ userId: 'user-1', organizationId: 'org-1' }),
+        );
     });
 
     it('a sign-up rolled back for its workspace announces nothing', async () => {
@@ -224,6 +234,7 @@ describe('account events from the app’s own auth routes', () => {
 
         expect((await handleAuthRegister(route(registerRequest()))).status).toBe(500);
         expect(mocks.emitAccountEvent).not.toHaveBeenCalled();
+        expect(mocks.recordSignUp).not.toHaveBeenCalled();
     });
 
     it('the verify link announces user.verified on the first verification only', async () => {

@@ -1,8 +1,10 @@
 import { MAX_SEARCH_TERM_BYTES } from '@ottabase/ottaorm';
-import { OrganizationMember, User } from '@ottabase/ottaorm/models';
+import { OrganizationMember, PLATFORM_ADMIN_PERMISSION, Role, User, UserRole } from '@ottabase/ottaorm/models';
 import { errorResponse } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { paginatedJsonResponse, parsePaginationParams } from '@ottabase/utils/pagination';
+import { hasGrantedPermission } from '@ottabase/utils/permissions';
+import { SYSTEM_ORGANIZATION_ID } from '@ottabase/rbac/admin-guard';
 import { requireAdminAccess } from '../lib/admin-guard';
 import type { ApiRouteContext } from './router';
 
@@ -15,6 +17,53 @@ function parseSearchLimit(rawValue: string | null): number {
 /** A user row as admin views show it: `image` is the uploaded avatar, else the provider's picture. */
 function withImage(record: Record<string, unknown>): Record<string, unknown> {
     return { ...record, image: User.imageUrl(record) };
+}
+
+interface SystemStanding {
+    /** Names of the roles held in the system organization. Roles in other organizations are not said here. */
+    systemRoles: string[];
+    platformAdmin: boolean;
+}
+
+/** The roles these people were granted in these organizations, in two queries. */
+async function rolesGranted(
+    userIds: string[],
+    organizationIds: string[],
+): Promise<(userId: unknown, organizationId: unknown) => Role[]> {
+    const grants =
+        userIds.length && organizationIds.length
+            ? await UserRole.where({ userId: { $in: userIds }, organizationId: { $in: organizationIds } })
+            : [];
+    const roleIds = [...new Set(grants.map((grant) => String(grant.get('roleId'))))];
+    const roles = new Map(
+        (roleIds.length ? await Role.where({ id: { $in: roleIds } }) : []).map((role) => [
+            String(role.get('id')),
+            role,
+        ]),
+    );
+    return (userId, organizationId) =>
+        grants
+            .filter((grant) => grant.get('userId') === userId && grant.get('organizationId') === organizationId)
+            .map((grant) => roles.get(String(grant.get('roleId'))))
+            .filter((role) => role !== undefined);
+}
+
+/**
+ * What each of these people may do on the platform. Platform admin is worked out from the permissions of system roles, as
+ * the session does (@ottabase/auth session-store), so the two cannot disagree.
+ */
+async function systemStanding(userIds: string[]): Promise<(userId: unknown) => SystemStanding> {
+    const granted = await rolesGranted(userIds, [SYSTEM_ORGANIZATION_ID]);
+    return (userId) => {
+        const held = granted(userId, SYSTEM_ORGANIZATION_ID);
+        return {
+            systemRoles: held.map((role) => String(role.get('name'))),
+            platformAdmin: hasGrantedPermission(
+                new Set(held.flatMap((role) => role.getPermissions())),
+                PLATFORM_ADMIN_PERMISSION,
+            ),
+        };
+    };
 }
 
 /**
@@ -45,12 +94,13 @@ export async function handleAdminUsers(context: ApiRouteContext): Promise<Respon
         });
     }
 
+    const standing = await systemStanding(paginationResult.data.map((u) => String(u.get('id'))));
     return paginatedJsonResponse({
-        data: paginationResult.data.map((u) => withImage(u.toJson())),
+        data: paginationResult.data.map((u) => ({ ...withImage(u.toJson()), ...standing(u.get('id')) })),
         total: paginationResult.total,
         page: paginationResult.page,
         perPage: paginationResult.perPage,
-        path: '/api/admin/users',
+        path: url.pathname + url.search,
     });
 }
 
@@ -146,7 +196,16 @@ export async function handleAdminUserById(context: ApiRouteContext, userId: stri
             ? new Set(await OrganizationMember.organizationIdsForUser(auth.userId))
             : new Set<string>();
         const members = await OrganizationMember.where({ userId });
-        memberships = members.map((m) => m.toJson()).filter((m: any) => callerOrgIds.has(m.organizationId));
+        const shared = members.map((m) => m.toJson()).filter((m: any) => callerOrgIds.has(m.organizationId));
+        // The place on the team and the roles granted there are two things: only the roles carry permissions
+        const granted = await rolesGranted(
+            [userId],
+            shared.map((m: any) => m.organizationId),
+        );
+        memberships = shared.map((m: any) => ({
+            ...m,
+            grantedRoles: granted(userId, m.organizationId).map((role) => String(role.get('name'))),
+        }));
     } catch {
         // organization_members table may not exist yet
     }
@@ -154,6 +213,7 @@ export async function handleAdminUserById(context: ApiRouteContext, userId: stri
     return jsonResponse({
         data: {
             ...withImage(user.toJson()),
+            ...(await systemStanding([userId]))(userId),
             memberships,
         },
     });

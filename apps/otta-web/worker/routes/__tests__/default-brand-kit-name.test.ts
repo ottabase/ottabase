@@ -1,12 +1,13 @@
 // @vitest-environment node
 /// <reference path="../../../ottabase/__tests__/node-sqlite.d.ts" />
-// The default brand kit an app gets on first run is named after the app, as ottabase.config.ts names it.
-// `otta new web my-app` writes `appName: 'My App'` into that file; this test gives the app's config module that
-// name (the only stand-in) and drives the Worker's own fetch handler over SQLite: POST /api/ottaorm/init (what
+// The default brand kit an app gets on first run goes by the app's name, as ottabase.config.ts names it now: the kit
+// has none of its own, so a later rename in that file shows too. This test gives the app's config module a name (the
+// only stand-in) and drives the Worker's own fetch handler over SQLite: POST /api/ottaorm/init (what
 // Admin > Migrations and the docs call), POST /__bootstrap__/api/seed (the wizard's seed step), then
 // GET /api/brand?path=/ (what the SPA reads). Each scenario gets its own database: the kit is first-wins.
 
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
+import { UNNAMED_BRAND } from '@ottabase/brand-engine';
 import { BrandKit } from '@ottabase/brand-engine/persistence';
 import { autoInit } from '@ottabase/ottaorm';
 import { describe, expect, it, vi } from 'vitest';
@@ -18,7 +19,7 @@ import { memoryKv, sqliteD1 } from '../../../ottabase/__tests__/sqlite-d1';
 
 vi.mock('../../../ottabase/ottabase.config', async (importOriginal) => {
     const real = ((await importOriginal()) as { default: any }).default;
-    return { default: { ...real, appId: 'my-app', appName: 'My App' } };
+    return { default: { ...real, appId: 'my-app', appName: 'Fernhill Print' } };
 });
 
 const ORIGIN = 'https://my-app.test';
@@ -70,8 +71,8 @@ async function kitBrandName(): Promise<unknown> {
     return kit?.get('brandName');
 }
 
-describe("the default brand kit takes the app's name from ottabase.config.ts", () => {
-    it('POST /api/ottaorm/init seeds the kit as "My App", and /api/brand serves it', async () => {
+describe("the default brand kit goes by the app's name in ottabase.config.ts", () => {
+    it("POST /api/ottaorm/init seeds a kit without a name, and /api/brand serves the app's", async () => {
         const env = freshEnv();
         const init = await call(env, '/api/ottaorm/init', {
             method: 'POST',
@@ -80,15 +81,17 @@ describe("the default brand kit takes the app's name from ottabase.config.ts", (
         });
         expect(init.status).toBe(200);
         // Soft, so the served brand below is checked too: that is what a visitor sees.
-        expect.soft(await kitBrandName()).toBe('My App');
+        expect.soft(await kitBrandName()).toBe(UNNAMED_BRAND);
 
         const brand = await call(env, '/api/brand?path=/');
         expect(brand.status).toBe(200);
-        expect(brandNames(brand.body)).toContain('My App');
-        expect(brandNames(brand.body)).not.toContain('Ottabase');
+        expect(new Set(brandNames(brand.body))).toEqual(new Set(['Fernhill Print']));
+
+        // The second answer comes from the cache
+        expect(new Set(brandNames((await call(env, '/api/brand?path=/')).body))).toEqual(new Set(['Fernhill Print']));
     });
 
-    it('POST /__bootstrap__/api/seed (the wizard) seeds the kit as "My App"', async () => {
+    it('POST /__bootstrap__/api/seed (the wizard) seeds the kit without a name', async () => {
         const env = freshEnv();
         // The wizard's init step creates the tables first; seed then writes the defaults.
         const result = await autoInit({
@@ -105,6 +108,6 @@ describe("the default brand kit takes the app's name from ottabase.config.ts", (
             headers: { 'X-Bootstrap-Secret': BOOTSTRAP_SECRET },
         });
         expect(seed.status).toBe(200);
-        expect(await kitBrandName()).toBe('My App');
+        expect(await kitBrandName()).toBe(UNNAMED_BRAND);
     });
 });
