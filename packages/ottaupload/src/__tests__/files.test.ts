@@ -241,12 +241,13 @@ function memoryStore(): FileStore & { rows: Map<string, FileRecord> } {
     return {
         rows,
         insert: async (record) => void rows.set(record.id, { ...record }),
-        get: async (id) => rows.get(id) ?? null,
+        // Copies, as a database returns them.
+        get: async (id) => (rows.has(id) ? { ...rows.get(id)! } : null),
         update: async (id, fields) => {
             const row = rows.get(id);
             if (!row) return null;
             Object.assign(row, fields);
-            return row;
+            return { ...row };
         },
         delete: async (id) => void rows.delete(id),
         usedBytes: async (owner) =>
@@ -332,6 +333,12 @@ function setup(
     });
     return { files, store, pub, priv, transform, output };
 }
+
+/** The URLs of a file's original and of every size it could have. */
+const everyUrl = (url: string) => [
+    url,
+    ...['thumb', 'card', 'full'].map((variant) => `${url.replace(/\.\w+$/, '')}/${variant}.webp`),
+];
 
 const alice = { appId: 'app', userId: 'alice', organizationId: 'org-1' };
 const viewer = (userId: string, organizationId: string | null, roles: Partial<FileViewer> = {}): FileViewer => ({
@@ -503,6 +510,165 @@ describe('createFiles().put', () => {
     });
 });
 
+describe('a bucket that stores the object and then fails', () => {
+    /** The answer is lost: the bucket keeps the object, the caller gets an error. */
+    function loseAnswer(bucket: FilesBucket, lost: (key: string) => boolean) {
+        const put = bucket.put.bind(bucket);
+        bucket.put = async (key, ...rest) => {
+            const stored = await put(key, ...rest);
+            if (lost(key)) throw new Error('the answer was lost');
+            return stored;
+        };
+        return () => void (bucket.put = put);
+    }
+
+    it('leaves no original behind when the upload is refused', async () => {
+        const { files, pub, store } = setup();
+        loseAnswer(pub, () => true);
+        await expect(files.put({}, { purpose: 'media', owner: alice, file: png() })).rejects.toThrow('lost');
+        expect(store.rows.size).toBe(0);
+        expect(pub.objects.size).toBe(0);
+    });
+
+    it('keeps the upload without the variant, and leaves no copy of that variant', async () => {
+        const { files, pub } = setup({ images: true });
+        loseAnswer(pub, (key) => key.endsWith('/thumb.webp'));
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        expect(Object.keys(view.variants!)).toEqual(['card']);
+        expect([...pub.objects.keys()].sort()).toEqual([view.storageKey, view.variants!.card!.key].sort());
+        expect(await files.remove({}, view.id)).toBe(true);
+        expect(pub.objects.size).toBe(0);
+    });
+
+    it('cleans up a variant with the rest when its own cleanup failed and the row could not be written', async () => {
+        const { files, pub, store } = setup({ images: true });
+        loseAnswer(pub, (key) => key.endsWith('/thumb.webp'));
+        const remove = pub.delete.bind(pub);
+        pub.delete = async (keys) => {
+            if (!Array.isArray(keys)) throw new Error('the bucket is down');
+            return remove(keys);
+        };
+        store.insert = async () => {
+            throw new Error('no row');
+        };
+        await expect(files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) })).rejects.toThrow(
+            'no row',
+        );
+        expect(pub.objects.size).toBe(0);
+    });
+
+    it.each(['quarantine', 'restore'] as const)(
+        'removes both copies of a file whose %s stopped halfway',
+        async (step) => {
+            const { files, pub, priv, store } = setup({ images: true });
+            const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+            if (step === 'restore') await files.quarantine({}, view.id);
+            const works = loseAnswer(step === 'quarantine' ? priv : pub, (key) => key.endsWith('/thumb.webp'));
+            // A failed restore takes its public copies back; here that fails too, so both copies stay.
+            const clear = pub.delete;
+            pub.delete = async () => {
+                throw new Error('the bucket is down');
+            };
+            await expect(files[step]({}, view.id)).rejects.toThrow('lost');
+            works();
+            pub.delete = clear;
+            expect(pub.objects.has(view.storageKey) && priv.objects.has(view.storageKey)).toBe(true);
+            expect(await files.removeOwned({}, { appId: 'app', userId: 'alice' })).toBe(1);
+            expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+            expect(store.rows.size).toBe(0);
+        },
+    );
+
+    it('leaves no copy of a variant whose own cleanup failed, once the file is quarantined and deleted', async () => {
+        const { files, pub, priv } = setup({ images: true });
+        const works = loseAnswer(pub, (key) => key.endsWith('/thumb.webp'));
+        const remove = pub.delete.bind(pub);
+        pub.delete = async () => {
+            throw new Error('the bucket is down');
+        };
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        works();
+        pub.delete = remove;
+        expect(view.variants?.thumb).toBeUndefined();
+        await files.quarantine({}, view.id);
+        expect([...pub.objects.keys()]).toEqual([]); // nothing of it stays public
+        await files.remove({}, view.id);
+        expect([...priv.objects.keys()]).toEqual([]);
+    });
+
+    it('leaves neither a row nor an object when the answer to the row is lost', async () => {
+        const { files, pub, store } = setup();
+        const insert = store.insert;
+        store.insert = async (record) => {
+            await insert(record);
+            throw new Error('the answer was lost');
+        };
+        await expect(files.put({}, { purpose: 'media', owner: alice, file: png() })).rejects.toThrow('lost');
+        expect(store.rows.size).toBe(0);
+        expect(pub.objects.size).toBe(0);
+    });
+
+    it('keeps a file whole when the other bucket fails during its delete', async () => {
+        const { files, pub, priv, store } = setup();
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
+        priv.delete = async () => {
+            throw new Error('the bucket is down');
+        };
+        await expect(files.remove({}, view.id)).rejects.toThrow('down');
+        expect(store.rows.has(view.id)).toBe(true);
+        expect(pub.objects.has(view.storageKey)).toBe(true);
+    });
+
+    it.each(['quarantine', 'restore'] as const)('leaves no object of a file deleted during its %s', async (step) => {
+        const { files, pub, priv } = setup();
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
+        if (step === 'restore') await files.quarantine({}, view.id);
+        const to = step === 'quarantine' ? priv : pub;
+        const put = to.put.bind(to);
+        to.put = async (...args) => {
+            await files.remove({}, view.id);
+            return put(...args);
+        };
+        expect(await files[step]({}, view.id)).toBeNull();
+        expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+    });
+
+    it.each(['quarantine', 'restore'] as const)(
+        'leaves no object when a whole %s happens in the middle of a delete',
+        async (step) => {
+            const { files, pub, priv, store } = setup();
+            const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
+            if (step === 'restore') await files.quarantine({}, view.id);
+            // The delete clears the bucket the file is not in first; the move finishes right after.
+            const other = step === 'quarantine' ? priv : pub;
+            const remove = other.delete.bind(other);
+            other.delete = async (keys) => {
+                other.delete = remove;
+                await remove(keys);
+                await files[step]({}, view.id);
+            };
+            expect(await files.remove({}, view.id)).toBe(true);
+            expect(store.rows.size).toBe(0);
+            expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+        },
+    );
+
+    it('removes a public file where no private bucket is set up', async () => {
+        const store = memoryStore();
+        const pub = memoryBucket();
+        const files = createFiles<object>({
+            appId: () => 'app',
+            purposes: () => PURPOSES,
+            store,
+            buckets: () => ({ public: pub }),
+        });
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
+        expect((await files.restore({}, view.id))!.status).toBe('ready'); // nothing to restore
+        expect(await files.remove({}, view.id)).toBe(true);
+        expect(pub.objects.size).toBe(0);
+    });
+});
+
 describe('createFiles().read', () => {
     async function stored(purpose: string) {
         const context = setup({ secret: 'test-secret-0123456789', images: true });
@@ -643,14 +809,15 @@ describe('createFiles() housekeeping', () => {
 describe('createFiles().quarantine', () => {
     it('moves a public file and its variants to the private bucket under the same keys, and purges its URLs', async () => {
         const purge = vi.fn(() => true);
-        const { files, pub, priv } = setup({ images: true, purge });
+        const { files, pub, priv } = setup({ images: true, purge, origin: 'https://app.test' });
         const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
         const keys = [view.storageKey, view.variants!.thumb!.key, view.variants!.card!.key];
 
         const result = (await files.quarantine({}, view.id, { origin: 'https://app.test' }))!;
         expect(result.file.status).toBe('quarantined');
         expect(result.purge).toBe('purged');
-        expect(purge).toHaveBeenCalledWith(keys.map((key) => `https://app.test/api/files/public/${key}`));
+        // Every size it could have, also the one this purpose does not make.
+        expect(purge).toHaveBeenCalledWith(everyUrl(view.url!));
         for (const key of keys) {
             expect(pub.objects.has(key)).toBe(false);
             expect(priv.objects.has(key)).toBe(true);
@@ -660,21 +827,86 @@ describe('createFiles().quarantine', () => {
         // No read path serves it: not by key, not by id.
         await expect(files.servePublic({}, get('/x'), view.storageKey)).rejects.toMatchObject({ status: 404 });
         await expect(files.read({}, get('/x'), { id: view.id, viewer: null })).rejects.toMatchObject({ status: 404 });
-        // A second quarantine changes nothing.
-        expect((await files.quarantine({}, view.id))!.purge).toBe('none');
+        // A second quarantine moves nothing, and purges again.
+        expect((await files.quarantine({}, view.id, { origin: 'https://app.test' }))!).toMatchObject({
+            purge: 'purged',
+            file: { status: 'quarantined' },
+        });
+        expect([...priv.objects.keys()].sort()).toEqual([...keys].sort());
 
         const restored = (await files.restore({}, view.id))!;
         expect(restored.status).toBe('ready');
         for (const key of keys) expect(pub.objects.has(key)).toBe(true);
-        expect(priv.objects.size).toBe(0);
         expect((await files.read({}, get('/x'), { id: view.id, viewer: null })).status).toBe(302);
+        // The private copies stay as long as the file does, and go with it.
+        expect([...priv.objects.keys()].sort()).toEqual([...keys].sort());
+        await files.remove({}, view.id);
+        expect(pub.objects.size + priv.objects.size).toBe(0);
+    });
+
+    it('purges a size that was stored but never recorded', async () => {
+        const purge = vi.fn((_urls: string[]) => true);
+        const { files, pub } = setup({ images: true, purge, origin: 'https://app.test' });
+        const { put, delete: clear } = pub;
+        // The thumb is stored, but both its put and its clean-up report an error.
+        pub.put = async (key, ...rest) => {
+            const stored = await put(key, ...rest);
+            if (key.endsWith('/thumb.webp')) throw new Error('the answer was lost');
+            return stored;
+        };
+        pub.delete = async () => {
+            throw new Error('the bucket is down');
+        };
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        Object.assign(pub, { put, delete: clear });
+        const thumb = [...pub.objects.keys()].find((key) => key.endsWith('/thumb.webp'))!;
+        expect(view.variants?.thumb).toBeUndefined();
+
+        const result = (await files.quarantine({}, view.id))!;
+        expect(pub.objects.size).toBe(0);
+        expect(purge.mock.calls[0][0]).toContain(`https://app.test/api/files/public/${thumb}`);
+        expect(result.urls).toContain(`https://app.test/api/files/public/${thumb}`);
+    });
+
+    it('purges the URLs also when clearing the public bucket reports an error', async () => {
+        const purge = vi.fn(() => true);
+        const { files, pub, store } = setup({ images: true, purge, origin: 'https://app.test' });
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        const clear = pub.delete;
+        pub.delete = async (keys) => {
+            pub.delete = clear;
+            await clear(keys);
+            throw new Error('the answer was lost');
+        };
+        await expect(files.quarantine({}, view.id)).rejects.toThrow('lost');
+        expect(pub.objects.size).toBe(0);
+        expect(purge).toHaveBeenCalledTimes(1);
+        // The row was not reached, so it can be quarantined again.
+        expect(store.rows.get(view.id)!.status).toBe('ready');
+        expect((await files.quarantine({}, view.id))!.file.status).toBe('quarantined');
+    });
+
+    it('purges nothing where no private bucket is set up, because nothing was moved', async () => {
+        const purge = vi.fn(() => true);
+        const world = setup();
+        const files = createFiles<object>({
+            appId: () => 'app',
+            purposes: () => PURPOSES,
+            store: world.store,
+            buckets: () => ({ public: world.pub, private: null }),
+            purge: async () => purge(),
+        });
+        const view = await world.files.put({}, { purpose: 'media', owner: alice, file: png() });
+        await expect(files.quarantine({}, view.id)).rejects.toMatchObject({ code: 'STORAGE_UNAVAILABLE' });
+        expect(world.pub.objects.has(view.storageKey)).toBe(true);
+        expect(purge).not.toHaveBeenCalled();
     });
 
     it('says the URLs need purging by hand when no purge is configured (or the base is relative)', async () => {
         const { files } = setup();
         const view = await files.put({}, { purpose: 'media', owner: alice, file: png() });
         const result = (await files.quarantine({}, view.id))!;
-        expect(result).toMatchObject({ purge: 'manual', urls: [`/api/files/public/${view.storageKey}`] });
+        expect(result).toMatchObject({ purge: 'manual', urls: everyUrl(`/api/files/public/${view.storageKey}`) });
     });
 
     it('quarantines a private file in place, and a delete then removes it from wherever it sits', async () => {
@@ -702,6 +934,340 @@ describe('createFiles().quarantine', () => {
     });
 });
 
+describe('a restore that fails', () => {
+    const down = async (): Promise<never> => {
+        throw new Error('the bucket is down');
+    };
+
+    /** A quarantined image with its variants, in a service whose purge is recorded. */
+    async function quarantined() {
+        const purge = vi.fn(() => true);
+        const world = setup({ images: true, purge, origin: 'https://app.test' });
+        const { files, store } = world;
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        const keys = [view.storageKey, view.variants!.thumb!.key, view.variants!.card!.key].sort();
+        await files.quarantine({}, view.id);
+        purge.mockClear();
+        return { ...world, purge, view, keys, row: () => store.rows.get(view.id)! };
+    }
+    type World = Awaited<ReturnType<typeof quarantined>>;
+
+    /** Hidden and whole: nothing public, every object in the private bucket, and the row says so. */
+    function expectHidden({ pub, priv, keys, row }: World) {
+        expect([...pub.objects.keys()]).toEqual([]);
+        expect([...priv.objects.keys()].sort()).toEqual(keys);
+        expect(row().status).toBe('quarantined');
+    }
+
+    it.each<[string, (world: World) => void]>([
+        [
+            'a copy fails after an earlier one went through',
+            ({ pub }) => {
+                const put = pub.put;
+                pub.put = async (key, ...rest) => (key.endsWith('/thumb.webp') ? down() : put(key, ...rest));
+            },
+        ],
+        [
+            'a copy is stored but its answer is lost',
+            ({ pub }) => {
+                const put = pub.put;
+                pub.put = async (...args) => {
+                    await put(...args);
+                    return down();
+                };
+            },
+        ],
+        [
+            'the row cannot be written',
+            ({ store }) => {
+                const update = store.update;
+                store.update = async () => {
+                    store.update = update;
+                    throw new Error('the bucket is down');
+                };
+            },
+        ],
+        [
+            'the row is written but its answer is lost',
+            ({ store }) => {
+                const update = store.update;
+                store.update = async (...args) => {
+                    store.update = update;
+                    await update(...args);
+                    throw new Error('the bucket is down');
+                };
+            },
+        ],
+    ])('leaves nothing public when %s, and can be tried again', async (_case, breakIt) => {
+        const world = await quarantined();
+        const { files, pub, store, view, keys, row, purge } = world;
+        const works = { put: pub.put, update: store.update };
+        breakIt(world);
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        expectHidden(world);
+        // What was public for a moment may be in the cache for a year.
+        expect(purge).toHaveBeenCalledTimes(1);
+
+        pub.put = works.put;
+        store.update = works.update;
+        expect((await files.restore({}, view.id))!.status).toBe('ready');
+        expect([...pub.objects.keys()].sort()).toEqual(keys);
+        expect(row().status).toBe('ready');
+    });
+
+    it('keeps the bytes when the public copy is the only one', async () => {
+        const world = await quarantined();
+        const { files, store, pub, priv, view } = world;
+        // What a restore of an earlier version could leave: moved out, but the row never changed.
+        for (const [key, stored] of priv.objects) pub.objects.set(key, stored);
+        priv.objects.clear();
+        const update = store.update;
+        store.update = async () => {
+            store.update = update;
+            throw new Error('the row is locked');
+        };
+        await expect(files.restore({}, view.id)).rejects.toThrow('locked');
+        expectHidden(world);
+        expect(world.purge).toHaveBeenCalledTimes(1);
+    });
+
+    it('is never public while the row says quarantined, wherever it stops', async () => {
+        const world = await quarantined();
+        const { files, pub, view, keys, row } = world;
+        const put = pub.put;
+        const seen: string[] = [];
+        pub.put = async (...args) => {
+            seen.push(row().status);
+            return put(...args);
+        };
+        await files.restore({}, view.id);
+        expect(seen).toEqual(keys.map(() => 'ready'));
+    });
+
+    it('purges, or logs the URLs to purge, when the row cannot be written during the undo either', async () => {
+        const world = await quarantined();
+        const { files, store, pub, priv, purge, view, keys } = world;
+        const update = store.update;
+        const put = pub.put;
+        // The first copy goes out, then both the bucket and the database go away.
+        pub.put = async (...args) => {
+            await put(...args);
+            store.update = down;
+            return down();
+        };
+        purge.mockReturnValue(false);
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        expect([...pub.objects.keys()]).toEqual([]);
+        expect([...priv.objects.keys()].sort()).toEqual(keys);
+        const logged = warn.mock.calls.map(([line]) => JSON.parse(String(line)));
+        warn.mockRestore();
+        expect(logged.map((line) => line.event)).toEqual(['files_purge_needed', 'files_restore_undo_failed']);
+        expect(logged[0].urls).toContain(view.url);
+        store.update = update;
+        expect((await files.quarantine({}, view.id))!.file.status).toBe('quarantined');
+    });
+
+    it('is cleaned up by another quarantine when the undo failed as well', async () => {
+        const world = await quarantined();
+        const { files, pub, purge, view } = world;
+        const works = { put: pub.put, delete: pub.delete };
+        pub.put = async (key, ...rest) => (key.endsWith('/thumb.webp') ? down() : works.put(key, ...rest));
+        pub.delete = async () => {
+            throw new Error('the undo failed');
+        };
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        // The first error is the one reported.
+        await expect(files.restore({}, view.id)).rejects.toThrow('the bucket is down');
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('files_restore_undo_failed'));
+        warn.mockRestore();
+        expect(pub.objects.has(view.storageKey)).toBe(true);
+
+        // The failed undo purged once. The file was still public, so the next one has to purge again.
+        expect(purge).toHaveBeenCalledTimes(1);
+
+        Object.assign(pub, works);
+        const again = (await files.quarantine({}, view.id))!;
+        expect(again.purge).toBe('purged');
+        expect(again.urls).toContain(view.url);
+        expect(purge).toHaveBeenCalledTimes(2);
+        expectHidden(world);
+    });
+
+    it('serves the file again when it is retried after the public bucket was down', async () => {
+        const world = await quarantined();
+        const { files, pub, view, keys, row } = world;
+        const works = { put: pub.put, get: pub.get, delete: pub.delete };
+        Object.assign(pub, { put: down, get: down, delete: down });
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        warn.mockRestore();
+        Object.assign(pub, works);
+        expect((await files.restore({}, view.id))!.status).toBe('ready');
+        expect([...pub.objects.keys()].sort()).toEqual(keys);
+        expect(row().status).toBe('ready');
+    });
+
+    it('leaves a ready file as it is when repairing it fails', async () => {
+        const world = await quarantined();
+        const { files, pub, view, keys, row } = world;
+        await files.restore({}, view.id);
+        const put = pub.put;
+        pub.put = down;
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        pub.put = put;
+        expect([...pub.objects.keys()].sort()).toEqual(keys);
+        expect(row().status).toBe('ready');
+    });
+
+    it('leaves no copy when the ready file it was repairing is deleted meanwhile', async () => {
+        const world = await quarantined();
+        const { files, pub, priv, view } = world;
+        await files.restore({}, view.id);
+        const put = pub.put;
+        pub.put = async (...args) => {
+            await files.remove({}, view.id);
+            await put(...args);
+            return down();
+        };
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+    });
+
+    it('hides a ready file it was repairing when that was quarantined meanwhile', async () => {
+        const world = await quarantined();
+        const { files, pub, view } = world;
+        await files.restore({}, view.id);
+        const put = pub.put;
+        let first = true;
+        pub.put = async (...args) => {
+            if (first) {
+                first = false;
+                await files.quarantine({}, view.id);
+            }
+            await put(...args);
+            return down();
+        };
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        expectHidden(world);
+    });
+
+    it('hides a file it was repairing when it cannot tell whether that was quarantined meanwhile', async () => {
+        const world = await quarantined();
+        const { files, store, pub, purge, view } = world;
+        await files.restore({}, view.id);
+        const works = { put: pub.put, get: store.get };
+        let puts = 0;
+        pub.put = async (...args) => {
+            puts += 1;
+            if (puts === 2) {
+                await files.quarantine({}, view.id);
+                purge.mockClear();
+                store.get = down; // and the database cannot be read from here on
+            }
+            return works.put(...args);
+        };
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await expect(files.restore({}, view.id)).rejects.toThrow('down');
+        warn.mockRestore();
+        store.get = works.get;
+        expect(purge).toHaveBeenCalledTimes(1);
+        expectHidden(world);
+    });
+
+    it('leaves no private copy when the file is deleted while a quarantine clears it', async () => {
+        const world = await quarantined();
+        const { files, store, pub, priv, view } = world;
+        const update = store.update;
+        store.update = async (...args) => {
+            store.update = update;
+            await files.restore({}, view.id);
+            const row = await update(...args);
+            // The delete finishes between the two halves of the second clear.
+            const put = priv.put;
+            priv.put = async (...rest) => {
+                priv.put = put;
+                await files.remove({}, view.id);
+                return put(...rest);
+            };
+            return row;
+        };
+        expect(await files.quarantine({}, view.id)).toBeNull();
+        expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+    });
+
+    it('purges what an overlapping restore made public for a moment', async () => {
+        const world = await quarantined();
+        const { files, pub, purge, view } = world;
+        const clear = pub.delete;
+        // The restore finishes after the quarantine looked and before it deletes.
+        pub.delete = async (keys) => {
+            pub.delete = clear;
+            await files.restore({}, view.id);
+            return clear(keys);
+        };
+        expect((await files.quarantine({}, view.id))!.purge).toBe('purged');
+        expect(purge).toHaveBeenCalledTimes(1);
+        expectHidden(world);
+    });
+
+    it('gives way to a quarantine that runs in the middle, and says so', async () => {
+        const world = await quarantined();
+        const { files, pub, view, keys } = world;
+        const put = pub.put;
+        pub.put = async (key, ...rest) => {
+            const stored = await put(key, ...rest);
+            if (key.endsWith('/thumb.webp')) await files.quarantine({}, view.id);
+            return stored;
+        };
+        await expect(files.restore({}, view.id)).rejects.toMatchObject({ status: 409, code: 'QUARANTINED' });
+        expectHidden(world);
+
+        pub.put = put;
+        await files.restore({}, view.id);
+        expect([...pub.objects.keys()].sort()).toEqual(keys);
+    });
+
+    it('leaves nothing public when a whole restore runs inside a quarantine', async () => {
+        const world = await quarantined();
+        const { files, store, purge, view } = world;
+        const update = store.update;
+        store.update = async (...args) => {
+            store.update = update;
+            await files.restore({}, view.id);
+            return update(...args);
+        };
+        // It was public for a moment, so this quarantine has something to purge.
+        expect((await files.quarantine({}, view.id))!.purge).toBe('purged');
+        expect(purge).toHaveBeenCalledTimes(1);
+        expectHidden(world);
+    });
+});
+
+describe('what goes to the logs', () => {
+    it('never has the secrets an error carries', async () => {
+        const { files, store, pub } = setup({ images: true });
+        const refuse = async (): Promise<never> => {
+            throw new Error('refused, Authorization: Bearer abc.def.ghi token=not-for-the-logs');
+        };
+        const works = { put: pub.put, update: store.update };
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        // A size that cannot be stored, then a restore whose undo fails as well.
+        pub.put = async (key, ...rest) => (key.endsWith('/thumb.webp') ? refuse() : works.put(key, ...rest));
+        const view = await files.put({}, { purpose: 'media', owner: alice, file: png(2000, 1500) });
+        pub.put = works.put;
+        await files.quarantine({}, view.id);
+        store.update = refuse;
+        await expect(files.restore({}, view.id)).rejects.toThrow('refused');
+        const lines = warn.mock.calls.map(([line]) => String(line));
+        warn.mockRestore();
+        const failures = lines.map((line) => JSON.parse(line)).filter((line) => line.error);
+        expect(failures.map((line) => line.event)).toEqual(['files_variant_failed', 'files_restore_undo_failed']);
+        for (const { error } of failures) expect(error.message).toContain('refused');
+        expect(lines.join()).not.toMatch(/abc\.def|not-for-the-logs/);
+    });
+});
+
 describe('createFiles() absolute URLs', () => {
     it('resolves the default (relative) public base against the app origin, for views, url() and signed links', async () => {
         const { files } = setup({ origin: 'https://app.test/some/path', secret: 'test-secret-0123456789' });
@@ -714,7 +1280,7 @@ describe('createFiles() absolute URLs', () => {
             new RegExp(`^https://app\\.test/api/files/${secret.id}\\?t=`),
         );
         // A quarantine's purge list is absolute without a request origin.
-        expect((await files.quarantine({}, view.id))!.urls).toEqual([view.url]);
+        expect((await files.quarantine({}, view.id))!.urls).toEqual(everyUrl(view.url!));
     });
 
     it('keeps an absolute R2_PUBLIC_URL (a custom domain) as it is, and stays relative with no origin known', async () => {

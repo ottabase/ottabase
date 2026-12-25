@@ -73,8 +73,15 @@ export interface MigrationPreview {
 /** Scheduled tasks a package brings that this app has no row for: what `ensurePackageSchedules` would add. */
 async function pendingTasks(appId: string, plan: MigrationPlan): Promise<string[]> {
     const names = Object.entries(packages.cron()).flatMap(([name, job]) => (job.schedule ? [name] : []));
-    if (names.length === 0 || plan.createTables.some(({ table }) => table === 'scheduled_tasks')) return names;
-    const here = await ScheduledTask.where({ appId, name: { $in: names } });
+    const fresh = plan.createTables.some(({ table }) => table === 'scheduled_tasks');
+    // The columns its rows are found by: without one, the table has none for this app
+    const isKey = (table: string, column: string) => table === 'scheduled_tasks' && ['app_id', 'name'].includes(column);
+    const unkeyed = [...plan.addColumns, ...plan.blockedColumns].some(({ table, column }) => isKey(table, column));
+    if (names.length === 0 || fresh || unkeyed) return names;
+    // Under its old name they cannot be asked for, and they are there
+    if (plan.renameColumns.some(({ table, to }) => isKey(table, to))) return [];
+    // Only what is asked for: another column may still have its old name
+    const here = await ScheduledTask.where({ appId, name: { $in: names } }, { select: ['name'] });
     const known = new Set(here.map((task) => String(task.get('name'))));
     return names.filter((name) => !known.has(name));
 }
@@ -102,6 +109,7 @@ function changesOf(
 ): Record<string, string[]> {
     const kinds: [string, string[]][] = [
         ['tables created', details.tablesCreated],
+        ['columns renamed', details.columnsRenamed],
         ['columns added', details.columnsAdded],
         ['columns dropped', details.columnsDropped],
         // A new table brings its own: only an index on a table that was there is a change to tell
@@ -177,6 +185,7 @@ export async function handleOttaormInit(context: OttaormInitContext): Promise<Re
         // Indexes a package's migration dropped on purpose (org-mode blog slugs); autoInit's
         // ensure step would otherwise re-create them on every run.
         suppressIndexes: packages.suppressIndexes(),
+        renameMap: packages.renameMap(),
     };
     const store = env.OBCF_KV
         ? createKvInstallStore(env.OBCF_KV, `${ottabaseConfig.storage.prefix}:packages:`)

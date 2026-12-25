@@ -154,6 +154,16 @@ describe('actionsColumn', () => {
         expect(col.enableHiding).toBe(false);
     });
 
+    it('puts its header at the right, where its buttons are', () => {
+        const col = actionsColumn<TestItem>([{ label: 'Edit', onClick: vi.fn() }], { header: 'Actions' });
+        function WithActions() {
+            const { table } = useDataTable<TestItem>({ data: TEST_DATA.slice(0, 1), columns: [col] });
+            return <DataTable table={table} />;
+        }
+        render(<WithActions />);
+        expect(screen.getByRole('columnheader', { name: 'Actions' })).toHaveClass('text-right');
+    });
+
     it('supports custom id and header', () => {
         const col = actionsColumn<TestItem>([], { id: 'my-actions', header: 'Actions' });
         expect(col.id).toBe('my-actions');
@@ -426,6 +436,25 @@ describe('DataTable component', () => {
         render(<TestTable columnDefs={[{ key: 'name', header: 'Name', width: '240px' }]} />);
 
         expect(screen.getByText('Name').closest('th')?.style.width).toBe('240px');
+    });
+
+    it.each([true, false])('lines each header up with its cells (sortable: %s)', (sortable) => {
+        const alignments = [undefined, 'left', 'center', 'right'] as const;
+        const columns = createColumns<TestItem>(
+            alignments.map((align, i) => ({ key: 'name', id: `c${i}`, header: `H${i}`, sortable, align })),
+        ).map((column, i) => ({ ...column, id: `c${i}`, enableHiding: sortable }));
+        function Aligned() {
+            const { table } = useDataTable<TestItem>({ data: TEST_DATA.slice(0, 1), columns });
+            return <DataTable table={table} />;
+        }
+        render(<Aligned />);
+        const headers = screen.getAllByRole('columnheader');
+        // A `<th>` is centered unless told otherwise, so every one needs its own class.
+        ['text-left', 'text-left', 'text-center', 'text-right'].forEach((expected, i) => {
+            expect(headers[i]).toHaveClass(expected);
+            // A block or flex box would fill the cell and ignore that class.
+            expect(screen.getByText(`H${i}`)).toHaveClass('inline-flex');
+        });
     });
 
     it('renders data rows', () => {

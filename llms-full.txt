@@ -948,7 +948,7 @@ classDiagram
 ```
 
 **Relationship methods** (protected, used inside model classes): `belongsTo()`, `hasMany()`, `hasOne()`,
-`belongsToMany()`. These use dynamic imports to avoid circular dependencies.
+`belongsToMany()`. Import the related model at the top, or inside the method when it imports this one back.
 
 **Additional static methods**: `withTrashed()`, `onlyTrashed()`, `forceDelete()`, `restore()`, `isUnique()`,
 `searchPaginate()`, `batch()`, `loadAll()`, `validate()`, `getFields()`.
@@ -1266,7 +1266,7 @@ Use this as the default decision tree when shipping new work.
     - Reads: `useApiQuery` / `createModelHooks` / `useEntityQuery`. Writes: `useApiMutation` or a model mutation hook.
     - Do not add retry, backoff, or request deduplication yourself — the cache owns all three. See "Client Data Layer".
 7. **Docs + tests are required**
-    - Every new feature must create/update its respective `README.MD` and include/update tests.
+    - Every new feature must create/update its respective `README.md` and include/update tests.
 
 ### If adding a new package
 
@@ -1311,7 +1311,7 @@ Use this as the default decision tree when shipping new work.
     - Use `"lint": "eslint src"`. Do NOT add a package-local `eslint.config.*` — it shadows the root config and drops
       every framework invariant. Do NOT pass `--ext` (removed in ESLint 9 flat config).
 6. **Docs + tests are required**
-    - Every new package must create/update its own `README.MD` and include/update tests.
+    - Every new package must create/update its own `README.md` and include/update tests.
 
 ### If adding a Premium Package
 
@@ -1392,8 +1392,8 @@ ottabase/
 
 ## Local Development
 
-- **OS**: Windows 11
-- **Terminal**: Command Prompt (cmd) - avoid PowerShell due to path issues
+- **OS**: Linux, macOS or Windows
+- **Terminal**: the shell you are running in. On Windows, prefer Command Prompt (cmd) to PowerShell, because of path issues
 - **Deployment (CI/CD)**: Linux / Ubuntu
 - **Runtime**: Node.js 24+
 - **Package Manager**: pnpm with workspaces
@@ -1419,7 +1419,7 @@ pnpm dev          # Vite + Wrangler dev
 - Custom methods
 
 ```typescript
-import { BaseModel } from '@ottabase/ottaorm';
+import { BaseModel, User } from '@ottabase/ottaorm';
 import { sqliteTable, text, integer } from 'drizzle-orm/sqlite-core';
 
 export const todosTable = sqliteTable('todos', {
@@ -1439,8 +1439,7 @@ export class Todo extends BaseModel {
     };
 
     async user() {
-        // Use dynamic imports to avoid circular dependencies for model relationships
-        const { User } = await import('@ottabase/ottaorm');
+        // `User` is imported at the top. Use `await import()` here only for a model that imports this one back.
         return this.belongsTo(User, 'userId');
     }
 
@@ -1512,9 +1511,9 @@ leak, not a bug report.
   role grant is not a successful signup: roll back and surface the failure rather than issuing a session for a
   half-provisioned account.
 
-### Schema Collection (3 Sources)
+### Schema Collection
 
-Tables are collected from 3 sources for auto-migrations. `getAllSchemas()` in `ottabase/db/schemas-helper.ts` combines:
+Tables are collected from 2 sources for auto-migrations. `getAllSchemas()` in `ottabase/db/schemas-helper.ts` combines:
 
 1. **CORE** — from @ottabase/ottaorm (users, auth tables, etc.)
 2. **PACKAGES** — `packages.tables()`, every manifest in `ottabase/packages.ts`. The app's own tables are a package too
@@ -1546,14 +1545,15 @@ This can also be called from the bootstrap process for new tenants and from Admi
 - Create new tables
 - Add columns to existing tables
 - New NOT NULL columns need DEFAULT values
-- Cannot rename/drop columns (use custom migration)
+- Rename a column: rename it in the model and add it to its package's `renameMap`, or its data is lost
+- Drop a column: only with `allowDestructive`, which deletes its data
 
 ### Client Hooks
 
 TanStack Query hooks generated from models:
 
 ```typescript
-// ottabase/hooks/useTodo.ts
+// src/ottabase/hooks/useTodo.ts
 import { createModelHooks } from '@ottabase/ottaorm/client';
 
 export const {
@@ -1896,7 +1896,7 @@ descriptor.
 // ottabase/db/schema.ts
 export { myTable } from '@ottabase/mypackage/schema';
 
-// ottabase/hooks/useMyModel.ts
+// src/ottabase/hooks/useMyModel.ts
 export const { useList, useCreate, useUpdate, useDelete } = createModelHooks({ entityName: 'mytable' });
 ```
 
@@ -2091,7 +2091,7 @@ pnpm storybook
 
 ## VS Code
 
-Install recommended extensions in `.vscode/extensions.json` for Prettier format-on-save.
+Install the Prettier extension and turn on format-on-save.
 
 ### IMPORTANT NOTES FOR CODING AGENTS
 
@@ -2105,8 +2105,8 @@ Install recommended extensions in `.vscode/extensions.json` for Prettier format-
   review. If you find something that is wrong, add a comment in the code and also update the documentation to reflect
   the correct information.
 - Add comments in code snippets to explain what they do, especially for complex logic.
-- **Create/Edit README.MD and Tests** - whenever you make changes to the codebase, update the appropriate README.MD and
-  tests accordingly. Keep `README.MD` concise and focused on the task at hand, with examples. Do not add Possible Issues
+- **Create/Edit README.md and Tests** - whenever you make changes to the codebase, update the appropriate README.md and
+  tests accordingly. Keep `README.md` concise and focused on the task at hand, with examples. Do not add Possible Issues
   or Troubleshooting sections unless they are directly relevant to the task.
 - Use consistent formatting and indentation in code snippets (check `.prettierrc` — 4 spaces, single quotes, LF).
 - When adding new packages, ensure they follow the same structure and conventions as existing ones for consistency.
@@ -2168,7 +2168,7 @@ Install recommended extensions in `.vscode/extensions.json` for Prettier format-
 
 ### Starting the dev servers
 
-The `pnpm dev` command (or `node dev.js --noopen`) starts both Vite (port 3003) and Wrangler (port 3004) in parallel.
+The `pnpm dev` command (or `pnpm dev --no-open`) starts both Vite (port 3003) and Wrangler (port 3004) in parallel.
 Key caveats for Cloud agents:
 
 1. **Wrangler needs a `dist/` directory** in `apps/otta-web/`. If it doesn't exist (first run, or after `pnpm clean`),
@@ -7267,6 +7267,21 @@ Do this after changing a name, a picture, a role or a membership. For a change t
 | `revokeAllUserSessions(userId, env)`        | All of them, and sign-ins waiting for a second factor. Use it after a password change |
 | `purgeUserSessions(userId, env)`            | All of them, and deletes the records. Use it when you erase an account                |
 
+### When KV refuses a write
+
+Every sign-in, sign-up and sign-out takes one KV write, and so do profile edits, caches and queue records. Workers Free
+allows 1,000 a day for the whole account, reset at 00:00 UTC.
+
+- A sign-in that cannot be stored answers 503 `SIGN_IN_UNAVAILABLE` with a message for the sign-in page. OAuth and magic
+  links go back there with `?notice=auth.sign-in-unavailable`. `completeSignIn` and `createSessionCookieForUser` throw
+  `SignInUnavailableError`, for routes that call them.
+- A sign-out still clears the cookie, answers `{ success: true, revoked: false }` and logs
+  `auth_sign_out_revoke_failed`. That browser is signed out. A copy of the cookie, if somebody has one, may work until
+  the session expires.
+
+To keep writes for sign-ins, bind `OBCF_RATE_LIMITER` (without it the limiter counts in KV), turn Turnstile on and
+require a verified address. Use Workers Paid for an app people depend on: writes are billed there, not refused.
+
 ### Show a person their sessions
 
 ```typescript
@@ -11847,6 +11862,7 @@ throws, the sign-in fails.
 | `tables`          | Creates them. Every name must end in `Table`                                      |
 | `migrations`      | Runs them after the tables                                                        |
 | `suppressIndexes` | Does not create the indexes named here                                            |
+| `renameMap`       | Renames columns and keeps the data ([how](../ottaorm/README.md#rename-a-column))  |
 | `models`          | Registers them with [OttaORM](../ottaorm/README.md)                               |
 | `policies`        | Registers these row-level security rules                                          |
 | `files`           | Lets the files service store these kinds                                          |
@@ -11886,8 +11902,8 @@ In the browser, `installedPackages`, `packageAdminPages`, `packageRoutes` and `p
 - `definePackage` refuses a bad key, a table name without `Table`, a scheduled handler without a description, and a path
   without a leading slash.
 - The app does not start when two packages share a key, a table name, a scheduled handler, a queue job, a file purpose
-  or a page address, or answer the same request. The message names the clash. The addresses of admin pages are not
-  compared.
+  or a page address, answer the same request, or give one column two new names. The message names the clash. The
+  addresses of admin pages are not compared.
 - There is no switch to turn a package off while the app runs. Take its line out and deploy.
 - Nothing runs when you take a package out. Only [premium packages](../premium/README.md) have an `onUninstall`, for
   your own code to call.
@@ -15839,8 +15855,8 @@ nothing left to do. After ten seconds of waiting it gets a 409 with the code `MI
 | New table, composite key, unique constraint | Automatic                                                        |
 | New column                                  | Automatic, if it is nullable or has a `.default()`               |
 | New index, also on an old table             | Automatic                                                        |
+| Renamed column                              | Automatic, once you [declare it](#rename-a-column)               |
 | Removed column                              | A destructive run. Until then the result lists it under `errors` |
-| Renamed column                              | A custom migration                                               |
 | Changed type                                | A custom migration. A type change is not detected                |
 | New rows, corrected values                  | A custom migration                                               |
 
@@ -15850,19 +15866,61 @@ default the column is skipped with a warning in the log.
 ### See it first
 
 Send `{ "dryRun": true }` and nothing is changed. The same planning code answers with `plan`: the tables to create, the
-columns and indexes to add, the custom migrations to run, and what stays as it is and why. `pending` lists the tasks and
-package steps that come after the tables. It needs the same permission as a real run. Admin > Infrastructure >
-Migrations shows this answer when it opens.
+columns to rename, the columns and indexes to add, the custom migrations to run, and what stays as it is and why. A
+rename that cannot be right is under `problems`. `pending` lists the tasks and package steps that come after the tables.
+It needs the same permission as a real run. Admin > Infrastructure > Migrations shows this answer when it opens.
+
+### Rename a column
+
+A run cannot tell a renamed column from a removed one and a new one. Rename it in the model, and in the same change say
+so in the `renameMap` of the package that owns the table. The names are the ones in the database, and a change of case
+counts as a rename.
+
+```typescript
+export const appPackage = definePackage({
+    // ...
+    renameMap: { projects: { body: 'content' } },
+});
+```
+
+The next run renames the column in place, with its data, its constraints and its indexes. It does not have to be a
+destructive run. The type, `NOT NULL` and the default stay what they were. The result names it in `columnsRenamed`. Keep
+the entry until every database has had a run. A new database ignores it.
+
+- **A run came before the entry**, so both columns exist. The next one copies the old values, once, into the rows whose
+  new column is empty or at its default, and keeps the old column. A new value that happens to be the default is
+  overwritten too. Look at the rows before the next destructive run, which deletes the old column.
+- **The entry cannot be right**: the table or the new name is not in the code, or the table lacks the old name and has a
+  column nobody knows. That is an error, and no run deletes anything until you correct it.
+- **The values change on the way.** Write a custom migration that copies them instead. It has to check that the old
+  column is there, because a new database never had it, and which rows are still empty. A new column with a default
+  starts at that default, not at `NULL` (here `''`).
+
+```typescript
+{
+    name: '0003_projects_body_to_content',
+    up: async (db) => {
+        const { results } = await db.executeRaw('PRAGMA table_info("projects")');
+        if (!results.some((column: { name: string }) => column.name === 'body')) return;
+        await db.executeRaw("UPDATE projects SET content = trim(body) WHERE content IS NULL OR content = ''");
+    },
+}
+```
 
 ### Drop a column
 
-Send `{ "allowDestructive": true }` in the body, or set `MIGRATION_ALLOW_DESTRUCTIVE=true`. OttaORM then builds a new
-table, copies the columns that remain, and swaps it in, keeping keys, constraints and indexes. Take a backup first.
+Send `{ "allowDestructive": true }` in the body, or set `MIGRATION_ALLOW_DESTRUCTIVE=true`. This deletes **every**
+column the models no longer have, with its data, so declare your renames and take a backup first. OttaORM builds a new
+table, copies the columns that remain, and swaps it in, keeping keys, constraints, indexes and triggers. An index or a
+trigger that names a deleted column goes with it. The result names what was deleted in `columnsDropped`.
+
+It happens last, after the renames, the new columns and the custom migrations. If a step before it failed, nothing is
+deleted, because the data may still be in the old column.
 
 ### Write a custom migration
 
-Add it to `ottabase/migrations/index.ts`, or to a package's `migrations`. Each one runs once, after the tables are up to
-date, and is remembered by name in `_ottabase_migrations`.
+Add it to `ottabase/migrations/index.ts`, or to a package's `migrations`. Each one runs once, after columns are renamed
+and added and before any is deleted, and is remembered by name in `_ottabase_migrations`.
 
 ```typescript
 import type { Migration } from '@ottabase/ottaorm';
@@ -15877,6 +15935,11 @@ const appMigrations: Migration[] = [
 ];
 ```
 
+- It still sees the columns that are about to go. If one of them is `NOT NULL` without a default, a migration that
+  inserts into the table has to drop that column first.
+- If it names a column that was renamed since, it has to check that the old name is still there. Otherwise it fails
+  where it has not run yet, on a new database for one.
+
 If a migration only creates indexes or constraints, and can run twice, name its tables in `affectedTables`. It then runs
 again after a destructive run has rebuilt one of them. The
 [migrations guide](../../apps/otta-web/ottabase/migrations/README.md) has more examples.
@@ -15887,8 +15950,8 @@ again after a destructive run has rebuilt one of them. The
 `planInit` takes the same object and returns a `MigrationPlan` without writing anything. If two processes could migrate
 at once, wrap the call: `withMigrationLease(driver, () => autoInit(config))`.
 
-`schema` is an object of tables. `renameMap` (`{ projects: { old_name: 'new_name' } }`) copies a column under its new
-name during a destructive run. The route does not take it, so a rename needs your own call or a custom migration.
+`schema` is an object of tables. `renameMap` is the one from [Rename a column](#rename-a-column): the route passes on
+what the packages declare, and your own call passes `packages.renameMap()`.
 
 ## Show a model in CrudHub
 
@@ -16832,7 +16895,12 @@ A signed address is a `GET` with `?t=`, and works for anyone who has it. A perso
 
 `quarantine()` stops a file at once without deleting it. A public file moves to the private bucket, but copies may still
 be in Cloudflare's cache. With `CLOUDFLARE_FILES_ZONE_ID` and `CLOUDFLARE_PURGE_API_TOKEN` set, those are removed too.
-Otherwise the answer has `purge: 'manual'` and the `urls` you have to purge by hand.
+Otherwise the answer has `purge: 'manual'` and the `urls` you have to purge by hand, and `files_purge_needed` is logged.
+The list names every size the file could have, so some may never have existed.
+
+`restore()` copies the file back and keeps the private copies until it is deleted. If it fails halfway, it hides the
+file again and throws. Call it or `quarantine()` again after `files_restore_undo_failed` in the log. On a file that is
+already `ready` it brings back public copies that are missing.
 
 ## The uploader
 

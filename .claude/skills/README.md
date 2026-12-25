@@ -17,7 +17,7 @@ All 14 skills from design principle #26 are authored, plus `ottabase-update` for
 
 | Skill                   | Covers                                                                                                                                                           |
 | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ottabase-create-model` | Add an OttaORM fat model + all the registration steps (schema, schemas-helper, db-utils, migrations)                                                             |
+| `ottabase-create-model` | Add an OttaORM fat model + all the registration steps (schema, package manifest, RLS, migrations)                                                                |
 | `ottabase-crud`         | Generic CRUD: OttaORM route + `createModelHooks` + `ModelCrud`/`createModelConfig`                                                                               |
 | `ottabase-form`         | Model-driven forms (`createModelConfig` → `ModelForm`) + custom forms via @ottabase/ui primitives                                                                |
 | `ottabase-rbac`         | Permission checks + RLS security-context provenance + fail-closed rules + making changes take effect live                                                        |

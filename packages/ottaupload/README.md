@@ -200,7 +200,12 @@ A signed address is a `GET` with `?t=`, and works for anyone who has it. A perso
 
 `quarantine()` stops a file at once without deleting it. A public file moves to the private bucket, but copies may still
 be in Cloudflare's cache. With `CLOUDFLARE_FILES_ZONE_ID` and `CLOUDFLARE_PURGE_API_TOKEN` set, those are removed too.
-Otherwise the answer has `purge: 'manual'` and the `urls` you have to purge by hand.
+Otherwise the answer has `purge: 'manual'` and the `urls` you have to purge by hand, and `files_purge_needed` is logged.
+The list names every size the file could have, so some may never have existed.
+
+`restore()` copies the file back and keeps the private copies until it is deleted. If it fails halfway, it hides the
+file again and throws. Call it or `quarantine()` again after `files_restore_undo_failed` in the log. On a file that is
+already `ready` it brings back public copies that are missing.
 
 ## The uploader
 

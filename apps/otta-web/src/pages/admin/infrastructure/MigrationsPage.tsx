@@ -37,6 +37,7 @@ import {
     missingIndexes,
     planSql,
     planTitle,
+    renamedWords,
     runLabel,
     stepsOf,
     tablesLine,
@@ -125,7 +126,8 @@ export function MigrationStatusPage() {
     const carryOut = async () => {
         const answer = (await ask('run', {
             ...(secret && { secret }),
-            ...(drop && { allowDestructive: true }),
+            // Only for a plan that showed what goes, and was confirmed
+            ...(drop && deletes && { allowDestructive: true }),
         })) as MigrationRun | null;
         if (!answer) return;
         setRun(answer);
@@ -158,7 +160,11 @@ export function MigrationStatusPage() {
     const label = runLabel(steps);
     const failures = run?.failures ?? [];
     const changed = Object.entries(run?.changes ?? {});
-    const settled = steps.length === 0 && (plan?.blockedColumns.length ?? 0) === 0;
+    const problems = (plan?.problems ?? []).map(({ message }) => message);
+    const blocked = (plan?.blockedColumns.length ?? 0) + (plan?.blockedIndexes.length ?? 0) > 0;
+    const settled = steps.length === 0 && !blocked && problems.length === 0;
+    // A run says the problems again, among what failed
+    const complaints = [...new Set([...failures, ...problems])];
 
     const start = () => {
         if (!deletes) return void carryOut();
@@ -193,7 +199,10 @@ export function MigrationStatusPage() {
                     title: planTitle(preview),
                     tone: steps.length > 0 ? 'warn' : settled ? undefined : 'bad',
                     drawn: settled,
-                    text: plan && tablesLine(plan),
+                    text:
+                        problems.length > 0
+                            ? 'What is wrong with the renames is below. Until it is right, no run deletes anything.'
+                            : plan && tablesLine(plan),
                 }
               : { title: 'Comparing the tables' };
 
@@ -317,15 +326,15 @@ export function MigrationStatusPage() {
                     {refusal.notes.length > 0 && <AlertDescription>{refusal.notes.join(' ')}</AlertDescription>}
                 </Alert>
             )}
-            {failures.length > 0 && (
+            {complaints.length > 0 && (
                 <div
                     data-brand-scope="terminal"
                     role="alert"
                     className="overflow-x-auto rounded-xl border bg-background p-4 font-mono text-[0.8125rem] leading-relaxed text-destructive-text"
                 >
-                    {failures.map((failure) => (
-                        <p key={failure} className="break-words">
-                            {failure}
+                    {complaints.map((complaint) => (
+                        <p key={complaint} className="break-words">
+                            {complaint}
                         </p>
                     ))}
                 </div>
@@ -337,7 +346,11 @@ export function MigrationStatusPage() {
                         {changed.map(([kind, names]) => (
                             <DiffRow key={kind} label={kind.charAt(0).toUpperCase() + kind.slice(1)}>
                                 {names.map((name) => (
-                                    <DiffLine key={name} mark="done" name={name} />
+                                    <DiffLine
+                                        key={name}
+                                        mark="done"
+                                        {...(kind === 'columns renamed' ? renamedWords(name) : { name })}
+                                    />
                                 ))}
                             </DiffRow>
                         ))}
@@ -345,7 +358,7 @@ export function MigrationStatusPage() {
                 </PageSection>
             )}
 
-            {preview && !locked && (steps.length > 0 || !settled) && (
+            {preview && !locked && (steps.length > 0 || blocked) && (
                 <Difference preview={preview} groups={groups} aimed={aimed} onAim={setAimed} />
             )}
 
@@ -366,11 +379,16 @@ export function MigrationStatusPage() {
                                 )),
                             )}
                         </ul>
+                        <p className="text-sm leading-relaxed text-muted-foreground">
+                            Was one of them renamed? Name it in{' '}
+                            <code className="font-mono text-[0.875em]">renameMap</code> in its package first, and the
+                            next run moves its data to the new column. Once it is deleted, that data is gone.
+                        </p>
                         {preview.destructive.always ? (
                             <p className="text-sm leading-relaxed text-destructive-text">
                                 This server lets every run delete (
-                                <code className="font-mono text-[0.875em]">MIGRATION_ALLOW_DESTRUCTIVE</code>), so the
-                                next one will.
+                                <code className="font-mono text-[0.875em]">MIGRATION_ALLOW_DESTRUCTIVE</code>)
+                                {deletes && ', so the next one will'}.
                             </p>
                         ) : (
                             <div
@@ -403,6 +421,13 @@ export function MigrationStatusPage() {
                                     </p>
                                 </div>
                             </div>
+                        )}
+                        {preview.destructive.allowed && plan.rebuildTables.length < plan.leftoverColumns.length && (
+                            <p className="text-sm leading-relaxed text-muted-foreground">
+                                {problems.length > 0
+                                    ? 'Nothing goes in the next run: the renames have to be right first.'
+                                    : 'A table whose column is copied loses nothing in the same run, so that you can look at the rows first.'}
+                            </p>
                         )}
                     </div>
                 </PageSection>
@@ -466,7 +491,8 @@ export function MigrationStatusPage() {
                         <Link to="/admin/infrastructure/vault" className="link-line font-medium text-foreground">
                             Vault
                         </Link>{' '}
-                        is the only way back.
+                        is the only way back. A column that was only renamed belongs in{' '}
+                        <code className="font-mono text-[0.875em]">renameMap</code> instead.
                     </>
                 }
                 confirmLabel={label}
@@ -487,16 +513,17 @@ export function MigrationStatusPage() {
 
 /** The tables the last run touched, from the names it reported: "posts", or "posts.subtitle". */
 function doneTables(run: MigrationRun | null): ReadonlySet<string> {
-    const kinds = ['tables created', 'columns added', 'columns dropped', 'indexes created'];
+    const kinds = ['tables created', 'columns renamed', 'columns added', 'columns dropped', 'indexes created'];
     return new Set(kinds.flatMap((kind) => run?.changes[kind] ?? []).map((name) => name.split('.')[0]));
 }
 
-type TableState = 'here' | 'missing' | 'short' | 'cut' | 'done';
+type TableState = 'here' | 'missing' | 'short' | 'old' | 'wrong' | 'cut' | 'done';
 
 /**
  * The database as one line: a piece of it for each table, a wider gap between owners. A table that is missing is a break
- * in the line, one that lacks a column stands up, one about to lose one stands up red, and what the last run did is green. Pointing at a piece names it,
- * pressing it opens the table. The list below says the same in words.
+ * in the line, one that lacks a column or has one under its old name stands up, one about to lose one stands up red, as
+ * does one whose rename cannot be right, and what the last run did is green. Pointing at a piece names it, pressing it
+ * opens the table. The list below says the same in words.
  */
 function TableLine({
     groups,
@@ -518,10 +545,14 @@ function TableLine({
         [...plan.addColumns, ...plan.blockedColumns, ...missingIndexes(plan)].filter((entry) => entry.table === table)
             .length;
     const cut = new Set(plan.rebuildTables.map(({ table }) => table));
+    const wrong = new Set(plan.problems.map(({ table }) => table));
+    const old = new Set(plan.renameColumns.map(({ table }) => table));
     const stateOf = (table: string): TableState => {
         if (missing.has(table)) return 'missing';
         if (cut.has(table)) return 'cut';
+        if (wrong.has(table)) return 'wrong';
         if (lacks(table) > 0) return 'short';
+        if (old.has(table)) return 'old';
         return done.has(table) ? 'done' : 'here';
     };
     const owner = aimed && groups.find((group) => group.tables.includes(aimed));
@@ -530,6 +561,8 @@ function TableLine({
         done: 'just put right',
         missing: 'not here yet',
         cut: 'about to lose a column',
+        wrong: 'its rename needs a look',
+        old: 'a column still has its old name',
         short: aimed ? `${some(lacks(aimed), 'part')} missing` : '',
     };
     let nth = 0;
@@ -563,8 +596,8 @@ function TableLine({
                                             'block w-full origin-left rounded-[2px] transition-[height,background-color] duration-normal ease-theme motion-safe:animate-in motion-safe:fade-in fill-mode-backwards',
                                             state === 'here' && 'h-[3px] bg-input',
                                             state === 'done' && 'h-[3px] bg-primary',
-                                            state === 'short' && 'h-5 bg-warning',
-                                            state === 'cut' && 'h-5 bg-destructive',
+                                            (state === 'short' || state === 'old') && 'h-5 bg-warning',
+                                            (state === 'cut' || state === 'wrong') && 'h-5 bg-destructive',
                                             state === 'missing' && 'h-5 border border-dashed border-warning',
                                             aimed === table && 'h-full',
                                             aimed === table && state === 'here' && 'bg-foreground',
@@ -606,9 +639,14 @@ function Difference({
     const { plan, pending } = preview;
     const indexes = missingIndexes(plan);
     const tables = plan.tables.filter((table) =>
-        [plan.addColumns, plan.blockedColumns, plan.rebuildTables, indexes].some((list) =>
-            list.some((entry) => entry.table === table),
-        ),
+        [
+            plan.renameColumns,
+            plan.addColumns,
+            plan.blockedColumns,
+            plan.blockedIndexes,
+            plan.rebuildTables,
+            indexes,
+        ].some((list) => list.some((entry) => entry.table === table)),
     );
     const sql = planSql(plan);
     const statements = sql ? sql.split(';\n').length : 0;
@@ -648,6 +686,28 @@ function Difference({
                         note={ownerOf(table)}
                         {...row(table)}
                     >
+                        {plan.renameColumns
+                            .filter((entry) => entry.table === table)
+                            .map(({ from, to, copy }) => (
+                                <DiffLine
+                                    key={from}
+                                    mark={copy ? 'copy' : 'rename'}
+                                    name={from}
+                                    detail={
+                                        copy ? (
+                                            <>
+                                                is copied to <code className="font-mono text-foreground">{to}</code>,
+                                                into the rows where that is still empty. The old column stays for now.
+                                            </>
+                                        ) : (
+                                            <>
+                                                becomes <code className="font-mono text-foreground">{to}</code>, with
+                                                its data
+                                            </>
+                                        )
+                                    }
+                                />
+                            ))}
                         {plan.addColumns
                             .filter((entry) => entry.table === table)
                             .map(({ column, sql: statement }) => (
@@ -660,9 +720,12 @@ function Difference({
                             ))}
                         {plan.rebuildTables
                             .filter((entry) => entry.table === table)
-                            .flatMap(({ dropped }) => dropped)
-                            .map((column) => (
-                                <DiffLine key={column} mark="drop" name={column} detail="deleted, with what is in it" />
+                            .flatMap(({ dropped, lost }) => [
+                                ...dropped.map((name) => ({ name, detail: 'deleted, with what is in it' })),
+                                ...lost.map((name) => ({ name, detail: 'names a deleted column, so it goes too' })),
+                            ])
+                            .map((line) => (
+                                <DiffLine key={line.name} mark="drop" {...line} />
                             ))}
                         {plan.blockedColumns
                             .filter((entry) => entry.table === table)
@@ -678,6 +741,16 @@ function Difference({
                             .filter((entry) => entry.table === table)
                             .map(({ index }) => (
                                 <DiffLine key={index} mark="add" name={index} detail="index" />
+                            ))}
+                        {plan.blockedIndexes
+                            .filter((entry) => entry.table === table)
+                            .map(({ index, missing }) => (
+                                <DiffLine
+                                    key={index}
+                                    mark="blocked"
+                                    name={index}
+                                    detail={`index on ${listed(missing)}, which is not there`}
+                                />
                             ))}
                     </DiffRow>
                 ))}
@@ -760,6 +833,8 @@ function DiffRow({
 
 const MARKS = {
     add: { sign: '+', word: 'Add', className: 'text-success-text' },
+    rename: { sign: '→', word: 'Rename', className: 'text-foreground' },
+    copy: { sign: '→', word: 'Copy', className: 'text-foreground' },
     drop: { sign: '−', word: 'Delete', className: 'text-destructive-text' },
     blocked: { sign: '!', word: 'Cannot add', className: 'text-destructive-text' },
     done: { sign: null, word: 'Done', className: 'text-success-text' },

@@ -230,7 +230,7 @@ describe('/api/files', () => {
             expect(res.status).toBe(200);
             const body = (await res.json()) as { file: { status: string }; purge: string; urls: string[] };
             expect(body).toMatchObject({ file: { status: 'quarantined' }, purge: 'manual' });
-            expect(body.urls).toEqual([`https://app.test/api/files/public/${file.storageKey}`]);
+            expect(body.urls).toContain(`https://app.test/api/files/public/${file.storageKey}`);
             expect(world.public.has(file.storageKey)).toBe(false);
             expect(world.private.has(file.storageKey)).toBe(true);
             expect((await handleFilesPublic(ctx('GET', '/x'), file.storageKey)).status).toBe(404);

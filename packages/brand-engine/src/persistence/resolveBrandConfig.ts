@@ -6,6 +6,7 @@
 import { UNNAMED_BRAND } from '../defaults';
 import type { D1Database, KVNamespace } from '@cloudflare/workers-types';
 import { resolveRouteForPath } from '@ottabase/ottalayout';
+import { redactErrorForLog } from '@ottabase/utils/http-errors';
 import type { ResolvedBrandTheme } from '../resolver';
 import { deepMerge } from '../resolver';
 import { BrandKit } from './BrandKit.model';
@@ -30,10 +31,11 @@ export interface ResolveBrandConfigOptions {
     /**
      * Skip the cache READ, forcing a fresh D1 load (e.g. right after an
      * invalidation, where KV's eventual consistency could still serve stale
-     * data). The freshly loaded result is always written back to cache
-     * afterward — there is no "resolve but don't cache" mode.
+     * data). The freshly loaded result is written back to the cache.
      */
     skipCacheRead?: boolean;
+    /** Leave the cache as it is. For a brand that a form anyone can send asks for: KV writes are counted by the day. */
+    skipCacheWrite?: boolean;
 }
 
 /** Full resolution data – all route mappings + all brand kits (both modes). Client resolves path locally. */
@@ -174,7 +176,13 @@ export async function resolveFullBrandConfig(
     // forced this fresh load — so callers that intentionally bypassed a
     // possibly-stale read (e.g. warmBrandCache after invalidation) actually
     // leave the cache warm instead of a no-op.
-    await cache.setResolutionData(appId, 'all', cacheData);
+    if (opts.skipCacheWrite) return fullConfig;
+    try {
+        await cache.setResolutionData(appId, 'all', cacheData);
+    } catch (error) {
+        // KV can refuse a write (Workers Free counts them by the day). The brand is loaded, so it is shown.
+        console.warn(JSON.stringify({ event: 'brand_cache_write_failed', error: redactErrorForLog(error) }));
+    }
     return fullConfig;
 }
 

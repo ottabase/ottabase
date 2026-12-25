@@ -5,6 +5,7 @@ import {
     missingIndexes,
     planSql,
     planTitle,
+    renamedWords,
     runLabel,
     stepsOf,
     tablesLine,
@@ -20,13 +21,17 @@ const preview = (
         tables: ['posts', 'tags', 'todos'],
         otherTables: [],
         createTables: [],
+        renameColumns: [],
         addColumns: [],
         createIndexes: [],
+        dropIndexes: [],
         runMigrations: [],
         doneMigrations: [],
         blockedColumns: [],
+        blockedIndexes: [],
         leftoverColumns: [],
         rebuildTables: [],
+        problems: [],
         ...plan,
     },
     pending: { tasks: [], packages: [], ...pending },
@@ -39,6 +44,14 @@ const column = (name: string) => ({
     type: 'text',
     sql: `ALTER TABLE "posts" ADD COLUMN "${name}" text DEFAULT '' NOT NULL`,
 });
+const rename = (from: string, copy = false) => ({
+    table: 'posts',
+    from,
+    to: 'content',
+    copy,
+    sql: [copy ? 'UPDATE posts' : 'ALTER TABLE posts RENAME'],
+});
+const drop = { table: 'todos', dropped: ['mood'], lost: [], sql: ['DROP TABLE x'] };
 const words = (answer: MigrationPreview) => [planTitle(answer), runLabel(stepsOf(answer))];
 
 describe('what the Migrations page says', () => {
@@ -59,15 +72,65 @@ describe('what the Migrations page says', () => {
     });
 
     it('says delete when it deletes, and never calls a column nobody can add a match', () => {
-        const drop = preview({ rebuildTables: [{ table: 'todos', dropped: ['mood'], sql: ['DROP TABLE x'] }] });
-        expect(words(drop)).toEqual(['One column is left over', 'Delete 1 column']);
-        expect(stepsOf(drop)[0].deletes).toBe(true);
+        const deleting = preview({ rebuildTables: [drop] });
+        expect(words(deleting)).toEqual(['One column is left over', 'Delete 1 column']);
+        expect(stepsOf(deleting)[0].deletes).toBe(true);
         expect(planTitle(preview({ blockedColumns: [{ table: 'posts', column: 'slug', type: 'text' }] }))).toBe(
             'One column cannot be added',
         );
         expect(planTitle(preview({ leftoverColumns: [{ table: 'todos', columns: ['mood'] }] }))).toBe(
             'Nothing is missing',
         );
+    });
+
+    it('names a rename for what it is, and one that cannot be right before anything else', () => {
+        expect(words(preview({ renameColumns: [rename('body')] }))).toEqual([
+            'One column still has its old name',
+            'Rename 1 column',
+        ]);
+        expect(words(preview({ renameColumns: [rename('body', true)] }))).toEqual([
+            'One column is not copied yet',
+            'Copy 1 column',
+        ]);
+        const wrong = { problems: [{ table: 'posts', message: 'Failed to rename columns on posts: no' }] };
+        expect(words(preview({ ...wrong, leftoverColumns: [{ table: 'posts', columns: ['body'] }] }))).toEqual([
+            'One rename needs a look',
+            'Run migrations',
+        ]);
+    });
+
+    it('says what a run did to a renamed column', () => {
+        expect(renamedWords('notes.body -> content')).toEqual({
+            name: 'notes.body',
+            detail: 'is now content, with its data',
+        });
+        expect(renamedWords('notes.body -> content (copied, old column kept)')).toEqual({
+            name: 'notes.body',
+            detail: 'was copied to content, and the old column is still there',
+        });
+    });
+
+    it('goes in the order of the run: a column is deleted after everything that may move its data', () => {
+        const all = preview({
+            renameColumns: [rename('body')],
+            addColumns: [column('a')],
+            createIndexes: [
+                { table: 'posts', index: 'posts_ux', sql: 'CREATE INDEX b' },
+                { table: 'todos', index: 'todos_ux', sql: 'CREATE INDEX c' },
+            ],
+            dropIndexes: [{ table: 'posts', index: 'posts_ux', sql: 'DROP INDEX b' }],
+            runMigrations: ['x'],
+            rebuildTables: [{ ...drop, sql: ['DROP TABLE x', 'CREATE INDEX c'] }],
+        });
+        expect(stepsOf(all).map(({ act }) => act.split(' ')[0])).toEqual(['rename', 'add', 'create', 'run', 'delete']);
+        expect(planSql(all.plan).split(';\n')).toEqual([
+            'DROP INDEX b',
+            'ALTER TABLE posts RENAME',
+            column('a').sql,
+            'CREATE INDEX b',
+            'DROP TABLE x',
+            'CREATE INDEX c;',
+        ]);
     });
 
     it('counts an index only where the table was there before it', () => {

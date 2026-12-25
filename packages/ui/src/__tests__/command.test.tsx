@@ -46,3 +46,27 @@ describe('<Command> scrolling', () => {
         expect(scrollIntoView).toHaveBeenCalled();
     });
 });
+
+describe('<CommandItem> disabled styles', () => {
+    // jsdom loads no stylesheet, so this asks what the browser asks: does the attribute that a
+    // `data-[...]:` class names match this element?
+    const dimmedAndInert = (item: HTMLElement) =>
+        ['pointer-events-none', 'opacity-50'].map((utility) => {
+            const match = new RegExp(`(?:^| )data-\\[([^\\]]+)\\]:${utility}(?: |$)`).exec(item.className);
+            return match !== null && item.matches(`[data-${match[1]}]`);
+        });
+
+    it('apply to a disabled item only', async () => {
+        render(
+            <Command>
+                <CommandList>
+                    <CommandItem>Calendar</CommandItem>
+                    <CommandItem disabled>Calculator</CommandItem>
+                </CommandList>
+            </Command>,
+        );
+        await act(async () => {});
+        expect(dimmedAndInert(screen.getByRole('option', { name: 'Calendar' }))).toEqual([false, false]);
+        expect(dimmedAndInert(screen.getByRole('option', { name: 'Calculator' }))).toEqual([true, true]);
+    });
+});

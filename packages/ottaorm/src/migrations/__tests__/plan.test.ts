@@ -135,7 +135,7 @@ describe('planInit', () => {
 
         const { success, message, details } = await autoInit({ ...config, allowDestructive: true });
         expect(success).toBe(true);
-        expect(message).toBe('Successfully applied 2 change(s)');
+        expect(message).toBe('Successfully applied 2 change(s). Deleted columns: tags.colour');
         expect(details).toMatchObject({ tablesRebuilt: ['tags'], columnsDropped: ['tags.colour'] });
         expect(details.customMigrationsRun).toEqual(['swap']);
         expect(everything()).not.toContain('colour');

@@ -56,17 +56,24 @@ export function missingIndexes(plan: MigrationPlan): MigrationPlan['createIndexe
 const MISSING: [string, string] = ['is missing', 'are missing'];
 
 export function stepsOf({ plan, pending }: MigrationPreview): Step[] {
+    const copied = plan.renameColumns.filter(({ copy }) => copy).length;
     const dropped = plan.rebuildTables.reduce((sum, table) => sum + table.dropped.length, 0);
     return [
         ...step(plan.createTables.length, { act: 'create', one: 'table', is: MISSING }),
+        ...step(plan.renameColumns.length - copied, {
+            act: 'rename',
+            one: 'column',
+            is: ['still has its old name', 'still have their old name'],
+        }),
+        ...step(copied, { act: 'copy', one: 'column', is: ['is not copied yet', 'are not copied yet'] }),
         ...step(plan.addColumns.length, { act: 'add', one: 'column', is: MISSING }),
-        ...step(dropped, { act: 'delete', one: 'column', is: ['is left over', 'are left over'], deletes: true }),
         ...step(missingIndexes(plan).length, { act: 'create', one: 'index', many: 'indexes', is: MISSING }),
         ...step(plan.runMigrations.length, {
             act: 'run',
             one: 'migration',
             is: ['has not run yet', 'have not run yet'],
         }),
+        ...step(dropped, { act: 'delete', one: 'column', is: ['is left over', 'are left over'], deletes: true }),
         ...step(pending.tasks.length, {
             act: 'schedule',
             one: 'task',
@@ -99,6 +106,8 @@ export function planTitle(preview: MigrationPreview): string {
             'step',
         )} behind the code`;
     }
+    const wrong = preview.plan.problems.length;
+    if (wrong > 0) return `${someStart(wrong, 'rename')} ${wrong === 1 ? 'needs' : 'need'} a look`;
     const blocked = preview.plan.blockedColumns.length;
     if (blocked > 0) return `${someStart(blocked, 'column')} cannot be added`;
     if (preview.plan.leftoverColumns.length > 0) return 'Nothing is missing';
@@ -121,16 +130,30 @@ export function tablesLine({ tables, createTables, otherTables }: MigrationPlan)
     return `${here} of the ${here + otherTables.length} tables belong to the code; ${listed(rest)}.`;
 }
 
+/** `notes.body -> content`, which is how a run names a rename, in two parts to read as a sentence. */
+export function renamedWords(entry: string): { name: string; detail?: string } {
+    const [, name, to, copied] = /^(.+?) -> (.+?)( \(copied, old column kept\))?$/.exec(entry) ?? [];
+    if (!name) return { name: entry };
+    return {
+        name,
+        detail: copied ? `was copied to ${to}, and the old column is still there` : `is now ${to}, with its data`,
+    };
+}
+
 /** `"views" integer DEFAULT 0 NOT NULL` from the statement that adds it: the definition, without the name. */
 export const definitionOf = (sql: string) => sql.replace(/^.*? ADD COLUMN "(?:[^"]|"")*" /, '');
 
 /** Every statement a run would make, as a script to read. Migrations with code of their own are named, not shown. */
 export function planSql(plan: MigrationPlan): string {
+    const rebuilt = new Set(plan.rebuildTables.map(({ table }) => table));
     return [
         ...plan.createTables.map(({ sql }) => sql),
+        ...plan.dropIndexes.map(({ sql }) => sql),
+        ...plan.renameColumns.flatMap(({ sql }) => sql),
         ...plan.addColumns.map(({ sql }) => sql),
+        // A rebuild makes all the indexes of its table
+        ...plan.createIndexes.filter(({ table }) => !rebuilt.has(table)).map(({ sql }) => sql),
         ...plan.rebuildTables.flatMap(({ sql }) => sql),
-        ...plan.createIndexes.map(({ sql }) => sql),
     ]
         .map((sql) => `${sql};`)
         .join('\n');

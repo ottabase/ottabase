@@ -117,7 +117,7 @@ describe('autoMigrate destructive flow', () => {
         expect(driver.executed.some((s) => /DROP TABLE "?users"?/i.test(s))).toBe(false);
     });
 
-    test('performs recreate flow when destructive allowed with renameMap', async () => {
+    test('rebuilds the table without the removed column when destructive changes are allowed', async () => {
         const usersTable = sqliteTable('users', {
             id: text('id').primaryKey(),
             name: text('name'),
@@ -133,7 +133,6 @@ describe('autoMigrate destructive flow', () => {
             customMigrations: [],
             verbose: true,
             allowDestructive: true,
-            renameMap: { users: { old_col: 'new_col' } },
         } as any);
 
         // Expect steps: CREATE users__new, INSERT ... FROM users, DROP TABLE users, RENAME TO users
@@ -161,7 +160,6 @@ describe('autoMigrate destructive flow', () => {
             customMigrations: [{ name: 'users_index_migration_v1', up, affectedTables: ['users'] }],
             verbose: false,
             allowDestructive: true,
-            renameMap: { users: { old_col: 'new_col' } },
         } as any);
 
         expect(up).toHaveBeenCalledTimes(1);
@@ -187,7 +185,6 @@ describe('autoMigrate destructive flow', () => {
             customMigrations: [{ name: 'unrelated_migration_v1', up, affectedTables: ['some_other_table'] }],
             verbose: false,
             allowDestructive: true,
-            renameMap: { users: { old_col: 'new_col' } },
         } as any);
 
         expect(up).not.toHaveBeenCalled();

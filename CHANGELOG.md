@@ -140,8 +140,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   (`POST /api/ottaorm/init` with `{ "dryRun": true }`), lists it table by table, and a button names the change it makes.
   Two people pressing at once are safe: a run holds a lease in `_ottabase_migration_lease`, and the second one waits,
   then finds nothing to do or gets 409 `MIGRATION_RUNNING`. The audit log records a run only when it changed something.
-  `@ottabase/ottaorm` exports `planInit` and `withMigrationLease`, results also carry `indexesCreated`, `tablesRebuilt`,
-  `columnsDropped`, `columnsBlocked` and `failures`, and a failed read of the tables is an error instead of "no tables".
+  The difference names renamed columns too, and a rename that cannot be right. `@ottabase/ottaorm` exports `planInit`
+  and `withMigrationLease`, results also carry `indexesCreated`, `tablesRebuilt`, `columnsDropped`, `columnsBlocked` and
+  `failures`, and a failed read of the tables is an error instead of "no tables".
 - **CrudHub starts with what changed.** Its index lists the last changed record of every model and searches the records
   of all of them (`GET /api/admin/crudhub/_recent` and `/_search?q=`, with the permissions of each model).
   `CrudHubDirectory` takes `initialQuery` and `onQueryChange`.
@@ -236,6 +237,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `/api/admin/users/:id`, worked out from system roles as the session does.
 - **Every titled button keeps its pointer.** `globals.css` gave the help cursor to anything with a `title` or an
   `aria-describedby`, buttons and fields included.
+- **A renamed column keeps its data.** Init could not tell a renamed column from a removed one, so it added a new, empty
+  column, and allowing destructive changes then deleted the old one with everything in it. A package can now declare the
+  rename in its manifest (`renameMap: { notes: { body: 'content' } }`), and init renames the column in place, without
+  `allowDestructive`. Where init already ran without the entry, it copies the old values once into the rows whose new
+  column is empty or at its default. A destructive run now deletes columns last, after the custom migrations, deletes
+  nothing if any step before that failed, keeps the indexes and triggers a migration made (except those that name a
+  deleted column), and names what it deleted (`columnsDropped`) instead of answering "No changes detected". A migration
+  that inserts into a table now still sees the columns about to be deleted. The `ottabase-migration` skill told agents
+  to edit the model and run init again, which lost the data in a deployed app; it now explains the rename.
 - **Comments can be checked before they go live.** A signed-in member's comment used to publish at once, with no check;
   only a guest's waited. `configureComments({ moderator })` (`@ottabase/comments/moderation`) registers a function
   `Comment.create()` asks about every comment that would start `active`: a hold starts it `pending` in the moderation
@@ -788,6 +798,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   to one still returned its text. Now everyone else gets "Comment not found", whether they read it, react to it or edit
   it, and they cannot reply to it. Comments accept only the six reactions in `DEFAULT_REACTIONS`, and a deleted comment
   accepts none.
+- **Forms anyone can send no longer use up the KV writes that sign-ins need.** Sessions live in KV, and Workers Free
+  allows 1,000 writes a day. The one-minute pause between mails to one address (password reset, verification resend,
+  magic link) took a write each time, also for an address without an account. It is now a row in `verification_tokens`.
+  The rate limiter that stands in when `OBCF_RATE_LIMITER` is not bound no longer writes for a request it refuses. Every
+  sign-in and sign-up still takes one write, so on Workers Free the limit can still be reached: the `@ottabase/auth`
+  README says what helps.
+- **Signing out always clears the cookie.** When KV could not store the sign-out, the page showed the person signed out,
+  but the cookie stayed and a reload signed them in again. Now the cookie is cleared, the answer has `revoked: false`,
+  and `auth_sign_out_revoke_failed` is logged. The same holds for ending the current session on the sessions page, and
+  for a sign-out over the rate limit.
+- **A sign-in that KV cannot store says so.** It answered a bare 500. It is now a 503 `SIGN_IN_UNAVAILABLE` with a
+  message on the login page, and OAuth and magic links return there with the notice `auth.sign-in-unavailable`. A
+  sign-up says the account was created and to sign in later, and a password change says the password was changed. When a
+  reset or a change cannot sign out the other devices, the page now says that too. An app that calls `completeSignIn` or
+  `createSessionCookieForUser` itself can catch `SignInUnavailableError`.
 - **A session is not served from its old snapshot when the re-read after a change fails.** After a role, factor or
   two-factor policy change, each live session re-reads its snapshot on its next request. When that read failed (a
   database fault, or a policy hook that threw), or a failed read of the person's organization or roles was taken for
@@ -1374,6 +1399,31 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ottablog`**: a plugin with two callbacks on one hook left the first one running after it was switched
   off, and a priority of 0 counted as 10. The guides to hooks, themes, plugins and Blog Studio are rewritten from the
   code; the old one taught a plugin that does not exist.
+- **A restore that fails leaves nothing public.** When restoring a quarantined file stopped halfway, some of its copies
+  were already public again while the file still counted as quarantined, and quarantining it again did nothing. A failed
+  restore now hides the file again and purges its URLs, or logs them when they have to be purged by hand. The purge
+  covers every size an image could have, and also runs when hiding the file reports an error. A file counts as ready
+  before its first copy goes out, so a restore that is cut off does not leave a public file marked quarantined. A second
+  quarantine clears whatever is still public, and a second restore brings back copies that are missing. The private
+  copies of a restored file stay until the file is deleted, so a failed restore cannot lose it. Errors the files service
+  logs have tokens and other secrets removed.
+- **`AGENTS.MD` names files that exist.** It pointed to `dev.js`, a `.vscode` folder and `README.MD`, and gave the wrong
+  folder for hooks. The `Todo` sample now imports `User` the way the file's own rule says, and agents are told to write
+  for the shell they run in instead of one maintainer's Windows machine (#272).
+- **The model and CRUD skills name the package manifest.** `ottabase-create-model` and `ottabase-crud` told agents to
+  edit arrays in `schemas-helper.ts` and `db-utils.ts` that are gone. Tables, models and policies go in the package's
+  manifest. Eight other docs had the same old advice, and following the one on migrations a new table was never created
+  (#270).
+- **`CommandItem` works with the mouse.** Every item was dimmed and ignored the pointer, because the disabled styles
+  matched `data-disabled="false"` too. Now only a disabled item is dimmed and skipped (#269).
+- **A failed upload leaves nothing in the bucket.** When R2 stored an object but its answer was lost, the files service
+  did not know about the object and never deleted it, so a small copy of an image could outlive the file and the account
+  erase. A key is now noted before its put, and a variant that failed is deleted at once. Deleting a public file also
+  clears both buckets, because a quarantine or a restore that stopped halfway left copies in the other one, and a file
+  deleted while it is being quarantined or restored leaves none behind (#266).
+- **`DataTable` headers line up with their cells.** The header of a left-aligned column that can sort or hide stood in
+  the middle of the column, because browsers center a `<th>`. The header of a centered or right-aligned column that can
+  do neither stood at the left, and so did the one above the action buttons (#265).
 - **A right password or code goes through when the count of wrong tries cannot be cleared.** The password change in
   otta-web cleared that count with nothing to catch a failure, so one failed database write answered 500 and kept the
   old password although everything typed was right. The same clear at the second sign-in step lost a recovery code for

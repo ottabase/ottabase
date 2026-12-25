@@ -218,6 +218,7 @@ Set `DEMO_MODE=true` in `.env.local` to see it on your machine.
 - [Set up Cloudflare](../../docs/CLOUDFLARE_CONFIGURATION_GUIDE.md) and
   [Deploy to Workers](../../docs/CLOUDFLARE_DEPLOY.md)
 - [Roles and tenants](../../docs/RBAC_MULTI_TENANT_GUIDE.md)
-- [`@ottabase/auth`](../../packages/auth/README.md): every sign-in route, option and limit
+- [`@ottabase/auth`](../../packages/auth/README.md): every sign-in route, option and limit, and what happens when KV
+  refuses a write
 - [`@ottabase/brand-engine`](../../packages/brand-engine/README.md): brand kits and their API
 - [Migrations](./ottabase/migrations/README.md)

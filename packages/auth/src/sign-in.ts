@@ -33,6 +33,7 @@ import {
     isProductionCookieEnv,
     resolveAuthSecret,
     resolveSecureCookie,
+    SignInUnavailableError,
     type CreatedSession,
 } from './session-store';
 import type { AuthEnv, AuthEvents, AuthorizedUser, CreateAuthConfigOptions } from './types';
@@ -108,7 +109,8 @@ export interface CompleteSignInDetails {
 /**
  * Issue the session: first-user bootstrap, the app's `onSignIn` hook, then the cookie, stamped
  * with `authAt` = now (a real sign-in). Null when the account could not be finished (logged
- * here): the caller answers 500 `ACCOUNT_PROVISIONING_FAILED` and issues no session. The app's
+ * here): the caller answers 500 `ACCOUNT_PROVISIONING_FAILED` and issues no session. Throws
+ * {@link SignInUnavailableError} when the account is fine but its session could not be stored. The app's
  * register route calls it too (`{ signInMethod: 'register' }`): a brand-new account has no
  * second factor to ask for.
  */
@@ -235,7 +237,9 @@ export type SignInOutcome =
     | ({ kind: 'session' } & CompletedSignIn)
     | { kind: 'second-factor'; cookie: string }
     /** The account could not be finished (bootstrap or the app's sign-in hook failed). */
-    | { kind: 'failed' };
+    | { kind: 'failed' }
+    /** The sign-in was right, but its session could not be stored. */
+    | { kind: 'unavailable' };
 
 /** The 500 for a sign-in whose account could not be finished. Opaque like every 5xx; the code is stable. */
 export function provisioningFailedResponse(headers?: Headers): Response {
@@ -243,6 +247,12 @@ export function provisioningFailedResponse(headers?: Headers): Response {
         code: 'ACCOUNT_PROVISIONING_FAILED',
         headers,
     });
+}
+
+/** The 503 for a right sign-in whose session could not be stored. Its message is made for the login page. */
+export function signInUnavailableResponse(headers?: Headers): Response {
+    const { message, status, code, exposure } = new SignInUnavailableError();
+    return errorResponse(message, status, { code, exposure, headers });
 }
 
 /**
@@ -254,6 +264,7 @@ export function jsonForOutcome(outcome: SignInOutcome, extraCookies: string[] = 
     const headers = new Headers();
     for (const cookie of extraCookies) headers.append('Set-Cookie', cookie);
     if (outcome.kind === 'failed') return provisioningFailedResponse(headers);
+    if (outcome.kind === 'unavailable') return signInUnavailableResponse(headers);
     headers.append('Set-Cookie', outcome.cookie);
     if (outcome.kind === 'second-factor') {
         return jsonResponse({ twoFactorRequired: true, code: 'SECOND_FACTOR_REQUIRED' }, 200, headers);
@@ -278,6 +289,11 @@ export async function signInOrChallenge(
     if (method !== 'passkey' && (await Authenticator.hasTwoFactor(user.id))) {
         return { kind: 'second-factor', cookie: await pendingSecondFactorCookie(user.id, method, env, request) };
     }
-    const completed = await completeSignIn(user, env, request, options, { signInMethod: method });
-    return completed ? { kind: 'session', ...completed } : { kind: 'failed' };
+    try {
+        const completed = await completeSignIn(user, env, request, options, { signInMethod: method });
+        return completed ? { kind: 'session', ...completed } : { kind: 'failed' };
+    } catch (error) {
+        if (error instanceof SignInUnavailableError) return { kind: 'unavailable' };
+        throw error;
+    }
 }

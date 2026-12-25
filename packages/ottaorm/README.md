@@ -754,8 +754,8 @@ nothing left to do. After ten seconds of waiting it gets a 409 with the code `MI
 | New table, composite key, unique constraint | Automatic                                                        |
 | New column                                  | Automatic, if it is nullable or has a `.default()`               |
 | New index, also on an old table             | Automatic                                                        |
+| Renamed column                              | Automatic, once you [declare it](#rename-a-column)               |
 | Removed column                              | A destructive run. Until then the result lists it under `errors` |
-| Renamed column                              | A custom migration                                               |
 | Changed type                                | A custom migration. A type change is not detected                |
 | New rows, corrected values                  | A custom migration                                               |
 
@@ -765,19 +765,61 @@ default the column is skipped with a warning in the log.
 ### See it first
 
 Send `{ "dryRun": true }` and nothing is changed. The same planning code answers with `plan`: the tables to create, the
-columns and indexes to add, the custom migrations to run, and what stays as it is and why. `pending` lists the tasks and
-package steps that come after the tables. It needs the same permission as a real run. Admin > Infrastructure >
-Migrations shows this answer when it opens.
+columns to rename, the columns and indexes to add, the custom migrations to run, and what stays as it is and why. A
+rename that cannot be right is under `problems`. `pending` lists the tasks and package steps that come after the tables.
+It needs the same permission as a real run. Admin > Infrastructure > Migrations shows this answer when it opens.
+
+### Rename a column
+
+A run cannot tell a renamed column from a removed one and a new one. Rename it in the model, and in the same change say
+so in the `renameMap` of the package that owns the table. The names are the ones in the database, and a change of case
+counts as a rename.
+
+```typescript
+export const appPackage = definePackage({
+    // ...
+    renameMap: { projects: { body: 'content' } },
+});
+```
+
+The next run renames the column in place, with its data, its constraints and its indexes. It does not have to be a
+destructive run. The type, `NOT NULL` and the default stay what they were. The result names it in `columnsRenamed`. Keep
+the entry until every database has had a run. A new database ignores it.
+
+- **A run came before the entry**, so both columns exist. The next one copies the old values, once, into the rows whose
+  new column is empty or at its default, and keeps the old column. A new value that happens to be the default is
+  overwritten too. Look at the rows before the next destructive run, which deletes the old column.
+- **The entry cannot be right**: the table or the new name is not in the code, or the table lacks the old name and has a
+  column nobody knows. That is an error, and no run deletes anything until you correct it.
+- **The values change on the way.** Write a custom migration that copies them instead. It has to check that the old
+  column is there, because a new database never had it, and which rows are still empty. A new column with a default
+  starts at that default, not at `NULL` (here `''`).
+
+```typescript
+{
+    name: '0003_projects_body_to_content',
+    up: async (db) => {
+        const { results } = await db.executeRaw('PRAGMA table_info("projects")');
+        if (!results.some((column: { name: string }) => column.name === 'body')) return;
+        await db.executeRaw("UPDATE projects SET content = trim(body) WHERE content IS NULL OR content = ''");
+    },
+}
+```
 
 ### Drop a column
 
-Send `{ "allowDestructive": true }` in the body, or set `MIGRATION_ALLOW_DESTRUCTIVE=true`. OttaORM then builds a new
-table, copies the columns that remain, and swaps it in, keeping keys, constraints and indexes. Take a backup first.
+Send `{ "allowDestructive": true }` in the body, or set `MIGRATION_ALLOW_DESTRUCTIVE=true`. This deletes **every**
+column the models no longer have, with its data, so declare your renames and take a backup first. OttaORM builds a new
+table, copies the columns that remain, and swaps it in, keeping keys, constraints, indexes and triggers. An index or a
+trigger that names a deleted column goes with it. The result names what was deleted in `columnsDropped`.
+
+It happens last, after the renames, the new columns and the custom migrations. If a step before it failed, nothing is
+deleted, because the data may still be in the old column.
 
 ### Write a custom migration
 
-Add it to `ottabase/migrations/index.ts`, or to a package's `migrations`. Each one runs once, after the tables are up to
-date, and is remembered by name in `_ottabase_migrations`.
+Add it to `ottabase/migrations/index.ts`, or to a package's `migrations`. Each one runs once, after columns are renamed
+and added and before any is deleted, and is remembered by name in `_ottabase_migrations`.
 
 ```typescript
 import type { Migration } from '@ottabase/ottaorm';
@@ -792,6 +834,11 @@ const appMigrations: Migration[] = [
 ];
 ```
 
+- It still sees the columns that are about to go. If one of them is `NOT NULL` without a default, a migration that
+  inserts into the table has to drop that column first.
+- If it names a column that was renamed since, it has to check that the old name is still there. Otherwise it fails
+  where it has not run yet, on a new database for one.
+
 If a migration only creates indexes or constraints, and can run twice, name its tables in `affectedTables`. It then runs
 again after a destructive run has rebuilt one of them. The
 [migrations guide](../../apps/otta-web/ottabase/migrations/README.md) has more examples.
@@ -802,8 +849,8 @@ again after a destructive run has rebuilt one of them. The
 `planInit` takes the same object and returns a `MigrationPlan` without writing anything. If two processes could migrate
 at once, wrap the call: `withMigrationLease(driver, () => autoInit(config))`.
 
-`schema` is an object of tables. `renameMap` (`{ projects: { old_name: 'new_name' } }`) copies a column under its new
-name during a destructive run. The route does not take it, so a rename needs your own call or a custom migration.
+`schema` is an object of tables. `renameMap` is the one from [Rename a column](#rename-a-column): the route passes on
+what the packages declare, and your own call passes `packages.renameMap()`.
 
 ## Show a model in CrudHub
 

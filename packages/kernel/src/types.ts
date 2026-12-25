@@ -235,6 +235,12 @@ export interface OttaPackage<Env = unknown> {
     migrations?: Migration[];
     /** Index names auto-init must not create (a uniqueness some mode relaxes). */
     suppressIndexes?: string[];
+    /**
+     * Columns that got a new name: table name, old column name, new column name (as in the database),
+     * for example `{ notes: { body: 'content' } }`. Init then renames the column and its data stays.
+     * Keep an entry until every database has run init.
+     */
+    renameMap?: Record<string, Record<string, string>>;
     /** OttaORM model classes to register at boot. */
     models?: ModelEntry[];
     /** RLS policies registered after the host's `initRLS()`. */
@@ -291,6 +297,8 @@ export interface PackageRegistry<Env = unknown> {
     tables(): Record<string, unknown>;
     migrations(): Migration[];
     suppressIndexes(): string[];
+    /** Every declared column rename, by table. A column with two different new names throws at boot. */
+    renameMap(): Record<string, Record<string, string>>;
     models(): ModelEntry[];
     policies(): ModelRLSConfig[];
     /** Every declared file purpose. Names are unique across the app. */

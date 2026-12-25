@@ -94,6 +94,7 @@ export {
     revokeAllUserSessions,
     revokeSession,
     createSessionCookieForUser,
+    SignInUnavailableError,
     authCookieBase,
     buildClearSessionCookie,
     listUserSessions,
@@ -130,6 +131,7 @@ const AUTH_NOTICE_CODES: Record<string, string> = {
     OAuthSignin: 'auth.oauth-signin',
     Verification: 'auth.verification',
     AccountProvisioning: 'auth.account-provisioning',
+    SignInUnavailable: 'auth.sign-in-unavailable',
 };
 
 /** Absolute URL of the configured error page (`options.errorPage`, default `/login`) with `notice=<code>`. */
@@ -144,7 +146,7 @@ function errorRedirect(env: AuthEnv, options: CreateAuthConfigOptions | undefine
 
 /**
  * A redirect-based sign-in's outcome (OAuth, magic link): the destination with the session
- * cookie, the second-factor page with the pending cookie, or the provisioning error page.
+ * cookie, the second-factor page with the pending cookie, or the error page that says what failed.
  */
 function redirectForOutcome(
     outcome: SignInOutcome,
@@ -153,8 +155,9 @@ function redirectForOutcome(
     callbackUrl: string,
     extraCookies: string[] = [],
 ): Response {
-    if (outcome.kind === 'failed') {
-        const headers: Array<[string, string]> = [['Location', errorPageUrl(env, options, 'AccountProvisioning')]];
+    if (outcome.kind === 'failed' || outcome.kind === 'unavailable') {
+        const reason = outcome.kind === 'failed' ? 'AccountProvisioning' : 'SignInUnavailable';
+        const headers: Array<[string, string]> = [['Location', errorPageUrl(env, options, reason)]];
         for (const cookie of extraCookies) headers.push(['Set-Cookie', cookie]);
         return new Response(null, { status: 302, headers });
     }
@@ -691,8 +694,15 @@ async function handleSignOut(request: Request, env: AuthEnv, options: CreateAuth
     const token = cookies[resolveSessionCookieName(env)];
     const payload = token ? await verifyJwt<SessionTokenPayload>(token, resolveAuthSecret(env)) : null;
 
+    let revoked = true;
     if (payload?.sub && payload.jti) {
-        await revokeSession(payload.sub, payload.jti, env, options);
+        // Whatever happens to the revocation, this browser is signed out: the cookie is cleared below.
+        try {
+            await revokeSession(payload.sub, payload.jti, env, options);
+        } catch (error) {
+            revoked = false;
+            console.error(JSON.stringify({ event: 'auth_sign_out_revoke_failed', error: redactErrorForLog(error) }));
+        }
         try {
             await options.onSignOut?.(payload.sub);
         } catch (error) {
@@ -701,7 +711,7 @@ async function handleSignOut(request: Request, env: AuthEnv, options: CreateAuth
     }
 
     const cookie = buildClearSessionCookie(env, request);
-    return jsonResponse({ success: true }, 200, { 'Set-Cookie': cookie });
+    return jsonResponse({ success: true, ...(revoked ? {} : { revoked }) }, 200, { 'Set-Cookie': cookie });
 }
 
 /**

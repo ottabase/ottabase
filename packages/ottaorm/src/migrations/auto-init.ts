@@ -62,13 +62,15 @@ export interface AutoInitConfig {
      */
     verbose?: boolean;
     /**
-     * Allow destructive migrations (drops/renames). Default: false.
+     * Delete the columns that left their models, with their data. Default: false.
+     * It happens last, and not at all if a step before it failed.
      */
     allowDestructive?: boolean;
 
     /**
-     * Optional rename mapping for tables. Example:
-     * { posts: { old_col_name: 'new_col_name' } }
+     * Columns that got a new name: table name, old column name, new column name (as in the database).
+     * Example: { posts: { old_col_name: 'new_col_name' } }
+     * The data moves with the column, and a rename does not need `allowDestructive`.
      */
     renameMap?: Record<string, Record<string, string>>;
 }
@@ -79,6 +81,7 @@ export interface AutoInitConfig {
  * This is the ONE function you need to call to set up your database.
  * It handles:
  * - Creating tables that don't exist
+ * - Renaming columns named in `renameMap`, with their data
  * - Adding columns to existing tables
  * - Running custom migrations
  *
@@ -136,6 +139,7 @@ export async function autoInit(config: AutoInitConfig): Promise<{
             details: {
                 tablesCreated: [],
                 columnsAdded: [],
+                columnsRenamed: [],
                 indexesEnsured: [],
                 indexesCreated: [],
                 tablesRebuilt: [],
@@ -173,6 +177,7 @@ export async function autoInit(config: AutoInitConfig): Promise<{
         console.log(`  Tables created: ${result.details.tablesCreated.length}`);
         console.log(`  Tables skipped (already exist): ${result.details.tablesSkipped.length}`);
         console.log(`  Columns added: ${result.details.columnsAdded.length}`);
+        console.log(`  Columns renamed: ${result.details.columnsRenamed.length}`);
         console.log(`  Columns dropped: ${result.details.columnsDropped.length}`);
         console.log(
             `  Indexes ensured: ${result.details.indexesEnsured.length} (${result.details.indexesCreated.length} new)`,

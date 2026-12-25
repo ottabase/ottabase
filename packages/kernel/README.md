@@ -277,6 +277,7 @@ throws, the sign-in fails.
 | `tables`          | Creates them. Every name must end in `Table`                                      |
 | `migrations`      | Runs them after the tables                                                        |
 | `suppressIndexes` | Does not create the indexes named here                                            |
+| `renameMap`       | Renames columns and keeps the data ([how](../ottaorm/README.md#rename-a-column))  |
 | `models`          | Registers them with [OttaORM](../ottaorm/README.md)                               |
 | `policies`        | Registers these row-level security rules                                          |
 | `files`           | Lets the files service store these kinds                                          |
@@ -316,8 +317,8 @@ In the browser, `installedPackages`, `packageAdminPages`, `packageRoutes` and `p
 - `definePackage` refuses a bad key, a table name without `Table`, a scheduled handler without a description, and a path
   without a leading slash.
 - The app does not start when two packages share a key, a table name, a scheduled handler, a queue job, a file purpose
-  or a page address, or answer the same request. The message names the clash. The addresses of admin pages are not
-  compared.
+  or a page address, answer the same request, or give one column two new names. The message names the clash. The
+  addresses of admin pages are not compared.
 - There is no switch to turn a package off while the app runs. Take its line out and deploy.
 - Nothing runs when you take a package out. Only [premium packages](../premium/README.md) have an `onUninstall`, for
   your own code to call.

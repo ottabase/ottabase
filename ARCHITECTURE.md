@@ -442,7 +442,7 @@ classDiagram
 ```
 
 **Relationship methods** (protected, used inside model classes): `belongsTo()`, `hasMany()`, `hasOne()`,
-`belongsToMany()`. These use dynamic imports to avoid circular dependencies.
+`belongsToMany()`. Import the related model at the top, or inside the method when it imports this one back.
 
 **Additional static methods**: `withTrashed()`, `onlyTrashed()`, `forceDelete()`, `restore()`, `isUnique()`,
 `searchPaginate()`, `batch()`, `loadAll()`, `validate()`, `getFields()`.

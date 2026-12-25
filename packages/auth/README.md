@@ -385,6 +385,21 @@ Do this after changing a name, a picture, a role or a membership. For a change t
 | `revokeAllUserSessions(userId, env)`        | All of them, and sign-ins waiting for a second factor. Use it after a password change |
 | `purgeUserSessions(userId, env)`            | All of them, and deletes the records. Use it when you erase an account                |
 
+### When KV refuses a write
+
+Every sign-in, sign-up and sign-out takes one KV write, and so do profile edits, caches and queue records. Workers Free
+allows 1,000 a day for the whole account, reset at 00:00 UTC.
+
+- A sign-in that cannot be stored answers 503 `SIGN_IN_UNAVAILABLE` with a message for the sign-in page. OAuth and magic
+  links go back there with `?notice=auth.sign-in-unavailable`. `completeSignIn` and `createSessionCookieForUser` throw
+  `SignInUnavailableError`, for routes that call them.
+- A sign-out still clears the cookie, answers `{ success: true, revoked: false }` and logs
+  `auth_sign_out_revoke_failed`. That browser is signed out. A copy of the cookie, if somebody has one, may work until
+  the session expires.
+
+To keep writes for sign-ins, bind `OBCF_RATE_LIMITER` (without it the limiter counts in KV), turn Turnstile on and
+require a verified address. Use Workers Paid for an app people depend on: writes are billed there, not refused.
+
 ### Show a person their sessions
 
 ```typescript

@@ -101,7 +101,7 @@ if (url.pathname.startsWith('/api/auth/')) {
 | `/api/auth/callback/:provider`   | GET    | Exchanges the OAuth code, creates a session, redirects to `callbackUrl`  |
 | `/api/auth/signin/email`         | POST   | `{ email, csrfToken, callbackUrl }` → sends a magic link                 |
 | `/api/auth/callback/email`       | GET    | Verifies the magic-link token, creates a session, redirects              |
-| `/api/auth/signout`              | POST   | Revokes the current session only, clears the session cookie              |
+| `/api/auth/signout`              | POST   | Revokes the current session only, always clears the session cookie       |
 
 Routes the app owns directly (not part of this package, live in `worker/routes/auth.ts`): `POST /api/auth/register`,
 `GET/POST /api/auth/verify-email(/resend)`, `POST /api/auth/password/reset/request|confirm`,
@@ -278,8 +278,9 @@ handleAuthRequest(request, env, {
     - Customizable authorization + sign-in/sign-out hooks
     - Signed HS256 session JWTs (identity claims only; roles/permissions live in a per-session KV registry snapshot, not
       the cookie) in an HttpOnly/Secure/SameSite=Lax cookie. Revocation is a deny-list: sign-out writes a per-jti
-      tombstone (honored even within the KV propagation grace window), and a bulk "revoked since &lt;ms&gt;" KV key
-      backs password change/reset, invalidating every earlier session for a user
+      tombstone (honored even within the KV propagation grace window) and clears the cookie even when that write fails,
+      and a bulk "revoked since &lt;ms&gt;" KV key backs password change/reset, invalidating every earlier session for a
+      user
     - Double-submit CSRF cookie + Origin allowlist for all state-changing endpoints
 
 2. **Client API** (`@ottabase/auth/client`)

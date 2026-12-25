@@ -94,6 +94,28 @@ describe('resolveFullBrandConfig — cache read/write semantics', () => {
         );
     });
 
+    it('with skipCacheWrite: true, takes what is cached and writes nothing', async () => {
+        mockGetResolutionData.mockResolvedValue(null);
+
+        const full = await resolveFullBrandConfig(ENV, { appId: 'otta-web', skipCacheWrite: true });
+
+        expect(mockGetResolutionData).toHaveBeenCalledOnce();
+        expect(full?.brandKitsMap.default).toBeDefined();
+        expect(mockSetResolutionData).not.toHaveBeenCalled();
+    });
+
+    it('still answers with the brand when KV refuses to store it', async () => {
+        mockGetResolutionData.mockResolvedValue(null);
+        mockSetResolutionData.mockRejectedValueOnce(new Error('KV put() limit exceeded for the day.'));
+        const log = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+        const full = await resolveFullBrandConfig(ENV, { appId: 'otta-web' });
+
+        expect(full?.brandKitsMap.default).toBeDefined();
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('brand_cache_write_failed'));
+        log.mockRestore();
+    });
+
     it("gives a kit nobody named the app's name, also from the cache, and leaves a named one", async () => {
         mockGetResolutionData.mockResolvedValue({
             routeMappings: [],

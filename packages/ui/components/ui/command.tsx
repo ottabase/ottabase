@@ -153,6 +153,7 @@ const CommandItem = React.forwardRef<CommandItemRef, CommandItemProps>(({ classN
             setRef(ref, element);
         }}
         data-slot="command-item"
+        // cmdk writes data-disabled="false" on an enabled item, so the classes match the value.
         className={cn(
             'relative flex min-h-9 cursor-default select-none items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm focus-visible:outline-hidden [&>svg]:size-4 [&>svg]:shrink-0 [&>svg]:text-muted-foreground aria-selected:[&>svg]:text-current aria-selected:bg-accent aria-selected:text-accent-foreground data-[disabled=true]:pointer-events-none data-[disabled=true]:opacity-50',
             className,

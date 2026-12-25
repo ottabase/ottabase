@@ -8,7 +8,8 @@ import { brandResolutionEnv } from './brand-html-inject';
 /** The brand of the kit on the front page. Undefined without a database, or when no kit answers. */
 async function frontPageBrand(env: CloudflareEnv, appId: string) {
     if (!env.OBCF_D1) return undefined;
-    const full = await resolveFullBrandConfig(brandResolutionEnv(env), { appId });
+    // Anyone can ask for a password mail, so it takes the cached brand but never writes one
+    const full = await resolveFullBrandConfig(brandResolutionEnv(env), { appId, skipCacheWrite: true });
     const kit = full && resolveConfigFromFull(full, '/', 'light');
     return kit ? brandForEmail(kit) : undefined;
 }

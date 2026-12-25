@@ -59,8 +59,8 @@ export interface AiProvisioningWithStorage<HostContext> extends AiProvisioning<H
  *  • `registerPolicy` must run AFTER `initRLS()`, because the RLS registry is
  *    last-write-wins and `initRLS()` bulk-registers the built-ins;
  *  • the table must appear in the app's schema collection or auto-init skips it;
- *  • the auto-init migrator adds tables and columns but cannot rename, drop or backfill,
- *    and a new non-nullable column needs a default;
+ *  • the auto-init migrator adds tables and columns, but does not backfill, renames a column only
+ *    when a package's `renameMap` says so, and a new non-nullable column needs a default;
  *  • the model must declare `packageName` / `packageType` or it is mislabelled in the
  *    admin registry (it does — see the model).
  */

@@ -16,13 +16,17 @@ const plan = (over: Partial<MigrationPreview['plan']> = {}, destructive = false)
         tables: ['posts', 'todos'],
         otherTables: [],
         createTables: [],
+        renameColumns: [],
         addColumns: [],
         createIndexes: [],
+        dropIndexes: [],
         runMigrations: [],
         doneMigrations: [],
         blockedColumns: [],
+        blockedIndexes: [],
         leftoverColumns: [],
         rebuildTables: [],
+        problems: [],
         ...over,
     },
     pending: { tasks: [], packages: [] },
@@ -48,6 +52,8 @@ function server(...answers: { status?: number; body: unknown }[]) {
         }),
     );
 }
+
+const line = (name: string) => screen.getByText(name).closest('li')!.textContent;
 
 describe('MigrationStatusPage', () => {
     beforeEach(() => window.history.replaceState(null, '', '/'));
@@ -80,7 +86,7 @@ describe('MigrationStatusPage', () => {
             { body: plan(leftover) },
             {
                 body: plan(
-                    { ...leftover, rebuildTables: [{ table: 'todos', dropped: ['mood'], sql: ['DROP'] }] },
+                    { ...leftover, rebuildTables: [{ table: 'todos', dropped: ['mood'], lost: [], sql: ['DROP'] }] },
                     true,
                 ),
             },
@@ -88,10 +94,14 @@ describe('MigrationStatusPage', () => {
             { body: plan() },
         );
         render(<MigrationStatusPage />);
-        fireEvent.click(await screen.findByRole('switch', { name: 'Let the next run delete it' }));
+        const toggle = await screen.findByRole('switch', { name: 'Let the next run delete it' });
+        // Deleting is what loses the data of a column that was only renamed
+        expect(screen.getByText('renameMap').parentElement!.textContent).toMatch(/^Was one of them renamed\?/);
+        fireEvent.click(toggle);
         fireEvent.click(await screen.findByRole('button', { name: 'Delete 1 column' }));
 
         const confirm = await screen.findByRole('alertdialog');
+        expect(confirm.textContent).toContain('A column that was only renamed belongs in renameMap instead.');
         const button = Array.from(confirm.querySelectorAll('button')).find((b) => b.textContent === 'Delete 1 column')!;
         expect(button.disabled).toBe(true);
         fireEvent.click(screen.getByRole('checkbox'));
@@ -103,6 +113,50 @@ describe('MigrationStatusPage', () => {
             { allowDestructive: true },
             { dryRun: true },
         ]);
+    });
+
+    it('says what a column will be called before it is renamed, and what became of it after', async () => {
+        const step = { table: 'posts', from: 'body', to: 'content', sql: ['ALTER TABLE "posts" RENAME'] };
+        server(
+            { body: plan({ renameColumns: [{ ...step, copy: false }] }) },
+            { body: { failures: [], changes: { 'columns renamed': ['posts.body -> content'] }, timestamp: 2 } },
+            { body: plan() },
+        );
+        render(<MigrationStatusPage />);
+        await screen.findByText('One column still has its old name');
+        expect(line('body')).toMatch(/Rename.*becomes content, with its data$/);
+        fireEvent.click(screen.getByRole('button', { name: 'Rename 1 column' }));
+        await screen.findByText('The database caught up');
+        expect(screen.getByText('Columns renamed')).toBeTruthy();
+        expect(line('posts.body')).toMatch(/Done.*is now content, with its data$/);
+    });
+
+    it('does not ask for a delete that the plan leaves for the run after a copy', async () => {
+        const copying = {
+            renameColumns: [{ table: 'todos', from: 'mood', to: 'feeling', copy: true, sql: ['UPDATE "todos"'] }],
+            leftoverColumns: [{ table: 'todos', columns: ['mood'] }],
+        };
+        server(
+            { body: plan(copying) },
+            { body: plan(copying, true) },
+            { body: { failures: [], changes: {}, timestamp: 2 } },
+            { body: plan() },
+        );
+        render(<MigrationStatusPage />);
+        fireEvent.click(await screen.findByRole('switch', { name: 'Let the next run delete it' }));
+        await screen.findByText(/loses nothing in the same run/);
+        fireEvent.click(screen.getByRole('button', { name: 'Copy 1 column' }));
+        await waitFor(() => expect(sent).toHaveLength(4));
+        expect(sent[2]).toEqual({});
+    });
+
+    it('shows what is wrong with a rename before anything runs', async () => {
+        const message = 'Failed to rename columns on posts: the table has no column "bodyText"';
+        server({ body: plan({ problems: [{ table: 'posts', message }] }) });
+        render(<MigrationStatusPage />);
+        await screen.findByText('One rename needs a look');
+        expect(screen.getByRole('alert').textContent).toBe(message);
+        expect(screen.queryByText('The database matches the code')).toBeNull();
     });
 
     it('asks for the secret once, and sends it with the check and with the run', async () => {

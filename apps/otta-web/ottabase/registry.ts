@@ -58,6 +58,7 @@ export const packages: PackageRegistry<CloudflareEnv> = {
     tables: () => resolved().tables(),
     migrations: () => resolved().migrations(),
     suppressIndexes: () => resolved().suppressIndexes(),
+    renameMap: () => resolved().renameMap(),
     models: () => resolved().models(),
     policies: () => resolved().policies(),
     files: () => resolved().files(),

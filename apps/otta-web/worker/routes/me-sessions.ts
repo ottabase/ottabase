@@ -76,9 +76,15 @@ export const meSessionRevoke = endpointHandler(
         if (!PUBLIC_ID.test(params.id)) return notFound();
         const options = getAuthOptions(c.env);
 
-        // Revoking the current session is a sign-out: tombstone it and clear the cookie.
+        // Revoking the current session is a sign-out: tombstone it, and clear the cookie whatever KV says.
         if (params.id === (await sessionPublicId(auth.jti, c.env as never))) {
-            await revokeOwnSession(auth.userId, auth.jti, c.env as never, options);
+            try {
+                await revokeOwnSession(auth.userId, auth.jti, c.env as never, options);
+            } catch (error) {
+                console.error(
+                    JSON.stringify({ event: 'auth_sign_out_revoke_failed', error: redactErrorForLog(error) }),
+                );
+            }
             return jsonResponse({ signedOut: true }, 200, {
                 headers: { 'Set-Cookie': buildClearSessionCookie(c.env as never, c.req) },
             });
