@@ -515,7 +515,7 @@
         // Public demo (worker `otta-web-demo`): `wrangler deploy --env demo`. Its own D1, KV, R2,
         // queue and rate-limit namespace, so a demo never shares rows with production.
         // DEMO_MODE holds mail to strangers, rate-limits uploads, welcomes sign-ups and shows the
-        // demo banner (apps/otta-web/README.md "Public demo"). Placeholders name the values the deploy is
+        // demo banner (apps/otta-web/README.md "Run it as a public demo"). Placeholders name the values the deploy is
         // given (otta deploy --env demo); set the auth/mail secrets with `wrangler secret put --env demo`.
         "demo": {
             "vars": {

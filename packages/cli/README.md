@@ -1,322 +1,214 @@
 # @ottabase/cli
 
-Ottabase monorepo CLI tool for scaffolding, developing, building, and testing apps.
+The `otta` command: make an app, add a package to it or take one out, run it and deploy it. Use it for any change that
+touches several files of an app at once.
 
-## Installation
+## Install
 
-The CLI is available as part of the Ottabase monorepo. After installing dependencies:
+It comes with the repository, and `pnpm install` builds it. It builds itself again when its source changes. Run it from
+anywhere in the repository:
 
 ```bash
+pnpm otta --help
+```
+
+Most commands take the name of an app, its folder or its package name. Without one they use `OTTABASE_APP`, then
+`ottabase.defaultApp` in the root `package.json`, then the only app there is.
+
+## Quick example
+
+```bash
+pnpm otta new web my-app --minimal
+pnpm otta add vault my-app
 pnpm install
+pnpm env:secrets --app=my-app
+pnpm otta dev my-app
 ```
 
-The root workspace install builds the CLI automatically. In a workspace checkout, the executable also compares `src/`
-with `dist/` and rebuilds only when sources are newer, so it cannot silently run stale compiled code. You can still
-build it explicitly with:
+## Make an app
 
 ```bash
-pnpm --filter @ottabase/cli build
-```
-
-## Usage
-
-### Scaffolding New Apps
-
-```bash
-# Create a new web app (Vite + TanStack Router + Cloudflare Workers), the whole template
 pnpm otta new web my-app
-
-# The same, stripped to what the product needs: a preset keeps part of the template
-pnpm otta new web my-app --minimal         # auth, organizations, RBAC, the admin shell, Brand Engine
-pnpm otta new web my-app --preset blog     # minimal plus the blog, comments and the legal pages
-pnpm otta new web my-app --preset saas     # minimal plus alerts, API keys, agent access (mcp, oauth-server), flags, meter, postmaster, legal, referrals, vault, webhooks
-
-# Create a landing page (Next.js + Cloudflare Workers), or a single Worker (API-first, no SPA)
-pnpm otta new landing my-site               # reads the web app's content; --web <app> when there are several
+pnpm otta new web my-app --preset saas
+pnpm otta new landing my-site --web my-app
 pnpm otta new worker my-tool
-
-# Show available templates and presets
-pnpm otta templates
-pnpm otta presets
 ```
 
-The new app owns everything a second app in the account must not share: `ottabase-<app>-…` databases, buckets and
-queues, `OTTABASE_<APP>_…` placeholders for CI's values, its own rate limiter ids and dev ports, and its `appId` (in
-`ottabase.config.ts` and `.env.example`). `otta new` prints the ports, the CI value names and the next steps; the
-walkthrough is [`docs/NEW_APP.md`](../../docs/NEW_APP.md).
+| Template  | What you get                                                                                        |
+| --------- | --------------------------------------------------------------------------------------------------- |
+| `web`     | Vite, TanStack Router and a Worker: accounts, roles, the admin and every package                    |
+| `landing` | A Next.js site that shows what a web app's admin writes. `--web` names that app                     |
+| `worker`  | One Worker with server-rendered pages and an API: internal tools, webhook receivers, scheduled work |
 
-A new app gets its own Cloudflare resource names (`ottabase-my-app-db`, `ottabase-my-app-bucket`,
-`ottabase-my-app-queue`), its own Worker name, and the `.env.example` that `pnpm env:secrets --app=my-app` fills. With a
-preset, the demo gallery and every package the preset does not keep are stripped (see below), and a short README
-replaces otta-web's. Grow the app afterwards with `otta add`; ship it with `otta deploy`.
+A preset keeps part of the `web` template and strips the rest. The core always stays: accounts, organizations, roles,
+the admin and Brand Engine.
 
-### Stripping the demo or a package
+| Preset    | Keeps, besides the core                                                                         |
+| --------- | ----------------------------------------------------------------------------------------------- |
+| `minimal` | Nothing. `--minimal` is short for it                                                            |
+| `blog`    | ottablog, comments, legal                                                                       |
+| `saas`    | alerts, apikeys, mcp, oauth-server, flags, meter, postmaster, legal, referrals, vault, webhooks |
+
+The new app has its own name, database, buckets, queue, ports and `appId`. [Start a new app](../../docs/NEW_APP.md) goes
+through all of it.
+
+`pnpm otta presets check` makes each preset in `apps/preset-check-<preset>`, type-checks, lints and tests it, and
+removes it. Run it after you change the template. `--keep` leaves the app there.
+
+## Add a package to an app
 
 ```bash
-pnpm otta strip demo my-app              # the demo gallery, docs, marketing home, demo routes, seed content, Todo
-pnpm otta strip ottablog my-app          # the blog: pages, routes, worker handlers, tables, the dependency
-pnpm otta strip ottaai,shortlinks        # several, from the default app
-pnpm otta strip demo my-app --dry-run    # the plan, nothing written
+pnpm otta add vault my-app
+pnpm otta add meter my-app --dry-run
+pnpm otta add pro my-app
 ```
 
-`otta strip` is the inverse of `otta add`. It removes what `add` wrote (the dependency, the composition, the entry in
-`ottabase/packages.ts`, the client key, the table re-exports, the error reporter) and, beyond that, what the app itself
-declares as the key's:
+The last one adds every package in the folder `packages/pro`. `--dry-run` lists the changes and writes nothing.
 
-- **`ottabase/footprints.json`**: per key, the `paths` (files and folders) that exist only for it, the npm
-  `dependencies` only it uses, the `package.json` `scripts` that run them (JSON holds no markers), and the keys it
-  `needs` (a key that needs a stripped one is stripped along: `comments` needs `ottablog`, `ottaai` needs `meter`). A
-  `description` says what the key is.
-- **Markers** in the files the app keeps, on the lines a key owns there (a route, a nav entry, an import, a
-  `packages.has()` branch):
+`otta add` does every step of [the kernel's contract](../kernel/README.md#install-packages-in-an-app) and skips the ones
+already done, so you can run it again:
 
-    ```ts
-    import { x } from './x'; // otta:only ottablog
-    // otta:begin ottablog
-    const blogRoute = publicRoute('/blog', …);
-    // otta:end ottablog
-    /* otta:unless demo
-    export function HomePage() { … }      kept commented out until demo is stripped
-    otta:end demo */
-    ```
+| File                              | What it writes                                                           |
+| --------------------------------- | ------------------------------------------------------------------------ |
+| `package.json`                    | The dependency, as `workspace:*`                                         |
+| `ottabase/packages/<key>.ts`      | The composition: the package's own, or otta-web's, or a stub you fill in |
+| `ottabase/packages.ts`            | The import and the line in the package list                              |
+| `src/ottabase/config/packages.ts` | The client entry, with the package's pages                               |
+| `ottabase/db/schema.ts`           | The tables, for drizzle-kit                                              |
+| Pages and other files             | Copied from the package, or from otta-web                                |
 
-    `otta:only` takes one line, `otta:begin … otta:end` a block, `otta:unless … otta:end` a block that becomes live when
-    the key goes (the starter home page in otta-web). A marker naming several keys (`otta:only ottablog   shortlinks`,
-    on an import both use) goes when the last of them does. Markers of keys that stay are left in place. An unpaired
-    marker stops the strip with its line number.
+Then:
 
-A package's pages copied from its `app/` folder are deleted only while they are still the shipped copy; an edited one is
-left and named in the plan. `otta add <key> <app>` later copies the key's footprint paths back from `apps/otta-web`
-(what is marked there is not copied: the plan says so). It adds the package itself as a dependency, but not a
-footprint's other `dependencies` or its `scripts`: a script may run a file that belongs to another key the app does not
-have. Copy those from `apps/otta-web/package.json` by hand when the app has what they run.
+1. `pnpm install`, and `pnpm build:pkg`.
+2. Read the composition. It holds your app's choices, such as limits and recipients.
+3. [Run the migrations](../kernel/README.md#install-packages-in-an-app) to create the tables.
 
-`pnpm otta presets check [preset…]` scaffolds each preset into `apps/preset-check-<preset>`, borrows otta-web's
-`node_modules`, and runs every tsconfig, the linter and the tests on the result, plus a check that no import of a
-stripped package remains. CI runs it for `minimal`. Run it after changing the template, a footprint or a marker;
-`--keep` leaves the app in place to look at.
+Lines that otta-web marks with `otta:only <key>`, such as a menu entry, are not copied. The output says when there are
+some.
 
-### Adding a package to an app
+### Take a newer version of a package
+
+Run `otta add` again after you pull it. It adds what is new and keeps your edits:
+
+- **Copied files.** `apps/<app>/.ottabase-templates.json` records what each file was copied from, so commit it. A copy
+  you did not change is replaced. A copy you changed gets the package's changes merged in, with conflict markers where
+  both changed the same lines.
+- **New pages, messages and tables** are added to the package's own entries.
+- **Files the package no longer has** are deleted if you did not change them, and named if you did.
+
+Where a line was edited so that the command cannot read it, it leaves it alone and says what to add.
+
+## Take a package out
 
 ```bash
-otta add vault                      # @ottabase/vault into the default app
-otta add @ottabase/postmaster my-app
-otta add meter my-app --dry-run     # show the file changes, write nothing
-otta add pro my-app                 # every package of a bundle (packages/pro/*), pages included
+pnpm otta strip demo my-app
+pnpm otta strip ottaai,shortlinks my-app --dry-run
 ```
 
-One command does every wiring step the package contract needs: the `workspace:*` dependency, a composition file under
-`ottabase/packages/<key>.ts` (copied from `apps/otta-web` when it has one, otherwise a stub you fill in), the entry in
-`ottabase/packages.ts`, the client key in `src/ottabase/config/packages.ts`, and the table re-exports in
-`ottabase/db/schema.ts` for drizzle-kit. Every step is skipped when already done, so it is safe to re-run.
+`demo` is the demo gallery, the docs pages, the home page and the sample data. Stripping removes what `otta add` wrote
+and the files that belong to the package. A package that needs the one you strip goes too: comments goes with ottablog,
+ottaai with meter. A copied page you edited stays, and the plan names it. Database tables are never dropped.
 
-A package opts in with an `ottabase` field in its package.json:
+`otta add <key> my-app` puts it back from otta-web, but without its marked lines, its `scripts` and its extra npm
+packages.
 
-```json
-"ottabase": {
-    "key": "postmaster",
-    "factory": "createPostmasterPackage",
-    "export": "postmasterPackage",
-    "tables": { "import": "@ottabase/postmaster/schema", "names": ["emailSuppressionsTable"] }
-}
+### Mark what belongs to a package
+
+Two things tell `strip` what to remove. `ottabase/footprints.json` lists, for each key, its `paths`, the npm
+`dependencies` and `scripts` only it uses, and the keys it `needs`. Comments mark lines in files the app keeps:
+
+```typescript
+import { BlogLink } from './BlogLink'; // otta:only ottablog
+
+// otta:begin ottablog
+export const blogRoute = '/blog';
+// otta:end ottablog
+
+/* otta:unless demo
+export const home = '/dashboard';
+otta:end demo */
 ```
 
-`export` defaults to `<key>Package`, `manifestImport` to the package name (`@ottabase/ottaai` sets it to
-`@ottabase/ottaai/manifest`), and `tables` is omitted when the package owns no Drizzle tables.
+- `otta:only` takes one line, `otta:begin` to `otta:end` a block.
+- `otta:unless` holds code that starts to work when the key goes.
+- A marker with several keys, such as `otta:only ottablog shortlinks`, goes with the last of them.
+- A marker without its end stops the command and gives the line.
 
-A package with a user interface can say more, and `otta add` writes that too:
-
-- `adminPages`: entries for the client descriptor (path, title, icon, group, page module, export). otta-web's groups are
-  `customers`, `observe`, `content`, `growth`, `infrastructure`, `access`, `security` and `appearance`.
-- An `app/` folder mirroring the app layout (`app/ottabase/packages/<key>.ts`, `app/src/pages/…`): copied in where the
-  app has no such file yet. A shipped composition wins over the reference app's. The copies are yours to edit; see
-  "Later releases" below for how a new template reaches an edited copy.
-- `routes`: the package's other SPA pages, written into the client descriptor next to `adminPages`; the app router
-  mounts them from there.
-  `{ "path": "/status", "page": "status/StatusPage", "export": "StatusPage", "access": "public" }` (`access` defaults to
-  `protected`, a signed-in page). Add `"menu": { "title": "Billing", "icon": "CreditCard" }` to link the page from the
-  signed-in account menu.
-- `errorReporter`: `{ "import": "./lib/blackbox", "export": "captureException" }` imports the function into
-  `src/main.tsx` and passes it to the root `<ErrorBoundary onError>`.
-- `notices`: `{ "checkout-complete": { "type": "success", "message": "You're in.", "inline": true } }` adds the URL
-  notices the package redirects with to its client descriptor; the app registry names them `<key>.<code>`. Codes are
-  kebab-case; `type` is success, info, warning or error.
-- `note`: one line `otta add` prints when it wires the package, for something the developer should know before going on.
-
-#### Later releases
-
-Run `otta add` again after pulling a newer package (`otta pro update` does): it adds what the release adds and keeps
-your edits.
-
-- **Copied templates.** `apps/<app>/.ottabase-templates.json` records the template each `app/` file was copied from
-  (commit it). Template unchanged: nothing happens. Your copy unchanged: it becomes the new template (`update`). Both
-  changed: the template's changes are merged into your edits with `git merge-file` (`merge`); where both changed the
-  same lines, the file gets conflict markers (`<<<<<<< yours`) and the plan says `conflict`. A copy made before the
-  record existed is recorded when it still equals the template and left alone (with a note) when it does not; recording
-  it alone still reports "already wired". When git is missing or cannot merge (a binary file), the copy and its record
-  stay as they were and the plan says why. A template the package no longer ships is deleted where your copy is
-  unchanged (`delete`), flagged "removed upstream: review it" where you edited it, and dropped from the record either
-  way; the composition (`ottabase/packages/<key>.ts`) is never deleted, the package list imports it.
-- **New pages, routes and notices** a release declares are inserted into the package's own client entry (another package
-  listing the same path does not count); an entry edited by hand out of shape is left alone and the plan names what to
-  add.
-- **New tables** join the package's existing re-export line in `ottabase/db/schema.ts` (its line ending kept). An export
-  spread over several lines is left alone and the plan names only the tables it lacks.
-
-A boundary that already has an `onError` is left alone and the plan says what to do by hand. Two packages routing one
-path, or a package routing a path the app owns, stop the app at boot with both names. `page` is a module path under
-`src/pages` (letters, digits, `_`, `-`, `/`), export names are identifiers that are not reserved words, and icons are
-lucide-react export names.
-
-### Deploying straight to Cloudflare
+## Deploying straight to Cloudflare
 
 ```bash
-pnpm cf:login                                   # once: a browser login for wrangler
-pnpm otta deploy my-app                         # env.production
-pnpm otta deploy my-app --owner-email me@example.com --owner-password 'correct horse'   # and bootstrap
-pnpm otta deploy my-app --env demo --set DEMO_URL=https://demo.example.com
-pnpm otta deploy my-app --url https://my-app.example.com   # a first deploy behind a custom domain
-pnpm otta deploy my-app --dry-run
+pnpm cf:login
+pnpm otta deploy my-app --owner-email you@example.com --owner-password '…'
 ```
 
-The whole first deploy, from one terminal and without a GitHub repository:
+[Deploy to Workers](../../docs/CLOUDFLARE_DEPLOY.md) is the walk through. These are the steps:
 
-1. **Resources.** `pnpm cf:setup --json --env <env>` creates the D1, KV, R2 and queue the env block of `wrangler.jsonc`
-   names (named after the app by `otta new`), or finds them, and returns their ids.
-2. **Config.** The placeholders of the env block (`D1_DATABASE_ID`, `KV_NAMESPACE_ID`, `CLOUDFLARE_ACCOUNT_ID`, …) are
-   filled into `wrangler.<env>.jsonc`, gitignored. Ids come from step 1, the account id from `wrangler whoami`, anything
-   else from `--set KEY=VALUE` or the environment; a placeholder with no value stops the deploy and names itself.
-3. **Build and deploy.** The workspace packages the app depends on, and only those
-   (`turbo run build --filter=<app>^...`; skip with `--skip-packages`), the app's build as its `cloudflare-config.json`
-   says (`buildCommand`, then `workerBuildCommand` for an OpenNext app; `--skip-build` reuses the output and builds
-   nothing), a check that the build left its `verifyPaths` (with a hint by `appType` when it did not), then
-   `wrangler deploy --env <env>`, tagged with the short commit. The env defaults to the app's `wranglerEnv`.
-4. **Secrets.** The generated secrets the app declares in `.env.example` (`AUTH_SECRET`, `MIGRATION_SECRET`,
-   `BOOTSTRAP_OWNER_SECRET`, `CRON_SECRET`, …) and `AUTH_URL` are set where they are not set yet, and never changed
-   afterwards. Your own secrets (OAuth clients, mail) stay `wrangler secret put`. `AUTH_URL` is the address the first
-   deploy ends up with: `--url`, else the workers.dev address, else the custom domain in the app's Wrangler config. To
-   move a deployed app to another address, run `wrangler secret put AUTH_URL --env <env>` in the app's folder: a later
-   `--url` does not change it, and the command says so.
-5. **Bootstrap.** With `--owner-email` and `--owner-password` (or `OTTA_OWNER_PASSWORD`), the fresh database gets its
-   tables, roles and owner and is marked READY through `/__bootstrap__/api`. Without them the command prints the wizard
-   URL with the bootstrap secret, once.
-6. **Health.** `GET` the app's `healthCheckPath` (default `/api/health`), four tries over fifteen seconds while the
-   deploy propagates, ten seconds each; any answer below 400 passes, a failure is reported and never fails the deploy.
+1. **Resources.** Finds or creates the database, KV, buckets and queues in the app's `wrangler.jsonc`.
+2. **Settings.** Fills the placeholders, such as `D1_DATABASE_ID`, into `wrangler.<env>.jsonc`, which Git ignores. A
+   value it does not know comes from `--set NAME=value` or the environment. One without a value stops the deploy.
+3. **Build.** Builds the packages the app uses, then the app, checks the result, and deploys it tagged with the commit.
+4. **Secrets.** Makes the ones the framework needs, such as `AUTH_SECRET` and `MIGRATION_SECRET`, and sets `AUTH_URL`,
+   where they are missing. It never changes one. Your own secrets, such as mail keys, are set with
+   `wrangler secret put`.
+5. **Set-up.** With an owner, creates the tables, the roles and the owner. Without one, prints a link to the wizard.
+6. **Health.** Asks the app's health address. A failure is reported and does not undo the deploy.
 
-Run it again after a change: it finds what exists and redeploys.
+`AUTH_URL` is `--url` if you give it, then the `workers.dev` address, then the custom domain in the config. To change it
+later, run `wrangler secret put AUTH_URL --env production` in the app's folder.
 
-Every app Cloudflare deploys has a `cloudflare-config.json`, its deploy manifest: how it builds, what the build must
-leave, its env, health path, previews, and whether CI deploys it (`deployable`). It is read strictly (an unknown key or
-a wrong value stops the deploy and names itself); schema: `schemas/cloudflare-config.schema.json`.
+How an app is built and checked is in its `cloudflare-config.json`. An unknown key or a wrong value there stops the
+deploy.
 
-### Deploying from CI (Cloudflare Workers Builds, GitHub Actions)
+### From CI
 
 ```bash
-pnpm otta deploy my-app --ci                              # build and deploy, nothing else
-pnpm otta deploy my-app --ci --build-only                 # Workers Builds' build command …
-pnpm otta deploy my-app --ci --skip-build                 # … and its deploy command
-pnpm otta deploy my-app --watch-paths                     # the include list for its build watch paths
-pnpm otta deploy --all --ci --changed-since "$BEFORE_SHA" # every deployable app the push changed
-pnpm otta deploy --all --plan --changed-since "$BEFORE_SHA"   # the same decision, as JSON (GitHub's matrix)
-pnpm otta deploy my-app --ci --preview pr-12              # env.preview as the Worker <name>-pr-12
-pnpm otta deploy --all --delete-preview pr-12             # and gone again
-pnpm otta deploy my-app --ci --env demo --config-only     # only wrangler.demo.jsonc, for a pipeline of its own
+pnpm otta deploy my-app --ci
+pnpm otta deploy --all --ci --changed-since "$BEFORE_SHA"
+pnpm otta deploy my-app --watch-paths
+pnpm otta deploy my-app --ci --preview pr-12
 ```
 
-`--ci` is the build and deploy of the steps above and nothing else: no login (wrangler authenticates with
-`CLOUDFLARE_API_TOKEN`, which Workers Builds provides), no resource created, no secret generated or set, no bootstrap. A
-value is looked up in `--set`, then `OTTA_DEPLOY_VALUES` (one JSON object, e.g. GitHub's `toJson(secrets)`; only the
-names the env block uses are read, and the launcher removes it from the environment before anything loads, so no build
-or dependency sees it), then the environment (Workers Builds' build variables). Every missing name, placeholders and the
-manifest's `requiresSecrets` together, stops the run before anything builds. `requiresSecrets` are the build's own
-values (blackbox's `BLACKBOX_UPLOAD_TOKEN` for its `postbuild` upload): they, and no other value, are handed to the
-build scripts. Set the Worker's secrets once, with a first `otta deploy` from a terminal or `wrangler secret put`.
+`--ci` builds and deploys, and nothing else: it creates no resources and sets no secrets. `--all` takes every app that
+does not say `"deployable": false`. With `--changed-since`, give the commit before the push, not `HEAD~1`, which sees
+only the last commit of several.
 
-`#skipdeploy` in the commit message makes `--ci` and `--plan` deploy nothing; `--force` deploys anyway (and ignores
-`--changed-since`). `--changed-since <ref>` deploys an app only when a file under its watch paths (the app, every
-workspace package it reaches, the root build files; a file moved out of the app counts) changed since `<ref>`; when git
-cannot answer (a shallow clone, the all-zero "before" of a first push), it deploys. Pass the commit before the push,
-never `HEAD~1`, which sees only the last commit of a push. With `--all` every app whose manifest is `"deployable": true`
-goes in turn, their packages built in one turbo run; the run reports each (and in GitHub, in the job summary) and fails
-at the end when one failed. `--all --delete-preview <id>` cleans up every app whose manifest allows previews, deployable
-or not.
+[The deploy reference](../../.github/DEPLOYMENT.md) has Workers Builds, GitHub Actions, every flag, every key of the
+manifest and what each failure means.
 
-In Workers Builds, one Worker per app: connect the repository, root directory `/`, deploy command
-`pnpm otta deploy <app> --ci`, the env block's placeholders as build variables, and build watch paths from
-`otta deploy <app> --watch-paths` (they live in the dashboard: re-paste them when the app gains a workspace dependency,
-or use the broad `apps/<app>/*`, `packages/*`). The Worker name must match the env's (`<name>-<env>`,
-`otta-web-production`). Use Workers Builds or GitHub's `deploy.yml` as the automatic deployer of a Worker, never both.
-The full setup: `.github/DEPLOYMENT.md`.
-
-### Updating Ottabase Pro
+## Run an app
 
 ```bash
-pnpm otta pro update                 # the newest release, into the default app
-pnpm otta pro update my-app --tag v1.2.0
-pnpm otta pro update --dry-run
+pnpm otta dev my-app
+pnpm otta start my-app --env staging
+pnpm otta dev my-app --process worker
+pnpm otta dev my-app --port 3100 --port-for worker=3101
 ```
 
-Pro lives at `packages/pro` as a git subtree. The command runs `git subtree pull --squash` for the tag (the tree must be
-clean), `otta add pro <app>` for anything the release adds (new templates merged into your edits, see "Later releases"),
-and prints the release's `CHANGELOG.md` entry, with a warning when it names a newer public Ottabase than this repository
-may have. Then `pnpm install && pnpm build:pkg`, the gates, the migrations in each environment, and a commit. In a repo
-that keeps `.ottabase-upstream.json` (the `ottabase-update` skill's record) the command also sets `pro` there to the
-pulled tag.
+`dev` starts all the app's processes with hot reload, waits until they answer and opens the browser. `pnpm dev` does it
+for the default app. When one process fails, or you press Ctrl+C, all of them stop.
 
-### Starting apps and environments
+`start --env <name>` builds the app and runs it on your machine with that block of `wrangler.jsonc`. It does not deploy.
+Local databases and buckets are used, though some Cloudflare services exist only remotely. `preview` is
+`start --env preview`.
 
-```bash
-# Default app from the root package.json
-pnpm otta start
-
-# Explicit app (directory or package name)
-pnpm otta start otta-web
-pnpm otta start @ottabase/otta-landing
-
-# Named Wrangler environments run through local Wrangler (no deployment)
-pnpm otta start otta-web --env preview
-pnpm otta start otta-web --env staging
-pnpm otta start otta-web --env production
-pnpm otta start my-app --env staging # custom apps must define env.staging
-
-# Common aliases
-pnpm otta dev otta-web
-pnpm otta preview otta-web
-
-# Start one process from a multi-process development app
-pnpm otta dev otta-web --process worker
-
-# Override ports by primary or process name
-pnpm otta start otta-web --port 3100
-pnpm otta start otta-web --port-for worker=3101
-
-# Reuse an existing build and inspect a plan without executing it
-pnpm otta start otta-web --env preview --skip-build
-pnpm otta start otta-web --env prod --dry-run
-```
-
-`dev`, `development`, and `local` select the hot-reload development topology. `prod` normalizes to `production`, `stage`
-normalizes to `staging`, and every other valid name must exist under `env.<name>` in the selected `wrangler.jsonc`.
-Missing environments fail before any build starts. Named environments build the app and Worker, then run
-`wrangler dev --local --env <name>`; they never deploy. `--local` disables opt-in remote bindings, though platform-only
-bindings can still use Cloudflare as documented by Wrangler.
-
-The app selector is resolved in this order: positional app, `OTTABASE_APP`, root `ottabase.defaultApp`, then the only
-app in the repo. `pnpm dev` is the short alias for `pnpm otta start`.
+| Option                   | What it does                                                |
+| ------------------------ | ----------------------------------------------------------- |
+| `--port 3100`            | Moves the main process                                      |
+| `--port-for <name=port>` | Moves another process                                       |
+| `--process <name>`       | Starts one process only                                     |
+| `--skip-build`           | Uses the last build, with `--env`                           |
+| `--no-open`              | Leaves the browser closed                                   |
+| `--timeout <seconds>`    | How long to wait for an answer. 90 unless you say otherwise |
+| `--dry-run`              | Prints the plan                                             |
 
 ### App lifecycle contract
 
-Framework details stay in each app package. `package.json#ottabase.start.development.processes` declares the scripts
-that form one supervised development session. This block is also the only place dev ports live: `pnpm dev:kill`
-(`--app=<name>` for one app) reads every `url`/`readyUrl` here to know what to free, so every app must declare it, even
-a single-worker app like `otta-cache`.
+An app names its processes and ports in its `package.json`, and nowhere else. `otta dev` starts them from here, and
+`pnpm dev:kill` frees their ports. An app without the block runs its `dev` script, and `dev:kill` cannot find it.
 
 ```json
 {
-    "scripts": {
-        "dev": "vite",
-        "dev:worker": "wrangler dev --local"
-    },
+    "scripts": { "dev": "vite", "dev:worker": "wrangler dev --local" },
     "ottabase": {
         "start": {
             "development": {
@@ -346,179 +238,93 @@ a single-worker app like `otta-cache`.
 }
 ```
 
-A resolved port is exported to _every_ process in the session (siblings proxy to each other) and, when the process
-declares `portArg`, also passed as a flag — Wrangler reads neither `portEnv` nor a shared environment. A port already
-exported in the shell (`PORT_BE=3101 pnpm dev`) is picked up the same way, so readiness URLs always track the real
-listeners.
+- `script` is the `package.json` script to run.
+- `readyUrl` says the process is up. `url` is used when it is not there.
+- `portEnv` is set to the port for every process, so they find each other. You can set it yourself:
+  `PORT_BE=3101 pnpm dev`.
+- `portArg` also passes the port as a flag, for a program such as Wrangler that does not read the variable.
+- `primary` is the one that opens in the browser and that `--port` moves.
+- `worker` holds the addresses for `start --env`. `unsupportedPlatforms`, inside it, names systems this cannot run on
+  and why. `readyTimeoutMs`, inside `start`, changes the 90 seconds.
 
-The CLI starts all declared processes concurrently, prefixes each output line with its process name, waits for every
-declared URL, and opens the primary URL once. When a process fails or the user presses Ctrl+C, it stops every process
-tree. POSIX systems receive a graceful signal followed by a timed force-kill; Windows uses one forced tree termination
-because a graceful signal cannot be forwarded reliably through the `cmd.exe`/pnpm shim without orphaning descendants.
-Signals are supervised during named-environment builds as well as while servers run. Browser-launch failures are
-warnings and do not take down an otherwise healthy app. An app with no lifecycle metadata falls back to its `dev`
-script, so simple apps need no extra configuration.
-
-Named environments use `cloudflare-config.json` as the build contract (`buildCommand`, `workerBuildCommand`, and
-`wranglerConfig`). This is the same metadata consumed by CI, avoiding a second framework registry. App-specific
-packaging limitations can be declared under `worker.unsupportedPlatforms`; execution then fails before a costly build,
-while `--dry-run` still prints the complete cross-platform plan and limitation.
-
-### Building
+## Update Ottabase Pro
 
 ```bash
-# Build an app for production
-pnpm otta build my-app
+pnpm otta pro update my-app
+pnpm otta pro update my-app --tag v1.2.0
 ```
 
-### Testing
+Pulls a release into `packages/pro` with `git subtree`, runs `otta add pro` for anything new, and prints the release
+notes. Commit your work first. Afterwards run `pnpm install`, `pnpm build:pkg`, the checks and the migrations, and
+commit.
 
-```bash
-# Run tests
-pnpm otta test my-app
+## Reference
 
-# Run tests in watch mode
-pnpm otta test my-app --watch
+### Commands
 
-# Run tests with coverage
-pnpm otta test my-app --coverage
+| Command                      | What it does                                  |
+| ---------------------------- | --------------------------------------------- |
+| `new <template> <name>`      | Makes an app                                  |
+| `templates`, `presets`       | Lists what `new` can make                     |
+| `presets check [presets...]` | Makes and checks each preset                  |
+| `add <package> [app]`        | Adds a package, or a folder of them           |
+| `strip <keys> [app]`         | Takes packages or the demo out                |
+| `dev [app]`, `start [app]`   | Runs an app                                   |
+| `preview [app]`              | Builds and runs `env.preview` on your machine |
+| `deploy [app]`               | Deploys an app                                |
+| `build`, `clean` `[app]`     | Runs the app's script of that name            |
+| `test [app]`                 | The same; `--watch`, `--coverage`             |
+| `lint [app]`                 | The same; `--fix`                             |
+| `type-check [app]`           | The same. `types` is short for it             |
+| `list`, `info <app>`         | The apps, and the details of one              |
+| `pro update [app]`           | Takes a release of Ottabase Pro               |
+
+### Package descriptor
+
+A package can be added when its `package.json` has an `ottabase` field:
+
+```json
+{
+    "ottabase": {
+        "key": "postmaster",
+        "factory": "createPostmasterPackage",
+        "export": "postmasterPackage",
+        "tables": { "import": "@ottabase/postmaster/schema", "names": ["emailSuppressionsTable"] }
+    }
+}
 ```
 
-### Linting
+| Field            | Meaning                                                                                          |
+| ---------------- | ------------------------------------------------------------------------------------------------ |
+| `key`, `factory` | Required. The manifest's key, and the function that makes the manifest                           |
+| `export`         | The name in the composition. `<key>Package` unless you say otherwise                             |
+| `manifestImport` | Where the factory is, when not at the package's root                                             |
+| `tables`         | The tables and the entry point that exports them                                                 |
+| `adminPages`     | Admin pages: `path`, `title`, `description`, `icon`, `group`, `scope`, `page`, `export`          |
+| `routes`         | Other pages: `path`, `page`, `export`, `access`, and `menu` with a `title` and an `icon`         |
+| `notices`        | Messages a redirect may show, by code: `type`, `message`, `title`, `inline`                      |
+| `errorReporter`  | `import` and `export` of a function that gets the errors `<ErrorBoundary>` catches in `main.tsx` |
+| `note`           | One line that `otta add` prints                                                                  |
 
-```bash
-# Lint an app
-pnpm otta lint my-app
+`page` is a file under the app's `src/pages`, without its extension. `icon` is a name from `lucide-react`. The groups
+and scopes are in [the kernel's manual](../kernel/README.md#add-pages). A package that ships files for the app puts them
+in an `app/` folder with the app's layout, such as `app/src/pages/…`.
 
-# Lint and auto-fix
-pnpm otta lint my-app --fix
-```
+### Use it from code
 
-### Type Checking
-
-```bash
-# Type check an app
-pnpm otta type-check my-app
-# or
-pnpm otta types my-app
-```
-
-### Cleaning
-
-```bash
-# Clean build artifacts
-pnpm otta clean my-app
-```
-
-### Listing Apps
-
-```bash
-# List all apps in the monorepo
-pnpm otta list
-# or
-pnpm otta ls
-```
-
-### App Information
-
-```bash
-# Show detailed info about an app
-pnpm otta info my-app
-```
-
-## Available Commands
-
-`otta` is the command name the published binary installs. Inside this monorepo the root package does not link its own
-bin, so invoke it through the workspace script: `pnpm otta <command>`.
-
-| Command                      | Description                                                                                          |
-| ---------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `otta new <template> <name>` | Create a new app from a template (`--minimal`, `--preset <name>` for web; `--web <app>` for landing) |
-| `otta add <package> [app]`   | Wire a workspace package, or every package of a bundle such as `pro`, into an app (`--dry-run`)      |
-| `otta strip <keys> [app]`    | Take the demo, or a package, out of an app: the inverse of `otta add` (`--dry-run`)                  |
-| `otta presets [check …]`     | Show the presets of `otta new web`; `check` scaffolds and gates them                                 |
-| `otta deploy [app]`          | Deploy to Cloudflare: the whole first deploy, or build and deploy only from CI (`--ci`, `--all`)     |
-| `otta pro update [app]`      | Pull a Pro release into `packages/pro`, wire what is new, show its release notes (`--tag`)           |
-| `otta start [app]`           | Start development or a named local Wrangler environment                                              |
-| `otta dev [app]`             | Start the hot-reload development topology                                                            |
-| `otta preview [app]`         | Build and start the preview Wrangler environment locally                                             |
-| `otta build [app]`           | Build an app for production (default: `ottabase.defaultApp`)                                         |
-| `otta test [app]`            | Run tests for an app                                                                                 |
-| `otta lint [app]`            | Lint an app                                                                                          |
-| `otta type-check [app]`      | Type check an app                                                                                    |
-| `otta clean [app]`           | Clean build artifacts                                                                                |
-| `otta list`                  | List all apps in the monorepo                                                                        |
-| `otta info <app>`            | Show detailed info about an app                                                                      |
-| `otta templates`             | Show available templates                                                                             |
-
-## Templates
-
-### `web`
-
-Full-featured Vite + TanStack Router + Cloudflare Workers app. Includes:
-
-- Vite for fast development
-- TanStack Router for routing
-- Cloudflare Workers for backend
-- OttaORM for database
-- Authentication, RBAC, and more
-
-Copied whole by default. With `--minimal` or `--preset <name>` the demo gallery and the packages the preset does not
-keep are stripped; the core (auth, organizations and RBAC, the admin shell, Brand Engine, the app's own package) always
-stays. An API-only app is the `worker` template, not a preset.
-
-### `landing`
-
-Next.js landing page with Cloudflare Workers deployment. Includes:
-
-- Next.js for SSR/SSG
-- OpenNext for Cloudflare deployment
-- Tailwind CSS on the shared `@ottabase/ui-tailwind` preset
-- The landing themes from `@ottabase/ottalanding`
-
-### `worker`
-
-Single Cloudflare Worker, server-rendered HTML and an API, no SPA and no asset build. Same `ottabase/packages.ts`
-contract as `web`, an operator token instead of sessions, `/api/admin/init` to create tables, and the DB-driven
-scheduler. Source: `apps/otta-worker`. For internal tools, webhook receivers, cron-driven jobs and first versions.
-
-## Programmatic Usage
-
-The CLI can also be used programmatically:
+`@ottabase/cli` exports what the commands run, among them `newApp`, `addPackage`, `stripPackages`, `deployApp`,
+`startApp`, `listApps` and `getAppInfo`.
 
 ```typescript
-import { listApps, getAppInfo, newApp, buildApp } from '@ottabase/cli';
+import { getAppInfo, listApps } from '@ottabase/cli';
 
-// List all apps
-const apps = listApps();
-console.log(apps);
-
-// Get info about a specific app
-const app = getAppInfo('my-app');
-console.log(app);
-
-// Create a new app
-await newApp('web', 'my-new-app');
-
-// Build an app
-await buildApp('my-app');
+for (const app of listApps()) console.log(app.name, app.path);
+console.log(getAppInfo('my-app'));
 ```
 
-## CLI Development
+## Limits
 
-```bash
-# Build the CLI
-pnpm --filter @ottabase/cli build
-
-# Watch mode
-pnpm --filter @ottabase/cli dev
-
-# Run tests
-pnpm --filter @ottabase/cli test
-
-# Type check
-pnpm --filter @ottabase/cli type-check
-```
-
-The workspace executable rebuilds stale or missing CLI output automatically. Published installations contain only the
-already-built `dist/` output and do not perform workspace freshness checks.
+- It works inside the repository only: it looks for `pnpm-workspace.yaml` in the folders above.
+- An app's name is lower case letters, digits and dashes, at most 50 characters. For a web app the limit is 32, because
+  its bucket names have to fit in Cloudflare's 63.
+- `otta start --env` needs that block in `wrangler.jsonc` and stops before the build when it is not there.

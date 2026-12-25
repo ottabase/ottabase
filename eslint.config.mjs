@@ -792,10 +792,7 @@ export default [
         // (and `otta presets check` lints that copy), so the debt follows the file, not the folder.
         files: [
             'apps/*/src/pages/admin/appearance/brand/brandApi.ts',
-            'apps/*/src/pages/admin/content/blog/AdminBlogEditorPage.tsx',
             'apps/*/src/pages/admin/infrastructure/MigrationsPage.tsx',
-            'apps/*/src/pages/demo/cloudflare/CloudflareR2DemoPage.tsx',
-            'apps/*/src/pages/demo/CodeBlockDemoPage.tsx',
         ],
         rules: { 'no-restricted-globals': 'off' },
     },

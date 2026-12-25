@@ -2,9 +2,14 @@ import react from '@vitejs/plugin-react';
 import path from 'path';
 import tsconfigPaths from 'vite-tsconfig-paths';
 import { defineConfig } from 'vitest/config';
+import { packageIndex } from './vite.package-index'; // otta:only demo
 
 export default defineConfig({
-    plugins: [react(), tsconfigPaths()],
+    plugins: [
+        react(),
+        tsconfigPaths(),
+        packageIndex(__dirname), // otta:only demo
+    ],
     test: {
         environment: 'jsdom',
         globals: true,

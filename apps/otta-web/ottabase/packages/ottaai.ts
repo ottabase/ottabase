@@ -55,7 +55,8 @@ export const ottaaiPackage = createOttaaiPackage<CloudflareEnv>({
         optional: [
             { key: 'OBCF_AI', kind: 'binding', description: 'Workers AI binding for the Cloudflare provider.' },
             { key: 'CFAI_GATEWAY_NAME', secret: false, description: 'AI Gateway name requests are routed through.' },
-            { key: 'OTTAAI_MASTER_KEY', kind: 'secret', description: 'Encrypts stored provider credentials (BYOK).' },
+            { key: 'CFAI_GATEWAY_TOKEN', kind: 'secret', description: 'Token for the AI Gateway.' },
+            { key: 'AI_CREDENTIAL_SECRET', kind: 'secret', description: 'Encrypts stored provider keys (BYOK).' },
         ],
     },
 });

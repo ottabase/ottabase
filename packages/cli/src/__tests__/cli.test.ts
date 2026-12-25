@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { program } from '../cli.js';
+import { PRESETS } from '../commands/presets.js';
 
 describe('CLI Commands', () => {
     // Spawns a real node process; the 5s default is too tight when turbo runs suites in parallel.
@@ -29,6 +30,19 @@ describe('CLI Commands', () => {
         const newCmd = program.commands.find((cmd) => cmd.name() === 'new');
         expect(newCmd).toBeDefined();
         expect(newCmd?.description()).toContain('template');
+    });
+
+    it('tells everything a preset keeps in the help of new', () => {
+        const write = vi.spyOn(process.stdout, 'write').mockReturnValue(true);
+        program.commands.find((cmd) => cmd.name() === 'new')!.outputHelp();
+        const help = write.mock.calls.map(([text]) => String(text)).join('');
+        write.mockRestore();
+        for (const [name, preset] of Object.entries(PRESETS)) {
+            const line = help.split('\n').find((text) => text.trimStart().startsWith(`${name} `)) ?? '';
+            for (const key of preset.keep) expect(line, name).toContain(key);
+        }
+        expect(help).toMatch(/^ {2}saas .*\bmcp, oauth-server\b/m);
+        expect(help).toMatch(/^ {2}minimal .*Nothing else\.$/m);
     });
 
     it('should have dev command', () => {

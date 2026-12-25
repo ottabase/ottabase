@@ -55,7 +55,7 @@ export {
 export { FOOTPRINTS_FILE, readFootprints, stripClosure, type Footprint, type Footprints } from './footprints.js';
 export { newApp, scaffoldApp, type ScaffoldOptions, type ScaffoldResult } from './new.js';
 export { checkPreset, checkPresets, type PresetCheckResult } from './preset-check.js';
-export { CORE_KEYS, keysToStrip, PRESETS, presetNames, showPresets, type Preset } from './presets.js';
+export { CORE_KEYS, keysToStrip, presetHelpLines, PRESETS, presetNames, showPresets, type Preset } from './presets.js';
 export {
     changelogEntry,
     latestProTag,

@@ -51,6 +51,16 @@ export function presetNames(): string[] {
     return Object.keys(PRESETS);
 }
 
+/** The presets as lines of `otta new --help`: what each keeps, by the keys `otta add` takes. */
+export function presetHelpLines(): string {
+    return Object.entries(PRESETS)
+        .map(([name, { description, keep }]) => {
+            const kept = keep.length ? `minimal plus ${keep.join(', ')}` : description;
+            return `  ${name.padEnd(9)} ${kept}`;
+        })
+        .join('\n');
+}
+
 /** The package keys listed in an app's `ottabase/packages.ts` (`./packages/<key>` imports). */
 export function listedPackageKeys(appDir: string): string[] {
     const list = path.join(appDir, 'ottabase', 'packages.ts');

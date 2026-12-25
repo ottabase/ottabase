@@ -10,7 +10,7 @@ export interface AppMeta {
     robots: string;
     copyrightText: string;
     companyName: string;
-    /** Short line rendered beside the app name in headers; omit or leave empty to hide */
+    /** Short line under the app name in the footer and on the sign-in pages; omit or leave empty to hide */
     tagline?: string;
 }
 

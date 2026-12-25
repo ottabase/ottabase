@@ -3,7 +3,7 @@
 // ============================================================
 // `resolvePlan` is where a billing package plugs in: payport's `activeTiers(subject)`, a
 // column on the organization, anything the host knows. Until one is wired, every subject is
-// on the default plan and operator overrides (Admin → Growth) do the rest.
+// on the default plan and operator overrides (`POST /api/flags/overrides`) do the rest.
 // ============================================================
 
 import { createFlags, createFlagsPackage, UNLIMITED } from '@ottabase/flags';

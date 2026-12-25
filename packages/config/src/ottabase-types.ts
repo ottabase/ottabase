@@ -17,9 +17,9 @@ export interface OttabaseMeta {
     /** Robots directive (default: 'index, follow') */
     robots?: string;
     /**
-     * Short line shown beside the app name in the header — an edition or positioning
-     * phrase ('Beta', 'Cloudflare-native'). Empty hides it. Keep it to roughly two
-     * words; the header renders it uppercase.
+     * Short line under the app name in the footer and on the sign-in pages: an edition or a
+     * positioning phrase ('Beta', 'Cloudflare-native'). Empty hides it. The tagline of a brand
+     * kit replaces it there, and is the only one that link previews show.
      */
     tagline?: string;
 }

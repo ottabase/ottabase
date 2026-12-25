@@ -11,8 +11,9 @@ import { addPackage } from './add.js';
  * the private repository. The update is three steps a buyer otherwise types by hand, in order:
  *
  *   1. `git subtree pull --prefix=packages/pro <repo> <tag> --squash`: the new source, as one merge.
- *   2. `otta add pro <app>`: wiring for anything new in the release (a new package, a new page);
- *      it never overwrites what the app already has.
+ *   2. `otta add pro <app>`: wiring for anything new in the release (a new package, a new page).
+ *      Of the pages it copied before, one nobody edited is replaced and an edited one gets the
+ *      changes merged in, with conflict markers where both changed the same lines.
  *   3. The release notes: the CHANGELOG entry for the tag, so the migrations and the breaking
  *      changes it names are read, not discovered.
  *

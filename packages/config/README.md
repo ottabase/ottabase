@@ -1,226 +1,118 @@
 # @ottabase/config
 
-Shared configuration utilities for Ottabase applications with environment variable support.
+Reads and checks the one file that holds an app's settings: its id, its name, and how some features behave. You reach
+for it through that file, `ottabase/ottabase.config.ts`, and rarely import the package yourself.
 
-## Features
+Which packages an app has is not a setting. That is its [package list](../kernel/README.md#install-packages-in-an-app).
 
-- **Environment Variable Support**: Automatically reads from set environment variables
-- **Type-Safe Configuration**: Full TypeScript support with strict typing
-- **Flexible Defaults**: Override defaults per app or use global defaults
-- **Storage Utilities**: Helper functions for consistent storage key naming
-- **Multiple UI Framework Support**: Built-in support for Mantine, Shadcn, Chakra, and MUI
+## Install
 
-## Installation
+Apps made from the `web` and `landing` templates have it. To use it in a package of your own, add
+`"@ottabase/config": "workspace:*"` to its dependencies.
 
-```bash
-pnpm add @ottabase/config
-```
-
-## Usage
-
-### Basic Usage
+## Quick example
 
 ```typescript
-import { createAppConfig } from '@ottabase/config';
+// apps/my-app/ottabase/ottabase.config.ts
+import { defineOttabaseConfig } from '@ottabase/config';
 
-// Create config with defaults (single-app mode)
-const config = createAppConfig({
-    appName: 'My Awesome App',
-    appId: 'my-awesome-app',
-});
-
-// For multi-app database sharing, enable the feature flag
-const multiAppConfig = createAppConfig({
-    appName: 'My Awesome App',
-    appId: 'my-awesome-app',
-    defaults: {
-        features: { scopeByAppId: true },
-    },
-});
-// IMP NOTE: Use the same `appId` for multi-app database sharing of Core Models
-
-console.log(config.features.scopeByAppId); // false (default)
-console.log(config.appId); // "my-awesome-app"
-```
-
-### With Custom Defaults
-
-```typescript
-import { createAppConfig } from '@ottabase/config';
-
-const config = createAppConfig({
+export default defineOttabaseConfig({
+    appId: 'my-app',
     appName: 'My App',
-    defaults: {
-        meta: {
-            author: 'Custom Author',
-            description: 'Custom description',
-        },
-        uiFramework: 'shadcn',
-        features: {
-            darkMode: false,
-            analytics: true,
-        },
-    },
+    meta: { description: 'Invoices that send themselves.', companyName: 'Acme Inc.' },
+    email: { from: 'hello@my-app.example' },
 });
 ```
 
-### Environment Variables
+`appId` and `appName` are required. Everything else has a default. A key that does not exist gets a warning in the log.
 
-The package reads environment variables with optional prefix (default: no prefix):
+> [!WARNING]
+>
+> Choose the `appId` before you have data, and keep it. It is stored with your users, files and settings, and rows with
+> another id are not found.
 
-```bash
-# App Identity
-APP_ID="my-app"           # Unique identifier for multi-app database sharing
-SCOPE_BY_APP_ID="true"    # Enable appId scoping for DB queries
+The name and the tagline are what people see until the [brand kit](../brand-engine/README.md#what-a-kit-fills-in) has
+its own.
 
-# App Meta
-APP_NAME="My App"
-APP_TITLE="My App Title"
-APP_DESCRIPTION="App description"
-APP_LOGO_URL="/custom-logo.png"
-APP_AUTHOR="Your Name"
-APP_KEYWORDS="react,tanstack,typescript"
-APP_ROBOTS="index,follow"
-APP_COPYRIGHT_TEXT="© 2024 Your Company"
-APP_COMPANY_NAME="Your Company"
+## Read a setting
 
-# UI Framework
-UI_FRAMEWORK="mantine"    # mantine | shadcn | chakra | mui
-
-# Storage
-STORAGE_PREFIX="my-app"
-```
-
-> **Note**: Use `envPrefix` option if you need prefixed vars (e.g., for Vite: `envPrefix: "VITE_"`).
-
-### Storage Utilities
+In the Worker, pass the `env`:
 
 ```typescript
-import { createAppConfig, createStorageKey, STORAGE_KEYS } from '@ottabase/config';
+import { getOttabaseConfig } from '../../ottabase/config.loader';
 
-const config = createAppConfig({ appName: 'My App' });
-
-// Create prefixed storage keys
-const themeKey = createStorageKey(config, STORAGE_KEYS.THEME);
-// Result: "my-app-theme"
-
-const customKey = createStorageKey(config, 'user-settings');
-// Result: "my-app-user-settings"
-
-// Use in localStorage
-localStorage.setItem(themeKey, 'dark');
+const { appName, features } = getOttabaseConfig(env);
 ```
 
-### TypeScript Types
+In the browser there is no `env`, so it is the file alone:
 
 ```typescript
-import type { AppConfig, AppMeta, SupportedUIFramework } from '@ottabase/config';
+import { getOttabaseConfig } from '../../ottabase/config.loader';
 
-// Use the types in your app
-function useAppConfig(): AppConfig {
-    return createAppConfig({ appName: 'My App' });
-}
-
-// Type-safe UI framework
-const framework: SupportedUIFramework = 'mantine';
+export const title = getOttabaseConfig().meta.title;
 ```
 
-### Account policy (`features.authBehavior` in `defineOttabaseConfig`)
+## Change a setting without a deploy
 
-Next to `sessionMaxAge`, `requireEmailVerified`, `disableCredentials` and `verbose` (each overridable by an env var),
-`features.authBehavior` holds two account-policy settings that only the config file decides. In the web template,
-`requireEmailVerified` and `disableCredentials` are enforced from the resolved value (env var, else file); the session
-length is read from `AUTH_SESSION_MAX_AGE` only.
+An environment variable wins over the file. For a yes or no, write `true`, `1`, `yes` or `on`, or their opposites. A
+value that means nothing is ignored, and the file decides.
 
-| Setting                     | Default   | What it does                                                                                                                                                                                                                                              |
-| --------------------------- | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `signupRole`                | `'owner'` | The RBAC role a self-registered user gets in their own new organization. `'member'` gives the `member` role (`viewer` where no `member` role exists): they use their workspace but get no admin area. The first user (bootstrap) is always owner.         |
-| `oauthClaimsUnclaimedUsers` | `false`   | Lets an OAuth sign-in take over an existing user with the same email, but only an unclaimed one (no password, no linked sign-in) and only when the provider verified the email. For apps that create users ahead of an email invite. See the auth README. |
+Secrets are the other way round: they are only ever variables, and never in the file.
 
-These are how an app changes an Ottabase default without editing package code (see `docs/BUILDING_ON_OTTABASE.md`).
+## Decide who may sign up, and how
 
-## Configuration Structure
+These are under `features.authBehavior`:
 
-```typescript
-interface AppConfig {
-    meta: {
-        appName: string;
-        logoUrl: string;
-        title: string;
-        author: string;
-        description: string;
-        keywords: string;
-        robots: string;
-        copyrightText: string;
-        companyName: string;
-        /** Short line beside the app name in headers, e.g. 'Beta'; omit to hide */
-        tagline?: string;
-    };
-    uiFramework: 'mantine' | 'shadcn' | 'chakra' | 'mui';
-    features: {
-        darkMode: boolean;
-        analytics: boolean;
-        notifications: boolean;
-    };
-    api: {
-        baseUrl: string;
-        timeout: number;
-    };
-    storage: {
-        prefix: string;
-    };
-}
-```
+| Setting                     | Meaning                                                                                                                                    | Default |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------- |
+| `requireEmailVerified`      | Nobody gets in before they confirm their address                                                                                           | `false` |
+| `disableCredentials`        | No passwords, only the other ways to sign in                                                                                               | `false` |
+| `signupRole`                | What a new person is in the organization they get: `owner`, or `member` without an admin area                                              | `owner` |
+| `oauthClaimsUnclaimedUsers` | Google or GitHub may open an account you made beforehand. Only while it has no password and no other sign-in, and the address is confirmed | `false` |
 
-## Examples
+The first person is always the owner. The last two have no variable: the file decides.
 
-### Next.js App Router
+## Reference
 
-```typescript
-// app/layout.tsx
-import { createAppConfig } from '@ottabase/config';
+### Settings
 
-const config = createAppConfig({
-  appName: 'My Next.js App',
-});
+| Setting                                          | Default               | Variable               |
+| ------------------------------------------------ | --------------------- | ---------------------- |
+| `appId`, `appName`                               | Required              | `APP_ID`, `APP_NAME`   |
+| `meta.title`                                     | The name              | `APP_TITLE`            |
+| `meta.description`                               | Empty                 | `APP_DESCRIPTION`      |
+| `meta.keywords`                                  | Empty                 | `APP_KEYWORDS`         |
+| `meta.author`                                    | Empty                 | `APP_AUTHOR`           |
+| `meta.companyName`                               | Empty                 | `APP_COMPANY_NAME`     |
+| `meta.logoUrl`                                   | `/logo.png`           | `APP_LOGO_URL`         |
+| `meta.robots`                                    | `index, follow`       | `APP_ROBOTS`           |
+| `meta.tagline`, for the footer and sign-in pages | Empty                 | None                   |
+| `email.from`                                     | `noreply@example.com` | `EMAIL_FROM`           |
+| `email.sesRegion`                                | `us-east-1`           | `AWS_REGION`           |
+| `storage.prefix`, for what the browser stores    | `ottabase`            | `STORAGE_PREFIX`       |
+| `ui.enforceGoogleFonts`                          | `true`                | `ENFORCE_GOOGLE_FONTS` |
+| `features.spotlight.enabled`                     | `true`                | `SPOTLIGHT_ENABLED`    |
+| `features.spotlight.shortcuts`                   | `['/']`               | None                   |
+| `features.ottablog.mode`                         | `platform`            | None                   |
 
-export const metadata = {
-  title: config.meta.title,
-  description: config.meta.description,
-  keywords: config.meta.keywords,
-  robots: config.meta.robots,
-};
+`requireEmailVerified` and `disableCredentials` have `AUTH_REQUIRE_EMAIL_VERIFIED` and `AUTH_DISABLE_CREDENTIALS`.
+`features.ottaai` can be changed with `OTTAAI_MODE`, `OTTAAI_APP_SCOPE`, `OTTAAI_BYOK_ENABLED`,
+`OTTAAI_ALLOW_ORG_CREDENTIALS`, `OTTAAI_RATE_LIMIT_PER_USER`, `OTTAAI_RATE_LIMIT_PER_ORG`, `OTTAAI_RATE_LIMIT_PER_APP`,
+`OTTAAI_PLATFORM_PROVIDER`, `OTTAAI_PLATFORM_BILLING`, `OTTAAI_PLATFORM_MODEL` and `CFAI_GATEWAY_NAME`.
 
-export default function RootLayout({ children }) {
-  return (
-    <html lang="en">
-      <body>{children}</body>
-    </html>
-  );
-}
-```
+What the features mean is told where they belong: [referrals](../../docs/REFERRAL_SYSTEM.md#settings),
+[`spotlight`](../spotlight/README.md), [`ottablog`](../ottablog/README.md) and [`ottaai`](../ottaai/README.md).
 
-### Custom Hook
+### Functions
 
-```typescript
-// hooks/useAppConfig.ts
-import { createAppConfig } from '@ottabase/config';
-import { useMemo } from 'react';
+| Function                            | Does                                                                               |
+| ----------------------------------- | ---------------------------------------------------------------------------------- |
+| `defineOttabaseConfig(settings)`    | Checks the settings and fills in the defaults. Throws without `appId` or `appName` |
+| `resolveConfigWithEnv(config, env)` | Lays the variables over them. `getOttabaseConfig` uses it                          |
 
-export function useAppConfig() {
-    return useMemo(
-        () =>
-            createAppConfig({
-                appName: 'My App',
-                defaults: {
-                    features: {
-                        darkMode: true,
-                        analytics: false,
-                        notifications: true,
-                    },
-                },
-            }),
-        [],
-    );
-}
-```
+`createAppConfig` and `createStorageKey` belong to an older kind of settings. New code does not need them.
+
+## Limits
+
+- The browser has the values from when the app was built. A variable you set later reaches the Worker only.
+- `features.pagination`, `features.crudHub` and `ui.debounceMs` can be set, but the web template does not read them.

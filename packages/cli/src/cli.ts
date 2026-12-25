@@ -10,6 +10,7 @@ import {
     listAllApps,
     newApp,
     parseDeployValues,
+    presetHelpLines,
     presetNames,
     proUpdateCommand,
     showAppInfo,
@@ -59,9 +60,7 @@ Templates:
   worker    Single Worker, server-rendered and API-first (no SPA)
 
 Presets (web only; otta presets lists them):
-  minimal   Auth, organizations, RBAC, the admin shell, Brand Engine. Nothing else.
-  blog      minimal plus the blog, comments and the legal pages
-  saas      minimal plus alerts, API keys, flags, meter, postmaster, legal, referrals, vault, webhooks
+${presetHelpLines()}
 
 Examples:
   $ otta new web my-app
@@ -319,7 +318,7 @@ program
         `
 Examples:
   $ otta deploy my-app
-  $ otta deploy my-app --owner-email me@example.com --owner-password 'correct horse'
+  $ otta deploy my-app --owner-email me@example.com --owner-password 'Change-this-1!'
   $ otta deploy my-app --env demo --set DEMO_URL=https://demo.example.com
   $ otta deploy my-app --url https://my-app.example.com     # a first deploy behind a custom domain
   $ otta deploy my-app --ci                                  # Workers Builds' deploy command, or any CI

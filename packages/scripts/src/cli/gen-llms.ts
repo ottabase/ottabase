@@ -145,7 +145,7 @@ export function buildLlmsTxt(opts: { title: string; summary: string; sections: D
 
 /** Render the full-context file: every indexed doc, concatenated with path headers. */
 export function buildLlmsFull(opts: { title: string; summary: string; sections: DocSection[] }): string {
-    const parts: string[] = [`# ${opts.title} — Full Documentation`, '', `> ${opts.summary}`, ''];
+    const parts: string[] = [`# ${opts.title}: full documentation`, '', `> ${opts.summary}`, ''];
     for (const section of opts.sections) {
         for (const e of section.entries) {
             parts.push('', '---', '', `# ${e.rel}`, '', e.body.trim(), '');

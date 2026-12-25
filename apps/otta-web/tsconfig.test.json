@@ -3,7 +3,14 @@
     "compilerOptions": {
         "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom", "node"]
     },
-    "include": ["src/**/*.test.ts", "src/**/*.test.tsx", "src/**/*.spec.ts", "src/**/*.spec.tsx", "vitest.setup.ts"],
+    "include": [
+        "src/vite-env.d.ts",
+        "src/**/*.test.ts",
+        "src/**/*.test.tsx",
+        "src/**/*.spec.ts",
+        "src/**/*.spec.tsx",
+        "vitest.setup.ts"
+    ],
     "exclude": [
         "node_modules",
         "dist",

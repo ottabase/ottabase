@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/config",
     "version": "1.0.0",
-    "description": "Shared configuration utilities for Ottabase applications",
+    "description": "App settings and environment variables.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

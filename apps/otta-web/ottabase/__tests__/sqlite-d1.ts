@@ -57,10 +57,10 @@ export function memoryKv(): KVNamespace & { store: Map<string, { value: string; 
     };
     return {
         store,
-        async get(name: string, type?: string) {
+        async get(name: string, how?: string | { type?: string }) {
             const entry = live(name);
             if (!entry) return null;
-            return type === 'json' ? JSON.parse(entry.value) : entry.value;
+            return (typeof how === 'string' ? how : how?.type) === 'json' ? JSON.parse(entry.value) : entry.value;
         },
         async put(name: string, value: string, options?: { expirationTtl?: number }) {
             store.set(name, {

@@ -6,7 +6,7 @@
 
 ## Ownership Model
 
-- High-level code ownership is enforced through [`CODEOWNERS`](./.github/CODEOWNERS).
+- High-level code ownership is enforced through [`CODEOWNERS`](./CODEOWNERS).
 - Package/domain maintainers may be expanded over time through pull request activity.
 
 ## Escalation

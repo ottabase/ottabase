@@ -11,5 +11,11 @@
         "src/ottabase/models/**/*.test.ts",
         "cloudflare-env.d.ts"
     ],
-    "exclude": ["node_modules", "dist", "ottabase/__tests__/packages-registration.test.ts"]
+    "exclude": [
+        "node_modules",
+        "dist",
+        "ottabase/__tests__/packages-registration.test.ts",
+        "ottabase/__tests__/audit-events-wiring.test.ts",
+        "worker/bootstrap/__tests__/wizard-flow.test.ts"
+    ]
 }

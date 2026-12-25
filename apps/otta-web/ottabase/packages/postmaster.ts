@@ -35,7 +35,7 @@ const unsubscribers = new Map<string, Unsubscribe>();
 export function unsubscribeFor(env: CloudflareEnv): Unsubscribe | null {
     const secret = env.EMAIL_UNSUBSCRIBE_SECRET;
     if (!secret) return null;
-    const url = new URL('/api/email/hooks/unsubscribe', env.AUTH_URL || 'http://localhost:5173').toString();
+    const url = new URL('/api/email/hooks/unsubscribe', env.AUTH_URL || 'http://localhost:3003').toString();
     const key = `${secret}|${url}`;
     let minter = unsubscribers.get(key);
     if (!minter) {

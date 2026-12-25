@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/scripts",
     "version": "1.0.0",
-    "description": "Utility scripts for Ottabase monorepo - Cloudflare resource setup and cache management CLIs",
+    "description": "Cloudflare setup and cleanup scripts.",
     "main": "dist/index.js",
     "module": "dist/index.mjs",
     "types": "dist/index.d.ts",

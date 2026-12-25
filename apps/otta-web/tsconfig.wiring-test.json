@@ -1,12 +1,18 @@
 {
     // Client/server WIRING tests: they assert the browser adapters (src/ottabase/config/*) match the
-    // server manifests (ottabase/packages.ts), so they import both sides on purpose. Only these
-    // files get DOM + Workers types together; the Worker programs stay DOM-free so a browser global
-    // in edge code is still a type error.
+    // server manifests (ottabase/packages.ts), or run a page the Worker writes, so they need both sides
+    // on purpose. Only these files get DOM + Workers types together; the Worker programs stay DOM-free so
+    // a browser global in edge code is still a type error.
     "extends": "./tsconfig.worker-test.json",
     "compilerOptions": {
-        "lib": ["ES2022", "DOM", "DOM.Iterable"]
+        "lib": ["ES2022", "DOM", "DOM.Iterable"],
+        "types": ["@cloudflare/workers-types/2023-07-01", "vitest/globals", "@testing-library/jest-dom"]
     },
-    "include": ["ottabase/__tests__/packages-registration.test.ts", "cloudflare-env.d.ts"],
+    "include": [
+        "ottabase/__tests__/packages-registration.test.ts",
+        "ottabase/__tests__/audit-events-wiring.test.ts",
+        "worker/bootstrap/__tests__/wizard-flow.test.ts",
+        "cloudflare-env.d.ts"
+    ],
     "exclude": ["node_modules", "dist"]
 }

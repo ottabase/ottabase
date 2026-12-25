@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/cli",
     "version": "1.0.0",
-    "description": "Ottabase monorepo CLI - scaffold, develop, build, and test apps",
+    "description": "The otta command.",
     "type": "module",
     "types": "dist/index.d.ts",
     "bin": {
