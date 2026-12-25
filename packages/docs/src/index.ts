@@ -26,7 +26,10 @@ export {
     extractToc,
     fileNameToSlug,
     findPageBySlug,
+    listPages,
+    normalizeDocSlug,
     organizePages,
     slugToTitle,
+    toRepoPath,
 } from './utils';
 export type { RemoteDocsSearchHit, RemoteDocsSearchOptions } from './utils';

@@ -1,6 +1,16 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { assembleLegalDocument } from '../assemble';
-import { documentToHtml, documentToMarkdown, inlineToHtml, markdownToHtml, pageToHtml, safeHref } from '../html';
+import {
+    documentToHtml,
+    documentToMarkdown,
+    inlineToHtml,
+    LEGAL_STYLE,
+    markdownToHtml,
+    pageToHtml,
+    safeHref,
+} from '../html';
 import { extractToc } from '../toc';
 import type { LegalConfig } from '../types';
 
@@ -67,14 +77,14 @@ describe('documentToHtml, pageToHtml, documentToMarkdown', () => {
     it('wraps a full page with nav, canonical and no template disclaimer', () => {
         const page = pageToHtml(base, doc);
         expect(page.startsWith('<!doctype html>')).toBe(true);
-        expect(page).toContain('<title>Refund and Cancellation Policy · Acme &lt;Beta&gt;</title>');
+        expect(page).toContain('<title>Refund and Cancellation Policy | Acme &lt;Beta&gt;</title>');
         expect(page).toContain('<link rel="canonical" href="https://acme.test/legal/refunds">');
         expect(page).toContain('<a href="/legal/terms">Terms of Service</a>');
         expect(page).toContain('<a href="/legal/refunds" aria-current="page">Refund and Cancellation Policy</a>');
         expect(page).not.toContain('/legal/cookies');
         expect(page).not.toMatch(/not legal advice/i);
         const index = pageToHtml({ ...base, basePath: '/policies' });
-        expect(index).toContain('<title>Legal · Acme &lt;Beta&gt;</title>');
+        expect(index).toContain('<title>Legal | Acme &lt;Beta&gt;</title>');
         expect(index).toContain('href="/policies/privacy"');
         expect(index).toContain('<link rel="canonical" href="https://acme.test/policies">');
     });
@@ -82,5 +92,24 @@ describe('documentToHtml, pageToHtml, documentToMarkdown', () => {
         const md = documentToMarkdown(doc);
         expect(md.startsWith('# Refund and Cancellation Policy\n\n_Last updated 1 January 2026_\n\n')).toBe(true);
         expect(md.endsWith('© 2026 Acme & Sons Inc. All rights reserved.')).toBe(true);
+    });
+});
+
+describe('LEGAL_STYLE', () => {
+    it('is styles.css, minified: paste the expected value into html.ts when the stylesheet changes', () => {
+        const css = readFileSync(join(__dirname, '../styles.css'), 'utf8')
+            .replace(/\/\*[\s\S]*?\*\//g, '')
+            .replace(/\s+/g, ' ')
+            .replace(/ ?([{};,]) ?/g, '$1')
+            .replace(/: /g, ':')
+            .replace(/;}/g, '}')
+            .trim();
+        expect(LEGAL_STYLE).toBe(css);
+    });
+
+    it('comes with a page that needs no script and no other file', () => {
+        const page = pageToHtml(base);
+        expect(page).not.toMatch(/<script|<link rel="stylesheet"|@import|url\(/);
+        expect(page).toContain('<p>How to cancel, and when a payment is returned.</p>');
     });
 });

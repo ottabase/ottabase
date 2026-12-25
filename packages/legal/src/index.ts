@@ -52,4 +52,5 @@ export {
     type AppLikeConfig,
     type LegalConfigInput,
 } from './config';
+export { missingFromLegalConfig } from './draft';
 export { createLegalPackage, LEGAL_PACKAGE_KEY, type LegalPackageOptions } from './manifest';

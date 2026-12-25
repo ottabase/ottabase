@@ -6,11 +6,13 @@ export interface DocPage {
     title: string;
     /** Raw markdown/MDX content, or a lazily evaluated async function that returns it */
     content: string | (() => Promise<string | { default: string }>);
-    /** Optional group/category for sidebar organization */
+    /** One line on what the page is for: the filter finds it by these words too */
+    description?: string;
+    /** The heading it sits under in the rail; its source's label when left out */
     group?: string;
     /** Sort order within group (lower = first) */
     order?: number;
-    /** Source path for reference */
+    /** The file's path. Relative links between documents are followed through it. */
     sourcePath?: string;
 }
 
@@ -80,6 +82,13 @@ export interface DocsConfig {
     theme?: DocsTheme;
     /** Code block rendering: 'simple' or 'ui-code-highlight' (default) */
     codeRenderMode?: DocsCodeRenderMode;
+    /**
+     * Where the repository can be read, up to and with the branch: `https://github.com/acme/app/blob/main`. A link to a
+     * file this viewer does not have opens there. Unset: such a link is shown as plain text, not as a dead end.
+     */
+    sourceUrl?: string;
+    /** The address of a picture that a document names by its path in the repository. */
+    resolveImage?: (repoPath: string) => string | undefined;
     /**
      * Optional full-text search. The sidebar calls it 400 ms after typing stops, for queries of 3+ characters,
      * and aborts the previous call. Unset: only the instant title filter, and no request leaves the page.

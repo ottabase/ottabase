@@ -40,9 +40,9 @@ describe('react renderers', () => {
         const md =
             '## Heading\n\nSee [privacy](/legal/privacy), [mail](mailto:a@b.c) and [bad](javascript:alert%281%29).\n\n- **one**\n- two\n\nAcme Inc.  \n1 Main St';
         const html = renderToStaticMarkup(<LegalMarkdown markdown={md} />);
-        expect(html).toContain('<h2 id="heading" class="otta-legal-h2">Heading</h2>');
-        expect(html).toContain('<a class="otta-legal-a" href="/legal/privacy">privacy</a>');
-        expect(html).toContain('<a class="otta-legal-a" href="mailto:a@b.c">mail</a>');
+        expect(html).toContain('<h2 id="heading">Heading</h2>');
+        expect(html).toContain('<a href="/legal/privacy">privacy</a>');
+        expect(html).toContain('<a href="mailto:a@b.c">mail</a>');
         expect(html).not.toContain('javascript:');
         expect(html).toContain('bad.');
         expect(html).toContain('<li><strong>one</strong></li><li>two</li>');
@@ -69,5 +69,10 @@ describe('react renderers', () => {
         expect(index).toContain('href="/policies/cookies"');
         expect(index).toContain('href="/policies/refunds"');
         expect(index).not.toContain('subprocessors');
+        expect(index).toContain('<h2>Cookie Policy</h2><p>What we store in your browser and how to control it.</p>');
+        const linked = renderToStaticMarkup(
+            <LegalIndex config={base} renderItem={(d, content) => <a href={`#${d.slug}`}>{content}</a>} />,
+        );
+        expect(linked).toContain('<a href="#terms"><h2>Terms of Service</h2>');
     });
 });

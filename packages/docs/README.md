@@ -1,217 +1,182 @@
 # @ottabase/docs
 
-Minimal, reusable documentation viewer for Markdown files. Clean layout with left navigation, content area, and right
-table of contents. Colors from Brand Kit; layout themes control spacing and density.
+Shows Markdown files as a documentation site inside your app: a list of pages, a filter, the page, and its sections
+beside it. Reach for it when you have `.md` files that people should be able to read and search. The manual you are
+reading is shown by it at `/docs`.
 
-## Features
-
-- Markdown rendering (headings, code blocks, tables, lists, links, images)
-- Left sidebar with an instant title filter and grouped navigation
-- Optional full-text search (`search`): debounced, abortable, a hit opens its page at the matching heading
-- Right table of contents with scroll tracking
-- Responsive with mobile drawer navigation
-- Dark mode via Brand Kit
-- Previous/Next page navigation
-- Three layout themes: `compact`, `standard`, `spacious` (colors from Brand Kit) with subtle sidebar switcher
-- Enhanced code blocks with copy-to-clipboard
-- Extensible — CSS custom properties and composable config for easy customization
-- Zero required runtime dependencies (only React peer dep)
-
-## Installation
+## Install
 
 ```bash
-pnpm add @ottabase/docs
+pnpm --filter ./apps/my-app add "@ottabase/docs@workspace:*" "@ottabase/ui@workspace:*" "@ottabase/ui-code-highlight@workspace:*"
 ```
 
-## Imports
+otta-web already has it.
 
-The package splits along a UI boundary so the `.` barrel pulls in zero rendered React:
-
-- `@ottabase/docs` — pure, tree-shakeable helpers and types: `buildPageSlug`, `createRemoteDocsSearch`, `extractTitle`,
-  `extractToc`, `fileNameToSlug`, `findPageBySlug`, `organizePages`, `slugToTitle`, the `useDocs` hook, and all type
-  re-exports.
-- `@ottabase/docs/react` — rendered components: `DocsLayout`, `DocsSidebar`, `MarkdownRenderer`, `TableOfContents` (this
-  is the only entry that value-imports `@ottabase/ui-code-highlight` and `@ottabase/ui`, optional peers needed only
-  here).
-
-## Quick Start
+## Quick example
 
 ```tsx
-import { useState } from 'react';
+import { type DocsConfig } from '@ottabase/docs';
 import { DocsLayout } from '@ottabase/docs/react';
-import { buildPageSlug, extractTitle, slugToTitle, fileNameToSlug, useDocs } from '@ottabase/docs';
 import '@ottabase/docs/styles.css';
+import { useState } from 'react';
 
-const config = {
-    theme: 'standard', // 'compact' | 'standard' | 'spacious'
-    codeRenderMode: 'ui-code-highlight', // 'plain' | 'simple' | 'ui-code-highlight' (default)
+const config: DocsConfig = {
     sources: [
         {
             label: 'Guides',
             basePath: 'guides',
-            pages: [{ slug: 'getting-started', title: 'Getting Started', content: '# Getting Started\n...' }],
+            pages: [{ slug: 'start', title: 'Getting started', content: '# Getting started\n\nWelcome.' }],
         },
     ],
 };
 
-function DocsPage() {
-    const [activeSlug, setActiveSlug] = useState('guides/getting-started');
-    return <DocsLayout config={config} activeSlug={activeSlug} onNavigate={setActiveSlug} />;
+export function DocsPage() {
+    const [slug, setSlug] = useState('guides/start');
+    return <DocsLayout config={config} activeSlug={slug} onNavigate={setSlug} />;
 }
 ```
 
-## Loading Markdown with Vite
+It draws the whole frame under your header, so put no padding or maximum width around it. It takes its colours, corners
+and speeds from the [brand](../brand-engine/README.md).
 
-Use `import.meta.glob` to load `.md` files at build time:
+## Load the files
 
-```typescript
-import { createDocsSource, createPackageSource } from './docs.config';
-
-// Load guides from a docs/ directory
-const guidesModules = import.meta.glob('/../../docs/*.md', {
-    eager: true,
-    query: '?raw',
-    import: 'default',
-});
-const guides = createDocsSource('Guides', guidesModules, { basePath: 'guides' });
-
-// Load package READMEs (toggle on/off)
-const packageModules = import.meta.glob('/../../packages/*/README.md', {
-    eager: true,
-    query: '?raw',
-    import: 'default',
-});
-const packages = createPackageSource(packageModules, { prefix: '@ottabase/' });
-
-const config = { sources: [guides, packages], theme: 'standard', codeRenderMode: 'ui-code-highlight' };
-```
-
-## Configuration
+Vite can fetch each file when somebody opens it:
 
 ```typescript
-interface DocsConfig {
-    theme?: 'compact' | 'standard' | 'spacious'; // Layout theme
-    codeRenderMode?: 'plain' | 'simple' | 'ui-code-highlight'; // Code block rendering
-    sources: DocsSource[]; // Documentation sources
-    search?: (query: string, signal: AbortSignal) => Promise<DocsSearchHit[]>; // Optional full-text search
-}
-```
+import { fileNameToSlug, slugToTitle, type DocsSource } from '@ottabase/docs';
 
-## Full-text search
+const files = import.meta.glob<string>('/../../docs/*.md', { query: '?raw', import: 'default' });
 
-The sidebar's filter matches page titles instantly. Give the config a `search` and the sidebar also lists **Found in the
-text**: hits from your search backend, under the filtered pages. It calls `search` 400 ms after typing stops, only for
-queries of 3+ characters, and aborts the previous call, so a metered backend sees one request per pause, not one per
-keystroke. Without `search` nothing changes and no request leaves the page.
-
-```typescript
-interface DocsSearchHit {
-    title: string; // Page title
-    heading?: string; // Heading the match sits under: the page opens scrolled to it
-    excerpt?: string; // Plain-text snippet
-    slug?: string; // A page in this viewer (full slug, e.g. 'packages/queue'), opened through onNavigate
-    href?: string; // Otherwise, where to read it: opens in a new tab
-}
-```
-
-Hit text renders as text and `href` goes through `sanitizeUrl`, so hits from a remote service are safe to show. Clicking
-a `slug` hit calls `onNavigate(slug)` and, once that page has rendered, scrolls to the heading whose id the renderer
-derives from `heading` (a repeated heading lands on its first occurrence). `DocsSidebar` used on its own passes that id
-as a second argument, `onNavigate(slug, headingId)`, for you to scroll to.
-
-`createRemoteDocsSearch(endpoint, { limit, resolveSlug })` builds a `search` for an endpoint that answers
-`GET <endpoint>?q=<query>&limit=<n>` with `{ hits: [{ id, title, heading?, excerpt?, url? }] }`, where `id` is the
-page's repo path. Ottabase's own docs are served that way at `https://mcp.ottabase.com/api/search`
-(`apps/otta-docs-mcp`). `resolveSlug` maps an `id` to a page this viewer has; a hit it returns `undefined` for links to
-its `url`. A failed request (a `429` included) shows a quiet one-line notice.
-
-```tsx
-import { useState } from 'react';
-import { buildPageSlug, createRemoteDocsSearch, type DocsConfig, type DocsSource } from '@ottabase/docs';
-import { DocsLayout } from '@ottabase/docs/react';
-import '@ottabase/docs/styles.css';
-
-const sources: DocsSource[] = [
-    {
-        label: 'Packages',
-        basePath: 'packages',
-        pages: [
-            {
-                slug: 'queue',
-                title: '@ottabase/queue',
-                content: '# @ottabase/queue\n\n## Dead Letter Queue (DLQ)\n\nFailed messages land here.',
-                sourcePath: 'packages/queue/README.md',
-            },
-        ],
-    },
-];
-
-// Repo path → this viewer's slug, read from the pages themselves.
-const slugByPath = new Map(
-    sources.flatMap((source) => source.pages.map((page) => [page.sourcePath, buildPageSlug(source, page)] as const)),
-);
-
-const config: DocsConfig = {
-    sources,
-    search: createRemoteDocsSearch('https://mcp.ottabase.com/api/search', {
-        limit: 8,
-        resolveSlug: (id) => slugByPath.get(id),
+export const guides: DocsSource = {
+    label: 'Guides',
+    basePath: 'guides',
+    pages: Object.entries(files).map(([sourcePath, content]) => {
+        const slug = fileNameToSlug(sourcePath.split('/').pop() ?? '');
+        return { slug, title: slugToTitle(slug), content, sourcePath };
     }),
 };
+```
 
-export function DocsPage() {
-    const [activeSlug, setActiveSlug] = useState('packages/queue');
-    return <DocsLayout config={config} activeSlug={activeSlug} onNavigate={setActiveSlug} />;
+Always give the `sourcePath`. With it, a link such as `../auth/README.md#setup` opens that page at that heading.
+
+`group` puts a page under a heading in the list, `order` says where, and `description` is one line that the filter also
+searches. otta-web keeps the order and the names of its docs in `src/pages/docs/docs-outline.ts`.
+
+## Give each page an address
+
+Pass `hrefFor`, and every way to a page becomes a real link that opens in a new tab:
+
+```tsx
+import type { DocsConfig } from '@ottabase/docs';
+import { DocsLayout } from '@ottabase/docs/react';
+import { useLocation, useNavigate } from '@tanstack/react-router';
+
+export function DocsPage({ config }: { config: DocsConfig }) {
+    const navigate = useNavigate();
+    const slug = useLocation().pathname.replace(/^\/docs\/?/, '');
+    const hrefFor = (to: string) => (to ? `/docs/${to}` : '/docs');
+    return (
+        <DocsLayout
+            config={config}
+            activeSlug={slug || undefined}
+            onNavigate={(to) => navigate({ to: hrefFor(to) as string })}
+            hrefFor={hrefFor}
+        />
+    );
 }
 ```
 
-Any other backend works the same way: `search` is just `(query, signal) => Promise<DocsSearchHit[]>`; pass `signal` to
-your request so a superseded query is cancelled. The sidebar keeps the latest `search` without re-running it when only
-the function's identity changes, so a config rebuilt on each render does not cost extra requests.
+The name of a file works too: `guides/DESIGN_SYSTEM.md` finds `guides/design-system`. An address that leads nowhere
+offers the pages that come close.
 
-## Layout Themes
+## Search the text
 
-Three layout themes (colors come from Brand Kit):
+The filter looks at names, addresses and descriptions, and sends nothing. For the text itself, give a `search`:
 
-| Theme      | Layout                                         |
-| ---------- | ---------------------------------------------- |
-| `compact`  | Narrow sidebar & content, tight spacing, dense |
-| `standard` | Balanced widths, comfortable spacing (default) |
-| `spacious` | Wide content, generous whitespace, larger type |
+```typescript
+import { createRemoteDocsSearch } from '@ottabase/docs';
 
-Set via config: `{ theme: 'standard' }` (default before user choice). A subtle switcher (− · +) at the bottom of the
-sidebar lets users change layout at runtime; selection persists in `localStorage` under `ottabase.docs.theme`. Colors
-use `--background`, `--primary`, `--muted`, etc. from Brand Kit.
-
-## Responsive Behavior
-
-- Desktop: left sidebar + content + right TOC (when available)
-- Tablet (`<=1100px`): TOC is hidden; content area remains fluid with reduced heading scale
-- Mobile (`<=768px`): sidebar becomes a drawer below the app header, opened via the Menu button
-
-The layout uses `--otta-docs-header-height` (default `3.5rem`) to offset sticky sidebars and mobile drawer height:
-
-```css
---otta-docs-header-height: 3.5rem;
+export const search = createRemoteDocsSearch('https://mcp.ottabase.com/api/search', {
+    limit: 8,
+    resolveSlug: (path) => (path.startsWith('packages/') ? path.replace('/README.md', '') : undefined),
+});
 ```
 
-Override this variable when integrating into apps with a different header height.
+It is called 400 milliseconds after somebody stops typing, from three letters on, and the call before is cancelled.
+`resolveSlug` turns a file's path into a page that you show. Results without one open in a new tab.
 
-## Code Render Modes
+The server answers `GET <address>?q=<words>&limit=<number>` with
+`{ "hits": [{ "id", "title", "heading", "excerpt", "url" }] }`. Any function will do instead, as long as it is
+`(query, signal) => Promise<DocsSearchHit[]>`.
 
-| Mode                          | Description                                                                |
-| ----------------------------- | -------------------------------------------------------------------------- |
-| `plain`                       | Inline HTML, no copy buttons or syntax highlighting                        |
-| `simple`                      | Copy button + language label, no syntax highlighting                       |
-| `ui-code-highlight` (default) | Uses @ottabase/ui-code-highlight for highlight.js + copy (install as peer) |
+## What it can show
 
-## CSS Custom Properties
+Headings, lists, task lists, tables, code, quotes, pictures and links, as GitHub does. Also:
 
-Layout vars (override per theme):
+- **Callouts**: `> [!NOTE]`, or a quote that starts with a bold label such as `> **Warning:**`. The labels are note,
+  tip, important, warning, security, caution and danger.
+- **Diagrams**: a code block without a language that is drawn with box characters.
+- **HTML**: `<details>`, `<a>`, `<img>`, `<br>`, `<kbd>`, `<sub>`, `<sup>`, `<mark>` and the plain emphasis tags.
+  Anything else is shown as text.
+
+Write a pipe inside a table as `\|`.
+
+## Reference
+
+### Entry points
+
+| Import                      | Holds                                                                                     |
+| --------------------------- | ----------------------------------------------------------------------------------------- |
+| `@ottabase/docs`            | The types, `useDocs`, `createRemoteDocsSearch` and helpers for slugs, titles and sections |
+| `@ottabase/docs/react`      | `DocsLayout`, `DocsSidebar`, `MarkdownRenderer`, `TableOfContents`                        |
+| `@ottabase/docs/styles.css` | All of the styles                                                                         |
+
+### Props of `DocsLayout`
+
+| Prop               | Meaning                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------ |
+| `config`           | The sources and options below                                                                                      |
+| `activeSlug`       | The page to show                                                                                                   |
+| `onNavigate(slug)` | Somebody chose a page. An empty text is the front page                                                             |
+| `hrefFor(slug)`    | The address of a page. Without it there are buttons instead of links                                               |
+| `home`             | What to show when no page is chosen. Without it, the first page                                                    |
+| `notFound(at)`     | What to show for an address with no page. `at.slug` is the address, `at.suggestions` the pages with a similar name |
+| `label`            | What the list is called on a phone. `Docs` if you say nothing                                                      |
+
+### Options
+
+| Option           | Meaning                                                                               | Default             |
+| ---------------- | ------------------------------------------------------------------------------------- | ------------------- |
+| `sources`        | `{ label, basePath, order, pages }`, one for each group of files                      | Required            |
+| `theme`          | How dense: `compact`, `standard` or `spacious`. Readers can change it, and it is kept | `standard`          |
+| `codeRenderMode` | `ui-code-highlight` with colours, `simple` with a copy button, `plain`                | `ui-code-highlight` |
+| `sourceUrl`      | Your repository, up to the branch. Links to files that you do not show go there       | None                |
+| `resolveImage`   | From a picture's path to its address                                                  | None                |
+| `search`         | See above                                                                             | None                |
+
+### Styles
+
+Set these on `.otta-docs-layout`, or on `.otta-docs-theme-compact` and the like:
 
 ```css
---otta-docs-sidebar-width: 240px;
---otta-docs-toc-width: 200px;
---otta-docs-content-max-width: 720px;
---otta-docs-radius: 3px;
+.otta-docs-layout {
+    --otta-docs-sidebar-width: 15.5rem;
+    --otta-docs-toc-width: 13.5rem;
+    --otta-docs-content-max-width: 38rem;
+    --otta-docs-text: 1.0625rem;
+    --otta-docs-leading: 1.65;
+    --otta-docs-flow: 1.25rem;
+}
 ```
+
+`standard` follows the app's reading tokens where it sets them: `--reading-text`, `--reading-leading`,
+`--reading-measure`, `--reading-ink`, `--reading-link`, `--reading-link-line`, `--reading-code-fill` and
+`--reading-marker`. The legal pages and the blog read the same ones.
+
+The list sticks under your header, whose height it reads from `--header-h`.
+
+## Limits
+
+- It is not MDX. Components in a file are shown as text.
+- Without `sourceUrl`, a link to a file you do not show becomes plain text.

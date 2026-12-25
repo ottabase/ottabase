@@ -1,735 +1,1401 @@
 /* ==========================================================================
-   @ottabase/docs — Minimal documentation layout styles
-   Layout themes: compact, standard, spacious. Colors from Brand Kit.
+   @ottabase/docs
+   The frame is the app's own: a rail on the tinted frame, the page on a sheet with one rounded corner. Every colour,
+   radius and speed is a Design System token; the fallbacks are for a host that does not load them. The three themes
+   set the reading size and nothing else.
    ========================================================================== */
 
-/* --- Import layout themes (must be first per CSS spec) --- */
+/* --- Reading sizes (must be first per CSS spec) --- */
 @import './themes/compact.css';
 @import './themes/standard.css';
 @import './themes/spacious.css';
 
-/* --- Base: fonts + Brand Kit color mapping (fallbacks for standalone usage) --- */
 :root {
     --otta-docs-font: var(--font-body, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif);
-    --otta-docs-font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    --otta-docs-font-heading: var(--font-heading, var(--otta-docs-font));
+    --otta-docs-font-mono: var(--font-mono, ui-monospace, 'SF Mono', Menlo, Consolas, monospace);
 }
 
-/* --- Layout (colors from Brand Kit, layout from theme) --- */
-.otta-docs-layout {
-    --otta-docs-color-bg: hsl(var(--background, 0 0% 100%));
-    --otta-docs-color-bg-subtle: hsl(var(--muted, 210 40% 96.1%));
-    --otta-docs-color-bg-code: hsl(var(--muted, 210 40% 96.1%));
-    --otta-docs-color-border: hsl(var(--border, 214.3 31.8% 91.4%));
-    --otta-docs-color-text: hsl(var(--foreground, 222.2 84% 4.9%));
-    --otta-docs-color-text-muted: hsl(var(--muted-foreground, 215.4 16.3% 46.9%));
-    --otta-docs-color-text-dimmed: hsl(var(--muted-foreground, 215.4 16.3% 46.9%) / 0.85);
-    --otta-docs-color-primary: hsl(var(--primary, 222.2 47.4% 11.2%));
-    --otta-docs-color-primary-light: hsl(var(--primary, 222.2 47.4% 11.2%) / 0.08);
-    --otta-docs-color-link: hsl(var(--primary, 222.2 47.4% 11.2%));
-    --otta-docs-color-code-bg: hsl(var(--muted, 210 40% 96.1%));
-    --otta-docs-color-code-border: hsl(var(--border, 214.3 31.8% 91.4%));
-    --otta-docs-color-blockquote-border: hsl(var(--primary, 222.2 47.4% 11.2%));
-    --otta-docs-color-blockquote-bg: hsl(var(--primary, 222.2 47.4% 11.2%) / 0.04);
-    /* Header offset — adjust if app header height changes */
-    --otta-docs-header-height: 3.5rem;
-    /* Container queries: breakpoints respond to this element's width, not viewport */
-    container-type: inline-size;
-    display: flex;
-    width: 100%;
-    max-width: 1600px;
-    margin-left: auto;
-    margin-right: auto;
-    min-width: 0;
-    min-height: calc(100vh - var(--otta-docs-header-height));
-    font-family: var(--otta-docs-font);
-    color: var(--otta-docs-color-text);
-    background: var(--otta-docs-color-bg);
-    position: relative;
+:where(.otta-docs-layout, .otta-docs-drawer, .otta-docs-content) {
+    --otta-docs-frame: hsl(var(--background, 150 9% 95%));
+    --otta-docs-sheet: hsl(var(--card, 0 0% 100%));
+    --otta-docs-ink: hsl(var(--foreground, 157 26% 7%));
+    --otta-docs-body: var(--reading-ink, hsl(var(--subtle-foreground, var(--foreground, 157 26% 7%))));
+    --otta-docs-quiet: hsl(var(--muted-foreground, 156 8% 36%));
+    --otta-docs-faint: hsl(var(--faint-foreground, var(--muted-foreground, 156 8% 36%)));
+    --otta-docs-line: hsl(var(--border, 150 9% 87%));
+    --otta-docs-stroke: hsl(var(--input, 150 8% 72%));
+    --otta-docs-fill: hsl(var(--muted, 150 9% 95%));
+    --otta-docs-green: hsl(var(--primary, 157 82% 26%));
+    --otta-docs-link: var(--reading-link, hsl(var(--accent-foreground, var(--primary, 157 82% 26%))));
+    --otta-docs-link-line: var(--reading-link-line, hsl(var(--accent-line, var(--primary, 157 82% 26%) / 0.4)));
+    --otta-docs-code-fill: var(--reading-code-fill, hsl(var(--muted, 150 9% 95%)));
+    --otta-docs-marker: var(--reading-marker, hsl(var(--faint-foreground, var(--muted-foreground, 156 8% 36%))));
+    --otta-docs-radius: var(--radius-lg, var(--radius, 0.625rem));
+    --otta-docs-radius-sm: var(--radius-sm, calc(var(--radius, 0.625rem) - 4px));
+    --otta-docs-fast: var(--duration-fast, 120ms) var(--ease, ease);
+    --otta-docs-normal: var(--duration-normal, 200ms) var(--ease, ease);
+    --otta-docs-slow: var(--duration-slow, 320ms) var(--ease, ease);
+    /* The app shell says how tall its sticky header is */
+    --otta-docs-header-height: var(--header-h, 3.75rem);
+    --otta-docs-sidebar-width: 15.5rem;
+    --otta-docs-toc-width: 13.5rem;
 }
 
-/* --- Sidebar --- */
-.otta-docs-sidebar {
-    width: var(--otta-docs-sidebar-width);
+/* Strokes, wherever this package draws one */
+:where(.otta-docs-rail, .otta-docs-bar, .otta-docs-page) :where(svg:not([width])) {
     flex-shrink: 0;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+/* ==========================================================================
+   The frame
+   ========================================================================== */
+
+.otta-docs-layout {
     display: flex;
     flex-direction: column;
-    border-right: 1px solid var(--otta-docs-color-border);
-    background: var(--otta-docs-color-bg-subtle);
-    border-radius: var(--otta-docs-radius);
-    position: sticky;
-    top: var(--otta-docs-header-height);
-    height: calc(100vh - var(--otta-docs-header-height));
-    overflow-y: auto;
-    z-index: 20;
-}
-
-.otta-docs-sidebar-search {
-    padding: 16px 16px 8px;
-    position: sticky;
-    top: 0;
-    background: var(--otta-docs-color-bg-subtle);
-    z-index: 1;
-}
-
-.otta-docs-search-wrap {
-    position: relative;
-    display: flex;
-    align-items: center;
-}
-
-.otta-docs-search-input {
     width: 100%;
-    padding: 8px 30px 8px 12px;
-    border: 1px solid var(--otta-docs-color-border);
-    border-radius: var(--otta-docs-radius);
-    background: var(--otta-docs-color-bg);
-    color: var(--otta-docs-color-text);
-    font-size: 13px;
-    outline: none;
-    transition: border-color 0.15s;
+    min-width: 0;
+    font-family: var(--otta-docs-font);
+    color: var(--otta-docs-ink);
 }
 
-.otta-docs-search-input:focus {
-    border-color: var(--otta-docs-color-primary);
-    box-shadow: 0 0 0 2px var(--otta-docs-color-primary-light);
+.otta-docs-sidebar {
+    display: none;
 }
 
-.otta-docs-search-input::placeholder {
-    color: var(--otta-docs-color-primary);
-}
-
-.otta-docs-search-clear {
-    position: absolute;
-    right: 8px;
+.otta-docs-sidebar nav,
+.otta-docs-drawer nav {
     display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: none;
-    border-radius: 50%;
-    background: var(--otta-docs-color-text-muted);
-    color: var(--otta-docs-color-bg);
-    cursor: pointer;
-    opacity: 0.5;
-    transition: opacity 0.15s;
-    flex-shrink: 0;
-}
-
-.otta-docs-search-clear:hover {
-    opacity: 1;
-}
-
-.otta-docs-sidebar-nav {
     flex: 1;
+    flex-direction: column;
+    height: 100%;
     min-height: 0;
-    overflow-y: auto;
-    padding: 8px 0 24px;
 }
 
-/* Subtle layout density switcher (compact / standard / spacious) */
-.otta-docs-theme-switcher {
-    flex-shrink: 0;
-    display: flex;
-    gap: 2px;
-    padding: 12px 16px 16px;
-    border-top: 1px solid var(--otta-docs-color-border);
-}
-
-.otta-docs-theme-btn {
+.otta-docs-main {
+    outline: none;
     flex: 1;
     min-width: 0;
-    padding: 4px 6px;
-    border: none;
-    border-radius: var(--otta-docs-radius-sm);
-    background: transparent;
-    color: var(--otta-docs-color-text-muted);
-    font-size: 12px;
-    font-weight: 500;
-    line-height: 1;
-    cursor: pointer;
-    opacity: 0.6;
-    transition:
-        opacity 0.15s,
-        color 0.15s,
-        background 0.15s;
+    min-height: calc(100dvh - var(--otta-docs-header-height));
+    container: docs / inline-size;
+    background: var(--otta-docs-sheet);
 }
 
-.otta-docs-theme-btn:hover {
-    opacity: 1;
-    color: var(--otta-docs-color-text);
-    background: hsl(var(--primary, 222.2 47.4% 11.2%) / 0.04);
+.otta-docs-bar {
+    position: sticky;
+    top: var(--otta-docs-header-height);
+    z-index: 30;
+    display: flex;
+    gap: 0.25rem;
+    padding-inline: 0.5rem;
+    border-bottom: 1px solid var(--otta-docs-line);
+    background: var(--otta-docs-frame);
 }
 
-.otta-docs-theme-btn-active {
-    opacity: 1;
-    color: var(--otta-docs-color-primary);
-    background: hsl(var(--primary, 222.2 47.4% 11.2%) / 0.08);
+.otta-docs-bar-menu {
+    flex: 1;
+    min-width: 0;
 }
 
-.otta-docs-theme-btn-active:hover {
-    background: hsl(var(--primary, 222.2 47.4% 11.2%) / 0.12);
+.otta-docs-bar-menu svg {
+    width: 1rem;
+    height: 1rem;
+    margin-left: auto;
+    color: var(--otta-docs-faint);
 }
 
-.otta-docs-nav-group {
-    padding: 0 12px;
-    margin-bottom: 4px;
+.otta-docs-bar-label {
+    color: var(--otta-docs-quiet);
+}
+
+.otta-docs-bar-stroke {
+    width: 1px;
+    height: 0.875rem;
+    flex-shrink: 0;
+    background: var(--otta-docs-stroke);
+    transform: rotate(18deg);
+}
+
+.otta-docs-bar-current {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+}
+
+.otta-docs-contents-button svg {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
+/* The bar has room for the sign, not for its words; the button keeps its name */
+.otta-docs-bar .otta-docs-contents-button {
+    width: 2.75rem;
+    padding: 0;
+}
+
+.otta-docs-bar .otta-docs-contents-button span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+.otta-docs-drawer-contents {
+    flex: 1;
+    min-height: 0;
+    padding: 0.5rem 1.25rem 2rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+@media (min-width: 48rem) {
+    .otta-docs-layout {
+        flex-direction: row;
+    }
+
+    .otta-docs-sidebar {
+        display: block;
+        position: sticky;
+        top: var(--otta-docs-header-height);
+        flex-shrink: 0;
+        width: var(--otta-docs-sidebar-width);
+        height: calc(100dvh - var(--otta-docs-header-height));
+    }
+
+    .otta-docs-bar {
+        display: none;
+    }
+
+    .otta-docs-main {
+        border-top: 1px solid var(--otta-docs-line);
+        border-left: 1px solid var(--otta-docs-line);
+        border-top-left-radius: 1rem;
+    }
+}
+
+/* ==========================================================================
+   The rail
+   ========================================================================== */
+
+.otta-docs-rail {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    font-family: var(--otta-docs-font);
+}
+
+.otta-docs-rail-search {
+    flex-shrink: 0;
+    padding: 0.375rem 0.75rem 0.25rem;
+}
+
+.otta-docs-rail-list {
+    flex: 1;
+    min-height: 0;
+    padding: 0.5rem 0.5rem 2rem;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    mask-image: linear-gradient(to bottom, transparent, #000 0.75rem, #000 calc(100% - 2rem), transparent);
+    scrollbar-width: none;
+}
+
+.otta-docs-rail-list:is(:hover, :focus-within) {
+    scrollbar-width: thin;
+}
+
+.otta-docs-rail-rows {
+    position: relative;
+    isolation: isolate;
+}
+
+.otta-docs-rail-rows ul {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
 }
 
 .otta-docs-nav-group-label {
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--otta-docs-color-text-muted);
-    padding: 12px 8px 4px;
     margin: 0;
-}
-
-.otta-docs-nav-list {
-    list-style: none;
-    padding: 0;
-    margin: 0;
+    padding: 1rem 0.75rem 0.25rem;
+    font-family: var(--otta-docs-font-heading);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    line-height: 1.5;
+    letter-spacing: -0.01em;
+    color: var(--otta-docs-ink);
 }
 
 .otta-docs-nav-link {
     display: block;
     width: 100%;
-    padding: 6px 8px;
-    border: none;
-    border-radius: var(--otta-docs-radius-sm);
-    background: transparent;
-    color: var(--otta-docs-color-text-muted);
-    font-size: 13px;
-    line-height: 1.5;
+    height: 2rem;
+    padding-inline: 0.75rem;
+    border-radius: var(--radius-md, calc(var(--radius, 0.625rem) - 2px));
+    overflow: hidden;
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 2rem;
     text-align: left;
+    text-decoration: none;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--otta-docs-quiet);
     cursor: pointer;
-    transition: all 0.15s;
+    transition: color var(--otta-docs-fast);
 }
 
 .otta-docs-nav-link:hover {
-    background: hsl(var(--primary, 222.2 47.4% 11.2%) / 0.06);
-    color: var(--otta-docs-color-text);
+    color: var(--otta-docs-ink);
 }
 
-.otta-docs-nav-active {
-    background: hsl(var(--primary, 222.2 47.4% 11.2%) / 0.1) !important;
-    color: var(--otta-docs-color-primary) !important;
-    font-weight: 500;
+.otta-docs-nav-link[aria-current='page'] {
+    color: var(--otta-docs-link);
 }
 
-/* "Found in the text": full-text hits (config.search) under the filtered nav */
-.otta-docs-search-hit {
-    box-sizing: border-box;
-    text-decoration: none;
+.otta-docs-nav-link.otta-docs-search-hit {
+    height: auto;
+    padding-block: 0.4375rem;
+    line-height: 1.4;
+    white-space: normal;
 }
 
 .otta-docs-search-hit-title {
     display: block;
-    color: var(--otta-docs-color-text);
+    color: var(--otta-docs-ink);
 }
 
 .otta-docs-search-hit-excerpt {
     display: -webkit-box;
+    margin-top: 0.125rem;
+    overflow: hidden;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    color: var(--otta-docs-quiet);
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
-    line-clamp: 2;
-    overflow: hidden;
-    font-size: 12px;
-    line-height: 1.45;
 }
 
 .otta-docs-search-status {
     margin: 0;
-    padding: 2px 8px 6px;
-    font-size: 12px;
-    color: var(--otta-docs-color-text-muted);
+    padding: 0.375rem 0.75rem;
+    font-size: 0.8125rem;
+    line-height: 1.5;
+    color: var(--otta-docs-quiet);
+    overflow-wrap: anywhere;
 }
 
-/* --- Main content area --- */
-.otta-docs-main {
-    flex: 1 1 auto;
+.otta-docs-rail-foot {
+    display: flex;
+    flex-shrink: 0;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.5rem 0.75rem 0.5rem 1.25rem;
+    border-top: 1px solid var(--otta-docs-line);
+    font-size: 0.8125rem;
+    color: var(--otta-docs-quiet);
+}
+
+.otta-docs-theme-switcher {
+    display: flex;
+    gap: 1px;
+}
+
+.otta-docs-theme-switcher button {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--otta-docs-toc-width);
-    min-width: 0;
-    overflow: visible;
-    opacity: 1;
-    pointer-events: auto;
-    transition: opacity 0.2s ease-in-out;
+    place-items: center;
+    width: 2rem;
+    height: 2rem;
+    border-radius: var(--otta-docs-radius-sm);
+    color: var(--otta-docs-faint);
+    cursor: pointer;
+    transition:
+        background-color var(--otta-docs-fast),
+        color var(--otta-docs-fast);
 }
 
-.otta-docs-main-loading {
-    opacity: 0.25;
-    pointer-events: none;
+.otta-docs-theme-switcher button:hover {
+    background: hsl(var(--secondary, 150 9% 91%));
+    color: var(--otta-docs-ink);
+}
+
+.otta-docs-theme-switcher button:active svg {
+    transform: scaleY(0.8);
+}
+
+.otta-docs-theme-switcher button[aria-pressed='true'] {
+    color: var(--otta-docs-link);
+}
+
+.otta-docs-theme-switcher svg {
+    width: 1.125rem;
+    height: 1.125rem;
+    transition: transform var(--otta-docs-fast);
+}
+
+/* ==========================================================================
+   The page
+   ========================================================================== */
+
+.otta-docs-page {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    max-width: 76rem;
+    margin-inline: auto;
+    padding: 2rem 1rem 4rem;
 }
 
 .otta-docs-article {
-    width: min(100%, var(--otta-docs-content-max-width));
-    padding: 40px 48px 80px;
-    box-sizing: border-box;
     min-width: 0;
-    margin: 0 auto;
+    transition: opacity var(--otta-docs-normal);
 }
 
-/* --- Right TOC sidebar --- */
-.otta-docs-toc-sidebar {
-    width: 100%;
-    flex-shrink: 0;
-    position: sticky;
-    top: var(--otta-docs-header-height);
-    height: calc(96vh - var(--otta-docs-header-height));
-    overflow-y: auto;
-    padding: 40px 16px 24px 0px;
-    /* border-left: 1px solid var(--otta-docs-color-border); */
-    margin-top: 24px;
+/* The next page is on its way. Only said when it takes long enough to be noticed. */
+.otta-docs-article[data-stale] {
+    opacity: 0.45;
+    transition-delay: 180ms;
+}
+
+.otta-docs-article-contents,
+.otta-docs-aside {
+    display: none;
+}
+
+@media (min-width: 48rem) {
+    .otta-docs-article-contents {
+        display: block;
+        float: right;
+        /* Headings are positioned, for their link: the button stays above the one it sits beside */
+        position: relative;
+        z-index: 1;
+        margin: 0.25rem -0.625rem 0 1rem;
+    }
+}
+
+@container docs (min-width: 40rem) {
+    .otta-docs-page {
+        padding: 2.5rem 2.5rem 5rem;
+    }
+}
+
+@container docs (min-width: 60rem) {
+    .otta-docs-page:has(> .otta-docs-aside) {
+        grid-template-columns: minmax(0, 1fr) var(--otta-docs-toc-width);
+        column-gap: clamp(2rem, 5cqi, 4.5rem);
+    }
+
+    .otta-docs-article-contents {
+        display: none;
+    }
+
+    .otta-docs-aside {
+        display: block;
+        position: sticky;
+        top: calc(var(--otta-docs-header-height) + 2rem);
+        align-self: start;
+        max-height: calc(100dvh - var(--otta-docs-header-height) - 4rem);
+        padding-block: 0.5rem 1rem;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
+    }
+}
+
+/* --- The page's sections, on one line. A stroke on the line follows the reader. --- */
+
+.otta-docs-toc {
+    font-size: 0.8125rem;
+    line-height: 1.4;
 }
 
 .otta-docs-toc [data-slot='toc-title'] {
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--otta-docs-color-text-muted);
-    padding: 0 8px 8px;
-    margin: 0;
+    margin: 0 0 0.625rem;
+    font-family: var(--otta-docs-font-heading);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--otta-docs-ink);
+}
+
+/* The drawer is already called this */
+.otta-docs-drawer .otta-docs-toc [data-slot='toc-title'] {
+    display: none;
 }
 
 .otta-docs-toc [data-slot='toc-list'] {
-    list-style: none;
-    padding: 0;
+    position: relative;
     margin: 0;
+    padding: 0;
+    list-style: none;
+    box-shadow: inset 1px 0 0 var(--otta-docs-line);
 }
 
 .otta-docs-toc [data-slot='toc-link'] {
     display: block;
-    width: 100%;
-    font-size: 12px;
-    line-height: 1.5;
-    padding: 3px 8px;
-    /* --toc-depth is 0 for the shallowest heading (set by @ottabase/ui's TableOfContents) */
-    padding-left: calc(var(--toc-depth, 0) * 12px + 12px);
-    border: none;
-    border-left: 3px solid transparent;
-    border-radius: 0;
-    background: transparent;
-    color: var(--otta-docs-color-text-dimmed);
-    text-align: left;
+    padding: 0.3125rem 0.5rem 0.3125rem calc(1rem + var(--toc-depth, 0) * 0.75rem);
+    border-radius: 0 var(--otta-docs-radius-sm) var(--otta-docs-radius-sm) 0;
+    color: var(--otta-docs-quiet);
     text-decoration: none;
-    cursor: pointer;
-    transition: all 0.15s;
+    text-wrap: pretty;
+    overflow-wrap: anywhere;
+    transition: color var(--otta-docs-fast);
+}
+
+.otta-docs-drawer .otta-docs-toc [data-slot='toc-link'] {
+    padding-block: 0.625rem;
+    font-size: 0.875rem;
 }
 
 .otta-docs-toc [data-slot='toc-link']:hover {
-    color: var(--otta-docs-color-text);
+    color: var(--otta-docs-ink);
 }
 
 .otta-docs-toc [data-slot='toc-link'][data-active] {
-    color: var(--otta-docs-color-primary) !important;
-    border-left-color: var(--otta-docs-color-primary);
+    font-weight: 500;
+    color: var(--otta-docs-ink);
+    box-shadow: inset 2px 0 0 var(--otta-docs-green);
 }
 
-/* --- Markdown content styles --- */
-.otta-docs-content {
-    line-height: 1.7;
-    word-wrap: break-word;
-    overflow-wrap: break-word;
-    word-break: normal;
+/* Where the browser can anchor one thing to another, one stroke travels instead of each link lighting its own */
+@supports (anchor-name: --a) {
+    .otta-docs-toc [data-slot='toc-list'] {
+        anchor-scope: --docs-now;
+    }
+
+    .otta-docs-toc [data-slot='toc-link'][data-active] {
+        anchor-name: --docs-now;
+        box-shadow: none;
+    }
+
+    .otta-docs-toc [data-slot='toc-list']:has([data-active])::after {
+        content: '';
+        position: absolute;
+        position-anchor: --docs-now;
+        top: anchor(top);
+        left: 0;
+        width: 2px;
+        height: anchor-size(height);
+        border-radius: 1px;
+        background: var(--otta-docs-green);
+        transition:
+            top var(--otta-docs-slow),
+            height var(--otta-docs-slow);
+    }
 }
 
-.otta-docs-content h1,
-.otta-docs-content h2,
-.otta-docs-content h3,
-.otta-docs-content h4,
-.otta-docs-content .otta-docs-p {
-    word-break: normal;
+.otta-docs-tools {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    margin-top: 1.25rem;
+    font-size: 0.8125rem;
+}
+
+.otta-docs-tools :is(a, button) {
+    padding-block: 0.375rem;
+    color: var(--otta-docs-quiet);
+    text-decoration: underline transparent;
+    text-underline-offset: 0.25em;
+    cursor: pointer;
+    transition:
+        color var(--otta-docs-fast),
+        text-decoration-color var(--otta-docs-fast);
+}
+
+.otta-docs-tools :is(a, button):hover {
+    color: var(--otta-docs-ink);
+    text-decoration-color: currentColor;
+}
+
+/* --- On to the next --- */
+
+.otta-docs-pagination {
+    display: grid;
+    gap: 0.75rem;
+    margin-top: 5rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--otta-docs-line);
+    clear: both;
+}
+
+.otta-docs-pagination > :is(a, button) {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding-block: 0.5rem;
+    border-radius: var(--otta-docs-radius);
+    text-align: start;
+    text-decoration: none;
+    color: inherit;
+    cursor: pointer;
+}
+
+.otta-docs-pagination > :is(a, button) > span {
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    font-size: 0.875rem;
+    color: var(--otta-docs-quiet);
+}
+
+.otta-docs-pagination strong {
+    font-family: var(--otta-docs-font-heading);
+    font-size: 1.125rem;
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.03em;
+}
+
+.otta-docs-pagination svg {
+    width: 1rem;
+    height: 1rem;
+    transition: transform var(--otta-docs-normal);
+}
+
+@media (hover: hover) {
+    .otta-docs-pagination-prev:hover svg {
+        transform: translateX(-0.25rem);
+    }
+
+    .otta-docs-pagination-next:hover svg {
+        transform: translateX(0.25rem);
+    }
+}
+
+@container docs (min-width: 40rem) {
+    .otta-docs-pagination {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .otta-docs-pagination > .otta-docs-pagination-next {
+        align-items: flex-end;
+        text-align: end;
+    }
+}
+
+/* --- Nothing here --- */
+
+.otta-docs-notice {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    max-width: 34rem;
+    padding-block: clamp(2rem, 10cqi, 6rem);
+}
+
+.otta-docs-notice h1 {
+    margin: 0;
+    font-family: var(--otta-docs-font-heading);
+    font-size: clamp(1.75rem, 5cqi, 2.5rem);
+    font-weight: 600;
+    line-height: 1.1;
+    letter-spacing: -0.04em;
+    text-wrap: balance;
+}
+
+.otta-docs-notice > p {
+    margin: 0.875rem 0 2rem;
+    line-height: 1.6;
+    color: var(--otta-docs-quiet);
     overflow-wrap: anywhere;
 }
 
-.otta-docs-content h1,
-.otta-docs-content h2,
-.otta-docs-content h3,
-.otta-docs-content h4 {
+.otta-docs-notice code {
+    font-family: var(--otta-docs-font-mono);
+    font-size: 0.875em;
+}
+
+.otta-docs-suggestions {
+    width: 100%;
+    margin-bottom: 2rem;
+}
+
+.otta-docs-suggestions > p {
+    margin: 0 0 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 600;
+}
+
+.otta-docs-suggestions ul {
+    margin: 0;
+    padding: 0;
+    border-top: 1px solid var(--otta-docs-line);
+    list-style: none;
+}
+
+.otta-docs-suggestions li {
+    border-bottom: 1px solid var(--otta-docs-line);
+}
+
+.otta-docs-suggestions :is(a, button) {
+    display: block;
+    width: 100%;
+    padding-block: 0.75rem;
+    text-align: start;
+    text-decoration: none;
+    color: inherit;
+    cursor: pointer;
+}
+
+.otta-docs-suggestions strong {
+    display: block;
+    font-weight: 500;
+    transition: color var(--otta-docs-fast);
+}
+
+.otta-docs-suggestions :is(a, button):hover strong {
+    color: var(--otta-docs-link);
+}
+
+.otta-docs-suggestions span {
+    font-size: 0.875rem;
+    color: var(--otta-docs-quiet);
+}
+
+/* ==========================================================================
+   The document
+   Prose keeps a measure; tables, code and pictures take the whole column. Everything shares one left edge.
+   ========================================================================== */
+
+.otta-docs-content {
+    --docs-text: var(--otta-docs-text, 1.0625rem);
+    --docs-flow: var(--otta-docs-flow, 1.25rem);
+    --docs-measure: var(--otta-docs-content-max-width, 38rem);
+    font-family: var(--otta-docs-font);
+    font-size: var(--docs-text);
+    line-height: var(--otta-docs-leading, 1.65);
+    color: var(--otta-docs-body);
+}
+
+.otta-docs-content > * {
+    margin-block: 0;
+}
+
+.otta-docs-content > * + * {
+    margin-top: var(--docs-flow);
+}
+
+.otta-docs-content > :is(.otta-docs-p, .otta-docs-ul, .otta-docs-ol, .otta-docs-blockquote, .otta-docs-callout),
+.otta-docs-content > :is(h1, h2, h3, h4, h5, h6) {
+    max-width: var(--docs-measure);
+}
+
+/* --- Headings --- */
+
+.otta-docs-content :is(h1, h2, h3, h4, h5, h6) {
+    position: relative;
+    font-family: var(--otta-docs-font-heading);
+    font-weight: 600;
+    color: var(--otta-docs-ink);
     text-wrap: balance;
-    hyphens: auto;
-    /* Land below the sticky app header when scrolled to (a search hit's heading) */
-    scroll-margin-top: calc(var(--otta-docs-header-height) + 16px);
+    overflow-wrap: anywhere;
+    /* The kit's scroll-padding on <html> already clears the header; on a phone the bar stands under it too */
+    scroll-margin-top: 3.25rem;
 }
 
 .otta-docs-content h1 {
-    font-size: 2rem;
-    font-weight: 800;
-    margin: 0 0 16px;
-    line-height: 1.2;
+    font-size: var(--otta-docs-h1, 2.5rem);
+    line-height: 1.08;
+    letter-spacing: -0.045em;
 }
+
+.otta-docs-content > h1 + * {
+    margin-top: calc(var(--docs-flow) * 1.1);
+}
+
+/* What the page is for, said once at the top */
+.otta-docs-content > h1:first-child + .otta-docs-p {
+    font-size: 1.125em;
+    line-height: 1.6;
+    color: var(--otta-docs-quiet);
+    text-wrap: pretty;
+}
+
 .otta-docs-content h2 {
-    font-size: 1.5rem;
-    font-weight: 700;
-    margin: 40px 0 16px;
-    padding-bottom: 8px;
-    border-bottom: 1px solid var(--otta-docs-color-border);
-    line-height: 1.3;
+    font-size: var(--otta-docs-h2, 1.5rem);
+    line-height: 1.2;
+    letter-spacing: -0.035em;
 }
+
+.otta-docs-content > * + h2 {
+    margin-top: calc(var(--docs-flow) * 3);
+}
+
 .otta-docs-content h3 {
-    font-size: 1.2rem;
-    font-weight: 600;
-    margin: 32px 0 12px;
+    font-size: var(--otta-docs-h3, 1.1875rem);
     line-height: 1.3;
+    letter-spacing: -0.025em;
 }
-.otta-docs-content h4 {
-    font-size: 1rem;
-    font-weight: 600;
-    margin: 24px 0 8px;
-    line-height: 1.4;
+
+.otta-docs-content > * + h3 {
+    margin-top: calc(var(--docs-flow) * 2.1);
 }
+
+.otta-docs-content :is(h4, h5, h6) {
+    font-size: 1em;
+    line-height: 1.45;
+    letter-spacing: -0.015em;
+}
+
+.otta-docs-content > * + :is(h4, h5, h6) {
+    margin-top: calc(var(--docs-flow) * 1.6);
+}
+
+.otta-docs-content > :is(h2, h3, h4, h5, h6) + * {
+    margin-top: calc(var(--docs-flow) * 0.75);
+}
+
+/* Stands after the last word and takes no room, so a heading never wraps for it */
+.otta-docs-anchor {
+    position: absolute;
+    margin-left: 0.3em;
+    color: var(--otta-docs-faint);
+    font-weight: 500;
+    text-decoration: none;
+    white-space: nowrap;
+    opacity: 0;
+    transition:
+        opacity var(--otta-docs-fast),
+        color var(--otta-docs-fast);
+}
+
+.otta-docs-anchor::before {
+    content: '#';
+}
+
+.otta-docs-anchor[data-copied]::before {
+    content: 'Link copied';
+    font-family: var(--otta-docs-font);
+    font-size: 0.8125rem;
+    letter-spacing: 0;
+}
+
+.otta-docs-content :is(h2, h3, h4, h5, h6):hover > .otta-docs-anchor,
+.otta-docs-anchor:is(:focus-visible, [data-copied]) {
+    opacity: 1;
+}
+
+.otta-docs-anchor:hover {
+    color: var(--otta-docs-link);
+}
+
+@media (min-width: 48rem) {
+    .otta-docs-content :is(h1, h2, h3, h4, h5, h6) {
+        scroll-margin-top: 0.5rem;
+    }
+}
+
+/* --- Text --- */
 
 .otta-docs-p {
-    margin: 0 0 16px;
-    font-size: 15px;
+    text-wrap: pretty;
+    overflow-wrap: break-word;
 }
 
+.otta-docs-content strong {
+    font-weight: 600;
+    color: var(--otta-docs-ink);
+}
+
+/* A resting hairline, and a full line drawn over it from the left when the link is touched: as in a post */
 .otta-docs-link {
-    color: var(--otta-docs-color-link);
+    padding-bottom: 0.06em;
+    color: var(--otta-docs-link);
     text-decoration: none;
-    border-bottom: 1px solid transparent;
-    transition: border-color 0.15s;
+    background:
+        linear-gradient(currentColor, currentColor) 0 100% / 0 1.5px no-repeat,
+        linear-gradient(var(--otta-docs-link-line), var(--otta-docs-link-line)) 0 100% / 100% 1.5px no-repeat;
+    overflow-wrap: anywhere;
+    transition: background-size calc(var(--duration-normal, 200ms) * 1.5) var(--ease, ease);
 }
 
-.otta-docs-link:hover {
-    border-bottom-color: var(--otta-docs-color-link);
+.otta-docs-link:is(:hover, :focus-visible) {
+    background-size:
+        100% 1.5px,
+        100% 1.5px;
+}
+
+.otta-docs-link:has(> img) {
+    background: none;
 }
 
 .otta-docs-inline-code {
-    background: hsl(var(--primary, 222.2 47.4% 11.2%) / 0.1);
-    border: none;
-    border-radius: var(--otta-docs-radius-sm);
-    padding: 2px 6px;
-    font-size: 0.85em;
+    padding: 0.12em 0.3em;
+    border-radius: 0.3125rem;
     font-family: var(--otta-docs-font-mono);
-    color: var(--otta-docs-color-primary);
+    font-size: 0.875em;
+    font-variant-ligatures: none;
+    color: var(--otta-docs-ink);
+    background: var(--otta-docs-code-fill);
+    /* A long path breaks where it has to, and each piece keeps its own rounded ends */
+    overflow-wrap: anywhere;
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+}
+
+.otta-docs-content :is(h1, h2, h3, h4) .otta-docs-inline-code {
+    padding: 0;
+    font-size: 0.92em;
+    font-weight: 600;
+    letter-spacing: -0.04em;
+    background: none;
+}
+
+.otta-docs-link .otta-docs-inline-code {
+    color: inherit;
+}
+
+.otta-docs-content kbd {
+    padding: 0.15em 0.45em;
+    border: 1px solid var(--otta-docs-stroke);
+    border-bottom-width: 2px;
+    border-radius: 0.3125rem;
+    font-family: var(--otta-docs-font-mono);
+    font-size: 0.8em;
+    color: var(--otta-docs-ink);
+}
+
+.otta-docs-content mark {
+    padding-inline: 0.15em;
+    color: inherit;
+    background: hsl(var(--accent, 152 47% 91%));
+}
+
+.otta-docs-hr {
+    height: 0;
+    border: 0;
+    border-top: 1px solid var(--otta-docs-line);
+}
+
+.otta-docs-content > .otta-docs-hr {
+    margin-block: calc(var(--docs-flow) * 2.25) 0;
+}
+
+/* A rule right before a heading says what the heading's own space already does */
+.otta-docs-hr:has(+ :is(h1, h2, h3)) {
+    display: none;
+}
+
+/* --- Lists --- */
+
+.otta-docs-ul,
+.otta-docs-ol {
+    padding-left: 1.375em;
+}
+
+.otta-docs-ul {
+    list-style: none;
+}
+
+.otta-docs-ol {
+    list-style: decimal;
+}
+
+.otta-docs-ol > li::marker {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    color: var(--otta-docs-quiet);
+}
+
+.otta-docs-content li {
+    position: relative;
+    overflow-wrap: break-word;
+}
+
+.otta-docs-ol > li {
+    padding-left: 0.25em;
+}
+
+.otta-docs-content li + li {
+    margin-top: 0.4em;
+}
+
+.otta-docs-content :is(ul, ol)[data-loose] > li + li {
+    margin-top: calc(var(--docs-flow) * 0.9);
+}
+
+.otta-docs-content li > * + *,
+.otta-docs-content li > :is(ul, ol, div, aside) {
+    margin-top: 0.5em;
+}
+
+.otta-docs-content li > :is(.otta-docs-code, .otta-docs-code-block, .otta-docs-table-wrapper) {
+    margin-block: calc(var(--docs-flow) * 0.75);
+}
+
+/* A dash of type, not a drawn box: it sits on the pixel the text sits on, so every one is as thin as the next */
+.otta-docs-ul > li::before {
+    content: '–';
+    position: absolute;
+    left: -1.25em;
+    color: var(--otta-docs-marker);
+}
+
+.otta-docs-tasks {
+    padding-left: 1.75em;
+}
+
+.otta-docs-tasks > li[data-task]::before {
+    display: none;
+}
+
+.otta-docs-box {
+    position: absolute;
+    top: calc(0.5lh - 0.5625rem);
+    left: -1.75rem;
+    width: 1.125rem;
+    height: 1.125rem;
+    border: 1.5px solid var(--otta-docs-stroke);
+    border-radius: 0.3125rem;
+}
+
+.otta-docs-box svg {
+    display: none;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke: hsl(var(--primary-foreground, 0 0% 100%));
+    stroke-width: 2.25;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+li[data-task='done'] > .otta-docs-box {
+    border-color: var(--otta-docs-green);
+    background: var(--otta-docs-green);
+}
+
+li[data-task='done'] > .otta-docs-box svg {
+    display: block;
+}
+
+/* --- Quotes and notices --- */
+
+.otta-docs-blockquote {
+    margin-inline: 0;
+    padding: 0 0 0 1.375em;
+    position: relative;
+    color: var(--otta-docs-quiet);
+}
+
+/* The slanted stroke the frame uses between two names, standing in for a quotation mark */
+.otta-docs-blockquote::before {
+    content: '';
+    position: absolute;
+    top: 0.2lh;
+    bottom: 0.2lh;
+    left: 0.375em;
+    width: 1.5px;
+    max-height: 2.5lh;
+    border-radius: 1px;
+    background: var(--otta-docs-stroke);
+    transform: rotate(8deg);
+}
+
+.otta-docs-blockquote > * {
+    margin-block: 0;
+}
+
+.otta-docs-blockquote > * + * {
+    margin-top: 0.75em;
+}
+
+.otta-docs-callout {
+    --tone: var(--otta-docs-quiet);
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0.75rem;
+    padding: 0.9375rem 1.125rem 1rem 1rem;
+    border: 1px solid var(--otta-docs-line);
+    border-radius: var(--otta-docs-radius);
+    font-size: 0.95em;
+    line-height: 1.6;
+    background: var(--otta-docs-fill);
+}
+
+.otta-docs-callout[data-kind='tip'] {
+    --tone: var(--otta-docs-link);
+    border-color: hsl(var(--accent-line, var(--border)));
+    background: hsl(var(--accent, var(--muted)));
+}
+
+.otta-docs-callout[data-kind='important'] {
+    --tone: hsl(var(--info-text, 212 72% 40%));
+    border-color: hsl(var(--info-line, 213 74% 86%));
+    background: hsl(var(--info-soft, 213 77% 95%));
+}
+
+.otta-docs-callout[data-kind='warning'] {
+    --tone: hsl(var(--warning-text, 33 90% 30%));
+    border-color: hsl(var(--warning-line, 40 80% 75%));
+    background: hsl(var(--warning-soft, 42 90% 93%));
+}
+
+.otta-docs-callout[data-kind='danger'] {
+    --tone: hsl(var(--destructive-text, 4 70% 42%));
+    border-color: hsl(var(--destructive-line, 4 70% 85%));
+    background: hsl(var(--destructive-soft, 4 80% 96%));
+}
+
+.otta-docs-callout-mark {
+    width: 1.25rem;
+    height: 1.25rem;
+    margin-top: calc(0.5lh - 0.625rem);
+    fill: none;
+    stroke: var(--tone);
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+
+.otta-docs-callout-body {
+    min-width: 0;
+}
+
+.otta-docs-callout-body > * {
+    margin-block: 0;
+    color: var(--otta-docs-ink);
+}
+
+.otta-docs-callout-body > * + * {
+    margin-top: 0.625em;
+}
+
+.otta-docs-callout-body > .otta-docs-callout-title {
+    font-weight: 600;
+    color: var(--tone);
+}
+
+.otta-docs-callout-title + * {
+    margin-top: 0.125em;
+}
+
+.otta-docs-callout .otta-docs-inline-code {
+    background: hsl(var(--foreground, 157 26% 7%) / 0.07);
+}
+
+/* --- Folded parts --- */
+
+.otta-docs-details {
+    border-block: 1px solid var(--otta-docs-line);
+    interpolate-size: allow-keywords;
+}
+
+.otta-docs-details + .otta-docs-details {
+    margin-top: -1px;
+}
+
+.otta-docs-details > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding-block: 0.875rem;
+    font-weight: 600;
+    color: var(--otta-docs-ink);
+    list-style: none;
+    cursor: pointer;
+    transition: color var(--otta-docs-fast);
+}
+
+.otta-docs-details > summary::-webkit-details-marker {
+    display: none;
+}
+
+.otta-docs-details > summary::after {
+    content: '';
+    flex-shrink: 0;
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-right: 0.25rem;
+    border-right: 1.75px solid var(--otta-docs-quiet);
+    border-bottom: 1.75px solid var(--otta-docs-quiet);
+    transform: translateY(-25%) rotate(45deg);
+    transition: transform var(--otta-docs-normal);
+}
+
+.otta-docs-details[open] > summary::after {
+    transform: translateY(25%) rotate(-135deg);
+}
+
+.otta-docs-details > summary:hover {
+    color: var(--otta-docs-link);
+}
+
+.otta-docs-details > div {
+    padding-bottom: 1.5rem;
+}
+
+.otta-docs-details > div > * {
+    margin-block: 0;
+}
+
+.otta-docs-details > div > :is(.otta-docs-p, .otta-docs-ul, .otta-docs-ol) {
+    max-width: var(--docs-measure);
+}
+
+.otta-docs-details > div > * + * {
+    margin-top: var(--docs-flow);
+}
+
+.otta-docs-details::details-content {
+    height: 0;
+    overflow: clip;
+    transition:
+        height var(--otta-docs-normal),
+        content-visibility var(--otta-docs-normal) allow-discrete;
+}
+
+.otta-docs-details[open]::details-content {
+    height: auto;
+}
+
+/* --- Tables: as wide as they need, up to the column, and then they scroll in their own frame --- */
+
+.otta-docs-table-wrapper {
+    /* The lines and the first column stand on the text's edge; the frame is wider by what a lit row passes them */
+    --hang: 0.75rem;
+    width: max-content;
+    min-width: calc(min(100%, var(--docs-measure, 38rem)) + 2 * var(--hang));
+    max-width: calc(100% + 2 * var(--hang));
+    margin-inline: calc(-1 * var(--hang));
+    padding-inline: var(--hang);
+    overflow-x: auto;
+    scrollbar-width: thin;
+    /* Says there is more to the side: a shade at the edge that hides once you are there */
+    background:
+        linear-gradient(to right, var(--otta-docs-sheet) 40%, transparent) left / 2.5rem 100%,
+        linear-gradient(to left, var(--otta-docs-sheet) 40%, transparent) right / 2.5rem 100%,
+        linear-gradient(to right, hsl(var(--foreground, 157 26% 7%) / 0.12), transparent) left / 0.75rem 100%,
+        linear-gradient(to left, hsl(var(--foreground, 157 26% 7%) / 0.12), transparent) right / 0.75rem 100%;
+    background-repeat: no-repeat;
+    background-attachment: local, local, scroll, scroll;
+}
+
+.otta-docs-content > * + .otta-docs-table-wrapper,
+.otta-docs-content > .otta-docs-table-wrapper + *:not(h2, h3, h4) {
+    margin-top: calc(var(--docs-flow) * 1.35);
+}
+
+.otta-docs-table {
+    width: 100%;
+    border-block: 1px solid var(--otta-docs-stroke);
+    /* Not collapsed: a cell of a collapsed table draws no shadow, and the ends of a lit row are one */
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.9em;
+    line-height: 1.5;
+    /* The kit sets every table in tabular figures. They widen the hyphen too, and "edge-native" comes apart. */
+    font-variant-numeric: normal;
+}
+
+.otta-docs-table td[data-width='figure'] {
+    font-variant-numeric: tabular-nums;
+}
+
+.otta-docs-table :is(th, td) {
+    padding: 0.6875rem 1.5rem 0.6875rem 0;
+    border-bottom: 1px solid var(--otta-docs-line);
+    text-align: start;
+    vertical-align: top;
+}
+
+.otta-docs-table :is(th, td):last-child {
+    padding-right: 0;
+}
+
+.otta-docs-table th {
+    font-family: var(--otta-docs-font-heading);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    color: var(--otta-docs-ink);
+    white-space: nowrap;
+    border-bottom-color: var(--otta-docs-stroke);
+}
+
+.otta-docs-table tbody td:first-child {
+    font-weight: 500;
+    color: var(--otta-docs-ink);
+}
+
+.otta-docs-table tbody tr:last-child td {
+    border-bottom: 0;
+}
+
+/* A sentence gets a column it can be read in. A name stays whole. */
+.otta-docs-table td[data-width='long'] {
+    min-width: 17rem;
+}
+
+.otta-docs-table .otta-docs-inline-code {
+    overflow-wrap: break-word;
+}
+
+.otta-docs-table td[data-width='long'] .otta-docs-inline-code {
+    overflow-wrap: anywhere;
+}
+
+@media (hover: hover) {
+    .otta-docs-table tbody td {
+        transition: background-color var(--otta-docs-fast);
+    }
+
+    .otta-docs-table tbody tr:hover td {
+        background-color: var(--otta-docs-fill);
+    }
+
+    .otta-docs-table tbody tr:hover td:first-child {
+        box-shadow: calc(-1 * var(--hang)) 0 0 var(--otta-docs-fill);
+    }
+
+    .otta-docs-table tbody tr:hover td:last-child {
+        box-shadow: var(--hang) 0 0 var(--otta-docs-fill);
+    }
+
+    .otta-docs-table tbody tr:hover td:only-child {
+        box-shadow: none;
+    }
+
+    .otta-docs-table tbody tr:hover .otta-docs-inline-code {
+        background: hsl(var(--foreground, 157 26% 7%) / 0.07);
+    }
+}
+
+/* --- Code --- */
+
+.otta-docs-content > * + :is(.otta-docs-code, .otta-docs-code-block) {
+    margin-top: calc(var(--docs-flow) * 1.1);
+}
+
+.otta-docs-content > :is(.otta-docs-code, .otta-docs-code-block) + *:not(h2, h3, h4) {
+    margin-top: calc(var(--docs-flow) * 1.35);
+}
+
+/* A drawing made of characters: one font for all of them, and lines that touch */
+.otta-docs-drawing :is(pre, code) {
+    font-family: 'Cascadia Mono', 'SF Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+    font-size: 0.8125rem;
+    line-height: 1.25;
+    letter-spacing: 0;
+    font-variant-ligatures: none;
 }
 
 .otta-docs-code-block {
-    margin: 0 0 20px;
+    border: 1px solid var(--otta-docs-line);
     border-radius: var(--otta-docs-radius);
-    border: 1px solid var(--otta-docs-color-code-border);
     overflow: hidden;
-    background: var(--otta-docs-color-code-bg);
-}
-
-.otta-docs-code-lang {
-    padding: 6px 16px;
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--otta-docs-color-text-muted);
-    border-bottom: 1px solid var(--otta-docs-color-code-border);
-    background: var(--otta-docs-color-bg-subtle);
+    background: var(--otta-docs-fill);
 }
 
 .otta-docs-code-block pre {
     margin: 0;
-    padding: 16px;
+    padding: 1rem 1.125rem;
     overflow-x: auto;
-    font-size: 13px;
-    line-height: 1.6;
+    font-family: var(--otta-docs-font-mono);
+    font-size: 0.8125rem;
+    line-height: 1.65;
+    color: var(--otta-docs-ink);
+    background: none;
 }
 
 .otta-docs-code-block code {
-    font-family: var(--otta-docs-font-mono);
-}
-
-/* Code block: simple mode (copy + lang) */
-.otta-docs-code-enhanced {
-    position: relative;
+    font: inherit;
+    font-variant-ligatures: none;
 }
 
 .otta-docs-code-header {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 6px 8px 6px 16px;
-    border-bottom: 1px solid var(--otta-docs-color-code-border);
-    background: var(--otta-docs-color-bg-subtle);
-    min-height: 32px;
-}
-
-.otta-docs-code-lang-label {
-    font-size: 11px;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--otta-docs-color-text-muted);
+    min-height: 2.5rem;
+    padding: 0 0.375rem 0 1.125rem;
+    border-bottom: 1px solid var(--otta-docs-line);
+    font-size: 0.75rem;
+    color: var(--otta-docs-quiet);
 }
 
 .otta-docs-code-copy {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 3px 8px;
-    border: none;
+    height: 2rem;
+    padding-inline: 0.625rem;
     border-radius: var(--otta-docs-radius-sm);
-    background: transparent;
-    color: var(--otta-docs-color-text-dimmed);
-    font-size: 11px;
-    font-family: var(--otta-docs-font);
+    font-weight: 500;
     cursor: pointer;
     transition:
-        color 0.15s,
-        background 0.15s;
+        background-color var(--otta-docs-fast),
+        color var(--otta-docs-fast);
 }
 
 .otta-docs-code-copy:hover {
-    background: var(--otta-docs-color-bg);
-    color: var(--otta-docs-color-text);
+    background: hsl(var(--secondary, 150 9% 91%));
+    color: var(--otta-docs-ink);
 }
 
-.otta-docs-code-copy svg {
-    flex-shrink: 0;
-}
-
-.otta-docs-ul,
-.otta-docs-ol {
-    margin: 0 0 16px;
-    padding-left: 24px;
-    font-size: 15px;
-}
-
-.otta-docs-ul li,
-.otta-docs-ol li {
-    margin: 4px 0;
-    line-height: 1.7;
-}
-
-.otta-docs-blockquote {
-    margin: 0 0 16px;
-    padding: 12px 20px;
-    border-left: 3px solid var(--otta-docs-color-blockquote-border);
-    background: var(--otta-docs-color-blockquote-bg);
-    border-radius: 0 var(--otta-docs-radius-sm) var(--otta-docs-radius-sm) 0;
-    color: var(--otta-docs-color-text-muted);
-}
-
-.otta-docs-blockquote p {
-    margin: 0;
-}
-
-.otta-docs-hr {
-    border: none;
-    height: 1px;
-    background: var(--otta-docs-color-border);
-    margin: 32px 0;
-}
-
-.otta-docs-table-wrapper {
-    overflow-x: auto;
-    margin: 0 0 20px;
-    border-radius: var(--otta-docs-radius);
-    border: 1px solid var(--otta-docs-color-border);
-}
-
-.otta-docs-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 14px;
-}
-
-.otta-docs-table th {
-    background: var(--otta-docs-color-bg-subtle);
-    font-weight: 600;
-    font-size: 13px;
-    padding: 10px 16px;
-    border-bottom: 2px solid var(--otta-docs-color-border);
-}
-
-.otta-docs-table td {
-    padding: 10px 16px;
-    border-bottom: 1px solid var(--otta-docs-color-border);
-}
-
-.otta-docs-table tr:last-child td {
-    border-bottom: none;
-}
+/* --- Pictures --- */
 
 .otta-docs-img {
+    display: block;
     max-width: 100%;
     height: auto;
+    border: 1px solid var(--otta-docs-line);
     border-radius: var(--otta-docs-radius);
-    margin: 8px 0;
 }
 
-/* --- Pagination --- */
-.otta-docs-pagination {
-    display: flex;
-    justify-content: space-between;
-    gap: 16px;
-    margin-top: 48px;
-    padding-top: 24px;
-    border-top: 1px solid var(--otta-docs-color-border);
+.otta-docs-img + .otta-docs-img,
+.otta-docs-link + .otta-docs-link > .otta-docs-img {
+    margin-top: 1rem;
 }
 
-.otta-docs-pagination-btn {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 12px 16px;
-    border: 1px solid var(--otta-docs-color-border);
-    border-radius: var(--otta-docs-radius);
-    background: transparent;
-    cursor: pointer;
-    transition: all 0.15s;
-    max-width: 50%;
+.otta-docs-badge {
+    display: inline-block;
+    height: 1.25rem;
+    margin-right: 0.25rem;
+    vertical-align: middle;
 }
 
-.otta-docs-pagination-btn:hover {
-    border-color: var(--otta-docs-color-primary);
-    background: hsl(var(--primary, 222.2 47.4% 11.2%) / 0.06);
+/* --- Everywhere --- */
+
+:is(.otta-docs-layout, .otta-docs-drawer)
+    :is(.otta-docs-page, .otta-docs-aside, .otta-docs-rail, .otta-docs-toc)
+    :is(a, button, summary, .otta-docs-table-wrapper):focus-visible {
+    outline: 2px solid hsl(var(--ring, var(--primary, 157 82% 26%)));
+    outline-offset: 2px;
 }
 
-.otta-docs-pagination-prev {
-    align-items: flex-start;
+:is(.otta-docs-rail, .otta-docs-toc) :is(a, button):focus-visible {
+    outline-offset: -2px;
 }
 
-.otta-docs-pagination-next {
-    align-items: flex-end;
-    margin-left: auto;
-}
-
-.otta-docs-pagination-label {
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: var(--otta-docs-color-text-muted);
-}
-
-.otta-docs-pagination-title {
-    font-size: 14px;
-    font-weight: 500;
-    color: var(--otta-docs-color-primary);
-}
-
-/* --- Empty state --- */
-.otta-docs-empty {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 80px 24px;
-    color: var(--otta-docs-color-text-dimmed);
-    font-size: 15px;
-}
-
-/* --- Mobile --- */
-.otta-docs-mobile-toggle {
-    display: none;
-    position: fixed;
-    bottom: 16px;
-    right: 16px;
-    z-index: 30;
-    padding: 10px 16px;
-    border: 1px solid var(--otta-docs-color-border);
-    border-radius: var(--otta-docs-radius);
-    background: var(--otta-docs-color-bg);
-    color: var(--otta-docs-color-text);
-    font-size: 13px;
-    cursor: pointer;
-    gap: 6px;
-    align-items: center;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
-}
-
-.otta-docs-mobile-overlay {
-    display: none;
-    position: fixed;
-    inset: 0;
-    background: rgba(0, 0, 0, 0.3);
-    z-index: 19;
-}
-
-/* Hide TOC when docs layout is narrower than 1100px */
-@container (max-width: 1100px) {
-    .otta-docs-toc-sidebar {
-        display: none;
-    }
-
-    .otta-docs-main {
-        grid-template-columns: minmax(0, 1fr);
+@media (prefers-reduced-motion: reduce) {
+    :is(.otta-docs-layout, .otta-docs-drawer) *,
+    :is(.otta-docs-layout, .otta-docs-drawer) *::before,
+    :is(.otta-docs-layout, .otta-docs-drawer) *::after,
+    .otta-docs-details::details-content {
+        transition-duration: 1ms !important;
+        transition-delay: 0s !important;
     }
 }
 
-/* Reduce article padding at mid-width */
-@container (max-width: 900px) {
-    .otta-docs-article {
-        padding: 28px 24px 72px;
-    }
-
-    .otta-docs-content h1 {
-        font-size: clamp(1.75rem, 4cqi, 2.3rem);
-    }
-
-    .otta-docs-content h2 {
-        font-size: clamp(1.35rem, 2.8cqi, 1.6rem);
-    }
-}
-
-/* Mobile: sidebar becomes a drawer when docs layout is narrow */
-@container (max-width: 680px) {
-    .otta-docs-layout {
-        min-height: calc(100dvh - var(--otta-docs-header-height));
-    }
-
-    .otta-docs-sidebar {
-        position: fixed;
-        left: 0;
-        top: var(--otta-docs-header-height);
-        height: calc(100dvh - var(--otta-docs-header-height));
-        width: min(84cqi, 320px);
-        max-width: 100%;
-        border-radius: 0;
-        transform: translateX(-100%);
-        transition: transform 0.2s ease;
-        box-shadow: 2px 0 12px rgba(0, 0, 0, 0.1);
-    }
-
-    .otta-docs-sidebar-open {
-        transform: translateX(0);
-    }
-
-    .otta-docs-mobile-toggle {
-        display: flex;
-    }
-
-    .otta-docs-mobile-overlay {
-        display: block;
-    }
-
-    .otta-docs-article {
-        padding: 24px 16px 80px;
-    }
-
-    .otta-docs-content h1 {
-        font-size: clamp(1.6rem, 6cqi, 2.1rem);
-    }
-
-    .otta-docs-content h2 {
-        font-size: clamp(1.2rem, 4cqi, 1.5rem);
-    }
-
-    .otta-docs-content h3 {
-        font-size: clamp(1.05rem, 3.5cqi, 1.3rem);
-    }
-
+@media print {
+    .otta-docs-sidebar,
+    .otta-docs-bar,
+    .otta-docs-aside,
+    .otta-docs-article-contents,
     .otta-docs-pagination {
-        flex-direction: column;
+        display: none !important;
     }
 
-    .otta-docs-pagination-btn {
-        max-width: 100%;
-        width: 100%;
-    }
-
-    .otta-docs-pagination-next {
-        margin-left: 0;
-        align-items: flex-start;
+    /* Paper leaves backgrounds out, and a link's line is one */
+    .otta-docs-link {
+        text-decoration: underline;
     }
 }

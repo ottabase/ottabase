@@ -155,6 +155,8 @@ export interface AssembledLegalDocument {
     title: string;
     /** "Last updated" string for this document, if configured. */
     lastUpdated?: string;
+    /** What is not set yet, in a line for under the title. A clause that needs it is not in `markdown`. */
+    draft?: string;
     /** The interpolated Markdown body, all included sections joined. */
     markdown: string;
     /** Table of contents derived from the Markdown headings. */

@@ -3,6 +3,7 @@
  */
 
 import { listLegalDocuments } from './assemble';
+import { isPlaceholder } from './draft';
 import { lastUpdatedFor } from './interpolate';
 import type { LegalConfig } from './types';
 
@@ -40,7 +41,6 @@ export function legalConfigFromApp(app: AppLikeConfig, input: LegalConfigInput):
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PLACEHOLDER = /\b(todo|tbd|fixme|placeholder|your[- ](company|app|name|address)|example\.com)\b/i;
 
 /**
  * The gaps a real deployment should close before these pages go live. Each line names one. Empty means the config is
@@ -58,12 +58,12 @@ export function validateLegalConfig(config: LegalConfig): string[] {
     if (config.privacyEmail)
         check(EMAIL.test(config.privacyEmail), `privacyEmail "${config.privacyEmail}" is not an email address.`);
     check(
-        config.jurisdiction?.trim() && !PLACEHOLDER.test(config.jurisdiction),
+        config.jurisdiction?.trim() && !isPlaceholder(config.jurisdiction),
         'jurisdiction is missing or still a placeholder.',
     );
     for (const field of ['companyName', 'companyAddress', 'siteUrl', 'contactEmail', 'privacyEmail'] as const) {
         const v = config[field];
-        if (v && PLACEHOLDER.test(v)) gaps.push(`${field} looks like a placeholder: "${v}".`);
+        if (isPlaceholder(v)) gaps.push(`${field} looks like a placeholder: "${v}".`);
     }
     for (const doc of listLegalDocuments(config))
         check(lastUpdatedFor(config, doc.id)?.trim(), `lastUpdated has no date for the ${doc.title}.`);

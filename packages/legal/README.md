@@ -1,161 +1,176 @@
 # @ottabase/legal
 
-**Parameterized, conditional legal pages for SaaS apps.** One config produces Terms of Service, Privacy Policy (GDPR and
-CCPA clauses fold in), Cookie Policy, Acceptable Use Policy, Refund and Cancellation Policy and a Sub-processors list.
-Clauses switch on and off per app, every `{{variable}}` is interpolated, any section can be overridden, and the result
-is served from the Worker, rendered in React, or both from the same config.
+Writes the legal pages of a SaaS from one list of facts: terms, privacy, cookies, acceptable use, refunds and
+sub-processors. Reach for it before you launch, and say what your app does; clauses that do not apply stay out.
 
-> **Not legal advice.** The templates are written in the conventional form and cover what these documents usually must,
-> but they are a starting point. Have counsel review the result, especially jurisdiction, refunds, retention and the
-> data practices described, before you publish.
+> [!IMPORTANT]
+>
+> This is a starting point, not legal advice. Have a lawyer read the result before you publish it, above all the
+> jurisdiction, the refunds and what it says you do with data.
 
-```
-LegalConfig (names, contact, jurisdiction, dates, feature flags, sub-processors, overrides)
-        │
-        ▼   drop clauses that do not apply → fill {{vars}} → apply overrides
-assembleLegalDocument()  ──►  Markdown + title + TOC + copyright
-        │                              │
-        ▼                              ▼
-createLegalPackage()            <LegalDocument />
-Worker routes: HTML, .md, .json   React, from @ottabase/legal/react
+## Install
+
+```bash
+pnpm otta add legal my-app
 ```
 
-## What you get
+[`otta add`](../cli/README.md#add-a-package-to-an-app) writes the composition `ottabase/packages/legal.ts` and the line
+in the package list. otta-web and the `saas` and `blog` presets already have it, with the pages at `/legal`. The package
+has no tables.
 
-| Document                | Slug             | Published when                       |
-| ----------------------- | ---------------- | ------------------------------------ |
-| Terms of Service        | `terms`          | always                               |
-| Privacy Policy          | `privacy`        | always                               |
-| Acceptable Use Policy   | `acceptable-use` | always                               |
-| Cookie Policy           | `cookies`        | `features.cookies`                   |
-| Refund and Cancellation | `refunds`        | `features.paidPlans`                 |
-| Sub-processors          | `subprocessors`  | `subProcessors` set or `features.eu` |
+## Quick example
 
-Within a document, clauses toggle too. The Terms carry billing, trial, lifetime, user content, organizations, API, AI
-and data protection clauses only when the matching flag is on. The Privacy Policy folds in GDPR legal bases, transfers
-and the right to complain (`eu`), California rights (`california`), AI processing (`ai`), cookies, analytics, email and
-payment data. The Refund policy switches to a no-refund text that preserves statutory rights at `refundWindowDays: 0`.
+Everything is in `ottabase/legal.config.ts`:
 
-## Quickstart in an Ottabase app
-
-One config file, read by the Worker and the SPA:
-
-```ts
-// ottabase/legal.config.ts
-import { legalConfigFromApp } from '@ottabase/legal';
+```typescript
+import { legalConfigFromApp, type LegalConfig } from '@ottabase/legal';
 import ottabaseConfig from './ottabase.config';
 
-export const legalConfig = legalConfigFromApp(ottabaseConfig, {
-    siteUrl: 'https://acme.com',
+export const legalConfig: LegalConfig = legalConfigFromApp(ottabaseConfig, {
+    siteUrl: 'https://acme.example',
     jurisdiction: 'the State of Delaware, United States',
     companyAddress: '1 Main Street, Wilmington, DE 19801, United States',
     lastUpdated: { terms: '1 May 2026', privacy: '1 May 2026', 'acceptable-use': '1 May 2026', refunds: '1 May 2026' },
-    features: { paidPlans: true, userContent: true, ai: true, cookies: true, eu: true, california: true },
-    subProcessors: [
-        {
-            name: 'Cloudflare, Inc.',
-            purpose: 'Hosting and edge compute',
-            location: 'Global',
-            url: 'https://www.cloudflare.com/trust-hub/gdpr/',
-        },
-    ],
+    features: { paidPlans: true, userContent: true },
+    subProcessors: [{ name: 'Cloudflare, Inc.', purpose: 'Hosting', location: 'Global' }],
 });
 ```
 
-`legalConfigFromApp` takes the app name, the company name and the contact email (parsed from `email.from`) from the app
-config; you state the rest.
+The name of the app, the company and the contact address come from the app's own settings.
 
-Register the package once in `ottabase/packages.ts` (or `otta add legal`):
+Until all of it is there, a document is a draft: one line under the title names what is missing, or still a placeholder
+such as `TODO` or an address at `example.com`. The clause about the governing law is left out, "contact us at" becomes
+"contact us", and a postal address or a date is not printed. The company's name and `siteUrl` are printed as they are,
+since no contract can do without them.
 
-```ts
-// ottabase/packages/legal.ts
+System readiness shows what is still missing, as `legal:config`: a jurisdiction that is a placeholder, a page without a
+date, an address that people in the EU have a right to. From code, `validateLegalConfig(legalConfig)` returns the same
+list, and `missingFromLegalConfig(legalConfig)` says it in a few words for a page.
+
+## Say what your app does
+
+| Page                    | Address          | There when                   |
+| ----------------------- | ---------------- | ---------------------------- |
+| Terms of Service        | `terms`          | Always                       |
+| Privacy Policy          | `privacy`        | Always                       |
+| Acceptable Use Policy   | `acceptable-use` | Always                       |
+| Cookie Policy           | `cookies`        | `cookies` is on              |
+| Refund and Cancellation | `refunds`        | `paidPlans` is on            |
+| Sub-processors          | `subprocessors`  | You name some, or `eu` is on |
+
+Set these under `features`. All are off until you turn them on:
+
+| Feature                                   | Turn it on when                                               |
+| ----------------------------------------- | ------------------------------------------------------------- |
+| `paidPlans`, `freeTrial`, `lifetimePlans` | You charge, offer a trial, or sell something once for ever    |
+| `userContent`                             | People upload or write things                                 |
+| `organizations`                           | They work in teams                                            |
+| `api`                                     | They can call your API                                        |
+| `ai`                                      | You send what they write to an AI provider                    |
+| `cookies`, `analytics`                    | You set cookies, or measure visits                            |
+| `email`                                   | You send more than service messages                           |
+| `children`                                | The service is for children                                   |
+| `eu`, `california`                        | You have users there. Adds what the GDPR or the CCPA asks for |
+
+## Change the wording
+
+Leave a clause out, replace it, or add your own:
+
+```typescript
+import type { LegalConfig } from '@ottabase/legal';
+
+export const overrides: LegalConfig['overrides'] = {
+    terms: {
+        remove: ['indemnification'],
+        replace: { 'free-trial': { body: 'The trial lasts 14 days. {{appName}} does not ask for a card.' } },
+        append: [{ id: 'beta', title: 'Beta features', body: 'Features marked as beta may change.' }],
+    },
+};
+```
+
+The ids are in `packages/legal/src/templates`. `{{appName}}` and the other names below are filled in. For names of your
+own, use `extraVars`.
+
+## Show the pages
+
+In otta-web the browser draws them:
+
+```tsx
+import { resolveLegalSlug, type LegalConfig } from '@ottabase/legal';
+import { LegalDocument, LegalIndex } from '@ottabase/legal/react';
+import '@ottabase/legal/styles.css';
+
+export function LegalPage({ slug, config }: { slug: string; config: LegalConfig }) {
+    const page = resolveLegalSlug(slug, config);
+    return page ? <LegalDocument docId={page} config={config} /> : <LegalIndex config={config} />;
+}
+```
+
+An app without a browser part can let the Worker send whole HTML pages, which need no script, font or stylesheet:
+
+```typescript
 import { createLegalPackage } from '@ottabase/legal';
 import { legalConfig } from '../legal.config';
 
-// A server-rendered app or a landing site: full HTML pages at /legal/*.
 export const legalPackage = createLegalPackage<CloudflareEnv>({ config: legalConfig });
-
-// A SPA that renders the pages itself: JSON and Markdown beside it, at /api/legal/*.
-export const legalPackage = createLegalPackage<CloudflareEnv>({
-    config: legalConfig,
-    basePath: '/api/legal',
-    serve: 'api',
-});
 ```
 
-Routes, in either mode:
+`LegalIndex` takes `renderItem={(doc, content) => …}`, so that your router can make the links.
 
-| Route                    | Returns                                                             |
-| ------------------------ | ------------------------------------------------------------------- |
-| `GET {base}`             | the index: HTML page, or the JSON list when `serve: 'api'`          |
-| `GET {base}/{slug}`      | the document: HTML page, or JSON when `serve: 'api'`                |
-| `GET {base}/{slug}.html` | always the HTML page                                                |
-| `GET {base}/{slug}.md`   | always Markdown                                                     |
-| `GET {base}/{slug}.json` | always `{ id, slug, title, lastUpdated, markdown, toc, copyright }` |
-| `GET {base}/index.json`  | always the JSON list of published documents                         |
+## Reference
 
-A disabled or unknown document falls through to the next handler, so the SPA or your 404 page answers. Responses carry
-`Cache-Control: public, max-age=3600` (`maxAge` changes it). The health probe `legal:config` reports every gap from
-`validateLegalConfig` in the health report Fleet serves, so a placeholder jurisdiction never reaches production
-unnoticed.
+### Entry points
 
-Render in the SPA from the same config:
+| Import                       | Holds                                                                                            |
+| ---------------------------- | ------------------------------------------------------------------------------------------------ |
+| `@ottabase/legal`            | `createLegalPackage`, `legalConfigFromApp`, `validateLegalConfig`, `assembleLegalDocument`, HTML |
+| `@ottabase/legal/react`      | `LegalDocument`, `LegalIndex`, `LegalMarkdown`                                                   |
+| `@ottabase/legal/styles.css` | Their styles                                                                                     |
 
-```tsx
-import { LegalDocument, LegalIndex } from '@ottabase/legal/react';
-import '@ottabase/legal/styles.css';
-import { resolveLegalSlug } from '@ottabase/legal';
+### The facts
 
-const docId = resolveLegalSlug(slug, legalConfig);
-return docId ? <LegalDocument docId={docId} config={legalConfig} /> : <LegalIndex config={legalConfig} />;
-```
+`siteUrl`, `jurisdiction` and `lastUpdated` are required. `lastUpdated` is one date, or one for each page.
 
-## Config reference
+| Field                                    | Meaning                                                          | Default            |
+| ---------------------------------------- | ---------------------------------------------------------------- | ------------------ |
+| `appName`, `companyName`, `contactEmail` | Who you are                                                      | From the app       |
+| `privacyEmail`                           | Where questions about data go                                    | `contactEmail`     |
+| `companyAddress`                         | Your postal address. The EU and the UK require it                | None               |
+| `governingLaw`                           | Whose law counts                                                 | `jurisdiction`     |
+| `basePath`                               | Where the pages are, for links between them                      | `/legal`           |
+| `refundWindowDays`                       | How long people can ask for their money back. 0 means no refunds | 14                 |
+| `refundPercent`                          | How much they get. What you keep is called a service fee         | 100                |
+| `minimumAge`                             | The least age for an account                                     | Old enough to sign |
+| `noticeDays`                             | How long before a change you tell people                         | 30                 |
+| `deletionDays`                           | How soon data is gone after an account is deleted                | 30                 |
+| `copyrightYear`                          | The year at the foot of a page                                   | This year          |
+| `subProcessors`                          | Who handles data for you: `name`, `purpose`, `location`, `url`   | None               |
 
-| Field              | Required | Notes, and the `{{var}}` it fills                                                                                                                       |
-| ------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `appName`          | ✓        | Product name `{{appName}}`                                                                                                                              |
-| `companyName`      | ✓        | Legal entity `{{companyName}}`                                                                                                                          |
-| `siteUrl`          | ✓        | `https://...` `{{siteUrl}}`                                                                                                                             |
-| `contactEmail`     | ✓        | `{{contactEmail}}`                                                                                                                                      |
-| `jurisdiction`     | ✓        | Courts and venue `{{jurisdiction}}`                                                                                                                     |
-| `lastUpdated`      | ✓        | One string, or `{ [docId]: date }` (recommended) `{{lastUpdated}}`                                                                                      |
-| `privacyEmail`     |          | Defaults to `contactEmail` `{{privacyEmail}}`                                                                                                           |
-| `companyAddress`   |          | Controller address, required in practice for EU/UK users `{{companyAddress}}`                                                                           |
-| `governingLaw`     |          | Defaults to `jurisdiction` `{{governingLaw}}`                                                                                                           |
-| `basePath`         |          | Where the pages live, default `/legal`; cross-document links use it `{{legalBase}}`                                                                     |
-| `copyrightYear`    |          | Defaults to the current year `{{copyrightYear}}`                                                                                                        |
-| `refundWindowDays` |          | Default 14; `0` publishes a no-refund policy `{{refundWindowDays}}`                                                                                     |
-| `refundPercent`    |          | Default 100; below 100 publishes a partial refund, the rest named as a service fee `{{refundPercent}}` `{{refundRetainedPercent}}`                      |
-| `minimumAge`       |          | Minimum age to hold an account; unset means "old enough to form a contract" `{{minimumAge}}`                                                            |
-| `noticeDays`       |          | Notice before price changes and material changes to the terms, default 30 `{{noticeDays}}`                                                              |
-| `deletionDays`     |          | Days after account deletion within which data is removed, default 30 `{{deletionDays}}`                                                                 |
-| `features`         |          | `paidPlans`, `freeTrial`, `lifetimePlans`, `userContent`, `organizations`, `api`, `ai`, `cookies`, `analytics`, `email`, `children`, `eu`, `california` |
-| `subProcessors`    |          | `{ name, purpose, location?, url? }[]`, rendered through `{{subProcessorList}}`                                                                         |
-| `overrides`        |          | Per document: `prepend`, `append`, `replace: { [sectionId]: {...} }`, `remove: [sectionId]`                                                             |
-| `extraVars`        |          | Extra `{{placeholders}}` for your override sections                                                                                                     |
+Each can be used in your own text: `{{companyAddress}}`, `{{noticeDays}}`. There are also `{{legalBase}}`,
+`{{refundRetainedPercent}}` and `{{subProcessorList}}`.
 
-Section ids are stable and documented in `src/templates/*.ts`. Overrides run remove, then replace, then prepend and
-append, before `when` conditions are applied, so an override section may carry its own `when`.
+### Options of `createLegalPackage`
 
-## Headless and rendered
+| Option     | Meaning                                                                 | Default              |
+| ---------- | ----------------------------------------------------------------------- | -------------------- |
+| `config`   | The facts, or a function of `env`                                       | Required             |
+| `serve`    | What an address without an ending gives: `html` or `api`, which is JSON | `html`               |
+| `basePath` | Where the routes are. otta-web has `/api/legal`                         | The one of the facts |
+| `maxAge`   | How many seconds a browser may keep an answer                           | 3600                 |
 
-- `@ottabase/legal` is headless: types, `assembleLegalDocument`, `listLegalDocuments`, `resolveLegalSlug`, the Markdown
-  and HTML renderers, `legalConfigFromApp`, `validateLegalConfig` and `createLegalPackage`.
-- `@ottabase/legal/react` has `LegalDocument`, `LegalIndex` and `LegalMarkdown`. Import `@ottabase/legal/styles.css`
-  once; the styles read the app's shadcn or Brand Kit variables and fall back to neutral ones.
+### Routes
 
-Both renderers understand the same Markdown subset the templates use and produce the same heading anchors, so a table of
-contents built on the server matches a page rendered on the client. Neither uses `innerHTML`; a link is kept only when
-its address is relative, an anchor, `https://`, `http://` or `mailto:`.
+| Route                                         | Gives                                |
+| --------------------------------------------- | ------------------------------------ |
+| `GET /`, `GET /:slug`                         | The list, or a page, as HTML or JSON |
+| `GET /:slug.html`, `/:slug.md`, `/:slug.json` | A page in that form                  |
+| `GET /index.json`                             | The list as JSON                     |
 
-## Validation
+A page that is off is not answered here, so your own "not found" page shows.
 
-```ts
-import { validateLegalConfig } from '@ottabase/legal';
-const gaps = validateLegalConfig(legalConfig); // [] when complete for what it publishes
-```
+## Limits
 
-It checks the shape, not the law: an https `siteUrl`, real email addresses, a jurisdiction that is not a placeholder, a
-date for every published document, a controller address and sub-processors when `eu` is on, AI providers listed when
-`ai` is on, and whole-number day counts.
+- The pages are in English.
+- Changing a page does not change its date. Change `lastUpdated` yourself.
+- For work on this package: the rules in `packages/legal/src/styles.css` are also in `html.ts`. When you change one, a
+  test prints what to paste into the other.

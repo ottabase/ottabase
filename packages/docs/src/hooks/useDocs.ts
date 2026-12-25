@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import type { DocsConfig } from '../types';
-import { buildPageSlug, findPageBySlug, organizePages } from '../utils';
+import { buildPageSlug, findPageBySlug, listPages, organizePages } from '../utils';
 
 export interface UseDocsOptions {
     config: DocsConfig;
@@ -49,20 +49,12 @@ export function useDocs({ config, activeSlug }: UseDocsOptions) {
 
     /** Get previous and next pages for navigation */
     const navigation = useMemo(() => {
-        const allPages: { slug: string; title: string }[] = [];
-        for (const source of config.sources) {
-            for (const page of source.pages) {
-                allPages.push({
-                    slug: buildPageSlug(source, page),
-                    title: page.title,
-                });
-            }
-        }
+        const allPages = listPages(config.sources).map(({ slug, page }) => ({ slug, title: page.title }));
 
         const currentIndex = allPages.findIndex((p) => p.slug === activeSlug);
         return {
             prev: currentIndex > 0 ? allPages[currentIndex - 1] : undefined,
-            next: currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : undefined,
+            next: currentIndex >= 0 && currentIndex < allPages.length - 1 ? allPages[currentIndex + 1] : undefined,
         };
     }, [config.sources, activeSlug]);
 

@@ -1,11 +1,14 @@
+import { headingId, parseMarkdown, plainText } from '../markdown';
 import type { DocGroup, DocPage, DocsSearch, DocsSearchHit, DocsSource, TocItem } from '../types';
+
+export { headingId };
 
 /** Extract a title from markdown content (first # heading) */
 export function extractTitle(content: string): string {
     // Strip BOM and zero-width chars that may appear at file start
     const clean = content.replace(/^\uFEFF/, '');
     const match = clean.match(/^#\s+(.+)$/m);
-    return match ? match[1].trim() : 'Untitled';
+    return match ? plainText(match[1]!) : 'Untitled';
 }
 
 /** Convert a filename to a URL-friendly slug */
@@ -55,105 +58,166 @@ const TITLE_ACRONYMS = new Set([
     'cd',
 ]);
 
-/** Convert a slug to a display title (acronyms preserved: "api-pagination" → "API Pagination"). */
+/** A file's name as a title in sentence case, acronyms kept: "api-pagination" → "API pagination". */
 export function slugToTitle(slug: string): string {
     return slug
         .replace(/-/g, ' ')
         .split(' ')
-        .map((word) =>
-            TITLE_ACRONYMS.has(word.toLowerCase()) ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1),
+        .map((word, index) =>
+            TITLE_ACRONYMS.has(word.toLowerCase())
+                ? word.toUpperCase()
+                : index === 0
+                  ? word.charAt(0).toUpperCase() + word.slice(1)
+                  : word,
         )
         .join(' ')
         .replace(/^Index$/, 'Overview');
 }
 
-/**
- * The id the renderer gives a heading (before de-duplication): markdown markers stripped, lowercased, dashed.
- * One routine for the renderer, the table of contents and search hits, so all three point at the same element.
- */
-export function headingId(text: string): string {
-    return text
-        .replace(/[*_`\[\]]/g, '')
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9\s-]/g, '')
-        .replace(/\s+/g, '-')
-        .replace(/^-+|-+$/g, ''); // strip leading/trailing dashes (e.g. from emoji prefixes)
-}
-
-/** Extract table of contents from markdown content */
+/** The headings a table of contents lists (h2 to h4), with the ids the renderer gives them. */
 export function extractToc(content: string): TocItem[] {
-    const items: TocItem[] = [];
-    const lines = content.split('\n');
-    const usedIds = new Map<string, number>();
-    let inCodeBlock = false;
-
-    for (const line of lines) {
-        if (line.trim().startsWith('```')) {
-            inCodeBlock = !inCodeBlock;
-            continue;
-        }
-        if (inCodeBlock) continue;
-
-        const match = line.match(/^(#{2,4})\s+(.+)$/);
-        if (match) {
-            const level = match[1].length;
-            const text = match[2].replace(/[*_`\[\]]/g, '').trim();
-            let id = headingId(text);
-            // Deduplicate IDs for repeated headings (must match renderMarkdown logic)
-            const count = usedIds.get(id) || 0;
-            usedIds.set(id, count + 1);
-            if (count > 0) id = `${id}-${count}`;
-            items.push({ id, text, level });
-        }
-    }
-    return items;
+    return parseMarkdown(content).flatMap((block) =>
+        block.type === 'heading' && block.level > 1 && block.level < 5
+            ? [{ id: block.id, text: plainText(block.text), level: block.level }]
+            : [],
+    );
 }
 
-/** Organize pages into groups */
+/**
+ * Organize pages into the groups a rail shows: a page's own `group` when it has one, its source's label otherwise.
+ * Sources keep their order, and groups inside a source appear in the order its pages name them.
+ */
 export function organizePages(sources: DocsSource[]): DocGroup[] {
-    const groupMap = new Map<string, DocGroup>();
-
+    const groups = new Map<string, DocGroup>();
     for (const source of sources) {
-        const groupLabel = source.label;
-        const existing = groupMap.get(groupLabel);
-
-        if (existing) {
-            existing.pages.push(...source.pages);
-        } else {
-            groupMap.set(groupLabel, {
-                label: groupLabel,
-                order: source.order ?? 0,
-                pages: [...source.pages],
-            });
+        for (const page of source.pages) {
+            const label = page.group ?? source.label;
+            const group = groups.get(label) ?? { label, order: source.order ?? 0, pages: [] };
+            groups.set(label, group);
+            group.pages.push(page);
         }
     }
 
-    // Sort pages within each group
-    for (const group of groupMap.values()) {
-        group.pages.sort((a, b) => {
-            // index pages first
-            if (a.slug === 'index' || a.slug.endsWith('/index')) return -1;
-            if (b.slug === 'index' || b.slug.endsWith('/index')) return 1;
-            return (a.order ?? 50) - (b.order ?? 50);
-        });
+    const isIndex = (page: DocPage) => page.slug === 'index' || page.slug.endsWith('/index');
+    for (const group of groups.values()) {
+        // index pages first
+        group.pages.sort((a, b) => Number(isIndex(b)) - Number(isIndex(a)) || (a.order ?? 50) - (b.order ?? 50));
     }
-
-    return Array.from(groupMap.values()).sort((a, b) => a.order - b.order);
+    return Array.from(groups.values()).sort((a, b) => a.order - b.order);
 }
 
-/** Find a page by its slug across all sources */
+/** Every page with its full slug, in the order the rail lists them: what "previous" and "next" mean. */
+export function listPages(sources: DocsSource[]): { slug: string; page: DocPage; group: string }[] {
+    const slugs = new Map(
+        sources.flatMap((source) => source.pages.map((page) => [page, buildPageSlug(source, page)] as const)),
+    );
+    return organizePages(sources).flatMap((group) =>
+        group.pages.map((page) => ({ slug: slugs.get(page)!, page, group: group.label })),
+    );
+}
+
+/**
+ * An address as this viewer writes it. People paste what they see in the repository, so `guides/DESIGN_SYSTEM.md` and
+ * `packages/ui/README` mean the pages `guides/design-system` and `packages/ui`.
+ */
+export function normalizeDocSlug(slug: string): string {
+    return slug
+        .split('/')
+        .filter(Boolean)
+        .map((part) => part.replace(/\.mdx?$/i, ''))
+        .filter((part, index, parts) => !(index > 0 && index === parts.length - 1 && /^readme$/i.test(part)))
+        .map((part) =>
+            part
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, ''),
+        )
+        .join('/');
+}
+
+/** Find a page by its slug across all sources: the full slug first, then the page's own, then a pasted file name. */
 export function findPageBySlug(sources: DocsSource[], slug: string): DocPage | undefined {
+    const find = (matches: (source: DocsSource, page: DocPage) => boolean) => {
+        for (const source of sources) {
+            const page = source.pages.find((candidate) => matches(source, candidate));
+            if (page) return page;
+        }
+        return undefined;
+    };
+    const tidy = normalizeDocSlug(slug);
+    return (
+        find((source, page) => buildPageSlug(source, page) === slug) ??
+        find((_, page) => page.slug === slug) ??
+        find((source, page) => buildPageSlug(source, page) === tidy)
+    );
+}
+
+/** The pages whose names come closest to an address that leads nowhere, best first. */
+export function similarPages(sources: DocsSource[], slug: string, limit = 4): { slug: string; page: DocPage }[] {
+    const words = (text: string) =>
+        normalizeDocSlug(text)
+            .split(/[/-]/)
+            .filter((word) => word.length > 1);
+    const wanted = words(slug.split('/').pop() ?? '');
+    return listPages(sources)
+        .map((entry) => {
+            const own = words(`${entry.page.slug} ${entry.page.title}`);
+            const score = wanted.reduce((sum, word) => {
+                if (own.includes(word)) return sum + 2;
+                return (
+                    sum +
+                    (own.some(
+                        (other) =>
+                            Math.min(word.length, other.length) > 3 &&
+                            (other.startsWith(word) || word.startsWith(other)),
+                    )
+                        ? 1
+                        : 0)
+                );
+            }, 0);
+            return { ...entry, score };
+        })
+        .filter((entry) => entry.score > 0)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, limit)
+        .map(({ slug: found, page }) => ({ slug: found, page }));
+}
+
+/** A page's `sourcePath` as a path in the repository, whatever a bundler put in front of it. */
+export const toRepoPath = (sourcePath: string) => sourcePath.replace(/^\/+/, '').replace(/^(?:\.\.\/)+/, '');
+
+/**
+ * Where a relative address written in `page` leads: a page of this viewer, or the path of a file it does not have.
+ * `undefined` for an address that is not relative (`https:`, `mailto:`, `#section`).
+ */
+export function resolveDocPath(
+    sources: DocsSource[],
+    page: DocPage,
+    href: string,
+): { slug?: string; path: string; hash: string } | undefined {
+    if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href)) return undefined;
+    const [address = '', anchor] = href.split('#');
+    const steps = address.startsWith('/')
+        ? []
+        : toRepoPath(page.sourcePath ?? '')
+              .split('/')
+              .slice(0, -1);
+    for (const step of address.split('?')[0]!.split('/')) {
+        if (step === '..') steps.pop();
+        else if (step && step !== '.') steps.push(step);
+    }
+    const path = steps.join('/');
+    const hash = anchor ? `#${anchor}` : '';
     for (const source of sources) {
-        const basePath = source.basePath || '';
-        for (const page of source.pages) {
-            const fullSlug = basePath ? `${basePath}/${page.slug}` : page.slug;
-            if (fullSlug === slug || page.slug === slug) {
-                return page;
+        for (const candidate of source.pages) {
+            const own = candidate.sourcePath && toRepoPath(candidate.sourcePath);
+            // A link to a folder means the README in it
+            if (own && (own === path || own === `${path}/README.md`)) {
+                return { slug: buildPageSlug(source, candidate), path, hash };
             }
         }
     }
-    return undefined;
+    return { path, hash };
 }
 
 /** Build a full slug for a page within a source */

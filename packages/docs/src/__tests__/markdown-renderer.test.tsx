@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { render } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
+import { fireEvent, render } from '@testing-library/react';
 import { MarkdownRenderer } from '../components/MarkdownRenderer';
 
 describe('MarkdownRenderer — blockquote code block reindexing', () => {
@@ -85,5 +85,84 @@ describe('MarkdownRenderer — inline code protects markdown syntax', () => {
         expect(container.querySelector('em')?.textContent).toBe('the');
         // …but the underscore inside the code is preserved.
         expect(container.querySelector('.otta-docs-inline-code')?.textContent).toBe('X_Y');
+    });
+});
+
+describe('MarkdownRenderer: inline text', () => {
+    const html = (md: string) => render(<MarkdownRenderer content={md} />).container.querySelector('.otta-docs-p')!;
+
+    it('never turns a document into markup it did not ask for', () => {
+        const p = html(
+            '<script>alert(1)</script> <img src="x.png" onerror="alert(1)"> [x](javascript:alert(1)) <b onclick="x()">bold</b>',
+        );
+        expect(p.querySelector('script')).toBeNull();
+        expect(p.textContent).toContain('<script>alert(1)</script>');
+        expect(p.querySelector('img')).not.toHaveAttribute('onerror');
+        expect(p.querySelector('a')).toHaveAttribute('href', '#');
+        expect(p.querySelector('b')).not.toHaveAttribute('onclick');
+    });
+
+    it('reads links with brackets and parentheses in them, bare addresses, and pictures inside links', () => {
+        const p = html(
+            '[the [inner] one](https://a.test/x_(y)) https://b.test/z. [![badge](https://img.shields.io/x)](./LICENSE)',
+        );
+        const [first, second, third] = p.querySelectorAll('a');
+        expect(first).toHaveAttribute('href', 'https://a.test/x_(y)');
+        expect(first).toHaveTextContent('the [inner] one');
+        expect(first).toHaveAttribute('rel', 'noopener noreferrer');
+        expect(second).toHaveAttribute('href', 'https://b.test/z');
+        expect(p.textContent).toContain('b.test/z.');
+        expect(third!.querySelector('img.otta-docs-badge')).toHaveAttribute('alt', 'badge');
+    });
+
+    it('tells emphasis from the characters it is written with', () => {
+        const p = html('**bold *and* more** snake_case_name 2 * 3 * 4 ~~gone~~ OBCF\\_\\* **a `**` b**');
+        expect(p.querySelector('strong')).toHaveTextContent('bold and more');
+        expect(p.querySelector('strong em')).toHaveTextContent('and');
+        expect(p.querySelectorAll('em')).toHaveLength(1);
+        expect(p.querySelector('del')).toHaveTextContent('gone');
+        expect(p.textContent).toContain('snake_case_name 2 * 3 * 4');
+        expect(p.textContent).toContain('OBCF_*');
+        expect(p.querySelectorAll('strong')[1]).toHaveTextContent('a ** b');
+    });
+});
+
+describe('MarkdownRenderer: blocks', () => {
+    it('gives a notice a name, a task a state, a table a frame and a drawing no header', () => {
+        const { container, getByRole, getAllByRole } = render(
+            <MarkdownRenderer
+                content={[
+                    '> **Warning:** mind it.',
+                    '',
+                    '- [x] one',
+                    '- [ ] two',
+                    '',
+                    '| a | b |',
+                    '| --- | --: |',
+                    '| 1 | 2 |',
+                    '',
+                    '```',
+                    '┌──┐',
+                    '└──┘',
+                    '```',
+                ].join('\n')}
+            />,
+        );
+        expect(getByRole('complementary', { name: 'Warning' })).toHaveAttribute('data-kind', 'warning');
+        expect(getAllByRole('img').map((mark) => mark.getAttribute('aria-label'))).toEqual(['Done', 'Not done']);
+        expect(getByRole('region', { name: 'Table' })).toHaveAttribute('tabindex', '0');
+        expect(getByRole('columnheader', { name: 'b' }).style.textAlign).toBe('right');
+        expect(container.querySelector('.otta-docs-drawing .code-block-header')).toBeNull();
+    });
+
+    it('puts a link on every heading but the first level, and copies the section’s address', () => {
+        const writeText = vi.fn().mockResolvedValue(undefined);
+        vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+        const { getByRole, container } = render(<MarkdownRenderer content={'# Page\n\n## Set it up\n\nText.'} />);
+        expect(container.querySelector('h1 a')).toBeNull();
+        fireEvent.click(getByRole('link', { name: 'Link to section: Set it up' }));
+        expect(writeText).toHaveBeenCalledWith(expect.stringContaining('#set-it-up'));
+        window.history.replaceState(null, '', '/');
+        vi.unstubAllGlobals();
     });
 });

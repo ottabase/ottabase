@@ -7,6 +7,10 @@ import {
     organizePages,
     findPageBySlug,
     buildPageSlug,
+    listPages,
+    normalizeDocSlug,
+    resolveDocPath,
+    similarPages,
 } from '../utils';
 import type { DocsSource } from '../types';
 
@@ -43,9 +47,9 @@ describe('fileNameToSlug', () => {
 });
 
 describe('slugToTitle', () => {
-    it('converts slug to title case, preserving acronyms', () => {
-        expect(slugToTitle('api-pagination')).toBe('API Pagination');
-        expect(slugToTitle('getting-started')).toBe('Getting Started');
+    it('converts slug to a sentence-case title, preserving acronyms', () => {
+        expect(slugToTitle('api-pagination')).toBe('API pagination');
+        expect(slugToTitle('getting-started')).toBe('Getting started');
     });
 
     it('converts index to Overview', () => {
@@ -88,6 +92,33 @@ describe('organizePages', () => {
         expect(groups[0].label).toBe('Guides');
         expect(groups[1].label).toBe('API');
     });
+
+    it('puts a page under its own group, in the order the pages name them', () => {
+        const page = (slug: string, group?: string) => ({ slug, title: slug, content: '', group });
+        const sources: DocsSource[] = [
+            {
+                label: 'Packages',
+                basePath: 'packages',
+                order: 1,
+                pages: [page('a', 'Data'), page('b'), page('c', 'Data')],
+            },
+            { label: 'Guides', basePath: 'guides', order: 0, pages: [page('z', 'Start'), page('a', 'Deploy')] },
+        ];
+        expect(organizePages(sources).map((group) => [group.label, group.pages.map((p) => p.slug)])).toEqual([
+            ['Start', ['z']],
+            ['Deploy', ['a']],
+            ['Data', ['a', 'c']],
+            ['Packages', ['b']],
+        ]);
+        // Two sources may use the same slug: each keeps its own address, and "next" follows the rail
+        expect(listPages(sources).map((entry) => entry.slug)).toEqual([
+            'guides/z',
+            'guides/a',
+            'packages/a',
+            'packages/c',
+            'packages/b',
+        ]);
+    });
 });
 
 describe('findPageBySlug', () => {
@@ -106,6 +137,22 @@ describe('findPageBySlug', () => {
         expect(page?.title).toBe('Utils');
     });
 
+    it('finds a page by the file name people paste', () => {
+        const design: DocsSource[] = [
+            {
+                label: 'Guides',
+                basePath: 'guides',
+                pages: [{ slug: 'design-system', title: 'Design system', content: '' }],
+            },
+        ];
+        expect(findPageBySlug(design, 'guides/DESIGN_SYSTEM.md')?.title).toBe('Design system');
+        expect(normalizeDocSlug('packages/ui/README.md')).toBe('packages/ui');
+        expect(similarPages(design, 'guides/design-tokens').map((entry) => entry.slug)).toEqual([
+            'guides/design-system',
+        ]);
+        expect(similarPages(design, 'guides/zebra')).toEqual([]);
+    });
+
     it('returns undefined for unknown slug', () => {
         expect(findPageBySlug(sources, 'nonexistent')).toBeUndefined();
     });
@@ -120,5 +167,36 @@ describe('buildPageSlug', () => {
     it('returns slug without basePath', () => {
         const source: DocsSource = { label: 'Guides', pages: [] };
         expect(buildPageSlug(source, { slug: 'intro', title: 'Intro', content: '' })).toBe('intro');
+    });
+});
+
+describe('resolveDocPath', () => {
+    const page = (slug: string, sourcePath: string) => ({ slug, title: slug, content: '', sourcePath });
+    const auth = page('auth', '../../packages/auth/README.md');
+    const design = page('design-system', '../../docs/DESIGN_SYSTEM.md');
+    const sources: DocsSource[] = [
+        { label: 'Guides', basePath: 'guides', pages: [design] },
+        { label: 'Packages', basePath: 'packages', pages: [auth] },
+    ];
+
+    it('follows a relative link to the page that has it', () => {
+        expect(resolveDocPath(sources, auth, '../../docs/DESIGN_SYSTEM.md#tokens')).toEqual({
+            slug: 'guides/design-system',
+            path: 'docs/DESIGN_SYSTEM.md',
+            hash: '#tokens',
+        });
+        expect(resolveDocPath(sources, design, '../packages/auth')?.slug).toBe('packages/auth');
+        expect(resolveDocPath(sources, design, '../packages/auth/')?.slug).toBe('packages/auth');
+        expect(resolveDocPath(sources, design, '/packages/auth/README.md')?.slug).toBe('packages/auth');
+    });
+
+    it('gives the path of a file it does not have, and leaves other addresses alone', () => {
+        expect(resolveDocPath(sources, auth, './src/index.ts')).toEqual({
+            path: 'packages/auth/src/index.ts',
+            hash: '',
+        });
+        for (const href of ['https://example.com', 'mailto:a@b.co', '#setup', '//cdn.example.com']) {
+            expect(resolveDocPath(sources, auth, href)).toBeUndefined();
+        }
     });
 });

@@ -51,6 +51,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ui-mantine` stays on its page.** One visit to a page with Mantine restyled the whole app until a reload.
   It wears the app's brand by default (`app`), `themeOverride` merges, and `storagePrefix`, `MANTINE_DEMO_COLOR_DEFAULT`
   and `MANTINE_DEMO_THEME_COLORS` are gone.
+- **`@ottabase/docs`**: `notFound` on `DocsLayout`. It no longer renders a `<main>`, because the app around it has one.
+- **`@ottabase/legal`**: a value that is still a placeholder counts as missing. Its clause is left out, and one line
+  under the title says that the document is a draft and what is not set. `missingFromLegalConfig()` gives the list.
 - **`ChoiceTiles`** takes `manual`: the arrow keys move, a click or Space chooses. For a theme that goes live at once.
 - **`NumberInput`** takes `fixedDecimals`, so a price reads 2.40 and not 2.4.
 - **`@ottabase/ui`: new pieces**: `Verdict` (the answer a status page is opened for), `SetupSteps` (a feature that is
@@ -106,6 +109,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The auth client passes on the server's reason**: `code` and `fieldErrors` on refused sign-in, sign-up and magic
   link. `LoginForm` shows one method with the other a press away instead of tabs, and `@ottabase/auth` gains
   `PasswordField`, `PasswordLine`, `checkPassword`, `EmailSent`, `SubmitButton` and `AuthLine`.
+- **`useScrollSpy` marks the right heading after a jump.** It reads positions instead of an observer's events; its
+  `rootMargin` option is now `offset`, in pixels.
 - **`errorPresentation: 'inline'`** reports a query's error without a second notice, for components that show it
   themselves.
 - **`relativeTime(date)`** in `@ottabase/utils/timezone`: "3 hours ago" in the person's locale. It replaces four private

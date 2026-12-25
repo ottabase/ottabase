@@ -3,4 +3,6 @@
 export { DocsLayout } from './components/DocsLayout';
 export type { DocsLayoutProps } from './components/DocsLayout';
 export { DocsSidebar } from './components/DocsSidebar';
+export type { DocsSidebarProps } from './components/DocsSidebar';
 export { MarkdownRenderer, TableOfContents } from './components/MarkdownRenderer';
+export type { MarkdownRendererProps } from './components/MarkdownRenderer';

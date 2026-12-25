@@ -1,179 +1,301 @@
 import { TableOfContents as UiTableOfContents, useClipboard, type TableOfContentsItem } from '@ottabase/ui';
 import { CodeBlock } from '@ottabase/ui-code-highlight';
-import { sanitizeBlockHtml } from '@ottabase/utils/sanitize';
-import { memo, useCallback, useMemo } from 'react';
+import { memo, useMemo, type CSSProperties, type ReactNode } from 'react';
+import { parseMarkdown, plainText, type Block, type CalloutKind } from '../markdown';
 import type { DocsCodeRenderMode, TocItem } from '../types';
 import { extractToc, headingId } from '../utils';
+import { renderInline, type InlineContext } from './Inline';
 
-interface MarkdownRendererProps {
+export interface MarkdownRendererProps {
     content: string;
     className?: string;
     /** Code block rendering: 'simple' (copy + lang) or 'ui-code-highlight' for syntax highlighting */
     codeRenderMode?: DocsCodeRenderMode;
+    /** Where a link and a picture lead. Left out, addresses are used as they are written. */
+    links?: Partial<InlineContext>;
 }
 
-/** Extract code blocks from rendered HTML and replace with placeholder divs */
-interface CodeBlockData {
-    id: string;
-    lang: string;
-    code: string;
+/** Moves to a heading by the hash of a link to it, and leaves the address pointing at it. */
+export function goToHeading(hash: string, smooth = true): boolean {
+    const wanted = decodeURIComponent(hash.replace(/^#/, ''));
+    // GitHub keeps underscores and doubled dashes in an anchor, this viewer's ids do not
+    const target = document.getElementById(wanted) ?? document.getElementById(headingId(wanted.replace(/-/g, ' ')));
+    if (!target) return false;
+    const calm = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView?.({ behavior: smooth && !calm ? 'smooth' : 'instant', block: 'start' });
+    window.history.replaceState(window.history.state, '', `#${target.id}`);
+    return true;
+}
+
+/** Links to a heading stay on the page; anything with a protocol opens beside it. */
+export const plainLinks: InlineContext = {
+    link: (href) => {
+        if (href.startsWith('#')) {
+            return {
+                href,
+                onClick: (event) => {
+                    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                    // Handled here so a client router never takes the hash for a navigation
+                    event.preventDefault();
+                    goToHeading(href);
+                },
+            };
+        }
+        return { href, external: /^https?:\/\//i.test(href) };
+    },
+    image: (src) => src,
+};
+
+interface RenderContext {
+    inline: InlineContext;
+    mode: DocsCodeRenderMode;
 }
 
 /**
- * Lightweight markdown-to-HTML renderer.
- * codeRenderMode 'simple': built-in copy button + lang label.
- * codeRenderMode 'ui-code-highlight': @ottabase/ui-code-highlight for uniformity.
+ * A markdown document as React elements: tables in their own scrolling frame, code in the terminal, notices, task
+ * lists, folded details, and a link on every heading. No part of it goes through an HTML string.
  */
-const DEFAULT_CODE_MODE = 'ui-code-highlight';
-
 export const MarkdownRenderer = memo(function MarkdownRenderer({
     content,
     className = '',
-    codeRenderMode = DEFAULT_CODE_MODE,
+    codeRenderMode = 'ui-code-highlight',
+    links,
 }: MarkdownRendererProps) {
-    const { html, codeBlocks } = useMemo(() => renderMarkdownWithBlocks(content), [content]);
-    const mode = codeRenderMode ?? DEFAULT_CODE_MODE;
-    const useCodeBlocks = mode === 'simple' || mode === 'ui-code-highlight';
-
-    // Intercept clicks on hash links so TanStack Router doesn't treat them as route navigations
-    const handleClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-        const target = (e.target as HTMLElement).closest('a');
-        if (!target) return;
-        const href = target.getAttribute('href');
-        if (href && href.startsWith('#')) {
-            e.preventDefault();
-            const el = document.getElementById(href.slice(1));
-            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }
-    }, []);
-
-    if (!useCodeBlocks || codeBlocks.length === 0) {
-        return (
-            <div
-                className={`otta-docs-content ${className}`}
-                dangerouslySetInnerHTML={{ __html: sanitizeBlockHtml(html) }}
-                onClick={handleClick}
-            />
-        );
-    }
-
-    return (
-        <div className={`otta-docs-content ${className}`} onClick={handleClick}>
-            <MarkdownWithCodeBlocks html={html} codeBlocks={codeBlocks} codeRenderMode={mode} />
-        </div>
-    );
+    const blocks = useMemo(() => parseMarkdown(content), [content]);
+    const context: RenderContext = {
+        mode: codeRenderMode,
+        inline: { link: links?.link ?? plainLinks.link, image: links?.image ?? plainLinks.image },
+    };
+    return <div className={`otta-docs-content ${className}`.trim()}>{renderBlocks(blocks, context)}</div>;
 });
 
-/** Render HTML sections interspersed with code block components */
-function MarkdownWithCodeBlocks({
-    html,
-    codeBlocks,
-    codeRenderMode,
-}: {
-    html: string;
-    codeBlocks: CodeBlockData[];
-    codeRenderMode: DocsCodeRenderMode;
-}) {
-    const parts = html.split(/<!--codeblock:(\d+)-->[\s\S]*?<!--\/codeblock-->/);
-    return (
-        <>
-            {parts.map((part, i) => {
-                if (i % 2 === 1) {
-                    const block = codeBlocks[parseInt(part, 10)];
-                    if (block) {
+function renderBlocks(blocks: Block[], context: RenderContext): ReactNode[] {
+    return blocks.map((block, index) => <BlockView key={index} block={block} context={context} />);
+}
+
+function BlockView({ block, context }: { block: Block; context: RenderContext }) {
+    const inline = (text: string) => renderInline(text, context.inline);
+    switch (block.type) {
+        case 'heading':
+            return <Heading block={block}>{inline(block.text)}</Heading>;
+        case 'paragraph':
+            return <p className="otta-docs-p">{inline(block.text)}</p>;
+        case 'code':
+            return <Code lang={block.lang} code={block.code} mode={context.mode} />;
+        case 'quote':
+            return <blockquote className="otta-docs-blockquote">{renderBlocks(block.blocks, context)}</blockquote>;
+        case 'callout':
+            return (
+                <aside className="otta-docs-callout" data-kind={block.kind} aria-label={block.title}>
+                    <CalloutMark kind={block.kind} />
+                    <div className="otta-docs-callout-body">
+                        <p className="otta-docs-callout-title">{inline(block.title)}</p>
+                        {renderBlocks(block.blocks, context)}
+                    </div>
+                </aside>
+            );
+        case 'details':
+            return (
+                <details className="otta-docs-details">
+                    <summary>{inline(block.summary)}</summary>
+                    <div>{renderBlocks(block.blocks, context)}</div>
+                </details>
+            );
+        case 'rule':
+            return <hr className="otta-docs-hr" />;
+        case 'table':
+            return <Table block={block} inline={inline} />;
+        case 'list': {
+            const Tag = block.ordered ? 'ol' : 'ul';
+            const tasks = block.items.some((item) => item.task);
+            return (
+                <Tag
+                    className={`${block.ordered ? 'otta-docs-ol' : 'otta-docs-ul'}${tasks ? ' otta-docs-tasks' : ''}`}
+                    data-loose={block.tight ? undefined : ''}
+                    start={block.ordered && block.start !== 1 ? block.start : undefined}
+                >
+                    {block.items.map((item, index) => {
+                        const [first, ...others] = item.blocks;
                         return (
-                            <CodeBlockRenderer
-                                key={block.id}
-                                lang={block.lang}
-                                code={block.code}
-                                codeRenderMode={codeRenderMode}
-                            />
+                            <li key={index} data-task={item.task}>
+                                {item.task && (
+                                    <span
+                                        className="otta-docs-box"
+                                        role="img"
+                                        aria-label={item.task === 'done' ? 'Done' : 'Not done'}
+                                    >
+                                        <svg viewBox="0 0 16 16" aria-hidden="true">
+                                            <path d="M4 8.5 7 11.5 12 5" />
+                                        </svg>
+                                    </span>
+                                )}
+                                {/* A one-line item is a line, not a paragraph in a list */}
+                                {first?.type === 'paragraph' && block.tight ? (
+                                    <>
+                                        {inline(first.text)}
+                                        {renderBlocks(others, context)}
+                                    </>
+                                ) : (
+                                    renderBlocks(item.blocks, context)
+                                )}
+                            </li>
                         );
-                    }
-                }
-                if (part) {
-                    return <span key={i} dangerouslySetInnerHTML={{ __html: sanitizeBlockHtml(part) }} />;
-                }
-                return null;
-            })}
-        </>
+                    })}
+                </Tag>
+            );
+        }
+    }
+}
+
+function Heading({ block, children }: { block: Extract<Block, { type: 'heading' }>; children: ReactNode }) {
+    const { copy, copied } = useClipboard({ timeout: 1600 });
+    const Tag = `h${block.level}` as 'h2';
+    return (
+        <Tag id={block.id} className={`otta-docs-h${block.level}`}>
+            {children}
+            {/* The "#" is drawn by the stylesheet, so the heading's text stays the heading */}
+            {block.level > 1 && block.id && (
+                <a
+                    className="otta-docs-anchor"
+                    href={`#${block.id}`}
+                    aria-label={`Link to section: ${plainText(block.text)}`}
+                    title="Copy a link to this section"
+                    data-copied={copied || undefined}
+                    onClick={(event) => {
+                        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                        event.preventDefault();
+                        goToHeading(block.id);
+                        void copy(window.location.href);
+                    }}
+                />
+            )}
+        </Tag>
+    );
+}
+
+/** A table keeps its own frame and scrolls inside it. Long text gets a wider column than a word or a number does. */
+function Table({
+    block: { head, aligns, rows },
+    inline,
+}: {
+    block: Extract<Block, { type: 'table' }>;
+    inline: (text: string) => ReactNode;
+}) {
+    const widths = head.map((title, column) => {
+        const own = rows.map((row) => plainText(row[column]!));
+        if (own.some((cell) => /\d/.test(cell)) && own.every((cell) => !/\p{L}{2}/u.test(cell))) return 'figure';
+        return Math.max(...[plainText(title), ...own].map((cell) => cell.length)) > 44 ? 'long' : undefined;
+    });
+    const align = (column: number): CSSProperties | undefined =>
+        aligns[column] === 'left' ? undefined : { textAlign: aligns[column] };
+    return (
+        <div className="otta-docs-table-wrapper" tabIndex={0} role="region" aria-label="Table">
+            <table className="otta-docs-table">
+                {/* GitHub needs a header row even where there is nothing to say in it */}
+                {head.some(Boolean) && (
+                    <thead>
+                        <tr>
+                            {head.map((cell, column) => (
+                                <th key={column} scope="col" style={align(column)} data-width={widths[column]}>
+                                    {inline(cell)}
+                                </th>
+                            ))}
+                        </tr>
+                    </thead>
+                )}
+                <tbody>
+                    {rows.map((row, index) => (
+                        <tr key={index}>
+                            {row.map((cell, column) => (
+                                <td key={column} style={align(column)} data-width={widths[column]}>
+                                    {inline(cell)}
+                                </td>
+                            ))}
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    );
+}
+
+/** The notice's mark, one stroke each: a loop with a word in it, a bulb, a raised hand of a line, a peak. */
+function CalloutMark({ kind }: { kind: CalloutKind }) {
+    const paths: Record<CalloutKind, ReactNode> = {
+        note: (
+            <>
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 11v5M12 7.5v.01" />
+            </>
+        ),
+        tip: (
+            <path d="M9.5 18h5M10.5 21h3M12 3a6 6 0 0 0-3.5 10.9c.6.45 1 1.1 1 1.85V16h5v-.25c0-.75.4-1.4 1-1.85A6 6 0 0 0 12 3z" />
+        ),
+        important: <path d="M4 5h16v11H13l-4.5 4v-4H4zM12 8v3.5M12 13.4v.01" />,
+        warning: <path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 16.9v.01" />,
+        danger: <path d="M8.2 3h7.6L21 8.2v7.6L15.8 21H8.2L3 15.8V8.2zM12 8v5M12 16v.01" />,
+    };
+    return (
+        <svg className="otta-docs-callout-mark" viewBox="0 0 24 24" aria-hidden="true">
+            {paths[kind]}
+        </svg>
     );
 }
 
 /** Normalize language aliases for consistent display and highlight.js */
-function normalizeLang(lang: string): string {
-    const aliases: Record<string, string> = {
-        ts: 'typescript',
-        js: 'javascript',
-        sh: 'bash',
-        shell: 'bash',
-        zsh: 'bash',
-    };
-    const lower = lang?.toLowerCase();
-    return (aliases[lower] ?? lower ?? 'text') || 'text';
-}
+const LANGUAGES: Record<string, string> = {
+    ts: 'typescript',
+    js: 'javascript',
+    sh: 'bash',
+    shell: 'bash',
+    zsh: 'bash',
+    console: 'bash',
+    jsonc: 'json',
+    mts: 'typescript',
+    yml: 'yaml',
+    md: 'markdown',
+};
 
-/** Renders code block based on codeRenderMode */
-function CodeBlockRenderer({
-    lang,
-    code,
-    codeRenderMode,
-}: {
-    lang: string;
-    code: string;
-    codeRenderMode: DocsCodeRenderMode;
-}) {
-    const normalizedLang = normalizeLang(lang);
-    if (codeRenderMode === 'ui-code-highlight') {
-        return <CodeBlock code={code} language={normalizedLang} />;
+/** Boxes and arrows drawn in characters: their lines have to touch, and there is nothing in them to copy. */
+const DRAWN = /[\u2500-\u257F\u25B2\u25BC\u25BA\u25C4]/;
+
+function Code({ lang, code, mode }: { lang: string; code: string; mode: DocsCodeRenderMode }) {
+    const key = lang.toLowerCase();
+    const language = LANGUAGES[key] ?? (key || 'text');
+    if (mode === 'plain') {
+        return (
+            <div className="otta-docs-code-block">
+                <pre>
+                    <code className={`language-${language}`}>{code}</code>
+                </pre>
+            </div>
+        );
     }
-    return <SimpleCodeBlock lang={normalizedLang} code={code} />;
+    if (mode === 'simple') return <SimpleCodeBlock lang={language} code={code} />;
+    const drawn = (language === 'text' || language === 'plaintext') && DRAWN.test(code);
+    return (
+        <CodeBlock
+            code={code}
+            language={language}
+            hideHeader={drawn}
+            className={drawn ? 'otta-docs-code otta-docs-drawing' : 'otta-docs-code'}
+        />
+    );
 }
 
 /** Simple code block: copy button + lang label, no syntax highlighting */
 function SimpleCodeBlock({ lang, code }: { lang: string; code: string }) {
     const { copy, copied } = useClipboard({ timeout: 2000 });
-
     return (
         <div className="otta-docs-code-block otta-docs-code-enhanced">
             <div className="otta-docs-code-header">
-                {lang && lang !== 'text' && <span className="otta-docs-code-lang-label">{lang}</span>}
-                <button type="button" className="otta-docs-code-copy" onClick={() => void copy(code)} title="Copy code">
-                    {copied ? (
-                        <svg
-                            width="14"
-                            height="14"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                        >
-                            <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                    ) : (
-                        <svg
-                            width="14"
-                            height="14"
-                            viewBox="0 0 24 24"
-                            fill="none"
-                            stroke="currentColor"
-                            strokeWidth="2"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            aria-hidden="true"
-                        >
-                            <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-                            <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                        </svg>
-                    )}
-                    <span>{copied ? 'Copied' : 'Copy'}</span>
+                <span className="otta-docs-code-lang-label">{lang === 'text' ? '' : lang}</span>
+                <button type="button" className="otta-docs-code-copy" onClick={() => void copy(code)}>
+                    {copied ? 'Copied' : 'Copy'}
                 </button>
             </div>
             <pre>
-                <code className={`language-${lang || 'text'}`}>{code}</code>
+                <code className={`language-${lang}`}>{code}</code>
             </pre>
         </div>
     );
@@ -188,8 +310,16 @@ interface TableOfContentsProps {
     className?: string;
 }
 
-/** The headings the scroll spy watches: the ones extractToc lists, inside the rendered markdown. */
-const DOCS_HEADING_SELECTOR = '.otta-docs-content h2, .otta-docs-content h3, .otta-docs-content h4';
+/** Past this many entries a contents list is a second document: it drops its deepest level until it fits. */
+const TOC_LIMIT = 30;
+
+function fittingToc(items: TocItem[]): TocItem[] {
+    for (const deepest of [4, 3]) {
+        const fits = items.filter((item) => item.level <= deepest);
+        if (fits.length <= TOC_LIMIT) return fits;
+    }
+    return items.filter((item) => item.level === 2);
+}
 
 /**
  * "On this page" for a markdown document: @ottabase/ui's TableOfContents, unstyled and dressed by the docs
@@ -202,17 +332,21 @@ export const TableOfContents = memo(function TableOfContents({
     className = '',
 }: TableOfContentsProps) {
     const items = useMemo<TableOfContentsItem[]>(
-        () => extractToc(content).map((item: TocItem) => ({ id: item.id, label: item.text, depth: item.level })),
+        () => fittingToc(extractToc(content)).map(({ id, text, level }) => ({ id, label: text, depth: level })),
         [content],
     );
+    // The scroll follows only the headings that are in the list: another one would leave the list with nothing marked
+    const levels = [...new Set(items.map((item) => item.depth ?? 2))];
+    const selector = levels.map((level) => `.otta-docs-content > h${level}`).join(', ');
 
     return (
         <UiTableOfContents
             unstyled
             items={items}
             activeId={activeId}
-            selector={DOCS_HEADING_SELECTOR}
+            selector={selector}
             rescanKey={content}
+            offset={88}
             onItemClick={onItemClick}
             title="On this page"
             aria-label="On this page"
@@ -220,229 +354,3 @@ export const TableOfContents = memo(function TableOfContents({
         />
     );
 });
-
-// --- Markdown to HTML renderer ---
-
-function escapeHtml(text: string): string {
-    return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function renderInline(text: string): string {
-    // Extract inline code FIRST so its literal contents (e.g. OBCF_ANALYTICS_CORE)
-    // are never touched by the emphasis/link transforms below. The placeholders use
-    // a null sentinel that survives escapeHtml and can't match any markdown token.
-    const codeSpans: string[] = [];
-    let result = text.replace(/`([^`]+)`/g, (_match, code: string) => {
-        codeSpans.push(code);
-        return ` CODE${codeSpans.length - 1} `;
-    });
-
-    result = escapeHtml(result);
-    // Images (before links to avoid conflict)
-    result = result.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_match, alt: string, src: string) => {
-        if (/^\s*javascript:/i.test(src)) return alt;
-        return `<img src="${src}" alt="${alt}" class="otta-docs-img" />`;
-    });
-    // Links
-    result = result.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, linkText: string, href: string) => {
-        if (/^\s*javascript:/i.test(href)) return linkText;
-        // Hash-only links scroll within the page; external links open a new tab
-        const isHash = href.startsWith('#');
-        const isExternal = !isHash && /^https?:\/\//i.test(href);
-        const targetAttr = isExternal ? ' target="_blank" rel="noopener noreferrer"' : '';
-        return `<a href="${href}" class="otta-docs-link"${targetAttr}>${linkText}</a>`;
-    });
-    // Bold + italic
-    result = result.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
-    // Bold
-    result = result.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    result = result.replace(/__(.+?)__/g, '<strong>$1</strong>');
-    // Italic
-    result = result.replace(/\*(.+?)\*/g, '<em>$1</em>');
-    result = result.replace(/_(.+?)_/g, '<em>$1</em>');
-    // Strikethrough
-    result = result.replace(/~~(.+?)~~/g, '<del>$1</del>');
-    // Restore inline code (contents escaped, never emphasis-processed)
-    result = result.replace(
-        / CODE(\d+) /g,
-        (_match, n: string) => `<code class="otta-docs-inline-code">${escapeHtml(codeSpans[Number(n)] ?? '')}</code>`,
-    );
-    return result;
-}
-
-/** Renders markdown to HTML, extracting code blocks as separate data for React rendering */
-function renderMarkdownWithBlocks(md: string): { html: string; codeBlocks: CodeBlockData[] } {
-    const lines = md.split('\n');
-    const output: string[] = [];
-    const codeBlocks: CodeBlockData[] = [];
-    const usedIds = new Map<string, number>();
-    let i = 0;
-
-    while (i < lines.length) {
-        const line = lines[i];
-        const trimmed = line.trim();
-
-        // Empty line
-        if (trimmed === '') {
-            i++;
-            continue;
-        }
-
-        // Code block
-        if (trimmed.startsWith('```')) {
-            const lang = trimmed.slice(3).trim();
-            const codeLines: string[] = [];
-            i++;
-            while (i < lines.length && !lines[i].trim().startsWith('```')) {
-                codeLines.push(lines[i]);
-                i++;
-            }
-            i++; // skip closing ```
-            const code = codeLines.join('\n');
-            const blockId = `cb-${codeBlocks.length}`;
-            codeBlocks.push({ id: blockId, lang: lang || 'text', code });
-            // Placeholder for enhanced mode; fallback HTML for plain mode
-            const escaped = escapeHtml(code);
-            const fallbackHtml = `<div class="otta-docs-code-block">${lang ? `<div class="otta-docs-code-lang">${escapeHtml(lang)}</div>` : ''}<pre><code class="language-${escapeHtml(lang || 'text')}">${escaped}</code></pre></div>`;
-            output.push(`<!--codeblock:${codeBlocks.length - 1}-->${fallbackHtml}<!--/codeblock-->`);
-            continue;
-        }
-
-        // Heading
-        const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
-        if (headingMatch) {
-            const level = headingMatch[1].length;
-            let id = headingId(headingMatch[2]);
-            // Deduplicate IDs for repeated headings
-            const count = usedIds.get(id) || 0;
-            usedIds.set(id, count + 1);
-            if (count > 0) id = `${id}-${count}`;
-            output.push(
-                `<h${level} id="${id}" class="otta-docs-h${level}">${renderInline(headingMatch[2])}</h${level}>`,
-            );
-            i++;
-            continue;
-        }
-
-        // Horizontal rule
-        if (/^[-*_]{3,}$/.test(trimmed)) {
-            output.push('<hr class="otta-docs-hr" />');
-            i++;
-            continue;
-        }
-
-        // Blockquote
-        if (trimmed.startsWith('> ') || trimmed === '>') {
-            const quoteLines: string[] = [];
-            while (i < lines.length && (lines[i].trim().startsWith('>') || lines[i].trim() === '>')) {
-                quoteLines.push(lines[i].trim().replace(/^>\s?/, ''));
-                i++;
-            }
-            const inner = renderMarkdownWithBlocks(quoteLines.join('\n'));
-            // Reindex inner placeholders to align with the outer codeBlocks array
-            const offset = codeBlocks.length;
-            const reindexedHtml =
-                inner.codeBlocks.length > 0
-                    ? inner.html.replace(
-                          /<!--codeblock:(\d+)-->/g,
-                          (_, idx) => `<!--codeblock:${parseInt(idx, 10) + offset}-->`,
-                      )
-                    : inner.html;
-            output.push(`<blockquote class="otta-docs-blockquote">${reindexedHtml}</blockquote>`);
-            // Merge inner code blocks with reindexed IDs
-            for (const cb of inner.codeBlocks) {
-                codeBlocks.push({ ...cb, id: `cb-${codeBlocks.length}` });
-            }
-            continue;
-        }
-
-        // Table
-        if (trimmed.includes('|') && i + 1 < lines.length && /^\|?\s*[-:]+/.test(lines[i + 1]?.trim() || '')) {
-            const tableLines: string[] = [];
-            while (i < lines.length && lines[i].trim().includes('|')) {
-                tableLines.push(lines[i].trim());
-                i++;
-            }
-            output.push(renderTable(tableLines));
-            continue;
-        }
-
-        // Unordered list
-        if (/^[-*+]\s/.test(trimmed)) {
-            const listItems: string[] = [];
-            while (i < lines.length && /^\s*[-*+]\s/.test(lines[i])) {
-                listItems.push(lines[i].replace(/^\s*[-*+]\s/, '').trim());
-                i++;
-            }
-            output.push(
-                `<ul class="otta-docs-ul">${listItems.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ul>`,
-            );
-            continue;
-        }
-
-        // Ordered list
-        if (/^\d+\.\s/.test(trimmed)) {
-            const listItems: string[] = [];
-            while (i < lines.length && /^\s*\d+\.\s/.test(lines[i])) {
-                listItems.push(lines[i].replace(/^\s*\d+\.\s/, '').trim());
-                i++;
-            }
-            output.push(
-                `<ol class="otta-docs-ol">${listItems.map((item) => `<li>${renderInline(item)}</li>`).join('')}</ol>`,
-            );
-            continue;
-        }
-
-        // Paragraph
-        const paraLines: string[] = [];
-        while (
-            i < lines.length &&
-            lines[i].trim() !== '' &&
-            !lines[i].trim().startsWith('#') &&
-            !lines[i].trim().startsWith('```') &&
-            !lines[i].trim().startsWith('> ') &&
-            !/^[-*_]{3,}$/.test(lines[i].trim())
-        ) {
-            paraLines.push(lines[i]);
-            i++;
-        }
-        if (paraLines.length > 0) {
-            output.push(`<p class="otta-docs-p">${renderInline(paraLines.join(' '))}</p>`);
-        }
-    }
-
-    return { html: output.join('\n'), codeBlocks };
-}
-
-function renderTable(lines: string[]): string {
-    if (lines.length < 2) return '';
-
-    const parseRow = (line: string) =>
-        line
-            .replace(/^\||\|$/g, '')
-            .split('|')
-            .map((cell) => cell.trim());
-
-    const headers = parseRow(lines[0]);
-    const alignLine = parseRow(lines[1]);
-    const aligns = alignLine.map((cell) => {
-        if (cell.startsWith(':') && cell.endsWith(':')) return 'center';
-        if (cell.endsWith(':')) return 'right';
-        return 'left';
-    });
-
-    const rows = lines.slice(2).map(parseRow);
-
-    const headerHtml = headers
-        .map((h, i) => `<th style="text-align:${aligns[i] || 'left'}">${renderInline(h)}</th>`)
-        .join('');
-
-    const bodyHtml = rows
-        .map(
-            (row) =>
-                `<tr>${row.map((cell, i) => `<td style="text-align:${aligns[i] || 'left'}">${renderInline(cell)}</td>`).join('')}</tr>`,
-        )
-        .join('');
-
-    return `<div class="otta-docs-table-wrapper"><table class="otta-docs-table"><thead><tr>${headerHtml}</tr></thead><tbody>${bodyHtml}</tbody></table></div>`;
-}

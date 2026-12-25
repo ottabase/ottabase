@@ -1,7 +1,7 @@
 {
     "name": "@ottabase/legal",
     "version": "2.0.0",
-    "description": "Parameterized, conditional legal pages for SaaS apps: Terms, Privacy (GDPR/CCPA), Cookies, Acceptable Use, Refunds and Sub-processors from one config, with clause toggles and per-app overrides. Served from the Worker or rendered in React",
+    "description": "Terms, privacy and cookie pages from one config.",
     "ottabase": {
         "key": "legal",
         "factory": "createLegalPackage"

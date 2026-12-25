@@ -3,6 +3,7 @@
  * override-applied {@link AssembledLegalDocument}.
  */
 
+import { canStand, draftNote, isPlaceholder, withoutUnsaid } from './draft';
 import { buildVars, interpolate, lastUpdatedFor } from './interpolate';
 import { docEnabled, docIdOfSlug, LEGAL_DOC_ORDER, LEGAL_DOCS } from './registry';
 import { extractToc } from './toc';
@@ -39,16 +40,17 @@ export function assembleLegalDocument(docId: LegalDocId, config: LegalConfig): A
     if (!def) throw new Error(`Unknown legal document: ${docId}`);
 
     const vars = buildVars(config, docId);
-    const sections = applyOverrides(def.sections, config.overrides?.[docId]).filter((s) =>
+    const wanted = applyOverrides(def.sections, config.overrides?.[docId]).filter((s) =>
         s.when ? s.when(config) : true,
     );
+    const sections = wanted.filter((s) => canStand(s, config));
 
     const blocks: string[] = [];
     for (const section of sections) {
         const parts: string[] = [];
         if (section.title) parts.push(`## ${interpolate(section.title, vars).trim()}`);
         // Interpolation can leave an empty line behind (an unset address): collapse runs of blank lines.
-        const body = interpolate(section.body, vars)
+        const body = interpolate(withoutUnsaid(section.body, config, docId), vars)
             .replace(/\n{3,}/g, '\n\n')
             .trim();
         if (body) parts.push(body);
@@ -67,12 +69,14 @@ export function assembleLegalDocument(docId: LegalDocId, config: LegalConfig): A
     const copyrightYear = config.copyrightYear ?? new Date().getFullYear();
     // No double period when the legal entity ends in "Inc." or "Ltd.".
     const companyName = config.companyName.replace(/\.\s*$/, '');
+    const lastUpdated = lastUpdatedFor(config, docId);
 
     return {
         id: docId,
         slug: def.slug,
         title: interpolate(def.title, vars),
-        lastUpdated: lastUpdatedFor(config, docId),
+        lastUpdated: isPlaceholder(lastUpdated) ? undefined : lastUpdated,
+        draft: draftNote(config, docId, wanted),
         markdown,
         toc: extractToc(markdown),
         copyright: `© ${copyrightYear} ${companyName}. All rights reserved.`,

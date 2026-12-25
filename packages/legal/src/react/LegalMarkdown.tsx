@@ -40,12 +40,7 @@ function renderInline(text: string, keyBase: string): ReactNode[] {
             if (href) {
                 const external = /^https?:\/\//i.test(href);
                 out.push(
-                    <a
-                        key={key}
-                        className="otta-legal-a"
-                        href={href}
-                        {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}
-                    >
+                    <a key={key} href={href} {...(external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
                         {renderInline(link[1], key)}
                     </a>,
                 );
@@ -63,11 +58,7 @@ function renderInline(text: string, keyBase: string): ReactNode[] {
             pos += ital[0].length;
         } else if (code) {
             flush();
-            out.push(
-                <code key={`${keyBase}-${i++}`} className="otta-legal-code">
-                    {code[1]}
-                </code>,
-            );
+            out.push(<code key={`${keyBase}-${i++}`}>{code[1]}</code>);
             pos += code[0].length;
         } else {
             buffer += text[pos];
@@ -112,11 +103,11 @@ function renderBlocks(markdown: string): ReactNode[] {
             const inline = renderInline(text, `h-${k}`);
             blocks.push(
                 level === 2 ? (
-                    <h2 key={k} id={id} className="otta-legal-h2">
+                    <h2 key={k} id={id}>
                         {inline}
                     </h2>
                 ) : (
-                    <h3 key={k} id={id} className="otta-legal-h3">
+                    <h3 key={k} id={id}>
                         {inline}
                     </h3>
                 ),
@@ -127,7 +118,7 @@ function renderBlocks(markdown: string): ReactNode[] {
         }
 
         if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
-            blocks.push(<hr key={k} className="otta-legal-hr" />);
+            blocks.push(<hr key={k} />);
             k += 1;
             i += 1;
             continue;
@@ -136,11 +127,7 @@ function renderBlocks(markdown: string): ReactNode[] {
         if (/^>\s?/.test(line)) {
             const quote: string[] = [];
             while (i < lines.length && /^>\s?/.test(lines[i])) quote.push(lines[i++].replace(/^>\s?/, ''));
-            blocks.push(
-                <blockquote key={k} className="otta-legal-blockquote">
-                    {renderInline(quote.join(' '), `bq-${k}`)}
-                </blockquote>,
-            );
+            blocks.push(<blockquote key={k}>{renderInline(quote.join(' '), `bq-${k}`)}</blockquote>);
             k += 1;
             continue;
         }
@@ -151,28 +138,14 @@ function renderBlocks(markdown: string): ReactNode[] {
             const items: string[] = [];
             while (i < lines.length && re.test(lines[i])) items.push(lines[i++].replace(re, ''));
             const children = items.map((it, idx) => <li key={idx}>{renderInline(it, `li-${k}-${idx}`)}</li>);
-            blocks.push(
-                list === 'ul' ? (
-                    <ul key={k} className="otta-legal-ul">
-                        {children}
-                    </ul>
-                ) : (
-                    <ol key={k} className="otta-legal-ol">
-                        {children}
-                    </ol>
-                ),
-            );
+            blocks.push(list === 'ul' ? <ul key={k}>{children}</ul> : <ol key={k}>{children}</ol>);
             k += 1;
             continue;
         }
 
         const para: string[] = [];
         while (i < lines.length && lines[i].trim() && !BLOCK_START.test(lines[i])) para.push(lines[i++]);
-        blocks.push(
-            <p key={k} className="otta-legal-p">
-                {renderParagraph(para, `p-${k}`)}
-            </p>,
-        );
+        blocks.push(<p key={k}>{renderParagraph(para, `p-${k}`)}</p>);
         k += 1;
     }
 

@@ -1,145 +1,539 @@
 /**
- * @ottabase/legal: styles for the React renderer. Colors read the app's Brand Kit / shadcn CSS variables
- * (--foreground, --primary, ...) with fallbacks, so legal pages are on-brand and work without Tailwind.
+ * @ottabase/legal: styles for the React renderer. Every colour is a Design System token with a fallback, so legal pages
+ * are on brand where the app loads its kit and still composed where nothing else is loaded. No Tailwind needed.
  * Import once:  import '@ottabase/legal/styles.css';
- * The server-rendered page carries the same rules inline (PAGE_STYLE in html.ts).
+ *
+ * The server-rendered page is the same document, so everything below is also in html.ts (LEGAL_STYLE), minified. A test
+ * keeps the two equal and prints the line to paste when they are not.
  */
 
+/* The measures and colours of reading are the app's own tokens, `--reading-*`, shared with its docs and its blog. The
+   fallbacks are the same values. */
 .otta-legal {
-    --otta-legal-fg: hsl(var(--foreground, 222 47% 11%));
-    --otta-legal-muted: hsl(var(--muted-foreground, 215 16% 47%));
-    --otta-legal-primary: hsl(var(--primary, 222 47% 11%));
-    --otta-legal-border: hsl(var(--border, 214 32% 91%));
-    --otta-legal-surface: hsl(var(--muted, 210 40% 96%));
-    color: var(--otta-legal-fg);
-    margin: 0 auto;
-    max-width: 48rem;
-    padding: 3.5rem 1.5rem 5rem;
-    font-size: 0.9375rem;
-    line-height: 1.7;
+    --legal-ink: hsl(var(--foreground, 158 30% 7%));
+    --legal-text: var(--reading-ink, hsl(var(--subtle-foreground, 155 13% 25%)));
+    --legal-quiet: hsl(var(--muted-foreground, 154 8% 36%));
+    --legal-line: hsl(var(--border, 150 13% 87%));
+    --legal-stroke: hsl(var(--input, 152 10% 73%));
+    --legal-green: hsl(var(--primary, 157 82% 26%));
+    --legal-link: var(--reading-link, hsl(var(--accent-foreground, 158 80% 19%)));
+    --legal-link-line: var(--reading-link-line, hsl(var(--accent-line, 152 42% 75%)));
+    --legal-marker: var(--reading-marker, hsl(var(--faint-foreground, 152 6% 46%)));
+    --legal-heading: var(--font-heading, var(--font-body, ui-sans-serif, system-ui, sans-serif));
+    container: legal / inline-size;
+    max-width: 82rem;
+    margin-inline: auto;
+    padding: 1.5rem 1rem 3rem;
+    font-family: var(--font-body, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif);
+    font-size: var(--reading-text, 1.0625rem);
+    line-height: var(--reading-leading, 1.65);
+    color: var(--legal-text);
 }
 
+.otta-legal a {
+    color: inherit;
+}
+
+.otta-legal :is(a, summary):focus-visible {
+    border-radius: 0.25rem;
+    outline: 2px solid hsl(var(--ring, 156 72% 35%));
+    outline-offset: 3px;
+}
+
+/* --- What it is, and since when --- */
+
 .otta-legal-title {
-    margin: 0 0 0.25rem;
-    font-size: 1.875rem;
-    font-weight: 700;
-    letter-spacing: -0.02em;
+    margin: 0;
+    font-family: var(--legal-heading);
+    font-size: clamp(2.5rem, 9cqi, 5.5rem);
+    font-weight: 600;
+    line-height: 0.98;
+    letter-spacing: -0.055em;
+    color: var(--legal-ink);
+    text-wrap: balance;
+}
+
+/* The front of all of them, as large as the front of the blog and of the docs */
+.otta-legal-index .otta-legal-title {
+    font-size: clamp(3.75rem, 13cqi, 9rem);
+    line-height: 0.88;
+    letter-spacing: -0.07em;
 }
 
 .otta-legal-meta {
-    margin: 0 0 2rem;
-    font-size: 0.8125rem;
-    color: var(--otta-legal-muted);
+    max-width: 36rem;
+    margin: 1.25rem 0 0;
+    color: var(--legal-quiet);
+    text-wrap: pretty;
 }
 
-.otta-legal-toc {
-    margin: 0 0 2.5rem;
-    padding: 1rem 1.25rem;
-    border: 1px solid var(--otta-legal-border);
-    border-radius: 0.75rem;
-    background: var(--otta-legal-surface);
+/* What is not set yet, for as long as it is not */
+.otta-legal-draft {
+    max-width: 36rem;
+    margin: 0.5rem 0 0;
+    font-weight: 500;
+    color: hsl(var(--warning-text, 33 90% 30%));
+    text-wrap: balance;
 }
-.otta-legal-toc [data-slot='toc-title'] {
-    margin: 0 0 0.5rem;
-    font-size: 0.75rem;
+
+.otta-legal-body {
+    margin-top: clamp(2rem, 6cqi, 4rem);
+}
+
+/* --- The clauses. Each has a number, so a letter can say "section 7" and mean one thing. --- */
+
+.otta-legal-content {
+    counter-reset: clause;
+}
+
+.otta-legal-content > * {
+    margin-block: 0;
+}
+
+.otta-legal-content > * + * {
+    margin-top: 1.25rem;
+}
+
+.otta-legal-content > :is(p, ul, ol, blockquote, h3) {
+    max-width: var(--reading-measure, 38rem);
+}
+
+/* The words before the first clause say what the document is */
+.otta-legal-content > p:has(~ h2):not(h2 ~ p) {
+    font-size: 1.125em;
+    line-height: 1.6;
+}
+
+.otta-legal-content h2 {
+    counter-increment: clause;
+    font-family: var(--legal-heading);
+    font-size: 1.625rem;
     font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--otta-legal-muted);
+    line-height: 1.2;
+    letter-spacing: -0.035em;
+    color: var(--legal-ink);
+    text-wrap: balance;
+    scroll-margin-top: 0.5rem;
 }
+
+.otta-legal-content > h2 {
+    margin-top: 3rem;
+    padding-top: 1.375rem;
+    border-top: 1px solid var(--legal-line);
+}
+
+.otta-legal-content > h2 + * {
+    margin-top: 0.875rem;
+}
+
+.otta-legal-content h2::before {
+    content: counter(clause);
+    margin-right: 0.75rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    color: var(--legal-quiet);
+}
+
+.otta-legal-content h2:target::before {
+    color: var(--legal-link);
+}
+
+.otta-legal-content h3 {
+    font-family: var(--legal-heading);
+    font-size: 1.25rem;
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.025em;
+    color: var(--legal-ink);
+    scroll-margin-top: 0.5rem;
+}
+
+.otta-legal-content > h3 {
+    margin-top: 1.75rem;
+}
+
+.otta-legal-content > h3 + * {
+    margin-top: 0.375rem;
+}
+
+.otta-legal-content :is(p, li) {
+    text-wrap: pretty;
+    overflow-wrap: break-word;
+}
+
+.otta-legal-content strong {
+    font-weight: 600;
+    color: var(--legal-ink);
+}
+
+/* A resting hairline, and a full line drawn over it from the left when the link is touched: as in a post */
+.otta-legal-content a {
+    padding-bottom: 0.06em;
+    color: var(--legal-link);
+    text-decoration: none;
+    background:
+        linear-gradient(currentColor, currentColor) 0 100% / 0 1.5px no-repeat,
+        linear-gradient(var(--legal-link-line), var(--legal-link-line)) 0 100% / 100% 1.5px no-repeat;
+    overflow-wrap: anywhere;
+    transition: background-size 300ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.otta-legal-content a:is(:hover, :focus-visible) {
+    background-size:
+        100% 1.5px,
+        100% 1.5px;
+}
+
+.otta-legal-content :is(ul, ol) {
+    padding-left: 1.375em;
+}
+
+.otta-legal-content ul {
+    list-style: none;
+}
+
+.otta-legal-content ol {
+    list-style: decimal;
+}
+
+.otta-legal-content li {
+    position: relative;
+}
+
+.otta-legal-content li + li {
+    margin-top: 0.5rem;
+}
+
+.otta-legal-content ul > li::before {
+    content: '–';
+    position: absolute;
+    left: -1.25em;
+    color: var(--legal-marker);
+}
+
+.otta-legal-content blockquote {
+    position: relative;
+    margin-inline: 0;
+    padding-left: 1.375rem;
+    color: var(--legal-quiet);
+}
+
+.otta-legal-content blockquote::before {
+    content: '';
+    position: absolute;
+    inset: 0.35rem auto 0.35rem 0.375rem;
+    width: 1.5px;
+    max-height: 4rem;
+    background: var(--legal-stroke);
+    transform: rotate(8deg);
+}
+
+.otta-legal-content hr {
+    border: 0;
+    border-top: 1px solid var(--legal-line);
+}
+
+.otta-legal-content > hr {
+    margin-block: 2.5rem 0;
+}
+
+.otta-legal-content code {
+    padding: 0.12em 0.3em;
+    border-radius: 0.3125rem;
+    font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    font-size: 0.875em;
+    font-variant-ligatures: none;
+    color: var(--legal-ink);
+    background: var(--reading-code-fill, hsl(var(--muted, 150 13% 93.2%)));
+}
+
+/* --- The clauses by name. Folded on a phone, beside the text on a wide page. --- */
+
+.otta-legal-contents {
+    margin-bottom: 2rem;
+    border-block: 1px solid var(--legal-line);
+    font-size: 0.875rem;
+    line-height: 1.4;
+}
+
+.otta-legal-contents > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 3rem;
+    font-weight: 600;
+    color: var(--legal-ink);
+    list-style: none;
+    cursor: pointer;
+}
+
+.otta-legal-contents > summary::-webkit-details-marker {
+    display: none;
+}
+
+.otta-legal-contents > summary::after {
+    content: '';
+    width: 0.5rem;
+    height: 0.5rem;
+    margin-right: 0.25rem;
+    border: solid var(--legal-quiet);
+    border-width: 0 1.75px 1.75px 0;
+    transform: translateY(-25%) rotate(45deg);
+    transition: transform 200ms;
+}
+
+.otta-legal-contents[open] > summary::after {
+    transform: translateY(25%) rotate(-135deg);
+}
+
+.otta-legal-toc > p {
+    display: none;
+}
+
 .otta-legal-toc ol {
     margin: 0;
-    padding-left: 1.1rem;
-    columns: 2;
-    column-gap: 2rem;
-}
-.otta-legal-toc li {
-    margin: 0.15rem 0;
-    break-inside: avoid;
-}
-.otta-legal-toc a {
-    color: inherit;
-    text-decoration: none;
-}
-.otta-legal-toc a:hover {
-    text-decoration: underline;
+    padding: 0 0 1rem;
+    counter-reset: entry;
+    list-style: none;
 }
 
-.otta-legal-h2 {
-    margin: 2.25rem 0 0.75rem;
-    font-size: 1.25rem;
-    font-weight: 650;
-    letter-spacing: -0.01em;
+.otta-legal-toc a {
+    display: flex;
+    gap: 0.625rem;
+    padding: 0.5rem 0.5rem 0.5rem 0;
+    color: var(--legal-quiet);
+    text-decoration: none;
+    transition: color 120ms;
 }
-.otta-legal-h3 {
-    margin: 1.5rem 0 0.5rem;
-    font-size: 1.0625rem;
-    font-weight: 600;
+
+.otta-legal-toc a::before {
+    counter-increment: entry;
+    content: counter(entry);
+    flex-shrink: 0;
+    min-width: 1.25rem;
+    font-variant-numeric: tabular-nums;
 }
-.otta-legal-p,
-.otta-legal-ul li,
-.otta-legal-ol li {
-    margin: 0.6rem 0;
+
+.otta-legal-toc a:is(:hover, [data-active]) {
+    color: var(--legal-ink);
 }
-.otta-legal-ul,
-.otta-legal-ol {
-    padding-left: 1.4rem;
+
+@container legal (min-width: 40rem) {
+    .otta-legal-content {
+        padding-left: 3.5rem;
+    }
+
+    .otta-legal-content h2 {
+        position: relative;
+    }
+
+    /* The rule runs the whole row and the number stands on the page's own left edge */
+    .otta-legal-content > h2 {
+        margin-left: -3.5rem;
+        padding-left: 3.5rem;
+    }
+
+    .otta-legal-content > h2::before {
+        position: absolute;
+        left: 0;
+        margin: 0;
+    }
 }
-.otta-legal-a {
-    color: var(--otta-legal-primary);
-    text-decoration: underline;
-    text-underline-offset: 2px;
-}
-.otta-legal-blockquote {
-    margin: 1rem 0;
-    padding: 0.25rem 0 0.25rem 1rem;
-    border-left: 3px solid var(--otta-legal-border);
-    color: var(--otta-legal-muted);
-}
-.otta-legal-hr {
-    border: 0;
-    border-top: 1px solid var(--otta-legal-border);
-    margin: 2rem 0;
-}
-.otta-legal-code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.875em;
-    padding: 0.1em 0.35em;
-    border-radius: 0.3rem;
-    background: var(--otta-legal-surface);
+
+@container legal (min-width: 60rem) {
+    .otta-legal-body:has(> .otta-legal-contents) {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 14rem;
+        column-gap: clamp(2.5rem, 6cqi, 6rem);
+        align-items: start;
+    }
+
+    @supports selector(::details-content) {
+        .otta-legal-contents {
+            position: sticky;
+            top: calc(var(--header-h, 0rem) + 2rem);
+            order: 2;
+            max-height: calc(100dvh - var(--header-h, 0rem) - 4rem);
+            margin: 0;
+            overflow-y: auto;
+            overscroll-behavior: contain;
+            border: 0;
+            font-size: 0.8125rem;
+            scrollbar-width: none;
+        }
+
+        /* Folded or not, there is room for it here */
+        .otta-legal-contents::details-content {
+            content-visibility: visible;
+        }
+
+        .otta-legal-contents > summary {
+            display: none;
+        }
+
+        .otta-legal-toc > p {
+            display: block;
+            margin: 0 0 0.625rem;
+            font-family: var(--legal-heading);
+            font-weight: 600;
+            letter-spacing: -0.01em;
+            color: var(--legal-ink);
+        }
+
+        .otta-legal-toc ol {
+            position: relative;
+            padding: 0;
+            box-shadow: inset 1px 0 0 var(--legal-line);
+            anchor-scope: --legal-now;
+        }
+
+        .otta-legal-toc a {
+            padding: 0.3125rem 0.5rem 0.3125rem 1rem;
+        }
+
+        .otta-legal-toc a[data-active] {
+            font-weight: 500;
+            anchor-name: --legal-now;
+        }
+
+        /* One stroke on the line, travelling to the clause being read */
+        .otta-legal-toc ol:has([data-active])::after {
+            content: '';
+            position: absolute;
+            position-anchor: --legal-now;
+            top: anchor(top);
+            left: 0;
+            width: 2px;
+            height: anchor-size(height);
+            background: var(--legal-green);
+            transition:
+                top 320ms cubic-bezier(0.16, 1, 0.3, 1),
+                height 320ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+    }
 }
 
 .otta-legal-footer {
-    margin-top: 3.5rem;
+    margin-top: 4rem;
     padding-top: 1.25rem;
-    border-top: 1px solid var(--otta-legal-border);
-    font-size: 0.8125rem;
-    color: var(--otta-legal-muted);
+    border-top: 1px solid var(--legal-line);
+    font-size: 0.875rem;
+    color: var(--legal-quiet);
+}
+
+.otta-legal-footer p {
+    margin: 0;
+}
+
+/* --- The list of documents --- */
+
+.otta-legal-list {
+    margin: clamp(2.5rem, 7cqi, 4.5rem) 0 0;
+    padding: 0;
+    border-top: 1px solid var(--legal-stroke);
+    list-style: none;
 }
 
 .otta-legal-index-item {
-    display: block;
-    margin: 0 0 0.75rem;
-    padding: 1rem 1.25rem;
-    border: 1px solid var(--otta-legal-border);
-    border-radius: 0.75rem;
-    color: inherit;
+    position: relative;
+    display: grid;
+    gap: 0.25rem 3rem;
+    padding-block: 1.375rem;
+    border-bottom: 1px solid var(--legal-line);
     text-decoration: none;
 }
-.otta-legal-index-item:hover {
-    background: var(--otta-legal-surface);
-}
-.otta-legal-index-item h3 {
-    margin: 0;
-    font-size: 1rem;
-    font-weight: 600;
+
+/* The row's own rule fills from the left */
+.otta-legal-index-item::after {
+    content: '';
+    position: absolute;
+    inset: auto 0 -1px;
+    height: 2px;
+    background: var(--legal-green);
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 420ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-@media (max-width: 640px) {
-    .otta-legal {
-        padding: 2.5rem 1.25rem 4rem;
+.otta-legal-index-item :is(h2, p) {
+    margin: 0;
+}
+
+.otta-legal-index-item h2 {
+    font-family: var(--legal-heading);
+    font-size: clamp(1.375rem, 3.4cqi, 2rem);
+    font-weight: 600;
+    line-height: 1.2;
+    letter-spacing: -0.04em;
+    color: var(--legal-ink);
+    transition: color 120ms;
+}
+
+.otta-legal-index-item p {
+    max-width: 30rem;
+    line-height: 1.55;
+    color: var(--legal-quiet);
+    text-wrap: pretty;
+}
+
+@container legal (min-width: 48rem) {
+    .otta-legal-index-item {
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-items: baseline;
     }
-    .otta-legal-toc ol {
-        columns: 1;
+}
+
+@media (hover: hover) {
+    .otta-legal-index-item:hover::after {
+        transform: scaleX(1);
+    }
+
+    .otta-legal-index-item:hover h2 {
+        color: var(--legal-link);
+    }
+}
+
+@media (min-width: 40rem) {
+    .otta-legal {
+        padding: 2.5rem 2.5rem 4rem;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .otta-legal *,
+    .otta-legal *::before,
+    .otta-legal *::after {
+        transition-duration: 1ms !important;
+    }
+}
+
+/* On paper it is black on white, whatever the screen was */
+@media print {
+    .otta-legal {
+        --legal-ink: #000;
+        --legal-text: #222;
+        --legal-quiet: #555;
+        --legal-line: #ccc;
+        --legal-stroke: #999;
+        --legal-link: #000;
+        padding: 0;
+        font-size: 10.5pt;
+    }
+
+    .otta-legal-title {
+        font-size: 26pt;
+    }
+
+    .otta-legal-contents {
+        display: none;
+    }
+
+    .otta-legal-content h2 {
+        break-after: avoid;
+    }
+
+    /* Paper leaves backgrounds out, and a link's line is one */
+    .otta-legal-content a {
+        text-decoration: underline;
     }
 }
