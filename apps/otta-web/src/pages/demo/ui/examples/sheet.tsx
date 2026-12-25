@@ -10,15 +10,43 @@ import {
     SheetDescription,
     SheetFooter,
     SheetHeader,
+    SheetSteps,
     SheetTitle,
     SheetTrigger,
     StatusChip,
     Textarea,
 } from '@ottabase/ui';
+import { useState } from 'react';
 
 const SIDES = ['right', 'left', 'top', 'bottom'] as const;
 
+const JOBS = [
+    {
+        title: 'Wedding invitations',
+        who: 'For Marie Curie, due on Friday',
+        stage: 'Proof sent',
+        tone: 'amber',
+        paper: 'Cotton white, 600 gsm',
+    },
+    {
+        title: 'Notebooks, all unfinished',
+        who: 'For Leonardo da Vinci, due whenever',
+        stage: 'Waiting for him',
+        tone: 'smoke',
+        paper: 'Laid cream, 90 gsm',
+    },
+    {
+        title: 'Star charts',
+        who: 'For Zheng He, due before the tide',
+        stage: 'On the press',
+        tone: 'green',
+        paper: 'Waxed canvas, 200 gsm',
+    },
+] as const;
+
 export default function SheetExample() {
+    const [at, setAt] = useState(0);
+    const job = JOBS[at];
     return (
         <div className="flex flex-wrap justify-center gap-2.5">
             {SIDES.map((side) => (
@@ -27,23 +55,28 @@ export default function SheetExample() {
                         <Button variant={side === 'right' ? 'outline' : 'ghost'}>From the {side}</Button>
                     </SheetTrigger>
                     <SheetContent side={side} className="gap-6">
-                        <SheetHeader>
-                            <SheetTitle>Wedding invitations</SheetTitle>
-                            <SheetDescription>For Marie Curie, due on Friday</SheetDescription>
+                        <SheetHeader className="pr-20">
+                            <SheetTitle>{job.title}</SheetTitle>
+                            <SheetDescription>{job.who}</SheetDescription>
                         </SheetHeader>
+                        <SheetSteps
+                            noun="job"
+                            previous={at > 0 ? () => setAt(at - 1) : null}
+                            next={at < JOBS.length - 1 ? () => setAt(at + 1) : null}
+                        />
                         <DataList className="gap-x-8 gap-y-3">
                             <DataListItem>
                                 <DataListLabel>Stage</DataListLabel>
                                 <DataListValue>
-                                    <StatusChip tone="amber">Proof sent</StatusChip>
+                                    <StatusChip tone={job.tone}>{job.stage}</StatusChip>
                                 </DataListValue>
                             </DataListItem>
                             <DataListItem>
                                 <DataListLabel>Paper</DataListLabel>
-                                <DataListValue>Cotton white, 600 gsm</DataListValue>
+                                <DataListValue>{job.paper}</DataListValue>
                             </DataListItem>
                         </DataList>
-                        <Textarea aria-label="Note" placeholder="A note for the printer" rows={3} />
+                        <Textarea key={job.title} aria-label="Note" placeholder="A note for the printer" rows={3} />
                         <SheetFooter>
                             <SheetClose asChild>
                                 <Button variant="ghost">Close</Button>

@@ -35,6 +35,7 @@ import {
     ToggleGroupItem,
     useClipboard,
     useGlide,
+    usePageBleed,
 } from '@ottabase/ui';
 import { useDataTable } from '@ottabase/ui-datatable';
 import { DataTable, DataTablePagination, DataTableViewOptions } from '@ottabase/ui-datatable/react';
@@ -57,7 +58,6 @@ import {
     type ModelMeta,
     type TableGroup,
 } from './database/tables';
-import { useSheetBleed } from '@/hooks/useSheetBleed';
 
 type Row = Record<string, unknown>;
 
@@ -158,7 +158,7 @@ function TableTool({
 }) {
     const queryClient = useQueryClient();
     const toolRef = useRef<HTMLDivElement>(null);
-    useSheetBleed(toolRef);
+    usePageBleed(toolRef);
     const { copy } = useClipboard();
 
     const [view, setView] = useState<'rows' | 'columns'>('rows');

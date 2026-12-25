@@ -6,12 +6,13 @@ import {
     SheetContent,
     SheetDescription,
     SheetHeader,
+    SheetSteps,
     SheetTitle,
     useClipboard,
 } from '@ottabase/ui';
 import { CodeBlock } from '@ottabase/ui-code-highlight';
 import { formatDateForUser } from '@ottabase/utils/timezone';
-import { Check, ChevronDown, ChevronUp, Copy, Trash2 } from 'lucide-react';
+import { Check, Copy, Trash2 } from 'lucide-react';
 import { useRef } from 'react';
 import { asJson, asMoment, keyColumn, type Column } from './tables';
 
@@ -55,19 +56,10 @@ export function RowSheet({
 
     return (
         <Sheet open={index !== null && Boolean(row)} onOpenChange={(open) => !open && onIndexChange(null)}>
-            <SheetContent
-                className="gap-0 p-0 sm:max-w-[600px]"
-                onKeyDown={(event) => {
-                    if (event.ctrlKey || event.metaKey || event.altKey) return;
-                    const by = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 }[event.key];
-                    if (!by) return;
-                    event.preventDefault();
-                    step(by);
-                }}
-            >
+            <SheetContent className="gap-0 p-0 sm:max-w-[600px]">
                 {row && (
                     <>
-                        <SheetHeader className="flex-row items-center gap-1 space-y-0 border-b py-3 pl-6 pr-14 text-left">
+                        <SheetHeader className="flex-row items-center gap-1 space-y-0 border-b py-3 pl-6 pr-[7.5rem] text-left">
                             <div className="min-w-0 flex-1">
                                 <SheetTitle className="truncate font-mono text-[0.9375rem] tracking-[-0.03em]">
                                     {String(row[key] ?? table)}
@@ -77,26 +69,12 @@ export function RowSheet({
                                     <span className="font-mono">{table}</span>
                                 </SheetDescription>
                             </div>
-                            <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label="Previous row"
-                                title="Previous row (Up)"
-                                disabled={at === 0}
-                                onClick={() => step(-1)}
-                            >
-                                <ChevronUp />
-                            </Button>
-                            <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label="Next row"
-                                title="Next row (Down)"
-                                disabled={at >= rows.length - 1}
-                                onClick={() => step(1)}
-                            >
-                                <ChevronDown />
-                            </Button>
+                            <SheetSteps
+                                noun="row"
+                                previous={at > 0 ? () => step(-1) : null}
+                                next={at < rows.length - 1 ? () => step(1) : null}
+                                arrows
+                            />
                         </SheetHeader>
                         <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 py-2">
                             <dl className="m-0">

@@ -5,9 +5,8 @@
  * which always says what state the post is in and holds its one primary action, and a details panel that is out of the
  * way until it is asked for. The panel stays mounted while closed: its fields keep their state and their place.
  */
-import { useSheetBleed } from '@/hooks/useSheetBleed';
 import { RelativeTime } from '@/components/RelativeTime';
-import { Button, cn, Spinner } from '@ottabase/ui';
+import { Button, cn, Spinner, usePageBleed } from '@ottabase/ui';
 import { Check, PanelRight, X } from 'lucide-react';
 import {
     useCallback,
@@ -142,7 +141,7 @@ export function EditorFrame({
     const panelRef = useRef<HTMLElement>(null);
     const toggleRef = useRef<HTMLButtonElement>(null);
     const panelId = useId();
-    useSheetBleed(pageRef);
+    usePageBleed(pageRef);
 
     const toggle = (open: boolean) => {
         onDetailsOpenChange(open);

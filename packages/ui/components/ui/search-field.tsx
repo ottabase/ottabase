@@ -12,11 +12,13 @@ export interface SearchFieldProps {
     value: string;
     onChange: (value: string) => void;
     placeholder?: string;
+    /** What the server takes, so that a pasted text is cut here and not refused there. */
+    maxLength?: number;
     className?: string;
 }
 
 /** The search box of a list: on the left of its toolbar. Escape and the cross clear it. */
-export function SearchField({ label, value, onChange, placeholder = label, className }: SearchFieldProps) {
+export function SearchField({ label, value, onChange, placeholder = label, maxLength, className }: SearchFieldProps) {
     const input = React.useRef<HTMLInputElement>(null);
     return (
         <InputGroup data-slot="search-field" className={cn('w-full sm:w-72', className)}>
@@ -29,6 +31,7 @@ export function SearchField({ label, value, onChange, placeholder = label, class
                 inputMode="search"
                 aria-label={label}
                 placeholder={placeholder}
+                maxLength={maxLength}
                 value={value}
                 onChange={(event) => onChange(event.target.value)}
                 onKeyDown={(event) => event.key === 'Escape' && value && onChange('')}

@@ -1,5 +1,40 @@
-import { mergeRefs, useElementSize, useMediaQuery, useMergedRef, useReducedMotion, useScrollSpy } from '@ottabase/ui';
-import { useRef } from 'react';
+import {
+    Field,
+    FieldLabel,
+    mergeRefs,
+    Switch,
+    useElementSize,
+    useMediaQuery,
+    useMergedRef,
+    usePageBleed,
+    useReducedMotion,
+    useScrollSpy,
+} from '@ottabase/ui';
+import { useRef, useState } from 'react';
+
+/** The app's page has room around it. A tool that needs all of it takes that room back. */
+function EdgeToEdge() {
+    const tool = useRef<HTMLDivElement>(null);
+    const [bleed, setBleed] = useState(true);
+    usePageBleed(tool, bleed);
+    return (
+        <>
+            <div data-slot="section-sheet" className="h-32 overflow-hidden rounded-xl border bg-card shadow-xs">
+                <div className="flex h-full flex-col p-5">
+                    <div ref={tool} className="grid flex-1 place-items-center bg-primary/12 text-sm">
+                        A map, an editor, a grid
+                    </div>
+                </div>
+            </div>
+            <Field orientation="horizontal" className="w-fit">
+                <Switch id="bleed" checked={bleed} onCheckedChange={setBleed} />
+                <FieldLabel htmlFor="bleed" className="font-normal">
+                    <span className="font-mono text-[0.8125rem]">usePageBleed</span> to the edges of the page
+                </FieldLabel>
+            </Field>
+        </>
+    );
+}
 
 export default function SizeExample() {
     const { ref: measure, width, height } = useElementSize();
@@ -36,6 +71,7 @@ export default function SizeExample() {
                 <dt>useMergedRef</dt>
                 <dd>two refs on the box</dd>
             </dl>
+            <EdgeToEdge />
         </div>
     );
 }

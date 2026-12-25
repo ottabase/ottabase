@@ -163,6 +163,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   one. The nine Cloudflare demos are in the menu and page into each other.
 - **`ChoiceTiles`** takes `manual`: the arrow keys move, a click or Space chooses. For a theme that goes live at once.
 - **`NumberInput`** takes `fixedDecimals`, so a price reads 2.40 and not 2.4.
+- **`SheetSteps`** walks from one record to the next inside a `Sheet`, by button or with J and K. **`usePageBleed`**
+  lets a tool run to the edges of the page. **`SearchField`** takes `maxLength`.
 - **`@ottabase/ui`: new pieces**: `Verdict` (the answer a status page is opened for), `SetupSteps` (a feature that is
   not set up yet), `LoadFailed` (one way to say that something did not load), `ChoiceTiles` (choose a look by its
   picture) and `IconTips` (names every icon button, by pointer and keyboard; `UIProviders` mounts it). A sheet scrolls

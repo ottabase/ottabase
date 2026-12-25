@@ -3,10 +3,11 @@
 import * as React from 'react';
 import * as SheetPrimitive from '@radix-ui/react-dialog';
 import { cva, type VariantProps } from 'class-variance-authority';
-import { X } from 'lucide-react';
+import { ChevronDown, ChevronUp, X } from 'lucide-react';
 
 import { cn } from '@ottabase/ui/lib/utils';
-import { useFocusReturn, useFootRise } from './hooks';
+import { Button } from './button';
+import { isEditableTarget, useFocusReturn, useFootRise, useLatest } from './hooks';
 
 const Sheet = SheetPrimitive.Root;
 
@@ -153,8 +154,82 @@ const SheetDescription = React.forwardRef<
 ));
 SheetDescription.displayName = SheetPrimitive.Description.displayName;
 
+export interface SheetStepsProps {
+    /** What is walked, in the singular: "error". */
+    noun: string;
+    /** Opens the one before; null when there is none. */
+    previous: (() => void) | null;
+    /** Opens the one after; null when there is none. */
+    next: (() => void) | null;
+    /** Up and Down walk too. For a sheet that they do not scroll. */
+    arrows?: boolean;
+}
+
+/**
+ * Previous and next at the top right of a sheet, beside its cross, for a record opened from a list. They keep their place
+ * when there is no more. J and K do the same, unless somebody is typing.
+ */
+function SheetSteps({ noun, previous, next, arrows = false }: SheetStepsProps) {
+    const ref = React.useRef<HTMLSpanElement>(null);
+    const steps = useLatest({ previous, next, arrows });
+    React.useEffect(() => {
+        // On the panel and not through React, where a key pressed in a confirm above the sheet would arrive here too
+        const sheet = ref.current?.closest<HTMLElement>('[data-slot="sheet-content"]');
+        if (!sheet) return;
+        const onKeyDown = (event: KeyboardEvent) => {
+            if (event.ctrlKey || event.metaKey || event.altKey || isEditableTarget(event.target)) return;
+            const { previous, next, arrows } = steps.current;
+            const key = event.key.toLowerCase();
+            const back = key === 'k' || (arrows && key === 'arrowup');
+            if (!back && key !== 'j' && !(arrows && key === 'arrowdown')) return;
+            event.preventDefault();
+            (back ? previous : next)?.();
+        };
+        sheet.addEventListener('keydown', onKeyDown);
+        return () => sheet.removeEventListener('keydown', onKeyDown);
+    }, [steps]);
+    React.useEffect(() => {
+        // The button that was pressed has just been switched off: without this the keyboard would be on nothing
+        const on = document.activeElement;
+        if (on instanceof HTMLButtonElement && on.disabled && ref.current?.contains(on)) {
+            on.closest<HTMLElement>('[data-slot="sheet-content"]')?.focus({ preventScroll: true });
+        }
+    }, [previous, next]);
+    return (
+        <span
+            ref={ref}
+            data-slot="sheet-steps"
+            className="absolute right-12 top-3 flex max-sm:right-[3.25rem] max-sm:top-1.5"
+        >
+            <Button
+                variant="ghost"
+                size="icon-sm"
+                className="max-sm:size-11"
+                aria-label={`Previous ${noun} (K)`}
+                aria-keyshortcuts="K"
+                disabled={!previous}
+                onClick={() => previous?.()}
+            >
+                <ChevronUp />
+            </Button>
+            <Button
+                variant="ghost"
+                size="icon-sm"
+                className="max-sm:size-11"
+                aria-label={`Next ${noun} (J)`}
+                aria-keyshortcuts="J"
+                disabled={!next}
+                onClick={() => next?.()}
+            >
+                <ChevronDown />
+            </Button>
+        </span>
+    );
+}
+
 export {
     Sheet,
+    SheetSteps,
     SheetPortal,
     SheetOverlay,
     SheetTrigger,

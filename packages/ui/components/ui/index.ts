@@ -192,8 +192,10 @@ export {
     SheetContent,
     SheetHeader,
     SheetFooter,
+    SheetSteps,
     SheetTitle,
     SheetDescription,
+    type SheetStepsProps,
 } from './sheet';
 
 export { Skeleton, SkeletonRows, type SkeletonRowsProps } from './skeleton';
