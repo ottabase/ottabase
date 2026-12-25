@@ -162,6 +162,6 @@ export async function handleAuditLogs(context: AuditRouteContext): Promise<Respo
         total,
         page,
         perPage,
-        path: '/api/audit/logs',
+        path: url.pathname + url.search,
     });
 }

@@ -34,11 +34,13 @@ import {
     bumpProfileVersion,
     createVerificationToken,
     emitAccountEvent,
+    recordSignUp,
     getAuthOptions,
     getUserLinkedAccounts,
     resolveMailer,
     sendDemoWelcomeEmail,
 } from '../lib/auth-utils';
+import { recordAudit } from '../lib/audit-record';
 import { logMailRefused } from '../lib/email-provider';
 import { enforceRateLimit } from '../lib/rate-limiting';
 import { guardPublicForm, requireHuman } from '../lib/turnstile';
@@ -446,6 +448,14 @@ export async function handlePasswordResetConfirm(context: AuthRouteContext): Pro
     // throws; a failure is logged inside it and only means waiting out the window.
     await clearPasswordAttempts(email);
 
+    await recordAudit(env, request, {
+        userId: String(user.get('id')),
+        userEmail: email,
+        action: 'password_reset',
+        resourceType: 'auth',
+        resourceId: String(user.get('id')),
+        status: 'success',
+    });
     return withAuthCors(jsonResponse({ success: true }));
 }
 
@@ -859,14 +869,16 @@ export async function handleAuthRegister(context: AuthRouteContext): Promise<Res
         }
 
         // Announced once the account is whole: a rolled-back one never existed.
-        await emitAccountEvent(env, 'user.created', {
+        const account = {
             userId: newUserId,
             email,
             name: name || null,
             organizationId,
-            method: 'credentials',
+            method: 'credentials' as const,
             at: Date.now(),
-        });
+        };
+        await emitAccountEvent(env, 'user.created', account);
+        await recordSignUp(env, request, account);
 
         // otta:begin referrals
         let attributionResult;
@@ -965,7 +977,7 @@ export async function handleAuthRegister(context: AuthRouteContext): Promise<Res
                 { id: newUserId, email, name: name || null, image: null, emailVerified: null },
                 env as any,
                 request,
-                getAuthOptions(env),
+                getAuthOptions(env, request),
                 { signInMethod: 'register' },
             );
             if (!signedIn) {
@@ -1050,12 +1062,12 @@ export async function handleAuthApiRequest(context: AuthRouteContext): Promise<R
             if (address && (await isMailCoolingDown(env, 'magic-link', address))) {
                 return withAuthCors(jsonResponse({ success: true }));
             }
-            const response = await handleAuthRequest(request, env as any, getAuthOptions(env));
+            const response = await handleAuthRequest(request, env as any, getAuthOptions(env, request));
             if (address && response.ok) await startMailCooldown(env, 'magic-link', address);
             return withAuthCors(response);
         }
     }
 
-    const response = await handleAuthRequest(request, env as any, getAuthOptions(env));
+    const response = await handleAuthRequest(request, env as any, getAuthOptions(env, request));
     return withAuthCors(response);
 }

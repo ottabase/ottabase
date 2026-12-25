@@ -27,6 +27,7 @@ import { APP_ID, getOttabaseConfig } from '../../ottabase/config.loader';
 import { packages } from '../../ottabase/packages';
 import { requireAdminAccess } from '../lib/admin-guard';
 import { buildCorsHeaders, ctxOf, h, makeApiRouteContext, type ApiRouteContext } from '../lib/api-context';
+import { auditTrail } from '../lib/audit-trail';
 import { getAuthOptions } from '../lib/auth-utils';
 import { premium } from '../lib/premium';
 import { handleUnhandledRequestError } from '../lib/http-error-boundary';
@@ -139,6 +140,9 @@ apiRouter.use('/api', (c, next) => {
     }
     return next();
 });
+
+// Who changed what: the audited requests leave a row once answered (../lib/audit-trail)
+apiRouter.use('/api', auditTrail);
 
 // -------------------------------------------------------
 // Core / system

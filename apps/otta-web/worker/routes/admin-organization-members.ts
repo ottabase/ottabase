@@ -140,7 +140,7 @@ export async function handleAdminOrganizationMembersList(
             total,
             page,
             perPage,
-            path: `/api/admin/organizations/${organizationId}/members`,
+            path: url.pathname + url.search,
         });
     } catch (err) {
         return errorResponse('Failed to load organization members', 500, {

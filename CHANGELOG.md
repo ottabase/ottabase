@@ -29,6 +29,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     - **Data tables, generated forms and the uploader follow the theme.** Tables sit on a card with the selection in the
       accent, form fields match the kit's inputs, and `@ottabase/ottaupload` uses the design tokens instead of fixed
       blues and greys, so it now works in dark mode.
+- **The audit log fills itself.** It used to hold brand, CrudHub, file, MCP and OAuth rows only. It now records
+  sign-ups, sign-ins (refused ones too), sign-outs, password changes, sessions ended, organizations, members,
+  invitations, roles, API keys, webhooks, alert channels, plan overrides, licences, backups, restores and scheduled
+  tasks. One table names the requests (`apps/otta-web/worker/lib/audit-trail.ts`), so a package needs no audit code of
+  its own. Rows keep a few safe fields and the names of the rest, never a body. Things no organization owns go on the
+  platform's trail.
 - **Security: the Amazon SES webhook needs its secret.** Without `EMAIL_SES_WEBHOOK_SECRET`, `POST /api/email/hooks/ses`
   accepted anybody: it could mark any address as dead and make the Worker open any address. It now answers 503, and a
   subscription is confirmed on Amazon's own hosts only.

@@ -4,6 +4,7 @@ import {
     CreateAuthConfigOptions,
     hashToken,
     readSessionIdentity,
+    sessionOrganizationOf,
 } from '@ottabase/auth/backend';
 import { isCredentialsConfigured } from '@ottabase/auth/config';
 import { userKey } from '@ottabase/cf';
@@ -29,6 +30,7 @@ import { events } from '../../ottabase/events';
 import { packages } from '../../ottabase/registry';
 import { SUPPORTED_LANGUAGES } from '../../ottabase/locale';
 import { registerAppEmailTemplates } from '../../src/email/templates';
+import { recordAudit } from './audit-record';
 import { logMailRefused, resolveAppMailer } from './email-provider';
 import { ensurePersonalOrganization } from './user-provisioning';
 import { createSecureToken, isDemoMode } from './utils';
@@ -105,7 +107,7 @@ export async function createVerificationToken(
     return { token, expiresAt };
 }
 
-export function getAuthOptions(env: CloudflareEnv): CreateAuthConfigOptions {
+export function getAuthOptions(env: CloudflareEnv, request?: Request): CreateAuthConfigOptions {
     const options: CreateAuthConfigOptions = {
         errorPage: '/login',
         supportedLanguages: SUPPORTED_LANGUAGES,
@@ -181,6 +183,15 @@ export function getAuthOptions(env: CloudflareEnv): CreateAuthConfigOptions {
 
         // Tell the bus, after provisioning. Never refuses the sign-in (see emitAccountEvent).
         await emitAccountEvent(env, 'user.signed-in', { userId, email, organizationId: organizationId ?? null });
+        await recordAudit(env, request, {
+            userId,
+            userEmail: email, // Null above for everybody who had a workspace already: theirs is the one the session is about to get
+            organizationId: organizationId ?? (await signInOrganization(env, userId)),
+            action: 'login',
+            resourceType: 'auth',
+            resourceId: userId,
+            status: 'success',
+        });
     };
 
     // An account in use: every page load reads the session, so this is told to the bus at most once
@@ -195,7 +206,10 @@ export function getAuthOptions(env: CloudflareEnv): CreateAuthConfigOptions {
 
     // OAuth and magic-link accounts are created (and verified) inside @ottabase/auth, which tells
     // the bus through this. The env is this request's: the one the bus and its subscribers expect.
-    options.emit = (_env, name, payload) => emitAccountEvent<keyof AuthEvents>(env, name, payload);
+    options.emit = async (_env, name, payload) => {
+        await emitAccountEvent<keyof AuthEvents>(env, name, payload);
+        if (name === 'user.created') await recordSignUp(env, request, payload as AuthEvents['user.created']);
+    };
 
     // Authenticator apps and passkeys carry the app's name; a package (an organization's two-factor
     // policy) may require two-factor of a person from a date, in the organization they work in.
@@ -203,6 +217,33 @@ export function getAuthOptions(env: CloudflareEnv): CreateAuthConfigOptions {
     options.secondFactorRequiredFrom = (_env, input) => packages.secondFactorRequiredFrom(env, input);
 
     return options;
+}
+
+/** Best-effort, as the audit row it is for: a sign-in is not refused because its row lacks an organization. */
+async function signInOrganization(env: CloudflareEnv, userId: string): Promise<string | undefined> {
+    try {
+        return (await sessionOrganizationOf(userId, env as never)) ?? undefined;
+    } catch {
+        return undefined;
+    }
+}
+
+/** The audit row of a new account, whichever way it was made. */
+export async function recordSignUp(
+    env: CloudflareEnv,
+    request: Request | undefined,
+    account: AuthEvents['user.created'],
+): Promise<void> {
+    await recordAudit(env, request, {
+        userId: account.userId,
+        userEmail: account.email,
+        organizationId: account.organizationId ?? undefined,
+        action: 'signup',
+        resourceType: 'auth',
+        resourceId: account.userId,
+        metadata: { with: account.method },
+        status: 'success',
+    });
 }
 
 /** When each account was last told to the bus as seen, in this isolate. Bounded: cleared when full. */
