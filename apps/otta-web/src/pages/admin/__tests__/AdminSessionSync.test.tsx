@@ -1,5 +1,5 @@
-import { render } from '@testing-library/react';
-import React from 'react';
+import { render, screen } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { useSession } = vi.hoisted(() => ({ useSession: vi.fn() }));
@@ -10,45 +10,23 @@ vi.mock('@/lib/auth', () => ({
     useSession,
 }));
 
-// The readiness section fetches through the query client; this test is about session sync only.
-vi.mock('@/pages/admin/SystemReadiness', () => ({ SystemReadiness: () => null }));
+// The overview's figures come through the query client; this test is about session sync only.
+vi.mock('@ottabase/ottaorm/client', async (original) => ({
+    ...(await original<object>()),
+    useApiQuery: () => ({ data: undefined, isPending: false, isError: false }),
+}));
 
 vi.mock('@/ottabase/config/admin-nav', () => ({
     getEnabledAdminNav: () => [],
 }));
 
-vi.mock('@ottabase/ui', () => ({
-    Button: ({ children }: { children: React.ReactNode }) => <button>{children}</button>,
-    PageHeader: ({ title, description }: { title: React.ReactNode; description?: React.ReactNode }) => (
-        <header>
-            <h1>{title}</h1>
-            {description ? <p>{description}</p> : null}
-        </header>
-    ),
-    PremiumMark: () => null,
-    Sheet: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    SheetContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    SheetTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    SheetTrigger: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    Card: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    CardDescription: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    CardHeader: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    CardTitle: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-    Input: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
-}));
-
 vi.mock('@tanstack/react-router', () => ({
-    Link: ({ children }: { children: React.ReactNode }) => <a>{children}</a>,
+    Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
     useLocation: () => ({ pathname: '/admin' }),
 }));
 
-vi.mock('lucide-react', () => ({
-    ArrowRight: () => null,
-    LayoutDashboard: () => null,
-    Menu: () => null,
-    Search: () => null,
-    X: () => null,
-}));
+// The frame names the browser tab after the brand, which is not what this test is about
+vi.mock('@/components/SEOHead', () => ({ useAreaTitle: () => {}, usePageTitle: () => {} }));
 
 import { AdminLayout } from '@/components/admin/AdminLayout';
 import { AdminIndexPage } from '../AdminIndexPage';
@@ -61,14 +39,14 @@ describe('admin session synchronization', () => {
 
     it('reads the shared session without initiating another sync', () => {
         render(
-            <>
-                <AdminLayout>Admin content</AdminLayout>
+            <AdminLayout>
                 <AdminIndexPage />
-            </>,
+            </AdminLayout>,
         );
 
-        expect(useSession).toHaveBeenCalledTimes(2);
-        expect(useSession).toHaveBeenNthCalledWith(1);
-        expect(useSession).toHaveBeenNthCalledWith(2);
+        expect(screen.getByRole('heading', { level: 1, name: 'Nothing needs you' })).toBeTruthy();
+        expect(useSession.mock.calls.length).toBeGreaterThanOrEqual(2);
+        // An argument would be a request to sync: the frame and the page only read
+        expect(useSession.mock.calls.every((args) => args.length === 0)).toBe(true);
     });
 });

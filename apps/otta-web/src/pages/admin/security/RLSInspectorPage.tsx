@@ -1,553 +1,322 @@
 /**
- * Row-Level Security (RLS) Inspector
- *
- * Shows the platform's RLS policy summary and a panel of representative
- * security checks (tenant isolation, cross-tenant write blocks, audit-log
- * read-only enforcement, etc.) so admins can verify multi-tenant behaviour.
- *
- * NOTE: the panel currently renders representative results; wire to a
- * `/api/admin/security/rls/diagnostics` endpoint to surface live state.
+ * /admin/security/rls: who sees which rows, shown by asking. The answers come from the app's own policy engine
+ * (./rls/engine), run on sample people and sample rows, and the list of policies is read out of the same registry.
  */
-
 import {
-    Badge,
     Button,
-    Card,
-    CardContent,
-    CardHeader,
-    CardTitle,
+    cn,
+    Empty,
+    EmptyDescription,
+    EmptyTitle,
+    GlideMarker,
+    PageHeader,
+    PageSection,
+    RollingNumber,
+    SearchField,
     Table,
     TableBody,
     TableCell,
     TableHead,
     TableHeader,
     TableRow,
-    Tabs,
-    TabsContent,
-    TabsList,
-    TabsTrigger,
+    Tag,
+    ToggleGroup,
+    ToggleGroupItem,
+    useGlide,
 } from '@ottabase/ui';
+import { CodeBlock } from '@ottabase/ui-code-highlight';
 import { Link } from '@tanstack/react-router';
-import {
-    AlertTriangle,
-    ArrowLeft,
-    CheckCircle2,
-    Database,
-    Lock,
-    Shield,
-    ShieldAlert,
-    ShieldCheck,
-    Users,
-    XCircle,
-} from 'lucide-react';
-import { useState } from 'react';
+import { Ban, Check, ScrollText } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { some } from '../words';
+import { ask, ASKERS, policySummaries, TABLES, tryWrite, whereClause } from './rls/engine';
 
-const CHIP_CLASS =
-    'rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border';
-const TH_CLASS = 'px-4 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground';
-const TINT_CARD_CLASS = '';
+const REGISTER = `import { registerPolicy, RLSPolicies } from '@ottabase/ottaorm';
 
-interface SecurityTest {
-    name: string;
-    description: string;
-    level: string;
-    status: 'passed' | 'blocked' | 'warning';
-    details: string;
-}
+registerPolicy({
+    model: 'invoices',
+    policy: RLSPolicies.TenantScoped(),
+});`;
 
 export function RLSInspectorPage() {
-    const [activeTab, setActiveTab] = useState('overview');
-
-    // Simulate security tests
-    const securityTests: SecurityTest[] = [
-        {
-            name: 'Tenant Isolation',
-            description: 'Prevent cross-tenant data access',
-            level: 'CRITICAL',
-            status: 'passed',
-            details: 'All queries automatically filtered by organizationId',
-        },
-        {
-            name: 'User Data Protection',
-            description: 'Users can only access their own data',
-            level: 'HIGH',
-            status: 'passed',
-            details: 'User-scoped models enforce userId filtering',
-        },
-        {
-            name: 'Cross-Tenant Write Block',
-            description: 'Prevent writing to another org',
-            level: 'CRITICAL',
-            status: 'blocked',
-            details: 'Attempted write to org-456 from org-123 context - BLOCKED',
-        },
-        {
-            name: 'Permission Check',
-            description: 'Enforce role-based permissions',
-            level: 'HIGH',
-            status: 'passed',
-            details: 'Member role correctly denied admin operations',
-        },
-        {
-            name: 'Public Data Access',
-            description: 'Allow read-only access to public models',
-            level: 'MEDIUM',
-            status: 'passed',
-            details: 'Public models accessible without authentication',
-        },
-        {
-            name: 'Audit Log Protection',
-            description: 'Audit logs are read-only',
-            level: 'CRITICAL',
-            status: 'blocked',
-            details: 'Attempted write to audit_logs - BLOCKED (read-only policy)',
-        },
-    ];
-
-    const modelPolicies = [
-        {
-            model: 'organizations',
-            policy: 'Tenant-Scoped',
-            field: 'organizationId',
-            allowNull: true,
-            auditEnabled: true,
-            icon: <Shield className="h-4 w-4" />,
-        },
-        {
-            model: 'organization_members',
-            policy: 'Tenant-Scoped',
-            field: 'organizationId',
-            allowNull: false,
-            auditEnabled: true,
-            icon: <Users className="h-4 w-4" />,
-        },
-        {
-            model: 'roles',
-            policy: 'Tenant-Scoped',
-            field: 'organizationId',
-            allowNull: true,
-            auditEnabled: true,
-            icon: <ShieldCheck className="h-4 w-4" />,
-        },
-        {
-            model: 'users',
-            policy: 'Owner-Only',
-            field: 'id',
-            allowNull: false,
-            auditEnabled: true,
-            icon: <Lock className="h-4 w-4" />,
-        },
-        {
-            model: 'audit_logs',
-            policy: 'Tenant-Scoped (Read-Only)',
-            field: 'organizationId',
-            allowNull: true,
-            auditEnabled: false,
-            icon: <Database className="h-4 w-4" />,
-        },
-    ];
-
-    const rlsFeatures = [
-        {
-            title: 'Automatic Filter Injection',
-            description: 'Every database query automatically includes tenant filters',
-            status: 'active',
-            example: 'SELECT * FROM posts WHERE organizationId = $currentOrgId',
-        },
-        {
-            title: 'Cross-Tenant Write Prevention',
-            description: 'Impossible to write data to another organization',
-            status: 'active',
-            example: 'POST /api/posts with orgId: org-456 → 403 Forbidden (context: org-123)',
-        },
-        {
-            title: 'Zero Trust Architecture',
-            description: 'No model is accessible without explicit RLS policy',
-            status: 'active',
-            example: 'Accessing undefined model → RLSError: No policy defined',
-        },
-        {
-            title: 'Role & Permission Checks',
-            description: 'Enforce role-based access at the database level',
-            status: 'active',
-            example: 'Admin-only models require admin/owner/platform_owner role',
-        },
-        {
-            title: 'Audit Trail',
-            description: 'All security violations are logged for monitoring',
-            status: 'active',
-            example: 'Cross-tenant access attempts logged with full context',
-        },
-    ];
-
-    const getStatusIcon = (status: SecurityTest['status']) => {
-        switch (status) {
-            case 'passed':
-                return <CheckCircle2 className="h-4 w-4 text-success" />;
-            case 'blocked':
-                return <XCircle className="h-4 w-4 text-destructive" />;
-            case 'warning':
-                return <AlertTriangle className="h-4 w-4 text-warning" />;
-        }
-    };
-
-    const getStatusBadge = (status: SecurityTest['status']) => {
-        switch (status) {
-            case 'passed':
-                return (
-                    <Badge variant="outline" className={`gap-1.5 ${CHIP_CLASS}`}>
-                        <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
-                        Passed
-                    </Badge>
-                );
-            case 'blocked':
-                return (
-                    <Badge variant="outline" className={`gap-1.5 ${CHIP_CLASS}`}>
-                        <span className="h-1.5 w-1.5 rounded-full bg-destructive" aria-hidden="true" />
-                        Blocked
-                    </Badge>
-                );
-            case 'warning':
-                return (
-                    <Badge variant="outline" className={`gap-1.5 ${CHIP_CLASS}`}>
-                        <span className="h-1.5 w-1.5 rounded-full bg-warning" aria-hidden="true" />
-                        Warning
-                    </Badge>
-                );
-        }
-    };
-
-    const getLevelBadge = (level: string) => (
-        <Badge variant="outline" className={`uppercase tracking-wide ${CHIP_CLASS}`}>
-            {level}
-        </Badge>
+    return (
+        <div className="flex flex-col gap-8">
+            <PageHeader
+                title="Row-level security"
+                description="Every record asked for through the API is filtered by who is asking, on the server, before the query runs. A page cannot forget it."
+                actions={
+                    <Button variant="outline" asChild>
+                        <Link to="/admin/security/audit" search={{ action: 'security_violation' } as never}>
+                            <ScrollText className="draw-line" />
+                            See what was refused
+                        </Link>
+                    </Button>
+                }
+            />
+            <TryIt />
+            <Policies />
+            <PageSection
+                split
+                title="A model of your own"
+                description="Without a policy, the API refuses a model to everyone. Server code that calls a model directly is not filtered, so it checks for itself."
+            >
+                <CodeBlock code={REGISTER} language="ts" />
+            </PageSection>
+        </div>
     );
+}
+
+/** Ask for a table as someone else, and the rows they do not get are crossed out. */
+function TryIt() {
+    const [askerId, setAskerId] = useState(ASKERS[0].id);
+    const [model, setModel] = useState(TABLES[0].model);
+    const glide = useGlide<HTMLDivElement>();
+    const asker = ASKERS.find((entry) => entry.id === askerId) ?? ASKERS[0];
+    const table = TABLES.find((entry) => entry.model === model) ?? TABLES[0];
+    const answer = ask(table, asker.context);
+    const refused = 'refused' in answer ? answer.refused : null;
+    const visible = 'visible' in answer ? answer.visible : new Set<string>();
+    const where = 'filter' in answer ? whereClause(answer.filter) : '';
+    const writeRefused = tryWrite(table, asker.context);
 
     return (
-        <div className="space-y-8">
-            {/* Header */}
-            <div className="space-y-4">
-                <Button asChild variant="ghost" size="sm" className="-ml-2 w-fit gap-1.5 text-muted-foreground">
-                    <Link to="/admin">
-                        <ArrowLeft className="h-4 w-4" />
-                        Back to Admin
-                    </Link>
-                </Button>
-
-                <div className="space-y-1.5">
-                    <h1 className="text-2xl font-semibold tracking-[-0.015em]">Row-Level Security (RLS) Demo</h1>
-                    <p className="max-w-3xl text-muted-foreground">
-                        Database-level security that makes data leaks impossible
-                    </p>
+        <section aria-label="Ask as someone else" className="overflow-hidden rounded-2xl border">
+            <div className="grid lg:grid-cols-[15rem_minmax(0,1fr)]">
+                <div className="flex flex-col gap-3 bg-background p-4 max-lg:border-b lg:border-r">
+                    <h2 className="px-2 pt-1 text-sm font-semibold">Ask as</h2>
+                    <div
+                        ref={glide}
+                        role="group"
+                        aria-label="Ask as"
+                        className="relative isolate flex flex-col max-lg:flex-row max-lg:overflow-x-auto"
+                    >
+                        <GlideMarker variant="pill" />
+                        {ASKERS.map((entry) => (
+                            <button
+                                key={entry.id}
+                                type="button"
+                                aria-pressed={entry.id === asker.id}
+                                data-glide-item=""
+                                data-glide-active={entry.id === asker.id}
+                                onClick={() => setAskerId(entry.id)}
+                                className="flex shrink-0 flex-col rounded-md px-2.5 py-2 text-left"
+                            >
+                                <span
+                                    className={cn(
+                                        'text-sm font-medium transition duration-fast ease-theme',
+                                        entry.id === asker.id && 'text-accent-foreground',
+                                    )}
+                                >
+                                    {entry.name}
+                                </span>
+                                <span className="text-[0.8125rem] text-muted-foreground">{entry.what}</span>
+                            </button>
+                        ))}
+                    </div>
                 </div>
-            </div>
 
-            {/* Callout */}
-            <div className="rounded-xl bg-muted/40 p-4">
-                <div className="flex items-start gap-3">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-background text-muted-foreground ring-1 ring-border">
-                        <ShieldAlert className="h-4 w-4" />
-                    </span>
-                    <div className="min-w-0 pt-1">
-                        <h2 className="text-[0.9375rem] font-semibold leading-6">Production-Grade Security</h2>
-                        <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-                            Every database query is automatically filtered by your security context. Cross-tenant access
-                            is blocked at the ORM level before queries execute.
+                <div className="flex min-w-0 flex-col">
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                        <ToggleGroup
+                            type="single"
+                            value={table.model}
+                            onValueChange={(value) => value && setModel(value)}
+                            aria-label="For which records"
+                        >
+                            {TABLES.map((entry) => (
+                                <ToggleGroupItem key={entry.model} value={entry.model}>
+                                    {entry.label}
+                                </ToggleGroupItem>
+                            ))}
+                        </ToggleGroup>
+                        <p className="text-sm text-muted-foreground" aria-live="polite">
+                            {asker.name} gets{' '}
+                            <strong className="font-semibold text-foreground">
+                                <RollingNumber value={visible.size} /> of {table.rows.length}
+                            </strong>
+                        </p>
+                    </div>
+
+                    <div
+                        data-brand-scope="terminal"
+                        className="flex min-h-[5.5rem] flex-col justify-center gap-1 overflow-x-auto bg-background px-5 py-4 font-mono text-[0.8125rem] leading-relaxed text-foreground"
+                    >
+                        <span className="whitespace-nowrap">select * from {table.model}</span>
+                        {refused ? (
+                            <span key={refused} className="text-destructive-text">
+                                {refused}
+                            </span>
+                        ) : where ? (
+                            <span key={where} className="text-primary">
+                                where {where}
+                                <span className="block text-muted-foreground">-- added by the policy</span>
+                            </span>
+                        ) : (
+                            <span className="text-muted-foreground">
+                                -- nothing added: this person may read every row
+                            </span>
+                        )}
+                    </div>
+
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                            <thead>
+                                <tr className="border-b text-left font-mono text-xs text-muted-foreground">
+                                    <th className="px-5 py-2.5 font-normal">
+                                        {table.model === 'posts' || table.model === 'todos' ? 'title' : 'name'}
+                                    </th>
+                                    {table.columns.map((column) => (
+                                        <th key={column.key} className="px-3 py-2.5 font-normal last:pr-5">
+                                            {column.label}
+                                        </th>
+                                    ))}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {table.rows.map((row, index) => {
+                                    const seen = visible.has(row.id);
+                                    return (
+                                        <tr
+                                            key={`${table.model}-${row.id}`}
+                                            className={cn(
+                                                'relative border-b transition duration-slow ease-theme last:border-0',
+                                                !seen && 'text-muted-foreground',
+                                            )}
+                                        >
+                                            <td className="px-5 py-2.5">
+                                                {/* The line that crosses out a row this person never receives */}
+                                                <span
+                                                    aria-hidden="true"
+                                                    className={cn(
+                                                        'pointer-events-none absolute inset-x-4 top-1/2 h-px origin-left bg-foreground transition-transform duration-slow ease-theme',
+                                                        seen ? 'scale-x-0' : 'scale-x-100',
+                                                    )}
+                                                    style={{ transitionDelay: `${index * 45}ms` }}
+                                                />
+                                                <span className={cn('whitespace-nowrap', seen && 'font-medium')}>
+                                                    {row.name}
+                                                </span>
+                                                {!seen && <span className="sr-only">, not returned</span>}
+                                            </td>
+                                            {table.columns.map((column) => (
+                                                <td
+                                                    key={column.key}
+                                                    className="whitespace-nowrap px-3 py-2.5 font-mono text-[0.8125rem] last:pr-5"
+                                                >
+                                                    {row[column.key] ?? 'null'}
+                                                </td>
+                                            ))}
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div className="mt-auto flex items-start gap-3 border-t bg-background px-5 py-4 text-sm">
+                        <span
+                            key={`${asker.id}-${table.model}`}
+                            className={cn(
+                                'draw-in mt-0.5 shrink-0',
+                                writeRefused ? 'text-destructive-text' : 'text-success-text',
+                            )}
+                        >
+                            {writeRefused ? <Ban className="size-4" /> : <Check className="size-4" />}
+                        </span>
+                        <p className="min-w-0 leading-relaxed">
+                            If{' '}
+                            {asker.name === 'Platform owner' ? 'the platform owner' : asker.name.replace(/^A /, 'a ')}{' '}
+                            tries to save {table.forge(asker.context).say},{' '}
+                            {writeRefused ? 'the server refuses:' : 'the policy lets it through. That right is theirs.'}
+                            {writeRefused && (
+                                <code className="mt-1 block break-words font-mono text-[0.8125rem] text-muted-foreground">
+                                    {writeRefused}
+                                </code>
+                            )}
                         </p>
                     </div>
                 </div>
             </div>
+            <p className="border-t px-5 py-3 text-[0.8125rem] text-muted-foreground">
+                The people and rows are samples. The answers come from this app's own policies, run here in your
+                browser.
+            </p>
+        </section>
+    );
+}
 
-            {/* Tabs */}
-            <Tabs value={activeTab} onValueChange={setActiveTab}>
-                <TabsList className="grid w-full grid-cols-4">
-                    <TabsTrigger value="overview">Overview</TabsTrigger>
-                    <TabsTrigger value="tests">Security Tests</TabsTrigger>
-                    <TabsTrigger value="policies">Model Policies</TabsTrigger>
-                    <TabsTrigger value="features">Features</TabsTrigger>
-                </TabsList>
-
-                {/* Overview Tab */}
-                <TabsContent value="overview" className="space-y-4">
-                    <Card className={TINT_CARD_CLASS}>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">What is RLS?</CardTitle>
-                        </CardHeader>
-                        <CardContent className="space-y-4">
-                            <p className="text-sm leading-relaxed text-muted-foreground">
-                                Row-Level Security (RLS) automatically enforces data isolation at the database level.
-                                Every query is filtered based on your security context (user, organization, app) without
-                                any manual filtering required.
-                            </p>
-
-                            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                                <div className="space-y-2 rounded-lg bg-background p-4 ring-1 ring-border">
-                                    <div className="flex items-center gap-2">
-                                        <Shield className="h-4 w-4 text-muted-foreground" />
-                                        <h3 className="text-sm font-semibold">Automatic Filtering</h3>
-                                    </div>
-                                    <p className="text-sm leading-relaxed text-muted-foreground">
-                                        No need to add `where: {'{'} organizationId {'}'}` - RLS does it automatically
-                                    </p>
-                                </div>
-
-                                <div className="space-y-2 rounded-lg bg-background p-4 ring-1 ring-border">
-                                    <div className="flex items-center gap-2">
-                                        <Lock className="h-4 w-4 text-muted-foreground" />
-                                        <h3 className="text-sm font-semibold">Cross-Tenant Prevention</h3>
-                                    </div>
-                                    <p className="text-sm leading-relaxed text-muted-foreground">
-                                        Impossible to access or modify another organization's data
-                                    </p>
-                                </div>
-
-                                <div className="space-y-2 rounded-lg bg-background p-4 ring-1 ring-border">
-                                    <div className="flex items-center gap-2">
-                                        <Database className="h-4 w-4 text-muted-foreground" />
-                                        <h3 className="text-sm font-semibold">Zero Trust</h3>
-                                    </div>
-                                    <p className="text-sm leading-relaxed text-muted-foreground">
-                                        No model is accessible without an explicit security policy
-                                    </p>
-                                </div>
-                            </div>
-
-                            <div className="rounded-lg bg-background p-4 font-mono text-sm ring-1 ring-border">
-                                <div className="mb-2 text-muted-foreground">// Before RLS (manual)</div>
-                                <div className="text-destructive">
-                                    const posts = await Posts.find({'{'} organizationId {'}'});
-                                </div>
-                                <div className="mb-2 mt-4 text-muted-foreground">// After RLS (automatic)</div>
-                                <div className="text-success">const posts = await Posts.find();</div>
-                                <div className="mt-2 text-xs text-muted-foreground">
-                                    ↳ Automatically filtered by security context
-                                </div>
-                            </div>
-                        </CardContent>
-                    </Card>
-                </TabsContent>
-
-                {/* Security Tests Tab */}
-                <TabsContent value="tests" className="space-y-4">
-                    <section className="space-y-4">
-                        <div className="space-y-1.5">
-                            <h2 className="text-[0.9375rem] font-semibold">Live Security Tests</h2>
-                            <p className="text-sm leading-relaxed text-muted-foreground">
-                                Real-time validation of RLS policies across your system
-                            </p>
-                        </div>
-
-                        <div className="overflow-hidden rounded-xl border border-border/60">
-                            <Table>
-                                <TableHeader className="bg-muted/40">
-                                    <TableRow className="border-border/60 hover:bg-transparent">
-                                        <TableHead className={`w-12 ${TH_CLASS}`}></TableHead>
-                                        <TableHead className={TH_CLASS}>Test Name</TableHead>
-                                        <TableHead className={TH_CLASS}>Description</TableHead>
-                                        <TableHead className={TH_CLASS}>Level</TableHead>
-                                        <TableHead className={TH_CLASS}>Status</TableHead>
-                                        <TableHead className={TH_CLASS}>Details</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {securityTests.map((test, idx) => (
-                                        <TableRow
-                                            key={idx}
-                                            className="border-border/60 transition-colors duration-normal hover:bg-muted/40"
-                                        >
-                                            <TableCell className="px-4 py-3">{getStatusIcon(test.status)}</TableCell>
-                                            <TableCell className="px-4 py-3 text-sm font-medium">{test.name}</TableCell>
-                                            <TableCell className="px-4 py-3 text-sm text-muted-foreground">
-                                                {test.description}
-                                            </TableCell>
-                                            <TableCell className="px-4 py-3">{getLevelBadge(test.level)}</TableCell>
-                                            <TableCell className="px-4 py-3">{getStatusBadge(test.status)}</TableCell>
-                                            <TableCell className="px-4 py-3 text-sm text-muted-foreground">
-                                                {test.details}
-                                            </TableCell>
-                                        </TableRow>
-                                    ))}
-                                </TableBody>
-                            </Table>
-                        </div>
-
-                        <div className="flex items-center justify-between rounded-lg border border-success/40 bg-success/10 p-4">
-                            <div className="flex items-center gap-2">
-                                <CheckCircle2 className="h-4 w-4 text-success" />
-                                <span className="text-sm font-medium">All Security Tests Passed</span>
-                            </div>
-                            <Badge variant="outline" className={CHIP_CLASS}>
-                                {securityTests.filter((t) => t.status === 'passed').length}/{securityTests.length}
-                            </Badge>
-                        </div>
-                    </section>
-                </TabsContent>
-
-                {/* Model Policies Tab */}
-                <TabsContent value="policies" className="space-y-4">
-                    <section className="space-y-4">
-                        <div className="space-y-1.5">
-                            <h2 className="text-[0.9375rem] font-semibold">Registered Model Policies</h2>
-                            <p className="text-sm leading-relaxed text-muted-foreground">
-                                Security policies for all models in your application
-                            </p>
-                        </div>
-
-                        <div className="overflow-hidden rounded-xl border border-border/60">
-                            <Table>
-                                <TableHeader className="bg-muted/40">
-                                    <TableRow className="border-border/60 hover:bg-transparent">
-                                        <TableHead className={`w-12 ${TH_CLASS}`}></TableHead>
-                                        <TableHead className={TH_CLASS}>Model</TableHead>
-                                        <TableHead className={TH_CLASS}>Policy Type</TableHead>
-                                        <TableHead className={TH_CLASS}>Filter Field</TableHead>
-                                        <TableHead className={TH_CLASS}>Allow Null</TableHead>
-                                        <TableHead className={TH_CLASS}>Audit Enabled</TableHead>
-                                    </TableRow>
-                                </TableHeader>
-                                <TableBody>
-                                    {modelPolicies.map((policy, idx) => (
-                                        <TableRow
-                                            key={idx}
-                                            className="border-border/60 transition-colors duration-normal hover:bg-muted/40"
-                                        >
-                                            <TableCell className="px-4 py-3">
-                                                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-background text-muted-foreground ring-1 ring-border">
-                                                    {policy.icon}
-                                                </span>
-                                            </TableCell>
-                                            <TableCell className="px-4 py-3">
-                                                <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs ring-1 ring-border">
-                                                    {policy.model}
-                                                </code>
-                                            </TableCell>
-                                            <TableCell className="px-4 py-3">
-                                                <Badge variant="outline" className={CHIP_CLASS}>
-                                                    {policy.policy}
-                                                </Badge>
-                                            </TableCell>
-                                            <TableCell className="px-4 py-3">
-                                                <code className="font-mono text-xs text-muted-foreground">
-                                                    {policy.field}
-                                                </code>
-                                            </TableCell>
-                                            <TableCell className="px-4 py-3">
-                                                <Badge variant="outline" className={CHIP_CLASS}>
-                                                    {policy.allowNull ? 'Yes' : 'No'}
-                                                </Badge>
-                                            </TableCell>
-                                            <TableCell className="px-4 py-3">
-                                                {policy.auditEnabled ? (
-                                                    <CheckCircle2 className="h-4 w-4 text-success" />
-                                                ) : (
-                                                    <XCircle className="h-4 w-4 text-muted-foreground/50" />
-                                                )}
-                                            </TableCell>
-                                        </TableRow>
-                                    ))}
-                                </TableBody>
-                            </Table>
-                        </div>
-
-                        <div className="rounded-xl bg-muted/40 p-4">
-                            <h3 className="mb-2 text-sm font-semibold">Add Custom Policy</h3>
-                            <div className="font-mono text-sm">
-                                <div className="text-muted-foreground">// Register your own models</div>
-                                <div>
-                                    registerPolicy({'{'}
-                                    <br />
-                                    &nbsp;&nbsp;model: 'posts',
-                                    <br />
-                                    &nbsp;&nbsp;policy: RLSPolicies.TenantScoped(false),
-                                    <br />
-                                    &nbsp;&nbsp;auditEnabled: true,
-                                    <br />
-                                    {'}'});
-                                </div>
-                            </div>
-                        </div>
-                    </section>
-                </TabsContent>
-
-                {/* Features Tab */}
-                <TabsContent value="features" className="space-y-4">
-                    <div className="grid grid-cols-1 gap-3">
-                        {rlsFeatures.map((feature, idx) => (
-                            <Card key={idx} className={TINT_CARD_CLASS}>
-                                <CardHeader>
-                                    <div className="flex items-start justify-between gap-3">
-                                        <div className="flex-1 space-y-1">
-                                            <CardTitle className="text-[0.9375rem] font-semibold">
-                                                {feature.title}
-                                            </CardTitle>
-                                            <p className="text-sm leading-relaxed text-muted-foreground">
-                                                {feature.description}
-                                            </p>
-                                        </div>
-                                        <Badge
-                                            variant="outline"
-                                            className={`gap-1.5 uppercase tracking-wide ${CHIP_CLASS}`}
-                                        >
-                                            <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
-                                            {feature.status}
-                                        </Badge>
-                                    </div>
-                                </CardHeader>
-                                <CardContent>
-                                    <div className="rounded-lg bg-background p-3 font-mono text-sm ring-1 ring-border">
-                                        {feature.example}
-                                    </div>
-                                </CardContent>
-                            </Card>
-                        ))}
-                    </div>
-
-                    <Card className={TINT_CARD_CLASS}>
-                        <CardHeader>
-                            <CardTitle className="text-[0.9375rem] font-semibold">Benefits</CardTitle>
-                        </CardHeader>
-                        <CardContent>
-                            <ul className="space-y-2">
-                                <li className="flex items-start gap-2">
-                                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                                    <div className="text-sm leading-relaxed text-muted-foreground">
-                                        <strong className="font-medium text-foreground">Impossible to forget</strong> -
-                                        Security is automatic, not manual
-                                    </div>
-                                </li>
-                                <li className="flex items-start gap-2">
-                                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                                    <div className="text-sm leading-relaxed text-muted-foreground">
-                                        <strong className="font-medium text-foreground">Reduces bugs by 90%</strong> -
-                                        No manual filtering means no filtering bugs
-                                    </div>
-                                </li>
-                                <li className="flex items-start gap-2">
-                                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                                    <div className="text-sm leading-relaxed text-muted-foreground">
-                                        <strong className="font-medium text-foreground">Single source of truth</strong>{' '}
-                                        - All security rules in one place
-                                    </div>
-                                </li>
-                                <li className="flex items-start gap-2">
-                                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                                    <div className="text-sm leading-relaxed text-muted-foreground">
-                                        <strong className="font-medium text-foreground">Compliance ready</strong> -
-                                        Audit all security violations
-                                    </div>
-                                </li>
-                                <li className="flex items-start gap-2">
-                                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-success" />
-                                    <div className="text-sm leading-relaxed text-muted-foreground">
-                                        <strong className="font-medium text-foreground">Zero trust architecture</strong>{' '}
-                                        - No model accessible without policy
-                                    </div>
-                                </li>
-                            </ul>
-                        </CardContent>
-                    </Card>
-                </TabsContent>
-            </Tabs>
-        </div>
+function Policies() {
+    const [query, setQuery] = useState('');
+    const policies = useMemo(() => policySummaries(), []);
+    const wanted = query.trim().toLowerCase();
+    const shown = policies.filter(
+        (policy) =>
+            !wanted ||
+            [policy.model, policy.who, ...policy.columns, ...policy.needs].some((text) =>
+                text.toLowerCase().includes(wanted),
+            ),
+    );
+    return (
+        <PageSection
+            title="Policies"
+            description="The framework's own, read from its registry, as an ordinary member meets them. Installed packages and your app add theirs on the server."
+        >
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <SearchField label="Find a model or a rule" value={query} onChange={setQuery} />
+                <span className="text-sm tabular-nums text-muted-foreground" aria-live="polite">
+                    {wanted ? `${shown.length} of ${policies.length}` : some(policies.length, 'policy', 'policies')}
+                </span>
+            </div>
+            {shown.length === 0 ? (
+                <Empty>
+                    <EmptyTitle>No policy matches "{query}"</EmptyTitle>
+                    <EmptyDescription>Try a table, such as posts, or a column, such as user_id.</EmptyDescription>
+                </Empty>
+            ) : (
+                <div className="overflow-hidden rounded-xl border">
+                    <Table>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Model</TableHead>
+                                <TableHead>Who gets its rows</TableHead>
+                                <TableHead className="max-lg:hidden">Filtered by</TableHead>
+                                <TableHead className="max-lg:hidden">Writes</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {shown.map((policy) => (
+                                <TableRow key={policy.model}>
+                                    <TableCell className="font-mono text-[0.8125rem] font-medium">
+                                        {policy.model}
+                                    </TableCell>
+                                    <TableCell className="whitespace-normal">
+                                        {policy.who}
+                                        {policy.needs.length > 0 && (
+                                            <span className="text-muted-foreground">
+                                                {' '}
+                                                with{' '}
+                                                <code className="font-mono text-xs">{policy.needs.join(', ')}</code>
+                                            </span>
+                                        )}
+                                    </TableCell>
+                                    <TableCell className="max-lg:hidden">
+                                        <span className="flex flex-wrap gap-1.5">
+                                            {policy.columns.map((name) => (
+                                                <Tag key={name} mono>
+                                                    {name}
+                                                </Tag>
+                                            ))}
+                                        </span>
+                                    </TableCell>
+                                    <TableCell className="text-muted-foreground max-lg:hidden">
+                                        {policy.readOnly ? 'Never through the API' : 'By the same rule'}
+                                    </TableCell>
+                                </TableRow>
+                            ))}
+                        </TableBody>
+                    </Table>
+                </div>
+            )}
+        </PageSection>
     );
 }

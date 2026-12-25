@@ -1,365 +1,295 @@
-import { api, isApiError } from '@/lib/api';
-import { useSession } from '@/lib/auth';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { RelativeTime } from '@/components/RelativeTime';
+import { useCreateRole, useDeleteRole, useRoles, useUpdateRole } from '@/hooks/useRBAC';
+import { getErrorMessage } from '@/lib/api';
 import type { RoleRecord } from '@/types/rbac';
 import {
-    Badge,
     Button,
     ConfirmDialog,
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogHeader,
-    DialogTitle,
-    Input,
-    Label,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetFooter,
+    SheetHeader,
+    SheetTitle,
+    SkeletonRows,
     Table,
     TableBody,
     TableCell,
     TableHead,
     TableHeader,
     TableRow,
-    Textarea,
+    Tag,
+    TickLine,
+    toast,
 } from '@ottabase/ui';
-import { ArrowLeft, Edit, Plus, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useState } from 'react';
-import { Link } from '@tanstack/react-router';
-import { ApiErrorDisplay } from '@/components/ErrorBoundary';
-import { useRBACToast } from '@/hooks/useToast';
+import { Copy, KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { grantFor, permissionCatalog, permissionWords, sortPermissions } from '../permissions';
+import { RbacHeader } from './RbacHeader';
+import { RoleForm, type RoleDraft } from './RoleForm';
 
-const CHIP_CLASS =
-    'rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border';
-const TH_CLASS = 'h-auto px-4 py-3 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground';
+type Editing = { role?: RoleRecord; start?: Partial<RoleDraft> };
 
-interface RoleFormData {
-    name: string;
-    displayName: string;
-    description: string;
-    permissions: string;
-}
-
+/**
+ * /admin/access/rbac/roles: every role and how far it reaches. The built-in ones belong to the framework (the server
+ * refuses a change to them, and a reseed would undo it), so they open to be read, and copied into one of your own.
+ */
 export function RBACRolesPage() {
-    const toast = useRBACToast();
-    const { refreshSession } = useSession();
-    const [roles, setRoles] = useState<RoleRecord[]>([]);
-    const [loading, setLoading] = useState(false);
-    const [error, setError] = useState<Error | null>(null);
-    const [isDialogOpen, setIsDialogOpen] = useState(false);
-    const [editingRole, setEditingRole] = useState<RoleRecord | null>(null);
-    const [deleteDialog, setDeleteDialog] = useState<string | null>(null);
+    const { data: roles = [], isLoading, error, refetch } = useRoles();
+    const createMutation = useCreateRole();
+    const updateMutation = useUpdateRole();
+    const deleteMutation = useDeleteRole();
+    const [openId, setOpenId] = useState<string | null>(null);
+    const [editing, setEditing] = useState<Editing | null>(null);
+    const [deleting, setDeleting] = useState<RoleRecord | null>(null);
 
-    const [formData, setFormData] = useState<RoleFormData>({
-        name: '',
-        displayName: '',
-        description: '',
-        permissions: '',
-    });
+    const catalog = useMemo(() => permissionCatalog(roles), [roles]);
+    const open = roles.find((role) => role.id === openId) ?? null;
+    const saveError = createMutation.error ?? updateMutation.error;
 
-    const fetchRoles = useCallback(async () => {
-        try {
-            setLoading(true);
-            setError(null);
-            const response = await api<{ data: RoleRecord[] }>('/api/admin/roles');
-            if (response.data) {
-                setRoles(response.data);
-            }
-        } catch (err) {
-            const error = err instanceof Error ? err : new Error('Failed to load roles');
-            setError(error);
-        } finally {
-            setLoading(false);
-        }
-    }, []);
+    const edit = (next: Editing | null) => {
+        createMutation.reset();
+        updateMutation.reset();
+        setEditing(next);
+        setOpenId(null);
+    };
 
-    useEffect(() => {
-        fetchRoles();
-    }, [fetchRoles]);
-
-    const handleCreate = () => {
-        setEditingRole(null);
-        setFormData({
-            name: '',
-            displayName: '',
-            description: '',
-            permissions: '',
+    const save = (draft: RoleDraft) => {
+        const done = (text: string) => ({
+            onSuccess: () => {
+                toast.success(text);
+                setEditing(null);
+            },
         });
-        setIsDialogOpen(true);
+        if (editing?.role) {
+            const { description, permissions } = draft;
+            updateMutation.mutate(
+                { id: editing.role.id, data: { description, permissions } },
+                done(`${draft.name} is saved`),
+            );
+        } else {
+            createMutation.mutate(draft, done(`${draft.name} is ready to give out`));
+        }
     };
 
-    const handleEdit = (role: RoleRecord) => {
-        setEditingRole(role);
-        setFormData({
-            name: role.name,
-            displayName: role.displayName || '',
-            description: role.description || '',
-            permissions: (role.permissions || []).join(', '),
+    const remove = () => {
+        if (!deleting) return;
+        deleteMutation.mutate(deleting.id, {
+            onSuccess: () => {
+                toast.success(`${deleting.name} is deleted`);
+                setDeleting(null);
+                setOpenId(null);
+            },
+            onError: (err) => toast.error('Not deleted', { description: getErrorMessage(err) }),
         });
-        setIsDialogOpen(true);
     };
 
-    const handleDelete = (id: string) => {
-        setDeleteDialog(id);
-    };
-
-    const handleConfirmDelete = async () => {
-        if (!deleteDialog) return;
-
-        try {
-            await api(`/api/admin/roles/${deleteDialog}`, { method: 'DELETE' });
-            await refreshSession();
-            toast.rbac.roleDeleted();
-            await fetchRoles();
-            setDeleteDialog(null);
-        } catch (err) {
-            const error = err instanceof Error ? err : new Error('Failed to delete role');
-            toast.error('Failed to delete role', error.message);
-        }
-    };
-
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-
-        const data = {
-            name: formData.name,
-            displayName: formData.displayName,
-            description: formData.description,
-            permissions: formData.permissions
-                .split(',')
-                .map((p) => p.trim())
-                .filter(Boolean),
-        };
-
-        try {
-            if (editingRole) {
-                await api(`/api/admin/roles/${editingRole.id}`, {
-                    method: 'PATCH',
-                    body: data,
-                });
-                await refreshSession();
-                toast.rbac.roleUpdated();
-            } else {
-                await api('/api/admin/roles', {
-                    method: 'POST',
-                    body: data,
-                });
-                toast.rbac.roleCreated();
-            }
-            await fetchRoles();
-            setIsDialogOpen(false);
-        } catch (err) {
-            const error = err instanceof Error ? err : new Error('Failed to save role');
-            toast.error('Failed to save role', error.message);
-        }
-    };
+    const newButton = (
+        <Button onClick={() => edit({})}>
+            <Plus className="draw-line" />
+            New role
+        </Button>
+    );
 
     return (
-        <div className="space-y-8">
-            {/* Header */}
-            <div className="space-y-4">
-                <Button asChild variant="ghost" size="sm" className="-ml-2 w-fit gap-1.5 text-muted-foreground">
-                    <Link to="/admin/access/rbac">
-                        <ArrowLeft className="h-4 w-4" />
-                        Back to RBAC
-                    </Link>
-                </Button>
+        <div className="flex flex-col gap-8">
+            {/* With no role at all the empty state has the button */}
+            <RbacHeader actions={(isLoading || error || roles.length > 0) && newButton} />
 
-                <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
-                    <div className="space-y-1.5">
-                        <h1 className="text-2xl font-semibold tracking-[-0.015em]">RBAC Roles</h1>
-                        <p className="max-w-3xl text-muted-foreground">Manage roles and their permissions</p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-2">
-                        <Button variant="ghost" size="sm" className="text-muted-foreground" asChild>
-                            <Link to="/admin/access/rbac/permissions">View Permissions Matrix</Link>
-                        </Button>
-                        <Button onClick={handleCreate} className="gap-2">
-                            <Plus className="h-4 w-4" />
-                            New Role
-                        </Button>
-                    </div>
-                </div>
-            </div>
-
-            <div className="space-y-4">
-                {error && (
-                    <ApiErrorDisplay error={error} onRetry={() => fetchRoles()} onDismiss={() => setError(null)} />
-                )}
-
-                {loading && roles.length === 0 ? (
-                    <div className="space-y-3" aria-busy="true">
-                        <span className="sr-only">Loading roles…</span>
-                        {Array.from({ length: 5 }, (_, index) => (
-                            <div key={index} className="h-12 animate-pulse rounded-xl bg-muted/40" />
-                        ))}
-                    </div>
-                ) : roles.length === 0 ? (
-                    <div className="rounded-xl bg-muted/40 py-12 text-center">
-                        <p className="text-sm text-muted-foreground">No roles found. Create your first one!</p>
-                    </div>
-                ) : (
-                    <div className="overflow-hidden rounded-xl border border-border/60">
-                        <Table>
-                            <TableHeader className="bg-muted/40">
-                                <TableRow className="border-border/60 hover:bg-transparent">
-                                    <TableHead className={TH_CLASS}>Name</TableHead>
-                                    <TableHead className={TH_CLASS}>Display Name</TableHead>
-                                    <TableHead className={TH_CLASS}>Description</TableHead>
-                                    <TableHead className={TH_CLASS}>Permissions</TableHead>
-                                    <TableHead className={TH_CLASS}>Type</TableHead>
-                                    <TableHead className={`${TH_CLASS} text-right`}>Actions</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {roles.map((role) => (
-                                    <TableRow
-                                        key={role.id}
-                                        className="border-border/60 transition-colors duration-normal hover:bg-muted/40"
-                                    >
-                                        <TableCell className="px-4 py-3">
-                                            <code className="rounded bg-background px-1.5 py-0.5 font-mono text-xs ring-1 ring-border">
+            {error ? (
+                <ApiErrorDisplay what="The roles" error={error} onRetry={() => refetch()} />
+            ) : isLoading ? (
+                <SkeletonRows label="Loading roles" rows={7} />
+            ) : roles.length === 0 ? (
+                <Empty>
+                    <EmptyIcon>
+                        <KeyRound />
+                    </EmptyIcon>
+                    <EmptyTitle>No roles yet</EmptyTitle>
+                    <EmptyDescription>
+                        The built-in roles arrive when the platform is set up. You can also make your own.
+                    </EmptyDescription>
+                    <EmptyContent>{newButton}</EmptyContent>
+                </Empty>
+            ) : (
+                <div className="overflow-hidden rounded-xl border">
+                    <Table>
+                        <TableHeader>
+                            <TableRow>
+                                <TableHead>Role</TableHead>
+                                <TableHead>Reach</TableHead>
+                                <TableHead className="max-lg:hidden">Made by</TableHead>
+                            </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                            {roles.map((role) => {
+                                const held = role.permissions ?? [];
+                                const reach = catalog.filter((id) => grantFor(held, id)).length;
+                                return (
+                                    <TableRow key={role.id} interactive onClick={() => setOpenId(role.id)}>
+                                        <TableCell className="max-w-[34rem] whitespace-normal py-3">
+                                            <button
+                                                type="button"
+                                                className="block max-w-full truncate rounded-sm text-left font-mono text-[0.8125rem] font-medium"
+                                                onClick={(event) => {
+                                                    event.stopPropagation();
+                                                    setOpenId(role.id);
+                                                }}
+                                            >
                                                 {role.name}
-                                            </code>
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3 font-medium">
-                                            {role.displayName || '-'}
-                                        </TableCell>
-                                        <TableCell className="max-w-xs truncate px-4 py-3 text-muted-foreground">
-                                            {role.description || '-'}
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3">
-                                            <Badge variant="outline" className={CHIP_CLASS}>
-                                                {role.permissions?.length || 0} permissions
-                                            </Badge>
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3">
-                                            {role.isSystem ? (
-                                                <Badge variant="outline" className={CHIP_CLASS}>
-                                                    System
-                                                </Badge>
-                                            ) : role.organizationId ? (
-                                                <Badge variant="outline" className={CHIP_CLASS}>
-                                                    Organization
-                                                </Badge>
-                                            ) : (
-                                                <Badge variant="outline" className={CHIP_CLASS}>
-                                                    Custom
-                                                </Badge>
+                                            </button>
+                                            {role.description && (
+                                                <span className="line-clamp-1 text-[0.8125rem] text-muted-foreground">
+                                                    {role.description}
+                                                </span>
                                             )}
                                         </TableCell>
-                                        <TableCell className="px-4 py-3 text-right">
-                                            <div className="flex justify-end gap-2">
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    className="text-muted-foreground hover:text-foreground"
-                                                    onClick={() => handleEdit(role)}
-                                                    disabled={role.isSystem}
-                                                >
-                                                    <Edit className="h-4 w-4" />
-                                                </Button>
-                                                <Button
-                                                    variant="ghost"
-                                                    size="icon"
-                                                    className="text-muted-foreground hover:text-destructive"
-                                                    onClick={() => handleDelete(role.id)}
-                                                    disabled={role.isSystem}
-                                                >
-                                                    <Trash2 className="h-4 w-4" />
-                                                </Button>
-                                            </div>
+                                        <TableCell>
+                                            <span className="flex items-center gap-4">
+                                                <TickLine
+                                                    className="max-sm:hidden"
+                                                    label={`Covers ${reach} of ${catalog.length} permissions`}
+                                                    ticks={catalog.map((id) => ({
+                                                        id,
+                                                        tone: grantFor(held, id) ? 'ink' : 'off',
+                                                    }))}
+                                                />
+                                                <span className="tabular-nums text-muted-foreground">
+                                                    {reach} of {catalog.length}
+                                                </span>
+                                            </span>
+                                        </TableCell>
+                                        <TableCell className="max-lg:hidden">
+                                            {role.isSystem ? (
+                                                <span className="text-muted-foreground">Built in</span>
+                                            ) : (
+                                                <Tag>Yours</Tag>
+                                            )}
                                         </TableCell>
                                     </TableRow>
-                                ))}
-                            </TableBody>
-                        </Table>
-                    </div>
-                )}
-            </div>
+                                );
+                            })}
+                        </TableBody>
+                    </Table>
+                </div>
+            )}
 
-            {/* Create/Edit Dialog */}
-            <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-                <DialogContent className="max-w-2xl">
-                    <DialogHeader>
-                        <DialogTitle>{editingRole ? 'Edit Role' : 'Create Role'}</DialogTitle>
-                        <DialogDescription>
-                            {editingRole ? 'Update role details and permissions' : 'Create a new role with permissions'}
-                        </DialogDescription>
-                    </DialogHeader>
-                    <form onSubmit={handleSubmit} className="space-y-6">
-                        <div className="space-y-4">
-                            <div className="space-y-2">
-                                <Label htmlFor="name">Role Name*</Label>
-                                <Input
-                                    id="name"
-                                    value={formData.name}
-                                    onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                                    placeholder="editor"
-                                    required
-                                    disabled={!!editingRole}
-                                />
-                                <p className="text-sm text-muted-foreground">
-                                    {editingRole
-                                        ? 'Role name cannot be changed'
-                                        : 'Unique role identifier (lowercase, no spaces)'}
-                                </p>
-                            </div>
+            {roles.length > 0 && (
+                <p className="max-w-[68ch] text-sm leading-relaxed text-muted-foreground">
+                    Reach counts the permissions this app uses that a role covers, by name or through a star. A role's
+                    name decides nothing by itself: only its permissions do.
+                </p>
+            )}
 
-                            <div className="space-y-2">
-                                <Label htmlFor="displayName">Display Name*</Label>
-                                <Input
-                                    id="displayName"
-                                    value={formData.displayName}
-                                    onChange={(e) => setFormData({ ...formData, displayName: e.target.value })}
-                                    placeholder="Editor"
-                                    required
-                                />
-                            </div>
+            {/* One role: everything it allows, in words */}
+            <Sheet open={open !== null} onOpenChange={(next) => !next && setOpenId(null)}>
+                <SheetContent>
+                    {open && (
+                        <>
+                            <SheetHeader>
+                                <SheetTitle className="break-words font-mono">{open.name}</SheetTitle>
+                                <SheetDescription>{open.description || 'No description.'}</SheetDescription>
+                            </SheetHeader>
+                            {(open.permissions ?? []).length === 0 ? (
+                                <p className="text-sm text-muted-foreground">This role allows nothing yet.</p>
+                            ) : (
+                                <ul className="flex flex-col divide-y border-y">
+                                    {sortPermissions(open.permissions ?? []).map((id) => (
+                                        <li key={id} className="flex items-baseline justify-between gap-4 py-2 text-sm">
+                                            <span>{permissionWords(id)}</span>
+                                            <code className="shrink-0 font-mono text-xs text-muted-foreground">
+                                                {id}
+                                            </code>
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                            <p className="text-sm leading-relaxed text-muted-foreground">
+                                {open.isSystem ? (
+                                    'Built into Ottabase, so it stays as it is. Copy it to make one you can change.'
+                                ) : (
+                                    <>
+                                        Last changed <RelativeTime value={open.updatedAt} fallback="earlier" />. A
+                                        change reaches everyone who holds it right away.
+                                    </>
+                                )}
+                            </p>
+                            <SheetFooter>
+                                {!open.isSystem && (
+                                    <Button variant="danger" className="sm:mr-auto" onClick={() => setDeleting(open)}>
+                                        <Trash2 className="draw-line" />
+                                        Delete
+                                    </Button>
+                                )}
+                                <Button
+                                    variant="outline"
+                                    onClick={() =>
+                                        edit({
+                                            start: {
+                                                name: `${open.name}-copy`,
+                                                description: open.description ?? '',
+                                                permissions: open.permissions ?? [],
+                                            },
+                                        })
+                                    }
+                                >
+                                    <Copy className="draw-line" />
+                                    Copy to a new role
+                                </Button>
+                                {!open.isSystem && (
+                                    <Button onClick={() => edit({ role: open })}>
+                                        <Pencil className="draw-line" />
+                                        Change
+                                    </Button>
+                                )}
+                            </SheetFooter>
+                        </>
+                    )}
+                </SheetContent>
+            </Sheet>
 
-                            <div className="space-y-2">
-                                <Label htmlFor="description">Description</Label>
-                                <Textarea
-                                    id="description"
-                                    value={formData.description}
-                                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                                    placeholder="Can create and edit content..."
-                                    rows={3}
-                                />
-                            </div>
+            <Sheet open={editing !== null} onOpenChange={(next) => !next && edit(null)}>
+                <SheetContent>
+                    <SheetHeader>
+                        <SheetTitle>{editing?.role ? `Change ${editing.role.name}` : 'New role'}</SheetTitle>
+                        <SheetDescription>
+                            {editing?.role
+                                ? 'Everyone who holds it gets the change right away.'
+                                : 'Name it, then say what it allows.'}
+                        </SheetDescription>
+                    </SheetHeader>
+                    {editing && (
+                        <RoleForm
+                            role={editing.role}
+                            start={editing.start}
+                            catalog={catalog}
+                            takenNames={roles.map((role) => role.name)}
+                            saving={createMutation.isPending || updateMutation.isPending}
+                            error={saveError ? getErrorMessage(saveError) : null}
+                            onSubmit={save}
+                            onCancel={() => edit(null)}
+                        />
+                    )}
+                </SheetContent>
+            </Sheet>
 
-                            <div className="space-y-2">
-                                <Label htmlFor="permissions">Permissions (comma-separated)</Label>
-                                <Textarea
-                                    id="permissions"
-                                    value={formData.permissions}
-                                    onChange={(e) => setFormData({ ...formData, permissions: e.target.value })}
-                                    placeholder="posts:read, posts:write, posts:delete"
-                                    rows={4}
-                                />
-                                <p className="text-sm text-muted-foreground">
-                                    Enter permissions separated by commas. Format: resource:action
-                                </p>
-                            </div>
-                        </div>
-
-                        <div className="flex justify-end gap-4 border-t border-border/60 pt-4">
-                            <Button type="button" variant="outline" onClick={() => setIsDialogOpen(false)}>
-                                Cancel
-                            </Button>
-                            <Button type="submit">{editingRole ? 'Update Role' : 'Create Role'}</Button>
-                        </div>
-                    </form>
-                </DialogContent>
-            </Dialog>
-
-            {/* Delete Confirmation Dialog */}
             <ConfirmDialog
-                open={!!deleteDialog}
-                onOpenChange={(open) => !open && setDeleteDialog(null)}
-                title="Delete Role?"
-                description="This will permanently delete the role and remove it from all users. This action cannot be undone."
+                open={deleting !== null}
+                onOpenChange={(next) => !next && setDeleting(null)}
+                title={`Delete the ${deleting?.name ?? ''} role?`}
+                description="It is taken from everyone who holds it, right away. This cannot be undone."
                 tone="destructive"
                 secondaryActionText="Cancel"
                 primaryActionText="Delete"
-                onConfirm={handleConfirmDelete}
+                onConfirm={remove}
+                confirmProps={{ disabled: deleteMutation.isPending }}
+                cancelProps={{ disabled: deleteMutation.isPending }}
             />
         </div>
     );

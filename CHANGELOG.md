@@ -26,6 +26,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       `navigation: 'topbar'` with a footer, the default route mapping is `/**` alone, and `containerPadding: 'none'`
       means no padding above and below either. Layouts saved in a database are not changed; the built-in presets always
       come from code.
+    - **The admin overview starts with the answer**: how many things need a person and what they are, then the size of
+      things, the last few audit entries in words, and a directory of every page.
+        - **On an upright tablet the side navigation folds into a bar**, as on a phone. It used to take a third of the
+          width while the page beside it still laid itself out for all of it.
     - **The home page follows one order through the app.** A ball sits on the line: pull it, or press a moment, and it
       rolls round every loop to the sign-in, the order, the receipt, the shop's numbers and the record, each drawn with
       the real components in the paint you picked. Two buttons step through it and a swipe does on a phone.
@@ -53,6 +57,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       ORM.
     - **Account pages save as you go.** Name, picture and region save themselves, security opens with a verdict,
       `/forgot-password` is a page, and revoking, disconnecting and deleting ask first.
+    - **The admin's own tools**: a permission check in a sentence, row-level security you can try as someone else, the
+      audit log as days of sentences with CSV export, kill switches with what still works in each state, a database grid
+      at full width, and migrations that lead with the result.
     - **Everything outside the app follows**: setup draws the mark one confirmed step at a time, the operator, lockdown
       and short-link pages share its look, the three landing themes are new, every mail is one table layout with a real
       button and a dark version, and social images carry a large title.
@@ -105,6 +112,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the kit asks for and type, corners, shadows and motion of their own. Several could not be read under the new design:
   Rose drew white links on white. A test now measures every preset in light and dark. `visited` and `marquee` no longer
   hide the text of the selected sidebar item.
+- **The access page answers from granted roles.** It read the place on the team, which grants nothing, and could say yes
+  where the API answers 403.
 - **Analytics numbers are right.** Averages and sums count what Cloudflare's sampling left out, percentiles use the
   function its SQL has (`quantileExactWeighted`), and demo, staging and preview read their own events instead of
   production's. Event names may hold a dot.
@@ -127,6 +136,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **CrudHub starts with what changed.** Its index lists the last changed record of every model and searches the records
   of all of them (`GET /api/admin/crudhub/_recent` and `/_search?q=`, with the permissions of each model).
   `CrudHubDirectory` takes `initialQuery` and `onQueryChange`.
+- **Three admin pages got a line of their own.** The audit log draws each day from midnight to midnight, folds repeats
+  and names a person once. Scheduled tasks show the next 24 hours. A user's page answers "Can they do this there?" step
+  by step from the person to the place to the role.
 - **One search for everything.** The palette (Ctrl K, or Search in the header) finds pages, guides, the manuals of all
   packages, demos and blog posts, in groups. The list of docs loads when it opens. For your own app,
   `@ottabase/spotlight` gained `useSpotlightSource`, `alsoSearch` for a second source such as an endpoint, and

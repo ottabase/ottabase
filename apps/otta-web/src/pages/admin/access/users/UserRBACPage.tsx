@@ -1,470 +1,525 @@
 /**
- * User RBAC Assignment Page
+ * /admin/access/users/:id/rbac: what one person can do, and where it comes from.
  *
- * Assign users to organizations with roles
- *
- * Membership data uses GET /api/admin/users/:id (includes memberships).
- * Mutations use /api/admin/organizations/:orgId/members/* (last-owner guards).
+ * Memberships come from GET /api/admin/users/:id, which returns only the organizations the caller is in too; the page
+ * says so instead of claiming a complete list. Changes go through /api/admin/organizations/:orgId/members/*, which
+ * guards the last owner.
  */
-
-import { useInviteMember, useOrganizations, useRemoveMember, useUpdateMemberRole } from '@/hooks/useRBAC';
-import { useRBACToast } from '@/hooks/useToast';
+import { usePageName } from '@/hooks/usePageName';
+import { PersonAvatar, personName } from '@/components/Person';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { RelativeTime } from '@/components/RelativeTime';
+import { useInviteMember, useRemoveMember, useRoles, useUpdateMemberRole } from '@/hooks/useRBAC';
+import { api, getErrorMessage } from '@/lib/api';
+import type { MemberRole, OrganizationMemberRecord, OrganizationRecord } from '@/types/rbac';
 import { useApiQuery } from '@ottabase/ottaorm/client';
+import { OttaSelect, type OttaSelectItem } from '@ottabase/ottaselect';
 import {
-    Avatar,
-    AvatarFallback,
-    AvatarImage,
-    Badge,
     Button,
+    cn,
     ConfirmDialog,
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogHeader,
-    DialogTitle,
-    DialogTrigger,
-    Label,
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
-    Table,
-    TableBody,
-    TableCell,
-    TableHead,
-    TableHeader,
-    TableRow,
+    CopyButton,
+    DataList,
+    DataListItem,
+    DataListLabel,
+    DataListValue,
+    Empty,
+    EmptyContent,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    Field,
+    FieldGroup,
+    FieldTitle,
+    NativeSelect,
+    NativeSelectOption,
+    PageHeader,
+    PageSection,
+    Sheet,
+    SheetContent,
+    SheetDescription,
+    SheetFooter,
+    SheetHeader,
+    SheetTitle,
+    Skeleton,
+    SkeletonRows,
+    Tag,
+    toast,
 } from '@ottabase/ui';
-import type { MemberRole, OrganizationMemberRecord } from '@/types/rbac';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
-import { ArrowLeft, Building2, Loader2, Plus, Trash2 } from 'lucide-react';
+import { Building2, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { permissionWords, sortPermissions } from '../permissions';
+import { SheetError } from '../../SheetError';
+import { RoleChoice } from '../RoleChoice';
+import { AccessQuestion } from './AccessQuestion';
 
-const CHIP_CLASS =
-    'rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border';
-const TH_CLASS = 'px-4 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground';
-
-interface AdminUserDetailResponse {
+interface UserDetail {
     id: string;
     name: string | null;
     email: string | null;
     image: string | null;
+    emailVerified?: string | number | null;
+    createdAt?: string | number | null;
     /** The person's formatting preferences, shown read-only (they change them on /profile). */
     timezone?: string | null;
     locale?: string | null;
     memberships?: OrganizationMemberRecord[];
+    /** Roles held over the whole platform, on top of whatever an organization gives. */
+    systemRoles?: string[];
+    platformAdmin?: boolean;
 }
 
-interface UserOrganization {
+interface Membership {
     id: string;
     organizationId: string;
-    organizationName: string;
+    /** Null while the names are on their way. */
+    organizationName: string | null;
+    /** The place on the team. */
     role: MemberRole;
-    joinedAt: string | number | null;
+    /** The roles that carry permissions. */
+    grantedRoles: string[];
+    joinedAt: number | null;
 }
 
 /**
- * Membership timestamps come from BaseModel.toJson(), which serializes Date fields to epoch-ms
- * NUMBERS — so `joinedAt` arrives as a number (or, from some callers, a numeric string).
- * `new Date('1780639598433')` parses a digit-string as a *date string* → "Invalid Date", so
- * coerce all-digit values to a number before constructing the Date.
+ * Membership timestamps come from BaseModel.toJson(), which writes dates as epoch-ms numbers, and some callers send
+ * them as digit strings. `new Date('1780639598433')` is an invalid date, so digits are read as a number first.
  */
-function formatJoinedDate(value: string | number | null | undefined): string {
-    if (value === null || value === undefined || value === '') return '-';
+function toMs(value: string | number | null | undefined): number | null {
+    if (value === null || value === undefined || value === '') return null;
     const ms = typeof value === 'number' ? value : /^-?\d+$/.test(value.trim()) ? Number(value) : Date.parse(value);
-    const date = new Date(ms);
-    return Number.isNaN(date.getTime()) ? '-' : date.toLocaleDateString();
+    return Number.isNaN(ms) ? null : ms;
+}
+
+/** Organizations by name, for the picker: searched on the server, so it finds any of them and not the first page. */
+async function searchOrganizations(query: string): Promise<OttaSelectItem[]> {
+    const { data } = await api<{ data: OrganizationRecord[] }>('/api/ottaorm/organizations', {
+        params: { perPage: 20, orderBy: 'name', orderDirection: 'asc', ...(query.trim() && { search: query.trim() }) },
+    });
+    return data.map((org) => ({ id: org.id, name: org.name }));
 }
 
 export function UserRBACPage() {
-    const { userId } = useParams({ from: '/admin/access/users/$userId/rbac' });
-    const toast = useRBACToast();
+    const { userId } = useParams({ strict: false }) as { userId: string };
     const queryClient = useQueryClient();
-    const { data: orgs = [] } = useOrganizations();
+    const { data: roles = [] } = useRoles();
 
-    const [isDialogOpen, setIsDialogOpen] = useState(false);
-    const [selectedOrg, setSelectedOrg] = useState('');
+    const [adding, setAdding] = useState(false);
+    const [selectedOrg, setSelectedOrg] = useState<OttaSelectItem | null>(null);
     const [selectedRole, setSelectedRole] = useState<MemberRole>('member');
-    const [removeMembership, setRemoveMembership] = useState<{
-        memberId: string;
-        organizationId: string;
-        orgName: string;
-    } | null>(null);
+    const [removing, setRemoving] = useState<Membership | null>(null);
 
-    const userDetailQueryKey = ['users', 'admin', userId] as const;
-
-    const { data: userDetail, isLoading: isUserLoading } = useApiQuery<
-        { data: AdminUserDetailResponse },
-        AdminUserDetailResponse
-    >({
+    const {
+        data: user,
+        isLoading,
+        error,
+        refetch,
+    } = useApiQuery<{ data: UserDetail }, UserDetail>({
         entity: 'users',
         queryKey: ['admin', userId],
         endpoint: `/api/admin/users/${userId}`,
-        select: (r) => ({
-            id: r.data.id,
-            name: r.data.name,
-            email: r.data.email,
-            image: r.data.image,
-            timezone: r.data.timezone ?? null,
-            locale: r.data.locale ?? null,
-            memberships: r.data.memberships ?? [],
-        }),
-        queryOptions: { enabled: !!userId },
+        select: (response) => response.data,
+        queryOptions: { enabled: !!userId, meta: { errorPresentation: 'inline' } },
     });
 
-    const rawMemberships = userDetail?.memberships ?? [];
-
-    const userOrgs: UserOrganization[] = rawMemberships.map((m) => {
-        const org = orgs.find((o) => o.id === m.organizationId);
-        return {
-            id: m.id,
-            organizationId: m.organizationId,
-            organizationName: org?.name || m.organizationId,
-            role: m.role,
-            // Keep the raw value (toJson() gives epoch-ms numbers) — do NOT stringify it, or
-            // `new Date('<digits>')` below would yield "Invalid Date".
-            joinedAt: m.joinedAt ?? null,
-        };
+    const raw = user?.memberships ?? [];
+    const organizationIds = raw.map((membership) => membership.organizationId).sort();
+    // The names of exactly these organizations: the plain list stops at its first page
+    const { data: organizations, isLoading: namesLoading } = useApiQuery<
+        { data: OrganizationRecord[] },
+        OrganizationRecord[]
+    >({
+        entity: 'organizations',
+        queryKey: ['list', 'by-id', organizationIds],
+        endpoint: `/api/ottaorm/organizations?${new URLSearchParams({
+            where: JSON.stringify({ id: { $in: organizationIds } }),
+            perPage: '100',
+        })}`,
+        select: (response) => response.data,
+        // Without the names the page still stands: it says so in their place
+        queryOptions: { enabled: organizationIds.length > 0, meta: { errorPresentation: 'inline' } },
     });
-
-    const isLoading = isUserLoading;
-
-    const availableOrgs = orgs.filter((org) => !userOrgs.some((uo) => uo.organizationId === org.id));
+    const memberships: Membership[] = raw.map((membership) => ({
+        id: membership.id,
+        organizationId: membership.organizationId,
+        organizationName:
+            organizations?.find((org) => org.id === membership.organizationId)?.name ??
+            (namesLoading ? null : 'Unnamed organization'),
+        role: membership.role,
+        grantedRoles: membership.grantedRoles ?? [],
+        joinedAt: toMs(membership.joinedAt),
+    }));
 
     const inviteMutation = useInviteMember();
     const removeMutation = useRemoveMember();
     const updateRoleMutation = useUpdateMemberRole();
+    const refreshUser = () => void queryClient.invalidateQueries({ queryKey: ['users', 'admin', userId] });
 
-    const invalidateUserDetail = () => {
-        void queryClient.invalidateQueries({ queryKey: userDetailQueryKey });
-    };
-
-    const handleAddToOrg = () => {
-        if (!selectedOrg) {
-            toast.error('Validation error', 'Please select an organization');
-            return;
-        }
+    const add = (event: React.FormEvent) => {
+        event.preventDefault();
+        if (!selectedOrg) return;
         inviteMutation.mutate(
-            {
-                organizationId: selectedOrg,
-                userId,
-                role: selectedRole,
-                status: 'active',
-            },
+            { organizationId: String(selectedOrg.id), userId, role: selectedRole, status: 'active' },
             {
                 onSuccess: () => {
-                    toast.rbac.memberInvited();
-                    setIsDialogOpen(false);
-                    setSelectedOrg('');
+                    toast.success(`Added to ${selectedOrg.name}`);
+                    setAdding(false);
+                    setSelectedOrg(null);
                     setSelectedRole('member');
-                    invalidateUserDetail();
+                    refreshUser();
                 },
-                onError: (err) =>
-                    toast.error(
-                        'Failed to add',
-                        err instanceof Error ? err.message : 'Could not add user to organization',
-                    ),
             },
         );
     };
 
-    const handleRemove = (memberId: string, organizationId: string, orgName: string) => {
-        setRemoveMembership({ memberId, organizationId, orgName });
-    };
-
-    const handleConfirmRemove = () => {
-        if (!removeMembership) return;
-        removeMutation.mutate(
-            { memberId: removeMembership.memberId, userId, organizationId: removeMembership.organizationId },
-            {
-                onSuccess: () => {
-                    toast.rbac.memberRemoved();
-                    setRemoveMembership(null);
-                    invalidateUserDetail();
-                },
-                onError: (err) =>
-                    toast.error(
-                        'Failed to remove',
-                        err instanceof Error ? err.message : 'Could not remove user from organization',
-                    ),
-            },
-        );
-    };
-
-    const handleRoleChange = (organizationId: string, newRole: MemberRole) => {
+    const changeRole = (membership: Membership, role: MemberRole) =>
         updateRoleMutation.mutate(
-            { userId, role: newRole, organizationId },
+            { userId, role, organizationId: membership.organizationId },
             {
                 onSuccess: () => {
-                    toast.rbac.memberUpdated();
-                    invalidateUserDetail();
+                    toast.success(`Now ${role} in ${membership.organizationName ?? 'the organization'}`);
+                    refreshUser();
                 },
-                onError: (err) =>
-                    toast.error('Failed to update role', err instanceof Error ? err.message : 'Could not update role'),
+                onError: (err) => toast.error('Their place was not changed', { description: getErrorMessage(err) }),
+            },
+        );
+
+    const remove = () => {
+        if (!removing) return;
+        removeMutation.mutate(
+            { memberId: removing.id, userId, organizationId: removing.organizationId },
+            {
+                onSuccess: () => {
+                    toast.success(`Removed from ${removing.organizationName ?? 'the organization'}`);
+                    setRemoving(null);
+                    refreshUser();
+                },
+                onError: (err) => toast.error('Not removed', { description: getErrorMessage(err) }),
             },
         );
     };
 
-    const displayUser = userDetail || { id: userId, name: null, email: '', image: null };
-    const userInitials = displayUser.name
-        ? displayUser.name
-              .split(' ')
-              .map((n) => n[0])
-              .join('')
-              .toUpperCase()
-        : (displayUser.email?.[0] || '?').toUpperCase();
+    usePageName(user && personName(user));
+    if (error) return <ApiErrorDisplay level={1} what="This user" error={error} onRetry={() => refetch()} />;
+    if (isLoading || !user) return <SkeletonRows label="Loading the user" rows={4} />;
+
+    const name = personName(user);
+    const systemRoles = user.systemRoles ?? [];
+    const addButton = (
+        <Button
+            onClick={() => {
+                // Yesterday's refusal does not greet today's try
+                inviteMutation.reset();
+                setAdding(true);
+            }}
+        >
+            <Plus className="draw-line" />
+            Add to an organization
+        </Button>
+    );
 
     return (
-        <div className="space-y-8">
-            {/* Header */}
-            <div className="space-y-4">
-                <Button asChild variant="ghost" size="sm" className="-ml-2 w-fit gap-1.5 text-muted-foreground">
-                    <Link to="/admin/access/users">
-                        <ArrowLeft className="h-4 w-4" />
-                        Back to Users
-                    </Link>
-                </Button>
-
-                <div className="space-y-1.5">
-                    <h1 className="text-2xl font-semibold tracking-[-0.015em]">User Access Control</h1>
-                    <p className="max-w-3xl text-muted-foreground">
-                        Manage organization memberships and roles for this user
-                    </p>
-                </div>
+        <div className="flex flex-col gap-8">
+            <div className="flex items-start gap-4 sm:items-center">
+                <PersonAvatar person={user} className="size-14 text-lg" />
+                <PageHeader
+                    className="min-w-0 flex-1"
+                    title={<span className="min-w-0 break-words">{name}</span>}
+                    description={user.name ? user.email : 'No name given'}
+                    actions={
+                        <>
+                            <Button variant="outline" asChild>
+                                <Link to="/admin/security/audit" search={{ userId: user.id } as never}>
+                                    What they did
+                                </Link>
+                            </Button>
+                            {memberships.length > 0 && addButton}
+                        </>
+                    }
+                />
             </div>
 
-            {/* User Info */}
-            <section className="rounded-xl bg-muted/40 p-6">
-                <p className="mb-4 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                    User Profile
-                </p>
-                {isUserLoading ? (
-                    <div className="flex items-center gap-4" aria-busy="true">
-                        <span className="sr-only">Loading user profile…</span>
-                        <div className="h-16 w-16 animate-pulse rounded-full bg-muted/70" />
-                        <div className="space-y-2">
-                            <div className="h-4 w-40 animate-pulse rounded-lg bg-muted/70" />
-                            <div className="h-3 w-56 animate-pulse rounded-lg bg-muted/70" />
-                        </div>
-                    </div>
-                ) : (
-                    <div className="flex items-center gap-4">
-                        <Avatar className="h-16 w-16 ring-1 ring-border">
-                            <AvatarImage src={displayUser.image || undefined} />
-                            <AvatarFallback className="text-lg">{userInitials}</AvatarFallback>
-                        </Avatar>
-                        <div>
-                            <h2 className="text-[0.9375rem] font-semibold">{displayUser.name || 'No name'}</h2>
-                            <p className="text-sm text-muted-foreground">{displayUser.email || '—'}</p>
-                            <code className="mt-1 inline-block rounded bg-background px-1.5 py-0.5 font-mono text-xs text-muted-foreground ring-1 ring-border">
-                                {displayUser.id}
-                            </code>
-                            <p className="mt-1 text-xs text-muted-foreground">
-                                Timezone {userDetail?.timezone || 'not set'} · Locale {userDetail?.locale || 'not set'}
-                            </p>
-                        </div>
-                    </div>
-                )}
-            </section>
+            {memberships.length > 0 && (
+                <AccessQuestion
+                    userId={user.id}
+                    person={user}
+                    name={name}
+                    organizations={memberships}
+                    roles={roles}
+                    systemRoles={systemRoles}
+                />
+            )}
 
-            {/* Organizations */}
-            <section className="space-y-4">
-                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="space-y-1">
-                        <h2 className="text-[0.9375rem] font-semibold">Organization Memberships</h2>
-                        <p className="text-sm text-muted-foreground">Organizations this user has access to</p>
-                    </div>
-                    <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-                        <DialogTrigger asChild>
-                            <Button className="gap-2">
-                                <Plus className="h-4 w-4" />
-                                Add to Organization
-                            </Button>
-                        </DialogTrigger>
-                        <DialogContent>
-                            <DialogHeader>
-                                <DialogTitle>Add to Organization</DialogTitle>
-                                <DialogDescription>Grant this user access to an organization</DialogDescription>
-                            </DialogHeader>
-                            <div className="space-y-4 py-4">
-                                <div className="space-y-2">
-                                    <Label htmlFor="org">Organization</Label>
-                                    <Select value={selectedOrg} onValueChange={setSelectedOrg}>
-                                        <SelectTrigger id="org">
-                                            <SelectValue placeholder="Select organization" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {availableOrgs.length === 0 ? (
-                                                <div className="p-2 text-center text-sm text-muted-foreground">
-                                                    No available organizations
-                                                </div>
-                                            ) : (
-                                                availableOrgs.map((org) => (
-                                                    <SelectItem key={org.id} value={org.id}>
-                                                        {org.name}
-                                                    </SelectItem>
-                                                ))
-                                            )}
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-
-                                <div className="space-y-2">
-                                    <Label htmlFor="role">Role</Label>
-                                    <Select
-                                        value={selectedRole}
-                                        onValueChange={(value) => setSelectedRole(value as MemberRole)}
-                                    >
-                                        <SelectTrigger id="role">
-                                            <SelectValue />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            <SelectItem value="owner">
-                                                <Badge variant="outline" className={CHIP_CLASS}>
-                                                    Owner
-                                                </Badge>
-                                            </SelectItem>
-                                            <SelectItem value="admin">
-                                                <Badge variant="outline" className={CHIP_CLASS}>
-                                                    Admin
-                                                </Badge>
-                                            </SelectItem>
-                                            <SelectItem value="member">
-                                                <Badge variant="outline" className={CHIP_CLASS}>
-                                                    Member
-                                                </Badge>
-                                            </SelectItem>
-                                        </SelectContent>
-                                    </Select>
-                                </div>
-
-                                <Button
-                                    onClick={handleAddToOrg}
-                                    disabled={inviteMutation.isPending || !selectedOrg}
-                                    className="w-full"
-                                >
-                                    {inviteMutation.isPending ? (
-                                        <>
-                                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                            Adding...
-                                        </>
-                                    ) : (
-                                        'Add to Organization'
-                                    )}
-                                </Button>
-                            </div>
-                        </DialogContent>
-                    </Dialog>
-                </div>
-
-                {isLoading ? (
-                    <div className="space-y-3" aria-busy="true">
-                        <span className="sr-only">Loading memberships…</span>
-                        {Array.from({ length: 3 }, (_, index) => (
-                            <div key={index} className="h-12 animate-pulse rounded-xl bg-muted/40" />
+            {systemRoles.length > 0 && (
+                <PageSection
+                    split
+                    title="Over the whole platform"
+                    description={
+                        user.platformAdmin
+                            ? 'A platform admin runs this app: every page here, and settings no organization owns.'
+                            : 'These count everywhere, on top of what an organization gives.'
+                    }
+                >
+                    <ul className="flex flex-col divide-y rounded-xl border">
+                        {systemRoles.map((role) => (
+                            <li key={role} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3.5 text-sm">
+                                <span className="font-mono text-[0.8125rem] font-medium">{role}</span>
+                                <span className="flex flex-wrap gap-1.5">
+                                    {sortPermissions(
+                                        roles.find((record) => record.name === role)?.permissions ?? [],
+                                    ).map((permission) => (
+                                        <Tag key={permission} mono title={permissionWords(permission)}>
+                                            {permission}
+                                        </Tag>
+                                    ))}
+                                </span>
+                            </li>
                         ))}
-                    </div>
-                ) : userOrgs.length === 0 ? (
-                    <div className="rounded-xl bg-muted/40 py-12 text-center">
-                        <p className="text-sm text-muted-foreground">User is not a member of any organizations</p>
-                    </div>
+                    </ul>
+                </PageSection>
+            )}
+
+            <PageSection
+                title="In organizations"
+                description="Their place on the team, and what the roles they hold there let them do. Only the organizations you are in too are listed."
+            >
+                {memberships.length === 0 ? (
+                    <Empty>
+                        <EmptyIcon>
+                            <Building2 />
+                        </EmptyIcon>
+                        <EmptyTitle>You share no organization with them</EmptyTitle>
+                        <EmptyDescription>
+                            They may belong to others. Add them to one of yours to give them access there.
+                        </EmptyDescription>
+                        <EmptyContent>{addButton}</EmptyContent>
+                    </Empty>
                 ) : (
-                    <div className="overflow-hidden rounded-xl border border-border/60">
-                        <Table>
-                            <TableHeader className="bg-muted/40">
-                                <TableRow className="border-border/60 hover:bg-transparent">
-                                    <TableHead className={TH_CLASS}>Organization</TableHead>
-                                    <TableHead className={TH_CLASS}>Role</TableHead>
-                                    <TableHead className={TH_CLASS}>Joined</TableHead>
-                                    <TableHead className={`${TH_CLASS} text-right`}>Actions</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
-                                {userOrgs.map((membership) => (
-                                    <TableRow
-                                        key={membership.organizationId}
-                                        className="border-border/60 transition-colors duration-normal hover:bg-muted/40"
-                                    >
-                                        <TableCell className="px-4 py-3">
-                                            <div className="flex items-center gap-2">
-                                                <Building2 className="h-4 w-4 text-muted-foreground" />
-                                                <span className="font-medium">{membership.organizationName}</span>
-                                            </div>
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3">
-                                            <Select
-                                                value={membership.role}
-                                                onValueChange={(value) =>
-                                                    handleRoleChange(membership.organizationId, value as MemberRole)
-                                                }
-                                                disabled={updateRoleMutation.isPending}
-                                            >
-                                                <SelectTrigger className="h-9 w-32">
-                                                    <Badge variant="outline" className={CHIP_CLASS}>
-                                                        {membership.role}
-                                                    </Badge>
-                                                </SelectTrigger>
-                                                <SelectContent>
-                                                    <SelectItem value="owner">
-                                                        <Badge variant="outline" className={CHIP_CLASS}>
-                                                            Owner
-                                                        </Badge>
-                                                    </SelectItem>
-                                                    <SelectItem value="admin">
-                                                        <Badge variant="outline" className={CHIP_CLASS}>
-                                                            Admin
-                                                        </Badge>
-                                                    </SelectItem>
-                                                    <SelectItem value="member">
-                                                        <Badge variant="outline" className={CHIP_CLASS}>
-                                                            Member
-                                                        </Badge>
-                                                    </SelectItem>
-                                                </SelectContent>
-                                            </Select>
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3 text-sm text-muted-foreground">
-                                            {formatJoinedDate(membership.joinedAt)}
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3 text-right">
-                                            <Button
-                                                variant="ghost"
-                                                size="icon"
-                                                className="text-muted-foreground hover:text-destructive"
-                                                onClick={() =>
-                                                    handleRemove(
-                                                        membership.id,
-                                                        membership.organizationId,
-                                                        membership.organizationName,
-                                                    )
-                                                }
-                                                disabled={removeMutation.isPending}
-                                            >
-                                                <Trash2 className="h-4 w-4" />
-                                            </Button>
-                                        </TableCell>
-                                    </TableRow>
-                                ))}
-                            </TableBody>
-                        </Table>
-                    </div>
+                    <ul className="flex flex-col divide-y rounded-xl border">
+                        {memberships.map((membership) => (
+                            <MembershipRow
+                                key={membership.organizationId}
+                                membership={membership}
+                                permissions={[
+                                    ...new Set(
+                                        membership.grantedRoles.flatMap(
+                                            (name) => roles.find((role) => role.name === name)?.permissions ?? [],
+                                        ),
+                                    ),
+                                ]}
+                                startOpen={memberships.length === 1}
+                                busy={updateRoleMutation.isPending || removeMutation.isPending}
+                                onRole={(role) => changeRole(membership, role)}
+                                onRemove={() => setRemoving(membership)}
+                            />
+                        ))}
+                    </ul>
                 )}
-            </section>
+            </PageSection>
+
+            <PageSection
+                split
+                title="Account"
+                description="They set their own time zone and language on their profile."
+            >
+                <DataList className="gap-y-3">
+                    <DataListItem>
+                        <DataListLabel>User ID</DataListLabel>
+                        <DataListValue className="flex items-center gap-1 font-mono text-[0.8125rem]">
+                            <span className="min-w-0 break-all">{user.id}</span>
+                            <CopyButton value={user.id} label="user ID" className="-my-1.5" />
+                        </DataListValue>
+                    </DataListItem>
+                    <DataListItem>
+                        <DataListLabel>Email address</DataListLabel>
+                        <DataListValue>{user.emailVerified ? 'Verified' : 'Not verified'}</DataListValue>
+                    </DataListItem>
+                    <DataListItem>
+                        <DataListLabel>Joined</DataListLabel>
+                        <DataListValue>
+                            <RelativeTime value={toMs(user.createdAt)} fallback="Unknown" />
+                        </DataListValue>
+                    </DataListItem>
+                    <DataListItem>
+                        <DataListLabel>Time zone</DataListLabel>
+                        <DataListValue>{user.timezone || 'Not set'}</DataListValue>
+                    </DataListItem>
+                    <DataListItem>
+                        <DataListLabel>Language</DataListLabel>
+                        <DataListValue>{user.locale || 'Not set'}</DataListValue>
+                    </DataListItem>
+                </DataList>
+            </PageSection>
+
+            <Sheet open={adding} onOpenChange={setAdding}>
+                <SheetContent>
+                    <SheetHeader>
+                        <SheetTitle>Add {name} to an organization</SheetTitle>
+                        <SheetDescription>
+                            They join the team right away. This sets who may manage the team, not what they can do in
+                            the app.
+                        </SheetDescription>
+                    </SheetHeader>
+                    <form onSubmit={add} className="flex flex-1 flex-col gap-6">
+                        <FieldGroup>
+                            <Field>
+                                <FieldTitle>Organization</FieldTitle>
+                                <OttaSelect
+                                    mode="single"
+                                    value={selectedOrg}
+                                    onChange={(value) => setSelectedOrg(value as OttaSelectItem | null)}
+                                    fetchCollection={async (query) =>
+                                        (await searchOrganizations(query)).filter(
+                                            (org) => !organizationIds.includes(String(org.id)),
+                                        )
+                                    }
+                                    placeholder="Choose an organization"
+                                    searchPlaceholder="Search by name"
+                                    loadingMessage="Searching"
+                                    emptyMessage="No other organization matches"
+                                    className="w-full"
+                                />
+                            </Field>
+                            <RoleChoice value={selectedRole} onChange={setSelectedRole} />
+                        </FieldGroup>
+                        {inviteMutation.isError && (
+                            <SheetError title="They were not added" reason={getErrorMessage(inviteMutation.error)} />
+                        )}
+                        <SheetFooter>
+                            <Button type="button" variant="ghost" onClick={() => setAdding(false)}>
+                                Cancel
+                            </Button>
+                            <Button type="submit" loading={inviteMutation.isPending} disabled={!selectedOrg}>
+                                Add to organization
+                            </Button>
+                        </SheetFooter>
+                    </form>
+                </SheetContent>
+            </Sheet>
 
             <ConfirmDialog
-                open={removeMembership !== null}
-                onOpenChange={(open) => !open && setRemoveMembership(null)}
-                title="Remove from Organization?"
-                description={`Remove this user from ${removeMembership?.orgName ?? 'the organization'}? They will lose access to all resources in this organization.`}
+                open={removing !== null}
+                onOpenChange={(open) => !open && setRemoving(null)}
+                title={`Remove ${name} from ${removing?.organizationName ?? 'the organization'}?`}
+                description="They lose access to everything in it right away. Their account stays."
                 tone="destructive"
                 secondaryActionText="Cancel"
-                primaryActionText={removeMutation.isPending ? 'Removing…' : 'Remove'}
-                onConfirm={handleConfirmRemove}
+                primaryActionText="Remove"
+                onConfirm={remove}
                 confirmProps={{ disabled: removeMutation.isPending }}
                 cancelProps={{ disabled: removeMutation.isPending }}
             />
         </div>
+    );
+}
+
+/** One organization: the role in it, and the permissions hanging from that role. */
+function MembershipRow({
+    membership,
+    permissions,
+    startOpen,
+    busy,
+    onRole,
+    onRemove,
+}: {
+    membership: Membership;
+    permissions: string[];
+    startOpen: boolean;
+    busy: boolean;
+    onRole: (role: MemberRole) => void;
+    onRemove: () => void;
+}) {
+    const [open, setOpen] = useState(startOpen);
+    const where = membership.organizationName ?? 'this organization';
+    const listId = `grants-${membership.organizationId}`;
+    return (
+        <li className="flex flex-col">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-4 py-3">
+                <div className="min-w-0 flex-1 basis-48">
+                    <Link
+                        to="/admin/access/organizations/$organizationId/members"
+                        params={{ organizationId: membership.organizationId }}
+                        className="link-line font-medium"
+                    >
+                        {membership.organizationName ?? <Skeleton className="h-4 w-40" />}
+                    </Link>
+                    <span className="block text-[0.8125rem] text-muted-foreground">
+                        Joined <RelativeTime value={membership.joinedAt} fallback="on an unknown date" />
+                        {membership.grantedRoles.length > 0
+                            ? `, holds the ${membership.grantedRoles.join(' and ')} role`
+                            : ', no permissions yet'}
+                    </span>
+                </div>
+                <div className="flex items-center gap-1">
+                    <NativeSelect
+                        aria-label={`Place on the team of ${where}`}
+                        value={membership.role}
+                        disabled={busy}
+                        onChange={(event) => onRole(event.target.value as MemberRole)}
+                        wrapperClassName="mr-1"
+                    >
+                        <NativeSelectOption value="owner">Owner</NativeSelectOption>
+                        <NativeSelectOption value="admin">Admin</NativeSelectOption>
+                        <NativeSelectOption value="member">Member</NativeSelectOption>
+                    </NativeSelect>
+                    <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-label={`Remove from ${where}`}
+                        disabled={busy}
+                        onClick={onRemove}
+                    >
+                        <Trash2 className="draw-line" />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="icon-sm"
+                        aria-expanded={open}
+                        aria-controls={listId}
+                        aria-label={`What they can do in ${where}`}
+                        onClick={() => setOpen((value) => !value)}
+                    >
+                        <ChevronDown
+                            className={cn('transition duration-normal ease-theme', open && 'rotate-180')}
+                            aria-hidden="true"
+                        />
+                    </Button>
+                </div>
+            </div>
+            <div
+                id={listId}
+                inert={!open}
+                className={cn(
+                    'grid transition-[grid-template-rows] duration-slow ease-theme',
+                    open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]',
+                )}
+            >
+                <div className="min-h-0 overflow-hidden">
+                    {permissions.length === 0 ? (
+                        <p className="max-w-prose px-4 pb-4 text-sm text-muted-foreground">
+                            They can sign in to it and see their own things. Everything that asks for a permission is
+                            refused until someone grants them a role.
+                        </p>
+                    ) : (
+                        // The permissions hang from the role on one thread
+                        <ul className="mx-4 mb-4 grid gap-x-8 border-l border-input sm:grid-cols-2">
+                            {sortPermissions(permissions).map((permission) => (
+                                <li
+                                    key={permission}
+                                    className="relative flex items-baseline justify-between gap-3 py-1.5 pl-5 text-sm before:absolute before:left-0 before:top-1/2 before:h-px before:w-3 before:bg-input sm:even:before:hidden"
+                                >
+                                    <span>{permissionWords(permission)}</span>
+                                    <code className="shrink-0 font-mono text-xs text-muted-foreground">
+                                        {permission}
+                                    </code>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+            </div>
+        </li>
     );
 }

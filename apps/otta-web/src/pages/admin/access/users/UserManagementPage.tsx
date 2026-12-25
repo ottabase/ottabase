@@ -1,36 +1,33 @@
-/**
- * User Management Page (Admin)
- *
- * System-wide user management for admins
- */
-
+import { PersonAvatar, personName } from '@/components/Person';
+import { ApiErrorDisplay } from '@/components/ErrorBoundary';
+import { RelativeTime } from '@/components/RelativeTime';
 import { useApiQuery } from '@ottabase/ottaorm/client';
 import {
-    Avatar,
-    AvatarFallback,
-    AvatarImage,
-    Badge,
-    Button,
-    Input,
+    CopyButton,
+    Empty,
+    EmptyDescription,
+    EmptyIcon,
+    EmptyTitle,
+    PageHeader,
+    Pager,
+    SearchField,
+    SkeletonRows,
+    StatusChip,
     Table,
     TableBody,
     TableCell,
     TableHead,
     TableHeader,
     TableRow,
+    Tag,
     useDebouncedCallback,
 } from '@ottabase/ui';
 import type { PaginatedResponse } from '@ottabase/utils/pagination';
-import { Link } from '@tanstack/react-router';
-import { ArrowLeft, Calendar, ChevronLeft, ChevronRight, Mail, Search, Shield } from 'lucide-react';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { UserRound } from 'lucide-react';
 import { useMemo, useState } from 'react';
 
 const PER_PAGE = 25;
-
-const CHIP_CLASS =
-    'rounded-full border-transparent bg-background text-[0.6875rem] font-medium text-muted-foreground ring-1 ring-border';
-const TH_CLASS = 'px-4 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground';
-const MICRO_LABEL_CLASS = 'text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground';
 
 interface User {
     id: string;
@@ -39,196 +36,161 @@ interface User {
     emailVerified: string | null;
     image: string | null;
     createdAt: string;
-    role?: 'admin' | 'user';
+    /** Roles held over the whole platform. Most people have none; a role in an organization is not among them. */
+    systemRoles: string[];
+    platformAdmin: boolean;
 }
 
+/** /admin/access/users: everyone with an account, searched on the server. A row opens what the person can do. */
 export function UserManagementPage() {
+    const navigate = useNavigate();
     const [searchTerm, setSearchTerm] = useState('');
-    const [debouncedSearch, setDebouncedSearch] = useState('');
-    const [currentPage, setCurrentPage] = useState(1);
-    // Debounce search to avoid hammering the API on every keystroke.
+    const [search, setSearch] = useState('');
+    const [page, setPage] = useState(1);
+    // Debounced, so the API is not asked on every keystroke
     const applySearch = useDebouncedCallback((term: string) => {
-        setDebouncedSearch(term);
-        setCurrentPage(1); // Reset to first page on new search
+        setSearch(term.trim());
+        setPage(1);
     }, 300);
 
     const queryParams = useMemo(() => {
         const params = new URLSearchParams();
-        params.set('page', String(currentPage));
+        params.set('page', String(page));
         params.set('per_page', String(PER_PAGE));
-        if (debouncedSearch) params.set('search', debouncedSearch);
+        if (search) params.set('search', search);
         return params.toString();
-    }, [currentPage, debouncedSearch]);
+    }, [page, search]);
 
-    const { data: response, isLoading } = useApiQuery<PaginatedResponse<User>>({
+    const {
+        data: response,
+        isLoading,
+        error,
+        refetch,
+    } = useApiQuery<PaginatedResponse<User>>({
         entity: 'users',
         queryKey: ['admin-users', queryParams],
         endpoint: `/api/admin/users?${queryParams}`,
-        queryOptions: { staleTime: 2 * 60 * 1000 },
+        // The last page stays on screen while the next one loads: no flash under someone who is typing
+        queryOptions: {
+            staleTime: 2 * 60 * 1000,
+            placeholderData: (previous) => previous,
+            meta: { errorPresentation: 'inline' },
+        },
     });
 
     const users = response?.data ?? [];
     const pagination = response?.pagination;
-
-    const getUserInitials = (user: User) => {
-        if (user.name) {
-            return user.name
-                .split(' ')
-                .filter((n) => n.length > 0)
-                .map((n) => n[0])
-                .join('')
-                .toUpperCase();
-        }
-        return user.email?.[0]?.toUpperCase() || '?';
-    };
-
-    const pageStart = pagination ? (pagination.page - 1) * pagination.perPage + 1 : 0;
-    const pageEnd = pagination ? Math.min(pagination.page * pagination.perPage, pagination.total) : 0;
+    const open = (user: User) =>
+        void navigate({ to: '/admin/access/users/$userId/rbac', params: { userId: user.id } as never });
 
     return (
-        <div className="space-y-8">
-            {/* Header */}
-            <div className="space-y-4">
-                <Button asChild variant="ghost" size="sm" className="-ml-2 w-fit gap-1.5 text-muted-foreground">
-                    <Link to="/admin">
-                        <ArrowLeft className="h-4 w-4" />
-                        Back to Admin
-                    </Link>
-                </Button>
+        <div className="flex flex-col gap-8">
+            <PageHeader
+                title="Users"
+                description="Everyone with an account. Open one to see what they can do and where it comes from."
+            />
 
-                <div className="space-y-1.5">
-                    <h1 className="text-2xl font-semibold tracking-[-0.015em]">User Management</h1>
-                    <p className="max-w-3xl text-muted-foreground">View and manage all users across the system</p>
-                </div>
-            </div>
-
-            {/* Stats */}
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                <div className="rounded-xl bg-muted/40 p-5">
-                    <p className={MICRO_LABEL_CLASS}>Total Users</p>
-                    <p className="mt-2 text-2xl font-semibold">{pagination?.total ?? '—'}</p>
-                </div>
-            </div>
-
-            {/* Users Table */}
-            <section className="space-y-4">
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <h2 className="text-[0.9375rem] font-semibold">All Users</h2>
-                    <div className="relative w-full sm:w-64">
-                        <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                        <Input
-                            placeholder="Search users..."
-                            value={searchTerm}
-                            onChange={(e) => {
-                                setSearchTerm(e.target.value);
-                                applySearch(e.target.value);
-                            }}
-                            className="h-9 pl-10"
-                        />
-                    </div>
+            <div className="flex flex-col gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <SearchField
+                        label="Search by name or email"
+                        value={searchTerm}
+                        onChange={(value) => {
+                            setSearchTerm(value);
+                            applySearch(value);
+                        }}
+                    />
+                    {pagination && (
+                        <span className="text-sm tabular-nums text-muted-foreground" aria-live="polite">
+                            {pagination.total.toLocaleString()} {pagination.total === 1 ? 'person' : 'people'}
+                            {search && ' found'}
+                        </span>
+                    )}
                 </div>
 
-                {isLoading ? (
-                    <div className="space-y-3" aria-busy="true">
-                        <span className="sr-only">Loading users…</span>
-                        {Array.from({ length: 5 }, (_, index) => (
-                            <div key={index} className="h-12 animate-pulse rounded-xl bg-muted/40" />
-                        ))}
-                    </div>
+                {error ? (
+                    <ApiErrorDisplay what="The users" error={error} onRetry={() => refetch()} />
+                ) : isLoading ? (
+                    <SkeletonRows label="Loading users" rows={8} />
                 ) : users.length === 0 ? (
-                    <div className="rounded-xl bg-muted/40 py-12 text-center">
-                        <p className="text-sm text-muted-foreground">No users found matching your search</p>
-                    </div>
+                    <Empty>
+                        <EmptyIcon>
+                            <UserRound />
+                        </EmptyIcon>
+                        <EmptyTitle>{search ? `Nobody matches "${search}"` : 'Nobody has signed up yet'}</EmptyTitle>
+                        <EmptyDescription>
+                            {search
+                                ? 'Names and email addresses are searched. Try part of either.'
+                                : 'People show up here as soon as they create an account.'}
+                        </EmptyDescription>
+                    </Empty>
                 ) : (
-                    <div className="overflow-hidden rounded-xl border border-border/60">
+                    <div className="overflow-hidden rounded-xl border">
                         <Table>
-                            <TableHeader className="bg-muted/40">
-                                <TableRow className="border-border/60 hover:bg-transparent">
-                                    <TableHead className={TH_CLASS}>User</TableHead>
-                                    <TableHead className={TH_CLASS}>Email</TableHead>
-                                    <TableHead className={TH_CLASS}>Role</TableHead>
-                                    <TableHead className={TH_CLASS}>Status</TableHead>
-                                    <TableHead className={TH_CLASS}>Joined</TableHead>
-                                    <TableHead className={`${TH_CLASS} text-right`}>Actions</TableHead>
+                            <TableHeader>
+                                <TableRow>
+                                    <TableHead>Person</TableHead>
+                                    <TableHead className="max-sm:hidden">Email address</TableHead>
+                                    <TableHead className="max-lg:hidden">Joined</TableHead>
+                                    <TableHead className="max-lg:hidden">User ID</TableHead>
                                 </TableRow>
                             </TableHeader>
                             <TableBody>
                                 {users.map((user) => (
-                                    <TableRow
-                                        key={user.id}
-                                        className="border-border/60 transition-colors duration-normal hover:bg-muted/40"
-                                    >
-                                        <TableCell className="px-4 py-3">
+                                    <TableRow key={user.id} interactive onClick={() => open(user)}>
+                                        <TableCell className="max-w-[24rem] py-2.5 max-sm:max-w-[calc(100vw-4rem)]">
                                             <div className="flex items-center gap-3">
-                                                <Avatar className="h-8 w-8 ring-1 ring-border">
-                                                    <AvatarImage src={user.image || undefined} />
-                                                    <AvatarFallback>{getUserInitials(user)}</AvatarFallback>
-                                                </Avatar>
-                                                <div>
-                                                    <div className="font-medium">{user.name || 'No name'}</div>
-                                                    <code className="font-mono text-xs text-muted-foreground">
-                                                        {user.id}
-                                                    </code>
+                                                <PersonAvatar person={user} />
+                                                <div className="min-w-0">
+                                                    {/* The name is the row's link, for the keyboard and a new tab */}
+                                                    <span className="flex min-w-0 items-center gap-2">
+                                                        <Link
+                                                            to="/admin/access/users/$userId/rbac"
+                                                            params={{ userId: user.id }}
+                                                            onClick={(event) => event.stopPropagation()}
+                                                            className="truncate rounded-sm font-medium"
+                                                        >
+                                                            {personName(user)}
+                                                        </Link>
+                                                        {user.platformAdmin ? (
+                                                            <Tag className="shrink-0">Platform admin</Tag>
+                                                        ) : (
+                                                            user.systemRoles?.map((role) => (
+                                                                <Tag key={role} mono className="shrink-0">
+                                                                    {role}
+                                                                </Tag>
+                                                            ))
+                                                        )}
+                                                    </span>
+                                                    <span className="block truncate text-[0.8125rem] text-muted-foreground">
+                                                        {user.name ? user.email : 'No name given'}
+                                                    </span>
+                                                    {!user.emailVerified && (
+                                                        <StatusChip tone="amber" className="mt-1.5 sm:hidden">
+                                                            Not verified
+                                                        </StatusChip>
+                                                    )}
                                                 </div>
                                             </div>
                                         </TableCell>
-                                        <TableCell className="px-4 py-3">
-                                            <div className="flex items-center gap-2">
-                                                <Mail className="h-4 w-4 text-muted-foreground" />
-                                                {user.email || 'No email'}
-                                            </div>
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3">
-                                            {user.role === 'admin' ? (
-                                                <Badge variant="outline" className={`gap-1 ${CHIP_CLASS}`}>
-                                                    <Shield className="h-3 w-3" />
-                                                    Admin
-                                                </Badge>
-                                            ) : (
-                                                <Badge variant="outline" className={CHIP_CLASS}>
-                                                    User
-                                                </Badge>
-                                            )}
-                                        </TableCell>
-                                        <TableCell className="px-4 py-3">
+                                        <TableCell className="max-sm:hidden">
                                             {user.emailVerified ? (
-                                                <Badge variant="outline" className={`gap-1.5 ${CHIP_CLASS}`}>
-                                                    <span
-                                                        className="h-1.5 w-1.5 rounded-full bg-success"
-                                                        aria-hidden="true"
-                                                    />
-                                                    Verified
-                                                </Badge>
+                                                <span className="text-muted-foreground">Verified</span>
                                             ) : (
-                                                <Badge variant="outline" className={`gap-1.5 ${CHIP_CLASS}`}>
-                                                    <span
-                                                        className="h-1.5 w-1.5 rounded-full bg-warning"
-                                                        aria-hidden="true"
-                                                    />
-                                                    Pending
-                                                </Badge>
+                                                <StatusChip tone="amber">Not verified</StatusChip>
                                             )}
                                         </TableCell>
-                                        <TableCell className="px-4 py-3">
-                                            <div className="flex items-center gap-2 text-[0.6875rem] font-medium uppercase tracking-wide text-muted-foreground">
-                                                <Calendar className="h-4 w-4" />
-                                                {new Date(user.createdAt).toLocaleDateString()}
-                                            </div>
+                                        <TableCell className="text-muted-foreground max-lg:hidden">
+                                            <RelativeTime value={user.createdAt} fallback="Unknown" />
                                         </TableCell>
-                                        <TableCell className="px-4 py-3 text-right">
-                                            <Button
-                                                variant="ghost"
-                                                size="sm"
-                                                className="text-muted-foreground hover:text-foreground"
-                                                asChild
-                                            >
-                                                <Link
-                                                    to="/admin/access/users/$userId/rbac"
-                                                    params={{ userId: user.id }}
-                                                >
-                                                    View
-                                                </Link>
-                                            </Button>
+                                        <TableCell
+                                            className="max-lg:hidden"
+                                            onClick={(event) => event.stopPropagation()}
+                                        >
+                                            <span className="inline-flex items-center gap-1 font-mono text-xs text-muted-foreground">
+                                                <span title={user.id}>{user.id.slice(0, 8)}</span>
+                                                <CopyButton value={user.id} label={`the ID of ${personName(user)}`} />
+                                            </span>
                                         </TableCell>
                                     </TableRow>
                                 ))}
@@ -236,41 +198,17 @@ export function UserManagementPage() {
                         </Table>
                     </div>
                 )}
-            </section>
 
-            {/* Pagination Controls */}
-            {!isLoading && pagination && pagination.total > PER_PAGE && (
-                <div className="flex items-center justify-between">
-                    <p className={MICRO_LABEL_CLASS}>
-                        Showing {pageStart}–{pageEnd} of {pagination.total} users
-                    </p>
-                    <div className="flex items-center gap-2">
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-muted-foreground"
-                            onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                            disabled={pagination.page <= 1}
-                        >
-                            <ChevronLeft className="h-4 w-4 mr-1" />
-                            Prev
-                        </Button>
-                        <span className={MICRO_LABEL_CLASS}>
-                            Page {pagination.page} of {pagination.totalPages}
-                        </span>
-                        <Button
-                            variant="ghost"
-                            size="sm"
-                            className="text-muted-foreground"
-                            onClick={() => setCurrentPage((p) => p + 1)}
-                            disabled={pagination.page >= pagination.totalPages}
-                        >
-                            Next
-                            <ChevronRight className="h-4 w-4 ml-1" />
-                        </Button>
-                    </div>
-                </div>
-            )}
+                {pagination && (
+                    <Pager
+                        page={pagination.page}
+                        totalPages={pagination.totalPages}
+                        total={pagination.total}
+                        noun="people"
+                        onPage={setPage}
+                    />
+                )}
+            </div>
         </div>
     );
 }

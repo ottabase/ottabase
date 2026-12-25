@@ -1,243 +1,149 @@
-/**
- * Organization Registration Page
- *
- * First-time org creation for new users
- * Minimal, GitHub-like UI with dark mode support
- */
-
 import { useCreateOrganization } from '@/hooks/useRBAC';
-import { useRBACToast } from '@/hooks/useToast';
+import { getErrorMessage } from '@/lib/api';
+import { isPlatformAdmin, useSession } from '@/lib/auth';
 import { slugFromName } from '@/lib/slug';
 import { organizationIdAtom } from '@/ottabase/state/appState';
 import type { OrganizationPlan } from '@/types/rbac';
 import {
+    Alert,
+    AlertDescription,
+    AlertTitle,
     Button,
-    Card,
-    CardContent,
-    CardDescription,
-    CardFooter,
-    CardHeader,
-    CardTitle,
+    Field,
+    FieldDescription,
+    FieldError,
+    FieldGroup,
+    FieldLabel,
     Input,
-    Label,
-    Select,
-    SelectContent,
-    SelectItem,
-    SelectTrigger,
-    SelectValue,
+    PageHeader,
+    PageSection,
     setStorageValue,
+    toast,
 } from '@ottabase/ui';
-import { useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate } from '@tanstack/react-router';
 import { useSetAtom } from 'jotai';
-import { Building2, Loader2 } from 'lucide-react';
 import { useState } from 'react';
+import { ChoiceField, SHORT_CHOICES } from '../RoleChoice';
+import { nameProblem, PLANS, slugProblem } from './components/organization-words';
 
 const CURRENT_ORG_KEY = 'ottabase.current-org-id';
 
-interface OrganizationRegistrationFormData {
-    name: string;
-    slug: string;
-    plan: OrganizationPlan;
-    status: 'active';
-}
-
+/**
+ * /admin/access/organizations/new: the one form that creates an organization. The slug writes itself from the name until
+ * someone types one. The plan is a platform admin's to set: the server drops it from anyone else's request, so anyone
+ * else is not asked.
+ */
 export function OrganizationRegistrationPage() {
     const navigate = useNavigate();
-    const toast = useRBACToast();
+    const { user } = useSession();
     const createMutation = useCreateOrganization();
     const setOrganizationId = useSetAtom(organizationIdAtom);
+    const [name, setName] = useState('');
+    const [ownSlug, setOwnSlug] = useState<string | null>(null);
+    const [plan, setPlan] = useState<OrganizationPlan>('free');
+    const [tried, setTried] = useState(false);
 
-    const [formData, setFormData] = useState<OrganizationRegistrationFormData>({
-        name: '',
-        slug: '',
-        plan: 'free',
-        status: 'active',
-    });
+    const slug = ownSlug ?? slugFromName(name);
+    const nameError = tried ? nameProblem(name) : null;
+    const slugError = tried || ownSlug ? slugProblem(slug) : null;
+    const sending = createMutation.isPending;
 
-    const [errors, setErrors] = useState<Record<string, string>>({});
-
-    const handleTextChange = (field: 'name' | 'slug', value: string) => {
-        setFormData((prev) => ({ ...prev, [field]: value }));
-
-        // Clear error
-        if (errors[field]) {
-            setErrors((prev) => {
-                const next = { ...prev };
-                delete next[field];
-                return next;
-            });
-        }
-    };
-
-    const handleNameBlur = () => {
-        setFormData((prev) => {
-            if (prev.slug.trim()) return prev;
-            return { ...prev, slug: slugFromName(prev.name) };
-        });
-    };
-
-    const applyCurrentOrganization = (orgId: string) => {
-        setOrganizationId(orgId);
-        setStorageValue(CURRENT_ORG_KEY, orgId);
-    };
-
-    const validate = (): boolean => {
-        const newErrors: Record<string, string> = {};
-
-        if (!formData.name.trim()) {
-            newErrors.name = 'Organization name is required';
-        } else if (formData.name.length < 2) {
-            newErrors.name = 'Name must be at least 2 characters';
-        }
-
-        if (!formData.slug.trim()) {
-            newErrors.slug = 'Slug is required';
-        } else if (!/^[a-z0-9-]+$/.test(formData.slug)) {
-            newErrors.slug = 'Slug can only contain lowercase letters, numbers, and hyphens';
-        } else if (formData.slug.length < 2) {
-            newErrors.slug = 'Slug must be at least 2 characters';
-        }
-
-        setErrors(newErrors);
-        return Object.keys(newErrors).length === 0;
-    };
-
-    const handleSubmit = async (e: React.FormEvent) => {
-        e.preventDefault();
-
-        if (!validate()) return;
-
-        createMutation.mutate(formData, {
-            onSuccess: (org) => {
-                toast.rbac.organizationCreated();
-                if (org?.id) {
-                    applyCurrentOrganization(org.id);
-                    navigate({ to: `/admin/access/organizations/${org.id}/members` });
-                    return;
-                }
-
-                toast.warning('Organization created', 'Could not resolve organization id for redirect.');
-                navigate({ to: '/admin/access/organizations' });
+    const submit = (event: React.FormEvent) => {
+        event.preventDefault();
+        setTried(true);
+        if (nameProblem(name) || slugProblem(slug)) return;
+        createMutation.mutate(
+            { name: name.trim(), slug, plan, status: 'active' },
+            {
+                onSuccess: (org) => {
+                    toast.success(`${org.name} is ready`, { description: 'You are its owner. Invite the others.' });
+                    setOrganizationId(org.id);
+                    setStorageValue(CURRENT_ORG_KEY, org.id);
+                    void navigate({ to: `/admin/access/organizations/${org.id}/members` as never });
+                },
             },
-            onError: (error) => {
-                toast.error('Failed to create organization', error instanceof Error ? error.message : 'Unknown error');
-            },
-        });
+        );
     };
 
     return (
-        <div className="min-h-screen flex items-center justify-center p-4 bg-background">
-            <Card className="w-full max-w-md">
-                <CardHeader className="text-center space-y-2">
-                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg bg-background text-muted-foreground ring-1 ring-border">
-                        <Building2 className="h-5 w-5" />
-                    </div>
-                    <CardTitle className="text-2xl font-bold tracking-tight">Create Organization</CardTitle>
-                    <CardDescription>Set up your organization to get started</CardDescription>
-                </CardHeader>
+        <form onSubmit={submit} noValidate className="flex max-w-3xl flex-col gap-8">
+            <PageHeader
+                title="New organization"
+                description="A tenant of its own, with you as its first owner. You can change all of this later."
+            />
 
-                <form onSubmit={handleSubmit}>
-                    <CardContent className="space-y-4">
-                        {/* Organization Name */}
-                        <div className="space-y-2">
-                            <Label htmlFor="name">
-                                Organization Name
-                                <span className="text-destructive ml-1">*</span>
-                            </Label>
-                            <Input
-                                id="name"
-                                placeholder="Acme Inc"
-                                value={formData.name}
-                                onChange={(e) => handleTextChange('name', e.target.value)}
-                                onBlur={handleNameBlur}
-                                disabled={createMutation.isPending}
-                                className={errors.name ? 'border-destructive' : ''}
-                            />
-                            {errors.name && <p className="text-sm text-destructive">{errors.name}</p>}
-                        </div>
+            <PageSection split title="Identity" description="The name people see, and a short one for everything else.">
+                <FieldGroup>
+                    <Field data-invalid={nameError ? true : undefined}>
+                        <FieldLabel htmlFor="organization-name">Name</FieldLabel>
+                        <Input
+                            id="organization-name"
+                            autoFocus
+                            autoComplete="organization"
+                            placeholder="Acme Studio"
+                            maxLength={100}
+                            value={name}
+                            disabled={sending}
+                            aria-invalid={nameError ? true : undefined}
+                            onChange={(event) => setName(event.target.value)}
+                        />
+                        {nameError && <FieldError>{nameError}</FieldError>}
+                    </Field>
+                    <Field data-invalid={slugError ? true : undefined}>
+                        <FieldLabel htmlFor="organization-slug">Slug</FieldLabel>
+                        <Input
+                            id="organization-slug"
+                            className="font-mono"
+                            placeholder="acme-studio"
+                            maxLength={100}
+                            spellCheck={false}
+                            value={slug}
+                            disabled={sending}
+                            aria-invalid={slugError ? true : undefined}
+                            onChange={(event) => setOwnSlug(event.target.value || null)}
+                        />
+                        {slugError ? (
+                            <FieldError>{slugError}</FieldError>
+                        ) : (
+                            <FieldDescription>
+                                {ownSlug === null
+                                    ? 'Written from the name as you type. No two organizations share one.'
+                                    : 'Yours. Clear it to follow the name again.'}
+                            </FieldDescription>
+                        )}
+                    </Field>
+                </FieldGroup>
+            </PageSection>
 
-                        {/* Slug */}
-                        <div className="space-y-2">
-                            <Label htmlFor="slug">
-                                URL Slug
-                                <span className="text-destructive ml-1">*</span>
-                            </Label>
-                            <Input
-                                id="slug"
-                                placeholder="acme-inc"
-                                value={formData.slug}
-                                onChange={(e) => handleTextChange('slug', e.target.value)}
-                                disabled={createMutation.isPending}
-                                className={errors.slug ? 'border-destructive' : ''}
-                            />
-                            {formData.slug && !errors.slug && (
-                                <p className="text-sm text-muted-foreground">
-                                    Your organization URL: /org/{formData.slug}
-                                </p>
-                            )}
-                            {errors.slug && <p className="text-sm text-destructive">{errors.slug}</p>}
-                        </div>
+            {isPlatformAdmin(user) && (
+                <PageSection split title="Plan" description="A label your app can read. It limits nothing by itself.">
+                    <ChoiceField
+                        legend="Plan"
+                        hideLegend
+                        choices={PLANS}
+                        value={plan}
+                        onChange={setPlan}
+                        disabled={sending}
+                        className={SHORT_CHOICES}
+                    />
+                </PageSection>
+            )}
 
-                        {/* Plan */}
-                        <div className="space-y-2">
-                            <Label htmlFor="plan">Plan</Label>
-                            <Select
-                                value={formData.plan}
-                                onValueChange={(plan: OrganizationPlan) =>
-                                    setFormData((previous) => ({ ...previous, plan }))
-                                }
-                                disabled={createMutation.isPending}
-                            >
-                                <SelectTrigger id="plan">
-                                    <SelectValue />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="free">
-                                        <div className="flex items-center gap-2">
-                                            <span>Free</span>
-                                            <span className="text-xs text-muted-foreground">Up to 3 users</span>
-                                        </div>
-                                    </SelectItem>
-                                    <SelectItem value="pro">
-                                        <div className="flex items-center gap-2">
-                                            <span>Pro</span>
-                                            <span className="text-xs text-muted-foreground">Up to 50 users</span>
-                                        </div>
-                                    </SelectItem>
-                                    <SelectItem value="enterprise">
-                                        <div className="flex items-center gap-2">
-                                            <span>Enterprise</span>
-                                            <span className="text-xs text-muted-foreground">Unlimited</span>
-                                        </div>
-                                    </SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-                    </CardContent>
+            {createMutation.isError && (
+                <Alert variant="destructive">
+                    <AlertTitle>The organization was not created</AlertTitle>
+                    <AlertDescription>{getErrorMessage(createMutation.error)}</AlertDescription>
+                </Alert>
+            )}
 
-                    <CardFooter className="flex flex-col gap-2">
-                        <Button type="submit" className="w-full" disabled={createMutation.isPending}>
-                            {createMutation.isPending ? (
-                                <>
-                                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                                    Creating...
-                                </>
-                            ) : (
-                                'Create Organization'
-                            )}
-                        </Button>
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            className="w-full"
-                            onClick={() => navigate({ to: '/admin/access/organizations' })}
-                            disabled={createMutation.isPending}
-                        >
-                            Cancel
-                        </Button>
-                    </CardFooter>
-                </form>
-            </Card>
-        </div>
+            <div className="flex justify-end gap-2 border-t pt-5">
+                <Button type="button" variant="ghost" asChild>
+                    <Link to="/admin/access/organizations">Cancel</Link>
+                </Button>
+                <Button type="submit" loading={sending}>
+                    Create organization
+                </Button>
+            </div>
+        </form>
     );
 }
