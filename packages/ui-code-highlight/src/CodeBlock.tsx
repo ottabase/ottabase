@@ -137,7 +137,11 @@ function CodeBlockInner({
 
     const preStyle: React.CSSProperties = useMemo(() => {
         const s: React.CSSProperties = {};
-        if (wrapLongLines) s.whiteSpace = 'pre-wrap';
+        if (wrapLongLines) {
+            s.whiteSpace = 'pre-wrap';
+            // A token or an address is one word: without this its end is cut off
+            s.overflowWrap = 'anywhere';
+        }
         if (tabSize) s.tabSize = tabSize;
         if (maxHeight) s.maxHeight = maxHeight;
         return s;

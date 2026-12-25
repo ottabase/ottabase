@@ -86,7 +86,7 @@ export const STATUS_LANGUAGE = {
         trial: entry('blue', 'Trial', Clock),
         active: entry('green', 'Active', BadgeCheck),
         canceled: entry('amber', 'Canceled', Clock),
-        expired: entry('red', 'Expired', CircleX),
+        expired: entry('smoke', 'Expired', CircleX),
     },
 } as const satisfies Record<string, Record<string, StatusEntry>>;
 
