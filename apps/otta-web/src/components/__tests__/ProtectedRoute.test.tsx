@@ -23,16 +23,12 @@ vi.mock('@/lib/auth', () => ({
 vi.mock('@/lib/auth-redirect', () => ({ rememberReturnPath }));
 
 vi.mock('@tanstack/react-router', () => ({
+    Link: ({ to, children }: { to: string; children: React.ReactNode }) => <a href={to}>{children}</a>,
     useNavigate: () => navigate,
     Navigate: ({ to }: { to: string }) => <span>navigate to {to}</span>,
 }));
 
-vi.mock('@ottabase/ui', () => ({
-    Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-        <button {...props}>{children}</button>
-    ),
-    Spinner: () => <span>spinner</span>,
-}));
+vi.mock('@/components/SEOHead', () => ({ usePageTitle: vi.fn() }));
 
 import { ProtectedRoute } from '../ProtectedRoute';
 
@@ -54,7 +50,7 @@ describe('ProtectedRoute', () => {
             </ProtectedRoute>,
         );
 
-        expect(screen.getByText('Checking authentication...')).toBeTruthy();
+        expect(screen.getByRole('status', { name: 'Loading' })).toBeTruthy();
         expect(navigate).not.toHaveBeenCalled();
 
         session.isInitialized = true;
@@ -79,7 +75,7 @@ describe('ProtectedRoute', () => {
             </ProtectedRoute>,
         );
 
-        expect(screen.getByText('Unable to verify your session')).toBeTruthy();
+        expect(screen.getByRole('heading', { name: 'No answer' })).toBeTruthy();
         expect(navigate).not.toHaveBeenCalled();
     });
 
@@ -113,5 +109,21 @@ describe('ProtectedRoute', () => {
         );
 
         expect(screen.getByText('Security page')).toBeTruthy();
+    });
+
+    it('says who a closed page is for, and which account is asking', () => {
+        session.isInitialized = true;
+        session.user = { ...session.user, permissions: [] };
+
+        render(
+            <ProtectedRoute requiredPermissions={['org:admin']}>
+                <div>Admin content</div>
+            </ProtectedRoute>,
+        );
+
+        expect(screen.queryByText('Admin content')).toBeNull();
+        expect(screen.getByRole('heading', { name: 'This page is not open to you' })).toBeTruthy();
+        expect(screen.getByText('owner@example.com')).toBeTruthy();
+        expect(screen.getByRole('link', { name: 'Back home' }).getAttribute('href')).toBe('/');
     });
 });

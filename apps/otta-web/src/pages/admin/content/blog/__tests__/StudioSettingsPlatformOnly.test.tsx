@@ -48,11 +48,11 @@ describe('Studio settings in platform-blog mode, for a workspace owner who is no
 
     it('does not open /studio/settings for them', async () => {
         renderStudio(['/studio/settings'], '/studio/settings');
-        // Wait until the route has decided: either the privilege fallback or the settings page.
+        // Wait until the route has decided: either the page that turns them away or the settings page.
         await waitFor(
             () =>
                 expect(
-                    screen.queryByText(/missing privilege/i) ??
+                    screen.queryByRole('heading', { name: /only for the blog’s admins/i }) ??
                         screen.queryByRole('heading', { name: 'Blog settings' }),
                 ).not.toBeNull(),
             { timeout: 8000 },
@@ -76,7 +76,7 @@ describe('Studio settings in platform-blog mode, for a workspace owner who is no
             timeout: 8000,
         });
         expect(nav).toHaveTextContent('Posts');
-        // The page this tab opens (/admin/content/blog/settings) refuses them with "Missing privilege".
+        // The page this tab opens (/admin/content/blog/settings) turns them away.
         expect(screen.queryByRole('link', { name: /settings/i })).toBeNull();
     }, 30_000);
 });

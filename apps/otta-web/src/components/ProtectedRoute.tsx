@@ -1,9 +1,12 @@
 import { isPlatformAdmin, useSession } from '@/lib/auth';
 import { rememberReturnPath } from '@/lib/auth-redirect';
-import { Button, Spinner } from '@ottabase/ui';
+import { Button } from '@ottabase/ui';
 import { hasGrantedPermission } from '@ottabase/utils/permissions';
 import { Navigate, useNavigate } from '@tanstack/react-router';
 import { type ReactNode, useEffect, useRef } from 'react';
+import { NoAccessPage } from './NoAccessPage';
+import { NOTICE_ALONE, PageNotice } from './PageNotice';
+import { RouteLoadingFallback } from './RouteLoadingFallback';
 
 interface ProtectedRouteProps {
     children: ReactNode;
@@ -49,28 +52,21 @@ export function ProtectedRoute({
 
     // Waiting for the root bootstrap prevents a cookie-only first visit from redirecting
     // before the backend has confirmed its session.
-    if (!isInitialized) {
-        return (
-            <div className="flex min-h-[50vh] items-center justify-center">
-                <div className="text-center space-y-4">
-                    <Spinner className="h-8 w-8 mx-auto" />
-                    <p className="text-sm text-muted-foreground">Checking authentication...</p>
-                </div>
-            </div>
-        );
-    }
+    if (!isInitialized) return <RouteLoadingFallback />;
 
     if (sessionError) {
         return (
-            <div className="flex min-h-[50vh] items-center justify-center">
-                <div className="space-y-3 text-center">
-                    <p className="text-sm font-medium">Unable to verify your session</p>
-                    <p className="text-sm text-muted-foreground">Check your connection and try again.</p>
-                    <Button variant="outline" disabled={isLoading} onClick={() => void refreshSession()}>
-                        {isLoading ? 'Checking...' : 'Try again'}
-                    </Button>
-                </div>
-            </div>
+            <PageNotice
+                role="alert"
+                drawing="silent"
+                title="No answer"
+                text="We could not check that it is you. You may be offline, or the app is starting again."
+                className={NOTICE_ALONE}
+            >
+                <Button loading={isLoading} onClick={() => void refreshSession()}>
+                    Try again
+                </Button>
+            </PageNotice>
         );
     }
 
@@ -90,14 +86,7 @@ export function ProtectedRoute({
 
     const authorized = hasRequiredRoles && hasRequiredPermissions && (!requirePlatformAdmin || isPlatformAdmin(user));
 
-    if (!authorized) {
-        if (fallback) return <>{fallback}</>;
-        return (
-            <div className="flex min-h-[50vh] items-center justify-center text-sm text-muted-foreground">
-                Access denied
-            </div>
-        );
-    }
+    if (!authorized) return <>{fallback ?? <NoAccessPage />}</>;
 
     return <>{children}</>;
 }

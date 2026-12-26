@@ -1,6 +1,7 @@
 import { AppCommands } from '@/components/CommandPalette';
 import { DemoBanner } from '@/components/DemoBanner'; // otta:only demo
 import { BrokenPage } from '@/components/BrokenPage';
+import { NoAccessPage } from '@/components/NoAccessPage';
 import { NotFoundPage } from '@/components/NotFoundPage';
 import { ProtectedRoute } from '@/components/ProtectedRoute';
 import { RouteLoadingFallback } from '@/components/RouteLoadingFallback';
@@ -60,24 +61,17 @@ function RootLayout() {
     );
 }
 
-function AdminPrivilegeFallback() {
+/** In place of an admin page. Somebody who runs an organization still has the rail beside it: only this page is closed. */
+function AdminOnly({ scope }: { scope: AdminRouteScope }) {
+    const { user } = useSession();
     return (
-        <div className="flex min-h-[50vh] items-center justify-center text-sm text-muted-foreground">
-            Missing privilege: admin
-        </div>
+        <NoAccessPage
+            title="This page is for admins"
+            who={scope === 'platform' ? 'the people who run the whole app' : 'the people who run this organization'}
+            inFrame={isAdminUser(user)}
+        />
     );
 }
-
-// otta:begin ottablog
-/** Distinct from AdminPrivilegeFallback: /studio is gated by a CONTENT permission, never admin. */
-function StudioPrivilegeFallback({ privilege = 'content editing' }: { privilege?: string }) {
-    return (
-        <div className="flex min-h-[50vh] items-center justify-center text-sm text-muted-foreground">
-            Missing privilege: {privilege}
-        </div>
-    );
-}
-// otta:end ottablog
 
 /** Guards an admin page by scope. Its frame, with the rail, is the `adminArea` route above it. */
 function renderAdminRoute(scope: AdminRouteScope, children: ReactNode) {
@@ -86,11 +80,11 @@ function renderAdminRoute(scope: AdminRouteScope, children: ReactNode) {
     // client gate only avoids showing an org owner a page whose data would 403.
     const guarded =
         scope === 'platform' ? (
-            <ProtectedRoute requirePlatformAdmin fallback={<AdminPrivilegeFallback />}>
+            <ProtectedRoute requirePlatformAdmin fallback={<AdminOnly scope={scope} />}>
                 {children}
             </ProtectedRoute>
         ) : (
-            <ProtectedRoute requiredPermissions={['org:admin']} fallback={<AdminPrivilegeFallback />}>
+            <ProtectedRoute requiredPermissions={['org:admin']} fallback={<AdminOnly scope={scope} />}>
                 {children}
             </ProtectedRoute>
         );
@@ -284,8 +278,17 @@ function makeStudioRoute<const TPath extends string, TSearch = Record<string, un
                             requiredPermissions={requiredPermissions}
                             requirePlatformAdmin={platformOnly}
                             fallback={
-                                <StudioPrivilegeFallback
-                                    privilege={options.requireStudioAdmin ? 'blog administration' : undefined}
+                                <NoAccessPage
+                                    title={
+                                        options.requireStudioAdmin
+                                            ? 'Only for the blog’s admins'
+                                            : 'You cannot write here yet'
+                                    }
+                                    who={
+                                        options.requireStudioAdmin
+                                            ? 'the people who run the blog'
+                                            : 'the people who write the blog'
+                                    }
                                 />
                             }
                         >

@@ -1,6 +1,7 @@
 import { canReportProblem, reportProblem } from '@/lib/report-problem';
 import { isApiError } from '@ottabase/api';
 import { Button } from '@ottabase/ui';
+import { NOTICE_ALONE, PageNotice } from './PageNotice';
 
 /** A page that stopped while it was being drawn: what it said, and the ways on. */
 export function BrokenPage({
@@ -14,59 +15,46 @@ export function BrokenPage({
     showDetails?: boolean;
 }) {
     const apiError = error && isApiError(error) ? error : null;
+    const said = apiError ? apiError.messages.length > 1 || apiError.details || apiError.hint : error?.message;
     return (
-        <div
+        <PageNotice
             role="alert"
-            className="mx-auto flex min-h-[60vh] w-full max-w-3xl flex-col justify-center gap-9 px-4 py-16"
+            drawing="broken"
+            title="This page broke"
+            text={
+                apiError
+                    ? apiError.message
+                    : 'Something on it stopped working. Try again; if it breaks once more, reload the page.'
+            }
+            more={
+                said && (
+                    <div className="-mt-4 flex max-w-[60ch] flex-col gap-3 leading-relaxed">
+                        {!apiError && <p className="break-words font-mono text-sm">{error?.message}</p>}
+                        {apiError?.details && <p className="text-muted-foreground">{apiError.details}</p>}
+                        {apiError?.hint && <p className="font-mono text-sm">{apiError.hint}</p>}
+                        {apiError && apiError.messages.length > 1 && (
+                            <ul className="list-inside list-disc text-muted-foreground">
+                                {apiError.messages.map((msg, i) => (
+                                    <li key={i}>{msg}</li>
+                                ))}
+                            </ul>
+                        )}
+                    </div>
+                )
+            }
+            className={NOTICE_ALONE}
         >
-            {/* The line, snapped: the not-found page's drawing with a break in it */}
-            <svg
-                aria-hidden="true"
-                viewBox="0 0 640 90"
-                className="app-mark w-full overflow-visible text-destructive"
-                data-motion="draw"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="9"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-            >
-                <path pathLength={1} d="M4 62H214C246 62 256 50 268 22" />
-                <path pathLength={1} d="M636 62H372C342 62 332 70 322 84" />
-            </svg>
-            <div className="flex flex-col gap-3">
-                <h1 className="text-4xl font-semibold tracking-[-0.04em] sm:text-5xl">This page broke</h1>
-                <p className="max-w-[60ch] leading-relaxed text-muted-foreground">
-                    {apiError
-                        ? apiError.message
-                        : 'Something on it stopped working. Try again; if it breaks once more, reload the page.'}
-                </p>
-                {!apiError && error?.message && (
-                    <p className="max-w-[60ch] break-words font-mono text-sm">{error.message}</p>
-                )}
-                {apiError?.details && <p className="max-w-[60ch] text-muted-foreground">{apiError.details}</p>}
-                {apiError?.hint && <p className="font-mono text-sm">{apiError.hint}</p>}
-                {apiError && apiError.messages.length > 1 && (
-                    <ul className="list-inside list-disc text-muted-foreground">
-                        {apiError.messages.map((msg, i) => (
-                            <li key={i}>{msg}</li>
-                        ))}
-                    </ul>
-                )}
-            </div>
-            <div className="flex flex-wrap gap-3">
-                <Button onClick={onRetry}>Try again</Button>
-                <Button onClick={() => window.location.reload()} variant="outline">
-                    Reload the page
+            <Button onClick={onRetry}>Try again</Button>
+            <Button onClick={() => window.location.reload()} variant="outline">
+                Reload the page
+            </Button>
+            {canReportProblem() && (
+                <Button onClick={() => reportProblem(error)} variant="ghost">
+                    Report this problem
                 </Button>
-                {canReportProblem() && (
-                    <Button onClick={() => reportProblem(error)} variant="ghost">
-                        Report this problem
-                    </Button>
-                )}
-            </div>
+            )}
             {showDetails && error && !apiError && (
-                <details className="text-sm">
+                <details className="mt-3 w-full text-sm">
                     <summary className="w-fit cursor-pointer text-muted-foreground transition duration-fast ease-theme hover:text-foreground">
                         Technical details
                     </summary>
@@ -78,6 +66,6 @@ export function BrokenPage({
                     </pre>
                 </details>
             )}
-        </div>
+        </PageNotice>
     );
 }

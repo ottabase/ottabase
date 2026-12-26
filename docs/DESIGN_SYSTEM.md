@@ -79,14 +79,15 @@ One navigation per page, and one line across the top.
 On the sheet, divide with space, type and hairlines. A card is for an object of its own. A page cut into equal cards, or
 a grey box inside a white one, says nothing about what matters.
 
-| Page           | Shape                                                                                                             | Look at                               |
-| -------------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
-| List           | Header, `StatGroup` if the numbers matter, one toolbar row, table; a row opens a `Sheet`                          | `pages/admin/infrastructure/CronPage` |
-| Form, settings | `PageSection split` blocks: words left, controls right                                                            | `components/SettingsPage`             |
-| Overview       | The headline is the answer ("Two things need you"), then what to do, the numbers, a `Directory`                   | `pages/admin/AdminIndexPage`          |
-| Demo           | `Stage`: the real thing, its controls docked, its code written from the controls' state; then three short `Facts` | `pages/demo/split-pane`               |
-| Reading        | Type does the work: 62 to 72 characters a line, hairlines, room above                                             | a blog post, the docs                 |
-| Tool           | The canvas is the page; the chrome is thin and docked                                                             | the editor, the cropper               |
+| Page           | Shape                                                                                                                                                           | Look at                               |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| List           | Header, `StatGroup` if the numbers matter, one toolbar row, table; a row opens a `Sheet`                                                                        | `pages/admin/infrastructure/CronPage` |
+| Form, settings | `PageSection split` blocks: words left, controls right                                                                                                          | `components/SettingsPage`             |
+| Overview       | The headline is the answer ("Two things need you"), then what to do, the numbers, a `Directory`                                                                 | `pages/admin/AdminIndexPage`          |
+| Notice         | Stands where a page would have been: gone, broken, closed to this person, or no answer. The line shows which, then what happened in plain words and the ways on | `components/PageNotice`               |
+| Demo           | `Stage`: the real thing, its controls docked, its code written from the controls' state; then three short `Facts`                                               | `pages/demo/split-pane`               |
+| Reading        | Type does the work: 62 to 72 characters a line, hairlines, room above                                                                                           | a blog post, the docs                 |
+| Tool           | The canvas is the page; the chrome is thin and docked                                                                                                           | the editor, the cropper               |
 
 Code, commands, JSON and logs lie in the terminal: the one dark room, the same in both themes. `CodeBlock`
 (`@ottabase/ui-code-highlight`) is always in it; anything else enters with `data-brand-scope="terminal"`.

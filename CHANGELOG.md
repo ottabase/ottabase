@@ -179,6 +179,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   interrupts a screen reader (`role="status"` otherwise).
 - **Shortening the session length ends older sessions.** They would otherwise outlive the record that they were signed
   out, and work again.
+- **A page that is closed to somebody says who it is for** and which account is asking (`components/NoAccessPage`), in
+  place of "Missing privilege: admin".
 - **A long name no longer refuses the account.** Somebody whose name made the workspace's address longer than 50
   characters could not sign up.
 - **Mails and posts carry the brand's name everywhere**: a sign-in link said "Sign in to Ottabase" in every app. A new
