@@ -977,16 +977,14 @@
  * ==================================================================== */
 
 /* As wide as its words need: at least the text, at most the column, and past that it scrolls in its own frame. Its lines
-   and its first column start on the text's own edge; the frame is wider by what a lit row passes them. */
+   end where the text does, and what lights up stays between them. */
 .otta-table-wrap {
-    --otta-table-hang: 0.75rem;
     width: max-content;
-    min-width: calc(min(100%, var(--otta-measure, 100%)) + 2 * var(--otta-table-hang));
-    max-width: calc(100% + 2 * var(--otta-table-hang));
+    min-width: min(100%, var(--otta-measure, 100%));
+    max-width: 100%;
     position: relative;
     left: 50%;
     transform: translateX(-50%);
-    padding-inline: var(--otta-table-hang);
     overflow-x: auto;
     /* Says there is more to the side: a shade at the edge that hides once you are there */
     background:
@@ -1003,9 +1001,7 @@
     width: 100%;
     min-width: 100%;
     border-block: 1px solid var(--otta-stroke);
-    /* Not collapsed: a cell of a collapsed table draws no shadow, and the ends of a lit row are one */
-    border-collapse: separate;
-    border-spacing: 0;
+    border-collapse: collapse;
     font-size: calc(var(--otta-text) * 0.9);
     line-height: 1.5;
     text-align: start;
@@ -1015,16 +1011,11 @@
 
 .otta-table :is(th, td),
 .ottarenderer--html :where(th, td) {
-    padding: 0.75rem 1.5rem 0.75rem 0;
+    padding: 0.75rem;
     vertical-align: top;
     text-align: start;
     border-bottom: 1px solid var(--otta-hairline);
     transition: background-color var(--otta-transition);
-}
-
-.otta-table :is(th, td):last-child,
-.ottarenderer--html :where(th, td):last-child {
-    padding-inline-end: 0;
 }
 
 .otta-table :is(th, td)[data-numeric] {
@@ -1073,15 +1064,6 @@
 
     .otta-table tbody tr td:hover {
         color: hsl(var(--accent-foreground, var(--foreground)));
-    }
-
-    /* The words stand on the edge of the text; the light goes past them */
-    .otta-table tbody tr:hover td:first-child {
-        box-shadow: calc(-1 * var(--otta-table-hang)) 0 0 hsl(var(--muted));
-    }
-
-    .otta-table tbody tr:hover td:last-child {
-        box-shadow: var(--otta-table-hang) 0 0 hsl(var(--muted));
     }
 }
 
