@@ -39,7 +39,8 @@ function app(input: { init?: 'ok' | 'throws'; licenses?: boolean } = {}) {
                     task(env.cronFailed ? { lastStatus: 'failed', lastError: 'bucket missing', failCount: 1 } : {}),
                 ];
             },
-            backup: async () => ({ id: 'b1', createdAt: '2026-10-16T02:23:00.000Z' }),
+            // A vault hands over its whole manifest
+            backup: async () => ({ id: 'b1', createdAt: '2026-10-16T02:23:00.000Z', tables: ['users'] }),
             users: async () => ({ total: 42, last24h: 3 }),
             icon: () => 'https://cdn.test/tool.png',
         },

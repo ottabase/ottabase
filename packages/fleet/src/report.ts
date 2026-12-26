@@ -112,7 +112,8 @@ export function createReporter<Env>(
             }),
             health,
             tasks,
-            backup,
+            // A host usually hands over its vault's whole manifest: which backup and when is all a cockpit is told
+            backup: backup && { id: backup.id, createdAt: backup.createdAt },
             users,
             icon,
             canInit: Boolean(options.init),
