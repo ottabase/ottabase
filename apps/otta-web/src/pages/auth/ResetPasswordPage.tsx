@@ -1,7 +1,8 @@
 /** /reset-password: the link from the email. Choose a new password, or ask for another link when this one is spent. */
 import { AuthFrame } from '@/components/auth/AuthFrame';
+import { AuthLine } from '@/components/auth/AuthLine';
 import { resetPassword } from '@/lib/auth-api';
-import { AuthLine, PasswordField, SubmitButton, checkPassword } from '@ottabase/auth/components';
+import { PasswordField, SubmitButton, checkPassword } from '@ottabase/auth/components';
 import { Button } from '@ottabase/ui';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useRef, useState, type FormEvent } from 'react';

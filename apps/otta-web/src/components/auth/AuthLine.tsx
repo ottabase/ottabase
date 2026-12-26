@@ -1,5 +1,5 @@
 import { cn } from '@ottabase/ui';
-import React, { useEffect, useRef } from 'react';
+import { useEffect, useRef } from 'react';
 
 export type AuthLineShape = 'mail' | 'done' | 'expired' | 'locked' | 'key' | 'waiting';
 

@@ -1,7 +1,7 @@
 /** /verify-email: the link from the email. It checks itself; a link that has run out can be replaced on the spot. */
 import { AuthFrame } from '@/components/auth/AuthFrame';
+import { AuthLine } from '@/components/auth/AuthLine';
 import { verifyEmail } from '@/lib/auth-api';
-import { AuthLine } from '@ottabase/auth/components';
 import { Button } from '@ottabase/ui';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useEffect, useMemo, useRef, useState } from 'react';

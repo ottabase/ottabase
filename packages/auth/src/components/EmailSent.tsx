@@ -1,6 +1,6 @@
 import { Button, cn } from '@ottabase/ui';
+import { Mail } from 'lucide-react';
 import React, { useEffect, useRef, useState } from 'react';
-import { AuthLine } from './AuthLine';
 import { mailboxOf } from './mailbox';
 
 export interface EmailSentProps {
@@ -10,6 +10,8 @@ export interface EmailSentProps {
     children?: React.ReactNode;
     /** A heading, for a place that has none of its own. */
     title?: React.ReactNode;
+    /** Your own drawing over the words. Default: an envelope. */
+    picture?: React.ReactNode;
     /** Send it again. Left out, the option is not offered. */
     onResend?: () => void | Promise<void>;
     /** Go back and type another address. */
@@ -29,6 +31,7 @@ export function EmailSent({
     email,
     children,
     title,
+    picture,
     onResend,
     onChangeEmail,
     cooldownSeconds = 60,
@@ -59,7 +62,7 @@ export function EmailSent({
 
     return (
         <div data-slot="email-sent" className={cn('flex flex-col gap-6', className)}>
-            <AuthLine shape="mail" />
+            {picture ?? <Mail aria-hidden="true" strokeWidth={1.5} className="size-10 text-primary" />}
             <div className="flex flex-col gap-1.5" role="status">
                 {title && <h2 className="text-xl font-semibold tracking-[-0.03em]">{title}</h2>}
                 <p className="text-pretty text-[0.9375rem] leading-relaxed text-muted-foreground">

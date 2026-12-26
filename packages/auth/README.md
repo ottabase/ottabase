@@ -112,6 +112,7 @@ at `GET /api/auth/config` and adds `passkeys`: whether the app's address can hav
 | `isLoading`, `isSuccess`, `error`      | The states of the submit button, and a refusal said beside the form          |
 | `otherWays`                            | Your own one-press ways in, under the passkey and provider buttons           |
 | `magicLinkSuccess`, `onMagicLinkReset` | Swap the form for "link sent", and back                                      |
+| `sentPicture`                          | Your own drawing on the "link sent" screen, in place of the envelope         |
 | `showPasskey`, `onPasskeyLogin`        | Puts "Sign in with a passkey" first                                          |
 | `onForgotPassword`                     | Shows "Forgot password?" and hands you the address typed so far              |
 | `showRememberMe`, `defaultRememberMe`  | The choice reaches `onCredentialsLogin` and `onPasskeyLogin` as `rememberMe` |
@@ -124,15 +125,14 @@ shift.
 
 ### Pieces for pages of your own
 
-| Component                                  | What it is                                                                                     |
-| ------------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `RegisterForm`                             | Sign-up. `fieldErrors` puts a refusal beside its field, `termsContent` replaces the terms text |
-| `CredentialsForm`, `MagicLinkForm`         | The two halves of `LoginForm`                                                                  |
-| `SocialLoginButtons`, `SocialLoginDivider` | One button per provider                                                                        |
-| `PasswordField`                            | A password with a show button and a Caps Lock notice. `showStrength` adds a line that fills    |
-| `EmailSent`                                | The screen after a link was sent, with "Send it again" after 60 seconds                        |
-| `SubmitButton`                             | A button whose `state` is `idle`, `busy` or `done`                                             |
-| `AuthLine`                                 | The small line drawing those screens share                                                     |
+| Component                                  | What it is                                                                                                     |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `RegisterForm`                             | Sign-up. `fieldErrors` puts a refusal beside its field, `termsContent` replaces the terms text                 |
+| `CredentialsForm`, `MagicLinkForm`         | The two halves of `LoginForm`                                                                                  |
+| `SocialLoginButtons`, `SocialLoginDivider` | One button per provider                                                                                        |
+| `PasswordField`                            | A password with a show button and a Caps Lock notice. `showStrength` adds a line that fills                    |
+| `EmailSent`                                | The screen after a link was sent, with "Send it again" after 60 seconds. `picture` is your own drawing over it |
+| `SubmitButton`                             | A button whose `state` is `idle`, `busy` or `done`                                                             |
 
 `checkPassword(password)` is the rule behind the strength line: 8 characters, both cases, a number and a symbol. It
 returns `{ accepted, missing, progress }`. Your sign-up route must enforce the same rule itself.

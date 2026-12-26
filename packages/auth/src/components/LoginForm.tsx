@@ -41,6 +41,8 @@ export interface LoginFormProps {
     isSuccess?: boolean;
     error?: string;
     magicLinkSuccess?: boolean;
+    /** Your own drawing on the "link sent" screen. Default: an envelope. */
+    sentPicture?: React.ReactNode;
 
     // Customization
     /** No card and no title: the form alone, for a page that brings its own frame. */
@@ -79,6 +81,7 @@ export function LoginForm({
     isSuccess = false,
     error,
     magicLinkSuccess = false,
+    sentPicture,
     plain = false,
     className = '',
     showSignUp = false,
@@ -169,6 +172,7 @@ export function LoginForm({
                     isLoading={isLoading}
                     error={formError}
                     success={magicLinkSuccess}
+                    sentPicture={sentPicture}
                     onReset={onMagicLinkReset}
                     email={email}
                     onEmailChange={setEmail}

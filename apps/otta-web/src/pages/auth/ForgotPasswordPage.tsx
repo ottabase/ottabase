@@ -3,6 +3,7 @@
  * run out leads to it too. It never says if an address has an account.
  */
 import { AuthFrame } from '@/components/auth/AuthFrame';
+import { AuthLine } from '@/components/auth/AuthLine';
 import { requestPasswordReset } from '@/lib/auth-api';
 import { EmailSent, SubmitButton } from '@ottabase/auth/components';
 import { Button, Field, FieldError, FieldLabel, Input } from '@ottabase/ui';
@@ -68,6 +69,7 @@ export function ForgotPasswordPage({ initialEmail = '', onBack }: ForgotPassword
         return (
             <AuthFrame title="Check your email" footer={back}>
                 <EmailSent
+                    picture={<AuthLine shape="mail" />}
                     email={email}
                     isLoading={status === 'sending'}
                     error={error}

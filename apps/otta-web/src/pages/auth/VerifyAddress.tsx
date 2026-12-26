@@ -2,6 +2,7 @@
  * An account whose address is not verified yet: right after signing up, when signing in before it is done, and when the
  * link from the email has run out. It sends the link (again) and says where it went.
  */
+import { AuthLine } from '@/components/auth/AuthLine';
 import { requestEmailVerification } from '@/lib/auth-api';
 import { EmailSent, SubmitButton } from '@ottabase/auth/components';
 import { useTurnstile } from '@ottabase/ui/turnstile';
@@ -40,7 +41,14 @@ export function VerifyAddress({
 
     if (sent) {
         return (
-            <EmailSent email={email} isLoading={busy} error={error} botCheck={human.widget} onResend={send}>
+            <EmailSent
+                picture={<AuthLine shape="mail" />}
+                email={email}
+                isLoading={busy}
+                error={error}
+                botCheck={human.widget}
+                onResend={send}
+            >
                 We sent a link to <strong className="break-words font-medium text-foreground">{email}</strong>. Open it
                 to verify the address, then sign in. It works for 24 hours.
             </EmailSent>

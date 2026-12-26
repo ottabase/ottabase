@@ -1,4 +1,5 @@
 import { AuthFrame } from '@/components/auth/AuthFrame';
+import { AuthLine } from '@/components/auth/AuthLine';
 import { useNotice } from '@/components/UrlNotices';
 import { useAppBrand } from '@/hooks/useAppBrand';
 import { PACKAGE_SIGN_IN_LINKS } from '@/ottabase/config/packages';
@@ -12,7 +13,7 @@ import {
 } from '@/lib/auth-api';
 import { api } from '@/lib/api';
 import { rememberReturnPath, resolveAuthRedirect } from '@/lib/auth-redirect';
-import { AuthLine, LoginForm } from '@ottabase/auth/components';
+import { LoginForm } from '@ottabase/auth/components';
 import { getLoginConfig, type LoginConfig } from '@ottabase/auth/config';
 import { Alert, AlertTitle, Button, Skeleton } from '@ottabase/ui';
 import { useTurnstile } from '@ottabase/ui/turnstile';
@@ -302,6 +303,7 @@ export function LoginPage() {
                     socialProviders={loginConfig.socialProviders}
                     showCredentials={loginConfig.showCredentials}
                     showMagicLink={loginConfig.showMagicLink}
+                    sentPicture={<AuthLine shape="mail" />}
                     showPasskey={loginConfig.passkeys === true && isPasskeySupported()}
                     onPasskeyLogin={(options) => void handlePasskeyLogin(options)}
                     otherWays={

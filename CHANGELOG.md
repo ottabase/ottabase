@@ -42,7 +42,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       the length of every day of the year in five cities, worked out from the sun. Demo pages share a `Stage`: the thing
       itself, its controls, and code written from their state.
     - **The sign-in pages share one frame** (`components/auth/AuthFrame`), and `LoginForm` takes `plain` to render
-      without its own card.
+      without its own card. "Check your email" shows an envelope, or a drawing of your own (`sentPicture`, and `picture`
+      on `EmailSent`).
     - **The home page's hero is the mark itself**, drawn in SVG: pluck the line, read what each package on it does,
       repaint the page. It replaces the Three.js scene, so `three` is no longer used by the app.
     - **A page that crashes says so inside its own frame.** The router had no error page, so a crash showed its raw

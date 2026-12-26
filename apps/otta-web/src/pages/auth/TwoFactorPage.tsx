@@ -5,6 +5,7 @@
  * goes on to `callbackUrl`, with the sign-in form's "Remember me" choice (`remember`).
  */
 import { AuthFrame } from '@/components/auth/AuthFrame';
+import { AuthLine } from '@/components/auth/AuthLine';
 import { SixDigitCode } from '@/components/auth/SixDigitCode';
 import { useSession } from '@/lib/auth';
 import {
@@ -14,7 +15,7 @@ import {
     type TwoFactorChallengeState,
 } from '@/lib/auth-api';
 import { rememberReturnPath, safeAuthRedirect } from '@/lib/auth-redirect';
-import { AuthLine, SubmitButton } from '@ottabase/auth/components';
+import { SubmitButton } from '@ottabase/auth/components';
 import { Button, Field, FieldLabel, Input, Skeleton } from '@ottabase/ui';
 import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { KeyRound } from 'lucide-react';

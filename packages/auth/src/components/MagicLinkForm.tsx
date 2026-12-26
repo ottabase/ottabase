@@ -16,6 +16,8 @@ export interface MagicLinkFormProps {
     submitButtonText?: string;
     /** Said once the link is sent. Default: where it went, and that it works once for 15 minutes. */
     successMessage?: React.ReactNode;
+    /** Your own drawing over that message. Default: an envelope. */
+    sentPicture?: React.ReactNode;
     /** Controlled address, when the parent needs it too (LoginForm keeps it when the method changes). */
     email?: string;
     onEmailChange?: (email: string) => void;
@@ -33,6 +35,7 @@ export function MagicLinkForm({
     emailLabel = 'Email',
     submitButtonText = 'Email me a sign-in link',
     successMessage,
+    sentPicture,
     email: controlledEmail,
     onEmailChange,
     botCheck,
@@ -64,6 +67,7 @@ export function MagicLinkForm({
         return (
             <EmailSent
                 email={email}
+                picture={sentPicture}
                 onResend={() => onSubmit(email.trim())}
                 onChangeEmail={() => {
                     setChanging(true);

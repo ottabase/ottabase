@@ -64,7 +64,6 @@ vi.mock('@tanstack/react-router', () => ({
 }));
 // The form itself is the auth package's (tested there); this stub shows what the page hands it.
 vi.mock('@ottabase/auth/components', () => ({
-    AuthLine: () => null,
     EmailSent: () => null,
     SubmitButton: ({ children }: { children: ReactNode }) => <button>{children}</button>,
     LoginForm: (props: {
