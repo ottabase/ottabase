@@ -246,7 +246,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   two calls to `connect()` opened two sockets.
 - **The auth client passes on the server's reason**: `code` and `fieldErrors` on refused sign-in, sign-up and magic
   link. `LoginForm` shows one method with the other a press away instead of tabs, and `@ottabase/auth` gains
-  `PasswordField`, `PasswordLine`, `checkPassword`, `EmailSent`, `SubmitButton` and `AuthLine`.
+  `PasswordField`, `PasswordMeter`, `checkPassword`, `EmailSent` and `SubmitButton`.
 - **`useScrollSpy` marks the right heading after a jump.** It reads positions instead of an observer's events; its
   `rootMargin` option is now `offset`, in pixels.
 - **`errorPresentation: 'inline'`** reports a query's error without a second notice, for components that show it

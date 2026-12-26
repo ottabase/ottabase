@@ -1,49 +1,31 @@
-import { Field, FieldError, FieldLabel, PasswordInput, cn } from '@ottabase/ui';
+import { Field, FieldError, FieldLabel, PasswordInput, Progress, cn } from '@ottabase/ui';
 import { ArrowBigUpDash } from 'lucide-react';
 import React, { useId, useState } from 'react';
 import { checkPassword, inWords } from './password-rule';
 
-const LINE = 'M3 11H350L359 19L380 3';
-/** Where the line stops short of its last turn: only an accepted password gets the check. */
-const BEFORE_THE_CHECK = 0.9;
-
 /**
- * A new password as a line being drawn: it runs further with every character that helps, and ends in a check once the
- * server would accept it. Under it, in words, what is still missing. Give the field `aria-describedby={id}`.
+ * How far a new password is from being accepted, as a bar: it fills with every character that helps and turns green
+ * once the server would take it. Under it, in words, what is still missing. Give the field `aria-describedby={id}`.
  */
-export function PasswordLine({ password, id, className }: { password: string; id?: string; className?: string }) {
+export function PasswordMeter({ password, id, className }: { password: string; id?: string; className?: string }) {
     const { accepted, missing, progress } = checkPassword(password);
-    const drawn = accepted ? 1 : progress * BEFORE_THE_CHECK;
     return (
         <div
-            data-slot="password-line"
+            data-slot="password-meter"
             data-accepted={accepted || undefined}
-            className={cn('flex flex-col gap-1', className)}
+            className={cn('flex flex-col gap-1.5', className)}
         >
-            <svg
+            {/* The words below say it to everybody */}
+            <Progress
                 aria-hidden="true"
-                viewBox="0 0 384 22"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                className={cn('h-auto w-full max-w-sm', accepted ? 'text-success' : 'text-subtle-foreground')}
-            >
-                <path d={LINE} className="text-border" />
-                <path
-                    d={LINE}
-                    pathLength={1}
-                    style={{
-                        strokeDasharray: '1 2',
-                        strokeDashoffset: 1 - drawn,
-                        // A round cap would leave a dot at the start of an empty line
-                        opacity: drawn > 0 ? 1 : 0,
-                        transition:
-                            'stroke-dashoffset var(--duration-slow, 360ms) var(--ease, ease), stroke var(--duration-normal, 200ms) ease',
-                    }}
-                />
-            </svg>
+                value={progress * 100}
+                className={cn(
+                    'h-1',
+                    accepted
+                        ? '[&>[data-slot=progress-indicator]]:bg-success'
+                        : '[&>[data-slot=progress-indicator]]:bg-subtle-foreground',
+                )}
+            />
             <p id={id} aria-live="polite" className="text-xs leading-relaxed text-muted-foreground">
                 {!password
                     ? '8 or more characters: both cases, a number, a symbol.'
@@ -64,7 +46,7 @@ export interface PasswordFieldProps extends Omit<
     action?: React.ReactNode;
     /** Said under the field, which turns red. */
     error?: React.ReactNode;
-    /** For a new password: draws how close it is to being accepted. */
+    /** For a new password: shows how close it is to being accepted. */
     showStrength?: boolean;
 }
 
@@ -137,7 +119,9 @@ export const PasswordField = React.forwardRef<HTMLInputElement, PasswordFieldPro
                     </span>
                 </div>
                 {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
-                {showStrength && <PasswordLine id={`${id}-strength`} password={String(value ?? '')} className="pt-1" />}
+                {showStrength && (
+                    <PasswordMeter id={`${id}-strength`} password={String(value ?? '')} className="pt-1" />
+                )}
             </Field>
         );
     },

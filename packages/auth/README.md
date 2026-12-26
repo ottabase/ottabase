@@ -130,11 +130,11 @@ shift.
 | `RegisterForm`                             | Sign-up. `fieldErrors` puts a refusal beside its field, `termsContent` replaces the terms text                 |
 | `CredentialsForm`, `MagicLinkForm`         | The two halves of `LoginForm`                                                                                  |
 | `SocialLoginButtons`, `SocialLoginDivider` | One button per provider                                                                                        |
-| `PasswordField`                            | A password with a show button and a Caps Lock notice. `showStrength` adds a line that fills                    |
+| `PasswordField`                            | A password with a show button and a Caps Lock notice. `showStrength` adds a bar that fills                     |
 | `EmailSent`                                | The screen after a link was sent, with "Send it again" after 60 seconds. `picture` is your own drawing over it |
 | `SubmitButton`                             | A button whose `state` is `idle`, `busy` or `done`                                                             |
 
-`checkPassword(password)` is the rule behind the strength line: 8 characters, both cases, a number and a symbol. It
+`checkPassword(password)` is the rule behind the strength bar: 8 characters, both cases, a number and a symbol. It
 returns `{ accepted, missing, progress }`. Your sign-up route must enforce the same rule itself.
 
 ### Ask for a bot check
