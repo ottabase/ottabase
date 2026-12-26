@@ -30,8 +30,7 @@ describe('the default template', () => {
         expect(pictured).toContain('url("https://x.test/a.jpg?w=1&h=2")');
         expect(pictured).toContain('class="shade"');
         expect(pictured).toContain('<img src="https://x.test/l.png" alt="">');
-        // One line in both: it is what makes a card recognisable before it is read.
-        for (const html of [plain, pictured]) expect(html).toContain('<svg class="line"');
+        for (const html of [plain, pictured]) expect(html).toContain('<div class="band">');
     });
 
     it('names the site and one thing more: the author, or else the address', () => {
@@ -59,17 +58,19 @@ describe('the default template', () => {
         );
         expect(html).toContain('@import url("https://fonts.test/inter.css");');
         expect(html).toContain('font-family: Inter, -apple-system');
-        expect(html).toMatch(/stroke: #[0-9a-f]{6}/);
+        expect(html).toMatch(/height: 20px; background: #[0-9a-f]{6}/);
         expect(html).toContain('background: #123456');
         expect(html).toContain('color: #0c1713');
     });
 
-    it('draws the line in the brand color, lifted only as far as it takes to be seen', () => {
+    it('draws the band in the brand color, lifted only as far as it takes to be seen', () => {
         expect(visibleOn('#6cd5a8', '#08261b', '#f1f6f3')).toBe('#6cd5a8');
         const lifted = visibleOn('#0c7951', '#08261b', '#f1f6f3');
         expect(lifted).not.toBe('#0c7951');
-        expect(renderOgHtml({ title: 'a', accent: '#0c7951' })).toContain(`stroke: ${lifted}`);
-        expect(renderOgHtml({ title: 'a', accent: '#0c7951', theme: 'light' })).toContain('stroke: #0c7951');
+        expect(renderOgHtml({ title: 'a', accent: '#0c7951' })).toContain(`height: 20px; background: ${lifted}`);
+        expect(renderOgHtml({ title: 'a', accent: '#0c7951', theme: 'light' })).toContain(
+            'height: 20px; background: #0c7951',
+        );
     });
 
     it('leaves an eyebrow out when the title needs its room', () => {

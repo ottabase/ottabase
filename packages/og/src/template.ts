@@ -2,10 +2,9 @@
 // @ottabase/og — the default card as HTML
 // ============================================================
 // One page, 1200 by 630, no scripts, no external CSS. It is judged at 300 pixels wide, which is
-// how a feed or a chat shows it: the title as large as its length allows, one thick line in the
-// accent color that loops once on its way across (Ottabase's own mark is one unbroken stroke),
-// and a quiet foot with the site and the author. Whatever does not fit is left out whole, never
-// cut. Fonts are the system's unless the renderer adds a `@font-face`.
+// how a feed or a chat shows it: a band of the accent color on top, the title as large as its
+// length allows, and a quiet foot with the site and the author. Whatever does not fit is left out
+// whole, never cut. Fonts are the system's unless the renderer adds a `@font-face`.
 // An app that wants its own look passes another `OgTemplate`; Ottabase Pro's og-studio edits
 // one visually and hands the result here.
 // ============================================================
@@ -113,9 +112,6 @@ export function visibleOn(accent: string, ground: string, ink: string): string {
     return ink;
 }
 
-/** Enters at the left edge, loops once, leaves at the right: drawn past both, so it never ends on the card. */
-const LINE = 'M-20 122H850C938 122 974 92 974 64A40 40 0 0 0 894 64C894 92 930 122 1018 122H1220';
-
 /** The default template, with its options bound. */
 export function createOgTemplate(options: OgTemplateOptions = {}): OgTemplate {
     const family = options.fontFamily ? `${options.fontFamily}, ${SYSTEM_FONT}` : SYSTEM_FONT;
@@ -130,7 +126,7 @@ export function createOgTemplate(options: OgTemplateOptions = {}): OgTemplate {
         const logo = httpUrl(card.logoUrl);
         const ink = image ? '#ffffff' : dark ? '#f1f6f3' : '#0c1713';
         const brand = card.accent && isColor(card.accent) ? card.accent : dark ? '#6cd5a8' : '#0c7951';
-        // Over a photo the shade is what is behind the line.
+        // Over a photo the shade is what is behind the band.
         const accent = visibleOn(brand, image ? '#3a3a3a' : background, ink);
         const muted = image
             ? 'rgba(255, 255, 255, 0.86)'
@@ -158,8 +154,7 @@ body {
 }
 .image { position: absolute; inset: 0; background: url("${image ?? ''}") center / cover no-repeat; }
 .shade { position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.42) 30%, rgba(0, 0, 0, 0.84)); }
-.line { position: absolute; top: 0; left: 0; }
-.line path { fill: none; stroke: ${accent}; stroke-width: 20; stroke-linecap: round; stroke-linejoin: round; }
+.band { position: absolute; top: 0; left: 0; right: 0; height: 20px; background: ${accent}; }
 /* A column that wraps: what has no room under the title goes to a second column, off the card. */
 .body { position: absolute; left: 72px; top: 152px; width: ${ROOM.width}px; height: ${ROOM.height}px; overflow: hidden; display: flex; flex-flow: column wrap; justify-content: flex-end; }
 .body > * { width: ${ROOM.width}px; }
@@ -175,7 +170,7 @@ body {
 </head>
 <body>
 ${image ? '<div class="image"></div><div class="shade"></div>' : ''}
-<svg class="line" width="1200" height="160" viewBox="0 0 1200 160" aria-hidden="true"><path d="${LINE}"/></svg>
+<div class="band"></div>
 <div class="body">
 <div>${card.eyebrow && eyebrowFits(card.title) ? `<div class="eyebrow">${escapeHtml(card.eyebrow)}</div>` : ''}<h1 class="title">${escapeHtml(card.title)}</h1></div>
 ${card.subtitle ? `<p class="subtitle">${escapeHtml(card.subtitle)}</p>` : ''}
