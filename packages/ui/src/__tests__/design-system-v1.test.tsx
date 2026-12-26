@@ -1,7 +1,7 @@
 // Design System v1 pieces: the status map drives the chip, markup never names a colour.
-import { render, screen } from '@testing-library/react';
-import React from 'react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import React, { type FormEvent } from 'react';
+import { describe, expect, it, vi } from 'vitest';
 import { Button } from '../../components/ui/button';
 import { Stat } from '../../components/ui/stat';
 import { Status, StatusChip } from '../../components/ui/status';
@@ -44,12 +44,28 @@ describe('<Status> and <StatusChip>', () => {
 });
 
 describe('<Button loading>', () => {
-    it('keeps the label in the DOM, disables the button and marks it busy', () => {
-        render(<Button loading>Run backup</Button>);
+    it('keeps its label and the focus, and takes no second press', () => {
+        const onClick = vi.fn();
+        const onSubmit = vi.fn((event: FormEvent) => event.preventDefault());
+        const at = (loading: boolean) => (
+            <form onSubmit={onSubmit}>
+                <Button type="submit" loading={loading} onClick={onClick}>
+                    Run backup
+                </Button>
+            </form>
+        );
+        const { rerender } = render(at(false));
         const button = screen.getByRole('button', { name: /run backup/i });
-        expect(button.hasAttribute('disabled')).toBe(true);
+        button.focus();
+        fireEvent.click(button);
+        rerender(at(true));
         expect(button.getAttribute('aria-busy')).toBe('true');
+        expect(button.getAttribute('aria-disabled')).toBe('true');
         expect(button.querySelector('[data-slot="spinner"]')).not.toBeNull();
+        expect(document.activeElement).toBe(button);
+        fireEvent.click(button);
+        expect(onClick).toHaveBeenCalledTimes(1);
+        expect(onSubmit).toHaveBeenCalledTimes(1);
     });
 
     it('exposes the danger outline as its own variant', () => {

@@ -11,7 +11,10 @@ export interface SubmitButtonProps extends Omit<React.ComponentProps<typeof Butt
     doneLabel?: React.ReactNode;
 }
 
-/** The one button of a sign-in form. It turns into the state of the request: what it will do, doing it, done. */
+/**
+ * The one button of a sign-in form. It turns into the state of the request: what it will do, doing it, done. Until it
+ * rests again it takes no press, and it keeps the keyboard focus, which `disabled` would throw away.
+ */
 export function SubmitButton({
     state = 'idle',
     busyLabel,
@@ -28,9 +31,11 @@ export function SubmitButton({
             size="lg"
             data-state={state}
             aria-busy={state === 'busy' || undefined}
-            disabled={disabled || !resting}
+            aria-disabled={!resting || undefined}
+            disabled={disabled}
             className={cn('w-full text-[0.9375rem]', !resting && 'disabled:opacity-100', className)}
             {...props}
+            {...(!resting && { onClick: (event: React.MouseEvent) => event.preventDefault() })}
         >
             {state === 'busy' && <Spinner aria-hidden="true" role={undefined} aria-label={undefined} />}
             {state === 'done' && <Check key="done" className="draw-in" aria-hidden="true" />}

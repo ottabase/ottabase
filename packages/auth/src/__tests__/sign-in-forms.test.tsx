@@ -73,6 +73,23 @@ describe('LoginForm', () => {
         expect(screen.getByText('Email and password do not match.')).toBeTruthy();
     });
 
+    it('keeps the focus on its button while it signs in, and sends nothing twice', async () => {
+        const onPassword = vi.fn(async () => undefined);
+        const at = (isLoading: boolean) => <LoginForm onCredentialsLogin={onPassword} isLoading={isLoading} />;
+        const { container, rerender } = render(at(false));
+        const button = container.querySelector('button[type=submit]') as HTMLButtonElement;
+        button.focus();
+        rerender(at(true));
+        expect(button.getAttribute('aria-disabled')).toBe('true');
+        expect(document.activeElement).toBe(button);
+        fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'ada@example.com' } });
+        fireEvent.change(container.querySelector('#password') as HTMLInputElement, { target: { value: 'right' } });
+        await act(async () => {
+            fireEvent.click(button);
+        });
+        expect(onPassword).not.toHaveBeenCalled();
+    });
+
     it('sends nothing while a field is empty', async () => {
         const onPassword = vi.fn();
         const { container } = render(<Harness onPassword={onPassword} />);

@@ -239,7 +239,7 @@ describe('Conversation', () => {
 
             // The reload of the pages on screen is waiting on the gate: a click now would cancel it.
             // (A role query over 53 comments is slow in jsdom, so it gets more than the default second.)
-            await waitFor(() => expect(showMore()).toBeDisabled(), { timeout: 8000 });
+            await waitFor(() => expect(showMore()).toHaveAttribute('aria-disabled', 'true'), { timeout: 8000 });
         } finally {
             commentsGate = null;
             release();

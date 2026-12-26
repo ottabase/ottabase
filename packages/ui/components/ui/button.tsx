@@ -28,14 +28,15 @@ import { Spinner } from './spinner';
 const buttonVariants = cva(
     // An icon without a size of its own is 16px, as in Badge, Tabs and Dropdown; one that sets
     // `size-*` or `h-*` keeps it. (The `_` is a space, ` h-`: `lucide-refresh-cw` is not a size.)
-    "group/button relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium leading-none transition duration-fast ease-theme disabled:pointer-events-none disabled:opacity-50 aria-busy:disabled:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-']):not([class^='h-']):not([class*='_h-'])]:size-4",
+    "group/button relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium leading-none transition duration-fast ease-theme disabled:pointer-events-none disabled:opacity-50 aria-busy:pointer-events-none aria-busy:disabled:opacity-100 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-']):not([class^='h-']):not([class*='_h-'])]:size-4",
     {
         variants: {
             variant: {
                 default:
                     'border border-primary bg-primary font-semibold text-primary-foreground hover:border-primary-hover hover:bg-primary-hover active:border-primary-active active:bg-primary-active',
+                // Its red is said for hover and press too: in a confirm it is merged over `default`, whose hover would win
                 destructive:
-                    'border border-destructive bg-destructive font-semibold text-destructive-foreground hover:brightness-[0.92]',
+                    'border border-destructive bg-destructive font-semibold text-destructive-foreground hover:border-destructive hover:bg-destructive hover:brightness-[0.92] active:border-destructive active:bg-destructive',
                 outline:
                     'border border-border bg-card text-foreground shadow-xs hover:border-input hover:shadow-sm active:bg-muted',
                 secondary: 'border border-transparent bg-secondary text-secondary-foreground hover:border-input',
@@ -62,9 +63,18 @@ const buttonVariants = cva(
 export interface ButtonProps
     extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
     asChild?: boolean;
-    /** The one spinner: a button mid-request keeps its width and its label goes quiet. */
+    /**
+     * The one spinner: a button mid-request keeps its width and its label goes quiet. It cannot be pressed again, and it
+     * is not `disabled`, which would throw whoever pressed it with the keyboard back to the top of the page.
+     */
     loading?: boolean;
 }
+
+/** The second press of a button that is still at work. */
+const ignorePress = (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+};
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     ({ className, variant, size, asChild = false, loading = false, disabled, children, ...props }, ref) => {
@@ -110,9 +120,11 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
                 {...stamps}
                 className={cn(buttonVariants({ variant, size, className }), loading && 'text-transparent')}
                 ref={ref}
-                disabled={disabled || loading}
+                disabled={disabled}
                 aria-busy={loading || undefined}
+                aria-disabled={loading || undefined}
                 {...props}
+                {...(loading && { onClick: ignorePress })}
             >
                 {children}
                 {loading ? (

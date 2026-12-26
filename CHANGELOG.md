@@ -182,6 +182,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ui`**: menus of every kind look and behave the same and stay on a phone's screen, tooltips and hover
   cards are no longer cut off by the box they are in, `CommandDialog` has a `title`, and only a `destructive` `Alert`
   interrupts a screen reader (`role="status"` otherwise).
+- **A button that is `loading` keeps the keyboard focus** and takes no second press. It is `aria-disabled` and no longer
+  `disabled`, so a test that looks for `disabled` has to change.
 - **Shortening the session length ends older sessions.** They would otherwise outlive the record that they were signed
   out, and work again.
 - **A page that is closed to somebody says who it is for** and which account is asking (`components/NoAccessPage`), in

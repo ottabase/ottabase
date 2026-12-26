@@ -240,7 +240,7 @@ export function BlogImportExport() {
                                 <Button variant="ghost" onClick={() => closeDialog(false)} disabled={importing}>
                                     Cancel
                                 </Button>
-                                <Button onClick={handleImport} disabled={importing || total === 0} loading={importing}>
+                                <Button onClick={handleImport} disabled={total === 0} loading={importing}>
                                     Import {posts(total)}
                                 </Button>
                             </>
