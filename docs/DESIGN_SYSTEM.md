@@ -15,10 +15,14 @@ The line is said once and in one place. It never runs down a page, through its c
 ornament: what divides is a hairline.
 
 **Packages are neutral.** Other people's brands wear them, so a component takes the shape readers know from everywhere:
-a bar beside a quote, three dots for a break, a blur over a spoiler, a band of the brand's colour on a share picture. It
+a bar beside a quote, three dots for a break, a blur over a spoiler, a band of the brand's colour on a share picture, a
+soft panel with a sign for a warning, a bar that fills for a password, a badge and a bar per day on a status page. It
 gets its character from the tokens. The line as a drawing, its loops and curls, belongs to Ottabase: the app's own pages
-and the demos may draw it, `packages/*` may not. Where a package shows a picture an app might want as its own, it takes
-a prop with a plain default (`EmailSent` and its `picture`).
+and the demos may draw it, `packages/*` may not. (A chart on its way is a grey line running through its frame: that is a
+chart's own shape, not ours.) Where a package shows a picture an app might want as its own, it takes a prop with a plain
+default (`EmailSent` and its `picture`). The sign-in panel, the home page's hero and the loading screen are the app's
+own, so they keep the drawing; an app made with `otta new` starts with a plain spinner and the first letter of its name
+(`AppMark`, `--first-mark` in `index.html`).
 
 The front of the demos shows the packages' own components at work, as somebody would use them. Nothing is made for that
 page alone: no set piece, no story of its own.

@@ -3837,10 +3837,14 @@ The line is said once and in one place. It never runs down a page, through its c
 ornament: what divides is a hairline.
 
 **Packages are neutral.** Other people's brands wear them, so a component takes the shape readers know from everywhere:
-a bar beside a quote, three dots for a break, a blur over a spoiler, a band of the brand's colour on a share picture. It
+a bar beside a quote, three dots for a break, a blur over a spoiler, a band of the brand's colour on a share picture, a
+soft panel with a sign for a warning, a bar that fills for a password, a badge and a bar per day on a status page. It
 gets its character from the tokens. The line as a drawing, its loops and curls, belongs to Ottabase: the app's own pages
-and the demos may draw it, `packages/*` may not. Where a package shows a picture an app might want as its own, it takes
-a prop with a plain default (`EmailSent` and its `picture`).
+and the demos may draw it, `packages/*` may not. (A chart on its way is a grey line running through its frame: that is a
+chart's own shape, not ours.) Where a package shows a picture an app might want as its own, it takes a prop with a plain
+default (`EmailSent` and its `picture`). The sign-in panel, the home page's hero and the loading screen are the app's
+own, so they keep the drawing; an app made with `otta new` starts with a plain spinner and the first letter of its name
+(`AppMark`, `--first-mark` in `index.html`).
 
 The front of the demos shows the packages' own components at work, as somebody would use them. Nothing is made for that
 page alone: no set piece, no story of its own.
@@ -3989,8 +3993,11 @@ nothing else.
 ## Examples
 
 - **People** in the demos and on the home page are famous, from all over the world and long gone, each where they fit:
-  Isaac Newton buys apple turnovers, Gutenberg runs the first press, Linnaeus will not have a fern called Gerald. Never
-  somebody living, whose name would read as praise for the product, and never a made-up quote about it.
+  Michelangelo bills the Pope for a ceiling, Gutenberg runs the first press, Linnaeus will not have a fern called
+  Gerald. Never somebody living, whose name would read as praise for the product, and never a made-up quote about it.
+- **The home page's sample is a product like the reader's**: one app that businesses sign up to, not a shop. It is an
+  invoicing app, and its two customers are rivals (Michelangelo's studio and Leonardo's), so nobody has to be told why
+  their rows are kept apart. What it shows the app doing is what the app does: an audit row is one it really writes.
 - **What only looks like a finished app** carries "Sample implementation" on its top edge (`pages/home/SampleTag`).
 - **A chart** shows data worth reading, and true: worked out, or with its source beside it.
 - **A sequence** somebody steps through has a button back and a button on, 44px on a phone and always in the same place.
@@ -7031,11 +7038,11 @@ shift.
 | `RegisterForm`                             | Sign-up. `fieldErrors` puts a refusal beside its field, `termsContent` replaces the terms text                 |
 | `CredentialsForm`, `MagicLinkForm`         | The two halves of `LoginForm`                                                                                  |
 | `SocialLoginButtons`, `SocialLoginDivider` | One button per provider                                                                                        |
-| `PasswordField`                            | A password with a show button and a Caps Lock notice. `showStrength` adds a line that fills                    |
+| `PasswordField`                            | A password with a show button and a Caps Lock notice. `showStrength` adds a bar that fills                     |
 | `EmailSent`                                | The screen after a link was sent, with "Send it again" after 60 seconds. `picture` is your own drawing over it |
 | `SubmitButton`                             | A button whose `state` is `idle`, `busy` or `done`                                                             |
 
-`checkPassword(password)` is the rule behind the strength line: 8 characters, both cases, a number and a symbol. It
+`checkPassword(password)` is the rule behind the strength bar: 8 characters, both cases, a number and a symbol. It
 returns `{ accepted, missing, progress }`. Your sign-up route must enforce the same rule itself.
 
 ### Ask for a bot check
