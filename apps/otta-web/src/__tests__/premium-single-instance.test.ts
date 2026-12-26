@@ -57,6 +57,8 @@ describe('React contexts in the browser bundle', () => {
             root: appRoot,
             configFile: path.join(appRoot, 'vite.config.ts'),
             appType: 'custom',
+            // Its own cache: with the app's, this run empties what a dev server on this machine has prepared.
+            cacheDir: path.join(appRoot, 'node_modules/.vite-single-instance'),
             logLevel: 'silent',
             server: { middlewareMode: true, hmr: false, watch: null },
             optimizeDeps: { noDiscovery: true, include: [] },
