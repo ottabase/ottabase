@@ -30,9 +30,11 @@ export const shopPackage = definePackage<CloudflareEnv>({
     key: 'shop',
     name: 'Shop',
     version: '1.0.0',
-    queue: { 'shop:send-receipt': sendReceipt },
+    queue: { 'shop:send-receipt': { description: 'Sends the receipt of one order', handler: sendReceipt } },
 });
 ```
+
+The description is what **Admin → Queues** says about the job. Pass the handler alone and the job is listed by its type.
 
 Then send it from a route or a model:
 

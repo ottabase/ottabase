@@ -287,25 +287,25 @@ throws, the sign-in fails.
 
 `key`, `name` and `version` are required. A key is lower case letters, digits and hyphens, 2 to 49 characters.
 
-| Field             | What the app does with it                                                         |
-| ----------------- | --------------------------------------------------------------------------------- |
-| `tables`          | Creates them. Every name must end in `Table`                                      |
-| `migrations`      | Runs them after the tables                                                        |
-| `suppressIndexes` | Does not create the indexes named here                                            |
-| `renameMap`       | Renames columns and keeps the data ([how](../ottaorm/README.md#rename-a-column))  |
-| `models`          | Registers them with [OttaORM](../ottaorm/README.md)                               |
-| `policies`        | Registers these row-level security rules                                          |
-| `files`           | Lets the files service store these kinds                                          |
-| `routes`          | Mounts what `build(host)` returns. `before` runs first, `when` can hide it        |
-| `cron`            | Registers the handlers; `schedule` also adds the task ([cron](../cron/README.md)) |
-| `queue`           | Registers the job handlers ([queue](../queue/README.md))                          |
-| `events`          | Subscribes them on the app's bus ([events](../events/README.md))                  |
-| `nav`             | Describes the admin pages                                                         |
-| `env`, `health`   | Shows them on the readiness page                                                  |
-| `lifecycle`       | Calls `onInstall` and `onUpgrade`                                                 |
-| `errors`          | Reports unhandled errors to it                                                    |
-| `auth`            | Asks it who needs two-factor sign-in                                              |
-| `premium`         | Set by `definePremiumPackage`: routes and lifecycle wait for the license          |
+| Field             | What the app does with it                                                             |
+| ----------------- | ------------------------------------------------------------------------------------- |
+| `tables`          | Creates them. Every name must end in `Table`                                          |
+| `migrations`      | Runs them after the tables                                                            |
+| `suppressIndexes` | Does not create the indexes named here                                                |
+| `renameMap`       | Renames columns and keeps the data ([how](../ottaorm/README.md#rename-a-column))      |
+| `models`          | Registers them with [OttaORM](../ottaorm/README.md)                                   |
+| `policies`        | Registers these row-level security rules                                              |
+| `files`           | Lets the files service store these kinds                                              |
+| `routes`          | Mounts what `build(host)` returns. `before` runs first, `when` can hide it            |
+| `cron`            | Registers the handlers; `schedule` also adds the task ([cron](../cron/README.md))     |
+| `queue`           | Registers the job handlers, lists each job in the admin ([queue](../queue/README.md)) |
+| `events`          | Subscribes them on the app's bus ([events](../events/README.md))                      |
+| `nav`             | Describes the admin pages                                                             |
+| `env`, `health`   | Shows them on the readiness page                                                      |
+| `lifecycle`       | Calls `onInstall` and `onUpgrade`                                                     |
+| `errors`          | Reports unhandled errors to it                                                        |
+| `auth`            | Asks it who needs two-factor sign-in                                                  |
+| `premium`         | Set by `definePremiumPackage`: routes and lifecycle wait for the license              |
 
 Names of scheduled handlers, queue jobs and file purposes are shared by the whole app. Put your key in front:
 `notes:purge`.

@@ -105,6 +105,10 @@ describe('what the packages contribute', () => {
         );
     });
 
+    it('can say in the admin what every job that ships is for', () => {
+        expect(packages.jobs().filter((job) => !job.description)).toEqual([]);
+    });
+
     it('declares the D1 binding as required by core', () => {
         expect(packages.env().required).toContain('OBCF_D1');
     });

@@ -20,6 +20,7 @@ export type {
     AuthContribution,
     SecondFactorPolicyInput,
     CronContribution,
+    QueueContribution,
     EnvContribution,
     EnvDeclaration,
     EnvKey,

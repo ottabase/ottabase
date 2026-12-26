@@ -62,6 +62,14 @@ export interface CronContribution<Env = unknown> {
     payload?: Record<string, unknown> | null;
 }
 
+/**
+ * A queue job: its handler, or the handler and what the job is for, in the words the admin shows. A job without
+ * words is listed by its type. `JobHandler<never, Env>` accepts a handler typed for any payload.
+ */
+export type QueueContribution<Env = unknown> =
+    | JobHandler<never, Env>
+    | { description: string; handler: JobHandler<never, Env> };
+
 /** Admin navigation entry. `icon` is a lucide export NAME; the manifest stays headless. */
 export interface NavContribution {
     title: string;
@@ -252,11 +260,8 @@ export interface OttaPackage<Env = unknown> {
     routes?: RouteContribution<Env> | RouteContribution<Env>[];
     /** Cron handlers by name. Names are unique across the app; the registry throws on a clash. */
     cron?: Record<string, CronContribution<Env>>;
-    /**
-     * Queue job handlers by job type. Unique across the app. `JobHandler<never, Env>` accepts
-     * a handler typed for any payload.
-     */
-    queue?: Record<string, JobHandler<never, Env>>;
+    /** Queue jobs by type. Types are unique across the app; the registry throws on a clash. */
+    queue?: Record<string, QueueContribution<Env>>;
     /** Event subscriptions, registered on the app's bus. */
     events?: Array<Subscription<Env, never>>;
 
@@ -305,7 +310,10 @@ export interface PackageRegistry<Env = unknown> {
     files(): FilePurposeContribution[];
     routes(): Array<RouteContribution<Env> & { packageKey: string }>;
     cron(): Record<string, CronContribution<Env> & { packageKey: string }>;
+    /** The handler of every queue job, by type. */
     queue(): Record<string, JobHandler<never, Env>>;
+    /** Every queue job the app can run, by type: what it is for (empty when its package does not say) and whose it is. */
+    jobs(): Array<{ type: string; description: string; packageKey: string }>;
     events(): Array<Subscription<Env, never>>;
     nav(): Array<NavContribution & { packageKey: string }>;
     env(): { required: string[]; optional: string[] };

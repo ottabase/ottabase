@@ -52,6 +52,7 @@ export function createPackageRegistry<Env = unknown>(options: PackageRegistryOpt
     const cronOwners = new Map<string, string>();
     const queue: Record<string, JobHandler<never, Env>> = {};
     const queueOwners = new Map<string, string>();
+    const jobs: ReturnType<PackageRegistry<Env>['jobs']> = [];
     const files: FilePurposeContribution[] = [];
     const fileOwners = new Map<string, string>();
     const renameMap: Record<string, Record<string, string>> = {};
@@ -64,9 +65,11 @@ export function createPackageRegistry<Env = unknown>(options: PackageRegistryOpt
             assertUnique('Cron handler', cronOwners, name, pkg.key);
             cron[name] = { ...job, packageKey: pkg.key };
         }
-        for (const [type, handler] of Object.entries(pkg.queue ?? {})) {
+        for (const [type, job] of Object.entries(pkg.queue ?? {})) {
             assertUnique('Queue job type', queueOwners, type, pkg.key);
+            const { handler, description } = typeof job === 'function' ? { handler: job, description: '' } : job;
             queue[type] = handler;
+            jobs.push({ type, description, packageKey: pkg.key });
         }
         for (const [table, renames] of Object.entries(pkg.renameMap ?? {})) {
             const merged = (renameMap[table] ??= {});
@@ -136,6 +139,7 @@ export function createPackageRegistry<Env = unknown>(options: PackageRegistryOpt
             ),
         cron: () => ({ ...cron }),
         queue: () => ({ ...queue }),
+        jobs: () => [...jobs].sort((a, b) => (a.type < b.type ? -1 : 1)),
         events: () => flat<Subscription<Env, never>>((pkg) => pkg.events),
         nav: () =>
             packages.flatMap((pkg) =>

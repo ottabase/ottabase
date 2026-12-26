@@ -62,6 +62,17 @@ export function definePackage<Env = unknown>(pkg: OttaPackage<Env>): OttaPackage
             );
         }
     }
+    for (const [type, job] of Object.entries(pkg.queue ?? {})) {
+        if (typeof job === 'function') continue;
+        if (typeof job?.handler !== 'function') {
+            throw new Error(`[kernel] Package "${pkg.key}" queue job "${type}" has no handler function.`);
+        }
+        if (!job.description?.trim()) {
+            throw new Error(
+                `[kernel] Package "${pkg.key}" queue job "${type}" has an empty description: write one (shown in the admin) or pass the handler alone.`,
+            );
+        }
+    }
     for (const item of pkg.nav ?? []) {
         if (!item.href.startsWith('/')) {
             throw new Error(`[kernel] Package "${pkg.key}" nav href must start with "/" (got "${item.href}").`);

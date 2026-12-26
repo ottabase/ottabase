@@ -52,6 +52,7 @@ export const packages: PackageRegistry<CloudflareEnv> = {
     routes: () => resolved().routes(),
     cron: () => resolved().cron(),
     queue: () => resolved().queue(),
+    jobs: () => resolved().jobs(),
     events: () => resolved().events(),
     nav: () => resolved().nav(),
     env: () => resolved().env(),

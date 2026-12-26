@@ -230,11 +230,17 @@ export const appPackage = definePackage<CloudflareEnv>({
     cron: queueBridge,
 
     queue: {
-        'send-email': sendEmailHandler,
-        'process-order': processOrderHandler,
-        'generate-report': generateReportHandler,
-        'sync-data': syncDataHandler,
-        'batch-task': batchTaskHandler,
+        'send-email': { description: 'Sends one email', handler: sendEmailHandler },
+        'process-order': {
+            description: "A sample: notes that an order's status changed",
+            handler: processOrderHandler,
+        },
+        'generate-report': {
+            description: 'A sample: writes a report to the private bucket',
+            handler: generateReportHandler,
+        },
+        'sync-data': { description: 'A sample: stands in for a copy between two systems', handler: syncDataHandler },
+        'batch-task': { description: 'A sample: what the queues demo sends', handler: batchTaskHandler },
     },
 
     env: {

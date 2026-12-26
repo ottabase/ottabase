@@ -13,7 +13,7 @@ import {
     retryAllDLQJobs,
     retryDLQJob,
 } from '../../ottabase/queue';
-import { queueJobKinds } from '../../ottabase/queue/job-kinds';
+import { packages } from '../../ottabase/registry';
 import { requireAdminAccess } from '../lib/admin-guard';
 import type { ApiRouteContext } from './router';
 
@@ -38,7 +38,7 @@ export async function handleAdminQueuesOverview(context: AdminQueuesContext): Pr
     return jsonResponse({
         stats,
         pendingCount,
-        registeredHandlers: queueJobKinds(),
+        registeredHandlers: packages.jobs().map(({ type, description }) => ({ type, description })),
         queueBinding: env.OBCF_QUEUE ? 'configured' : 'not configured',
     });
 }

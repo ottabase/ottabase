@@ -173,9 +173,16 @@ export const corePackage = definePackage<CloudflareEnv>({
 
     queue: {
         // The consumer half of the event bus: runs every `via: 'queue'` subscriber.
-        [EVENT_JOB_TYPE]: events.jobHandler(),
+        [EVENT_JOB_TYPE]: {
+            description: 'Tells webhooks and other subscribers that something happened',
+            handler: events.jobHandler(),
+        },
         // The consumer half of the scheduler: one task run per job, in its own invocation.
-        [CRON_JOB_TYPE]: runQueuedCronTask,
+        [CRON_JOB_TYPE]: {
+            description:
+                'Runs one scheduled task. How it went is under Scheduled tasks; only a run that could not start counts here',
+            handler: runQueuedCronTask,
+        },
     },
 
     health: (env) => [

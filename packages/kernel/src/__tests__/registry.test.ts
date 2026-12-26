@@ -49,6 +49,14 @@ describe('definePackage', () => {
                 key: 'ok',
                 name: 'x',
                 version: '1',
+                queue: { 'ok:job': { description: ' ', handler: () => {} } },
+            }),
+        ).toThrow(/queue job "ok:job" has an empty description/);
+        expect(() =>
+            definePackage({
+                key: 'ok',
+                name: 'x',
+                version: '1',
                 nav: [{ title: 't', description: 'd', href: 'admin/x' }],
             }),
         ).toThrow(/nav href/);
@@ -85,7 +93,10 @@ describe('createPackageRegistry', () => {
                     policies: [policy],
                     routes: [{ basePath: '/api/notes', build: () => new Router() }],
                     cron: { 'notes:purge': { description: 'purge', handler, schedule: '0 3 * * *' } },
-                    queue: { 'notes:index': () => {} },
+                    queue: {
+                        'notes:index': handler,
+                        'notes:export': { description: 'Writes the notes to a file', handler },
+                    },
                     events: [{ event: 'user.created', handler }],
                     nav: [{ title: 'Notes', description: 'd', href: '/admin/content/notes', group: 'content' }],
                     env: { required: ['OBCF_D1'], optional: ['SECRET'] },
@@ -124,7 +135,12 @@ describe('createPackageRegistry', () => {
         expect(registry.policies()).toEqual([policy]);
         expect(registry.routes().map((r) => [r.packageKey, r.basePath])).toEqual([['notes', '/api/notes']]);
         expect(registry.cron()['notes:purge']).toMatchObject({ packageKey: 'notes', schedule: '0 3 * * *' });
-        expect(Object.keys(registry.queue())).toEqual(['notes:index']);
+        // With or without words, a job is run by its handler
+        expect(registry.queue()).toEqual({ 'notes:index': handler, 'notes:export': handler });
+        expect(registry.jobs()).toEqual([
+            { type: 'notes:export', description: 'Writes the notes to a file', packageKey: 'notes' },
+            { type: 'notes:index', description: '', packageKey: 'notes' },
+        ]);
         expect(registry.events()).toHaveLength(1);
         expect(registry.nav()).toEqual([
             expect.objectContaining({ packageKey: 'notes', href: '/admin/content/notes' }),
