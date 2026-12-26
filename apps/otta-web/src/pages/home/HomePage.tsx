@@ -6,6 +6,7 @@ import { OneClass } from './OneClass';
 import { OneOrder } from './OneOrder';
 import { OttabaseHero, type Paint } from './OttabaseHero';
 import { PACKAGES, PackageLine } from './PackageLine';
+import { PaintedCode } from './PaintedCode';
 
 const COMMANDS = [
     ['git clone https://github.com/ottabase/ottabase.git && cd ottabase', 'The code is yours. Change any of it.'],
@@ -77,7 +78,7 @@ export function HomePage() {
                             className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-6 gap-y-1 px-5 py-4 transition duration-fast ease-theme hover:bg-muted sm:px-7 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto]"
                         >
                             <code className="overflow-x-auto whitespace-nowrap font-mono text-sm [font-variant-ligatures:none] sm:text-[0.9375rem]">
-                                {command}
+                                <PaintedCode code={command} language="shell" />
                             </code>
                             <span className="col-start-1 row-start-2 text-sm text-muted-foreground lg:col-start-2 lg:row-start-1">
                                 {what}

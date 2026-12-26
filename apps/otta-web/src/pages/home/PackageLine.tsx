@@ -77,7 +77,7 @@ export function PackageLine() {
                             pkg === picked
                                 ? 'home-bead z-10 text-primary-foreground'
                                 : related.has(pkg.name)
-                                  ? 'home-over-line text-foreground'
+                                  ? 'home-over-line text-primary'
                                   : 'home-over-line text-faint-foreground hover:text-foreground',
                         )}
                     >

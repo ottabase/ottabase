@@ -1,5 +1,6 @@
 import { Button, Input, Label, RollingNumber, StatusChip, ToggleGroup, ToggleGroupItem, cn } from '@ottabase/ui';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { PaintedCode } from './PaintedCode';
 import { SampleTag } from './SampleTag';
 import { threadPath } from './thread';
 
@@ -40,7 +41,7 @@ const PARTS = [
 ] as const;
 type PartId = (typeof PARTS)[number]['id'];
 
-const SHOPS = ['Kadal Bakery', 'Monsoon Books'] as const;
+const SHOPS = ['Muffin Bakery', 'Monsoon Books'] as const;
 interface Order {
     id: number;
     shop: (typeof SHOPS)[number];
@@ -49,11 +50,11 @@ interface Order {
     shipped: boolean;
 }
 const ORDERS: Order[] = [
-    { id: 1, shop: 'Kadal Bakery', customer: 'Isaac Newton', total: 42, shipped: true },
+    { id: 1, shop: 'Muffin Bakery', customer: 'Isaac Newton', total: 42, shipped: true },
     { id: 2, shop: 'Monsoon Books', customer: 'Jane Austen', total: 18, shipped: false },
-    { id: 3, shop: 'Kadal Bakery', customer: 'Marie Antoinette', total: 27, shipped: false },
+    { id: 3, shop: 'Muffin Bakery', customer: 'Marie Antoinette', total: 27, shipped: false },
     { id: 4, shop: 'Monsoon Books', customer: 'Miguel de Cervantes', total: 64, shipped: true },
-    { id: 5, shop: 'Kadal Bakery', customer: 'Ibn Battuta', total: 35, shipped: false },
+    { id: 5, shop: 'Muffin Bakery', customer: 'Ibn Battuta', total: 35, shipped: false },
 ];
 
 /** A class on the left, the small app it makes on the right, and a line between the part in hand and what it does. */
@@ -143,10 +144,17 @@ export function OneClass() {
                             onPointerEnter={(event) => event.pointerType === 'mouse' && setPart(item.id)}
                             className={cn(
                                 'block w-full overflow-x-auto px-5 py-2.5 text-left font-mono text-[0.8125rem] leading-[1.7] transition duration-normal ease-theme focus-visible:-outline-offset-2',
-                                part === item.id ? 'bg-muted text-foreground' : 'text-muted-foreground',
+                                part === item.id && 'bg-muted',
                             )}
                         >
-                            <code className="whitespace-pre [font-variant-ligatures:none]">{item.code}</code>
+                            <code
+                                className={cn(
+                                    'whitespace-pre transition-opacity duration-normal ease-theme [font-variant-ligatures:none]',
+                                    part !== item.id && 'opacity-75',
+                                )}
+                            >
+                                <PaintedCode code={item.code} language="ts" />
+                            </code>
                         </button>
                     ))}
                 </div>

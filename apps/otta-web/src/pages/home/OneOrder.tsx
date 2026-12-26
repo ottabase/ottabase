@@ -477,10 +477,10 @@ function SignIn() {
             </span>
             <div>
                 <p className="font-heading text-xl font-semibold tracking-[-0.03em]">
-                    {then ? 'Welcome back, Isaac' : 'Kadal Bakery'}
+                    {then ? 'Welcome back, Isaac' : 'Muffin Bakery'}
                 </p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                    {then ? 'Signed in at Kadal Bakery' : 'isaac@example.com'}
+                    {then ? 'Signed in at Muffin Bakery' : 'isaac@example.com'}
                 </p>
             </div>
             <Button className="w-full">{then ? 'See the breads' : 'Sign in with a passkey'}</Button>
@@ -552,7 +552,7 @@ function Receipt() {
                     then ? 'translate-y-0 opacity-100' : 'translate-y-10 opacity-0',
                 )}
             >
-                <p className="text-xs text-muted-foreground">Kadal Bakery, to isaac@example.com</p>
+                <p className="text-xs text-muted-foreground">Muffin Bakery, to isaac@example.com</p>
                 <p className="font-heading text-2xl font-semibold tracking-[-0.035em]">Thank you, Isaac</p>
                 <p className="text-sm leading-relaxed text-subtle-foreground">
                     We bake tonight. It all comes down to your door tomorrow at nine.

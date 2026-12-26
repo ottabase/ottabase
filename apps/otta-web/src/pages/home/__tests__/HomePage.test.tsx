@@ -22,7 +22,8 @@ describe('HomePage', () => {
         ).toBeTruthy();
         expect(screen.getByRole('link', { name: /start building/i })).toBeTruthy();
         expect(screen.getByRole('link', { name: /explore live demos/i })).toBeTruthy();
-        expect(screen.getByText('pnpm dev')).toBeTruthy();
+        const commands = [...document.querySelectorAll('code')].map((code) => code.textContent);
+        expect(commands).toContain('pnpm dev');
     });
 
     it('runs the small app the class describes', () => {
@@ -91,7 +92,7 @@ describe('HomePage', () => {
         const { container } = render(<HomePage />);
         expect(container.textContent).toContain('Monsoon Books only. Never leaves the database.');
         fireEvent.click(screen.getByRole('radio', { name: 'Monsoon Books' }));
-        expect(container.textContent).toContain('Kadal Bakery only. Never leaves the database.');
+        expect(container.textContent).toContain('Muffin Bakery only. Never leaves the database.');
     });
 
     it('draws the package map from the repo itself', () => {
