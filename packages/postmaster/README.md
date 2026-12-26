@@ -163,6 +163,7 @@ otta-web takes every address that is routed to it. To refuse some, pass `accept:
 | `ses`             | `pathSecret`, and `verify` to check the signature of SNS                  | No such route      |
 | `onProviderEvent` | A report came in, and the address is already on the list                  | None               |
 | `onUnsubscribe`   | Somebody used a link                                                      | None               |
+| `onResubscribe`   | They took it back on the page the link opens                              | None               |
 | `basePath`        | Where the routes are                                                      | `/api/email/hooks` |
 
 ### Tables
@@ -178,11 +179,11 @@ Under `/api/email/hooks`:
 | `POST /resend`      | The signature, at most five minutes old                |
 | `POST /ses/:secret` | The secret in the address                              |
 | `GET /unsubscribe`  | The signature in the link. It asks and changes nothing |
-| `POST /unsubscribe` | The signature in the link                              |
+| `POST /unsubscribe` | The signature in the link. `undo=1` takes it back      |
 
 ### Events
 
-otta-web sends `email.inbound`, `email.provider` and `email.unsubscribed`.
+otta-web sends `email.inbound`, `email.provider`, `email.unsubscribed` and `email.resubscribed`.
 
 ## Limits
 
@@ -190,4 +191,6 @@ otta-web sends `email.inbound`, `email.provider` and `email.unsubscribed`.
   it.
 - Opening the link shows a page with a button, and only the button unsubscribes: mail filters open every link. The
   button that a mail app shows itself works at once.
+- The page offers a way back to whoever left by a link. It lifts that entry only: an address that bounced or complained,
+  or that somebody else took off, stays off.
 - `guard` looks at `to` only, not at `cc` and `bcc`.

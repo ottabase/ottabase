@@ -9,8 +9,8 @@
 // package registers the matching queue handler. Without the binding they run inline.
 //
 // The app's own events, beside those of mail (`email.inbound`, `email.provider`,
-// `email.unsubscribed`: `packages/postmaster.ts`). Delivery is at-least-once: subscribers are
-// idempotent.
+// `email.unsubscribed`, and `email.resubscribed` when they take it back on the page the link opens:
+// `packages/postmaster.ts`). Delivery is at-least-once: subscribers are idempotent.
 //   `user.signed-in`  { userId, email, organizationId }  every sign-in, after provisioning
 //   `user.seen`       { userId, email }  the account is in use: from the session read every page
 //                     load makes, at most once an hour per account per isolate

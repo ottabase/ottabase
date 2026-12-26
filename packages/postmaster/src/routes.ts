@@ -14,6 +14,8 @@ export interface PostmasterHooks<Env> {
     onProviderEvent?: (event: ProviderEvent, env: Env) => Awaitable<void>;
     /** Someone used an unsubscribe link. */
     onUnsubscribe?: (entry: SuppressionEntry, env: Env) => Awaitable<void>;
+    /** They took that back on the page the link opens; `entry` is the one that was lifted. */
+    onResubscribe?: (entry: SuppressionEntry, env: Env) => Awaitable<void>;
 }
 
 export interface PostmasterRouterOptions<Env> extends PostmasterHooks<Env> {
@@ -83,7 +85,8 @@ function isSnsAddress(address: string): boolean {
  * `POST /resend` and `POST /ses/:secret?` record hard bounces and complaints as `*`
  * suppressions and hand every event to the host. `GET /unsubscribe?token=` shows a page that asks
  * and changes nothing, since mail scanners open every link; `POST` records the unsubscribe for the
- * token's list. The page's button and one-click mail apps both send it. Cloudflare Email
+ * token's list. The page's button and one-click mail apps both send it. With `undo=1` it takes that
+ * back, and only that: a bounce, a complaint or an entry somebody else made stays. Cloudflare Email
  * Service has no webhook: its events come off a queue (`parseCloudflareEmailEvent`) and go
  * through the same `createProviderEventRecorder`.
  */
@@ -148,22 +151,43 @@ export function createPostmasterRouter<Env>(options: PostmasterRouterOptions<Env
     }
 
     if (options.unsubscribe) {
-        const unsubscribe = async (c: { url: URL; env: Env }, confirmed: boolean) => {
+        /** They left by a link, so a link may undo it. */
+        const byLink = (entry: SuppressionEntry) => entry.reason === 'unsubscribe' && entry.source === 'link';
+        const unsubscribe = async (c: { url: URL; env: Env }, action: 'look' | 'leave' | 'undo') => {
             const minter =
                 typeof options.unsubscribe === 'function' ? options.unsubscribe(c.env) : options.unsubscribe!;
             if (!minter) return errorResponse('Unsubscribe links are not configured', 503, { code: 'NOT_CONFIGURED' });
             const claims = await minter.verify(c.url.searchParams.get('token'));
             if (!claims || claims.appId !== options.appId(c.env)) return unsubscribePage({ state: 'invalid' });
-            if (!confirmed) return unsubscribePage({ state: 'ask', address: claims.address, list: claims.list });
+            const page = { address: claims.address, list: claims.list };
+            if (action !== 'leave') {
+                const held = await options.suppressions.check(claims.appId, [claims.address], claims.list);
+                const left = held.find((entry) => entry.list === claims.list);
+                if (action === 'look') {
+                    return unsubscribePage(
+                        left ? { state: 'done', ...page, undo: byLink(left) } : { state: 'ask', ...page },
+                    );
+                }
+                if (held.some((entry) => !byLink(entry) || entry.list !== claims.list)) {
+                    return unsubscribePage({ state: 'kept', ...page });
+                }
+                if (left && (await options.suppressions.unsuppress(claims.appId, claims.address, claims.list))) {
+                    await options.onResubscribe?.(left, c.env);
+                }
+                return unsubscribePage({ state: 'back', ...page });
+            }
             const entry = await options.suppressions.suppress(claims.appId, claims.address, 'unsubscribe', {
                 list: claims.list,
                 source: 'link',
             });
             await options.onUnsubscribe?.(entry, c.env);
-            return unsubscribePage({ state: 'done', address: claims.address, list: claims.list });
+            return unsubscribePage({ state: 'done', ...page, undo: byLink(entry) });
         };
-        router.get('/unsubscribe', (c) => unsubscribe({ url: c.url, env: c.env }, false));
-        router.post('/unsubscribe', (c) => unsubscribe({ url: c.url, env: c.env }, true));
+        router.get('/unsubscribe', (c) => unsubscribe({ url: c.url, env: c.env }, 'look'));
+        router.post('/unsubscribe', async (c) => {
+            const undo = new URLSearchParams(await c.req.text()).get('undo') === '1';
+            return unsubscribe({ url: c.url, env: c.env }, undo ? 'undo' : 'leave');
+        });
     }
 
     return router;

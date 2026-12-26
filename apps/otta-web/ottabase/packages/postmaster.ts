@@ -61,6 +61,9 @@ export const postmasterPackage = createPostmasterPackage<CloudflareEnv>({
     onUnsubscribe: async (entry, env) => {
         await events.emit(env, 'email.unsubscribed', entry);
     },
+    onResubscribe: async (entry, env) => {
+        await events.emit(env, 'email.resubscribed', entry);
+    },
 });
 
 /**

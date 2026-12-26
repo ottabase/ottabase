@@ -458,6 +458,7 @@ describe('routes and package', () => {
         });
         const onProviderEvent = vi.fn();
         const onUnsubscribe = vi.fn();
+        const onResubscribe = vi.fn();
         const fetchImpl = vi.fn(async () => new Response('ok')) as unknown as typeof fetch;
         const pkg = createPostmasterPackage<Env>({
             appId: () => 'app',
@@ -467,11 +468,22 @@ describe('routes and package', () => {
             ses: { pathSecret: () => 'sesSecret' },
             onProviderEvent,
             onUnsubscribe,
+            onResubscribe,
             fetchImpl,
         });
         const router = new Router<Env>();
         mountPackages(router, { packages: createPackageRegistry({ packages: [pkg] }) });
-        return { router, store, suppressions, unsubscribe, onProviderEvent, onUnsubscribe, fetchImpl, pkg };
+        return {
+            router,
+            store,
+            suppressions,
+            unsubscribe,
+            onProviderEvent,
+            onUnsubscribe,
+            onResubscribe,
+            fetchImpl,
+            pkg,
+        };
     }
 
     it('records a signed Resend hard bounce as a suppression and refuses bad signatures', async () => {
@@ -615,6 +627,50 @@ describe('routes and package', () => {
                 ?.status,
         ).toBe(400);
         expect((await router.handle(new Request(link), { UNSUB: false }))?.status).toBe(503);
+    });
+
+    const undo = () => ({ method: 'POST', body: new URLSearchParams({ undo: '1' }) });
+
+    it('who left by the link can take it back on the same page, also when they open it again later', async () => {
+        const { router, suppressions, unsubscribe, onResubscribe } = build();
+        const claims = { appId: 'app', address: 'tired@x.test', list: 'campaigns:product-news' };
+        const link = await unsubscribe.link(claims);
+        const oneClick = { method: 'POST', body: new URLSearchParams({ 'List-Unsubscribe': 'One-Click' }) };
+        expect(await (await router.handle(new Request(link, oneClick), {}))!.text()).toContain('name="undo"');
+        const again = await (await router.handle(new Request(link), {}))!.text();
+        expect(again).toMatch(/You are unsubscribed[\s\S]*no more product news emails[\s\S]*It was a mistake/);
+        expect(onResubscribe).not.toHaveBeenCalled();
+
+        const back = await (await router.handle(new Request(link, undo()), {}))!.text();
+        expect(back).toMatch(/You are back on the list[\s\S]*gets product news emails again/);
+        expect(await suppressions.isSuppressed('app', claims.address, claims.list)).toBe(false);
+        // Pressing it twice is no error, and is told once.
+        expect(await (await router.handle(new Request(link, undo()), {}))!.text()).toContain('You are back');
+        expect(onResubscribe).toHaveBeenCalledTimes(1);
+        expect(onResubscribe.mock.calls[0][0]).toMatchObject({ address: claims.address, list: claims.list });
+    });
+
+    it('the way back lifts nothing but what the link did', async () => {
+        const { router, suppressions, unsubscribe, onResubscribe } = build();
+        const listed = async (address: string, reason: 'unsubscribe' | 'bounce', list: string, source: string) => {
+            await suppressions.suppress('app', address, reason, { list, source });
+            return unsubscribe.link({ appId: 'app', address, list: 'news' });
+        };
+        const links = [
+            await listed('bounced@x.test', 'bounce', '*', 'resend'),
+            await listed('taken-off@x.test', 'unsubscribe', 'news', 'manual'),
+        ];
+        // They left by the link and the address bounced: neither goes.
+        const both = await listed('both@x.test', 'unsubscribe', 'news', 'link');
+        await suppressions.suppress('app', 'both@x.test', 'bounce', { source: 'resend' });
+        for (const link of [...links, both]) {
+            const page = await (await router.handle(new Request(link, undo()), {}))!.text();
+            expect(page).toContain('This page cannot put you back');
+        }
+        expect(await suppressions.list('app')).toHaveLength(4);
+        expect(await (await router.handle(new Request(links[1]), {}))!.text()).not.toContain('name="undo"');
+        expect((await router.handle(new Request(`${both}x`, undo()), {}))?.status).toBe(400);
+        expect(onResubscribe).not.toHaveBeenCalled();
     });
 
     it('is a kernel package with its table, model and policy', () => {

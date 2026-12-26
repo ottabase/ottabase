@@ -101,7 +101,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   accepted anybody: it could mark any address as dead and make the Worker open any address. It now answers 503, and a
   subscription is confirmed on Amazon's own hosts only.
 - **An unsubscribe link asks first.** Opening it unsubscribed at once, so a mail filter did too. It now shows a page
-  with a button; one-click unsubscribe in mail apps works as before.
+  with a button; one-click unsubscribe in mail apps works as before. Whoever left by a link can take it back on the same
+  page (`onResubscribe`, event `email.resubscribed`); an address that bounced, complained or was taken off by somebody
+  else stays off.
 - **Privacy: a referrer no longer sees who signed up.** `GET /api/referrals/tracking` and `GET /api/referrals/user`
   answered with the other person's IP address, browser, country and account id. The first now holds the name in the
   link, the state and the two dates, the second only totals.

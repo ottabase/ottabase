@@ -64,15 +64,16 @@ without private data. `emit` returns `{ id, delivered, queued, failed }` if you 
 
 ## Events the app sends
 
-| Event                                                   | When                                                 |
-| ------------------------------------------------------- | ---------------------------------------------------- |
-| `user.created`                                          | Once for each account                                |
-| `user.verified`                                         | Once, when the address is confirmed                  |
-| `user.signed-in`                                        | At every sign-in                                     |
-| `user.seen`                                             | When someone uses the app, about once an hour        |
-| `user.factor.changed`                                   | Two-factor sign-in or a passkey was added or removed |
-| `lead.created`                                          | A form on the landing site was sent                  |
-| `email.inbound`, `email.provider`, `email.unsubscribed` | Mail arrived, bounced, or somebody left a list       |
+| Event                                      | When                                                 |
+| ------------------------------------------ | ---------------------------------------------------- |
+| `user.created`                             | Once for each account                                |
+| `user.verified`                            | Once, when the address is confirmed                  |
+| `user.signed-in`                           | At every sign-in                                     |
+| `user.seen`                                | When someone uses the app, about once an hour        |
+| `user.factor.changed`                      | Two-factor sign-in or a passkey was added or removed |
+| `lead.created`                             | A form on the landing site was sent                  |
+| `email.inbound`, `email.provider`          | Mail arrived, or came back                           |
+| `email.unsubscribed`, `email.resubscribed` | Somebody left a list by its link, or took that back  |
 
 `ottabase/events.ts` in otta-web lists what each one carries. The mail events come with
 [`@ottabase/postmaster`](../postmaster/README.md).
