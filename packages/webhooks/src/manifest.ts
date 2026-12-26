@@ -75,7 +75,7 @@ export function createWebhooksPackage<Env>(options: WebhooksPackageOptions<Env>)
         nav: [
             {
                 title: 'Webhooks',
-                description: 'Outbound event delivery with signed payloads and a delivery log.',
+                description: 'Tell other systems when something happens',
                 href: '/admin/growth/webhooks',
                 icon: 'Webhook',
                 scope: 'org',

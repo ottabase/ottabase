@@ -171,7 +171,7 @@ export function createAlertsPackage<Env = unknown>(options: AlertsPackageOptions
         nav: [
             {
                 title: 'Alerts',
-                description: 'Where operator alerts go, and every alert with where it went.',
+                description: 'What went wrong, and who was told',
                 href: ALERTS_ADMIN_PATH,
                 icon: 'BellRing',
                 scope: 'platform',

@@ -18,7 +18,7 @@
             {
                 "path": "/admin/infrastructure/alerts",
                 "title": "Alerts",
-                "description": "Where operator alerts go, and every alert with where it went.",
+                "description": "What went wrong, and who was told",
                 "icon": "BellRing",
                 "group": "observe",
                 "scope": "platform",

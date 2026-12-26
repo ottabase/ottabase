@@ -9,7 +9,7 @@
             {
                 "path": "/admin/infrastructure/vault",
                 "title": "Vault",
-                "description": "Backups to R2, restore, and per-tenant export.",
+                "description": "Backups, and the way back",
                 "icon": "Archive",
                 "group": "infrastructure",
                 "scope": "platform",

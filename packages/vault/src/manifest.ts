@@ -116,7 +116,7 @@ export function createVaultPackage<Env = unknown>(options: VaultPackageOptions<E
         nav: [
             {
                 title: 'Vault',
-                description: 'Backups to R2, restore, and per-tenant export.',
+                description: 'Backups, and the way back',
                 href: '/admin/infrastructure/vault',
                 icon: 'Archive',
                 scope: 'platform',
