@@ -37,7 +37,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       with one line through whatever it builds on (read from the `package.json` files by `vite.package-index.ts`), and
       the four commands that start it. It no longer renders Editor.js blocks.
     - **A way back to the top** (`components/BackToTop`) comes up on long pages. Its ring fills as the page is read, it
-      stops above the footer, and on a phone it waits until somebody turns back.
+      keeps its corner to the very end, and on a phone it waits until somebody turns back.
     - **The demo index runs five packages on the page** and lists the rest by name. The first is a chart of 5,000 rows
       that says how many milliseconds it took, and takes up to 100,000. Demo pages share a `Stage`: the thing itself,
       its controls, and code written from their state.

@@ -6,12 +6,12 @@ import { useEffect, useRef, useState } from 'react';
 const AFTER = 1.25;
 
 /**
- * The way back up a long page. It waits until there is something to go back over, its ring fills as the page is read, and
- * it stops above the footer instead of lying on its links. What rises from the foot of a page (`--foot-rise`) lifts it.
+ * The way back up a long page. It waits until there is something to go back over, and its ring fills as the page is read.
+ * It keeps its corner to the very end: the footer leaves room for it under its last line. What rises from the foot of a
+ * page (`--foot-rise`) lifts it.
  * On a phone, where it has to lie over the words, it comes only when somebody turns back, or has reached the end.
  */
 export function BackToTop() {
-    const button = useRef<HTMLButtonElement>(null);
     const ring = useRef<SVGCircleElement>(null);
     const [shown, setShown] = useState(false);
 
@@ -31,8 +31,6 @@ export function BackToTop() {
             }
             setShown(y > window.innerHeight * AFTER && (!touch?.matches || turned || y > room - 80));
             if (ring.current) ring.current.style.strokeDashoffset = String(1 - Math.min(1, y / (room || 1)));
-            const foot = document.querySelector('[data-slot="footer"]')?.getBoundingClientRect().top ?? Infinity;
-            button.current?.style.setProperty('--dock', `${Math.max(0, window.innerHeight - foot)}px`);
         };
         const later = () => {
             frame ||= requestAnimationFrame(read);
@@ -49,7 +47,6 @@ export function BackToTop() {
 
     return (
         <button
-            ref={button}
             type="button"
             data-slot="back-to-top"
             aria-label="Back to top"
@@ -64,7 +61,7 @@ export function BackToTop() {
             }}
             className={cn(
                 'group fixed right-4 z-30 flex size-11 items-center justify-center rounded-full bg-card text-muted-foreground shadow-md transition duration-slow ease-theme hover:text-foreground sm:right-6 sm:size-10 print:hidden',
-                'bottom-[calc(1rem+var(--foot-rise,0px)+var(--dock,0px))] sm:bottom-[calc(1.5rem+var(--foot-rise,0px)+var(--dock,0px))]',
+                'bottom-[calc(1rem+var(--foot-rise,0px))] sm:bottom-[calc(1.5rem+var(--foot-rise,0px))]',
                 shown ? 'translate-y-0 opacity-100' : 'pointer-events-none translate-y-3 opacity-0',
             )}
         >

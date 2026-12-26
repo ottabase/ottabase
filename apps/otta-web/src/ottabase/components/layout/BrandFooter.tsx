@@ -30,7 +30,10 @@ function FootRule() {
     );
 }
 
-/** `containerClass` is the page's own width and side padding, so the footer starts on the page's left edge. */
+/**
+ * `containerClass` is the page's own width and side padding, so the footer starts on the page's left edge. The room under
+ * the last line is where `BackToTop` rests, so it never lies on a link.
+ */
 export const BrandFooter = memo(function BrandFooter({ containerClass }: { containerClass: string }) {
     const { isAuthenticated } = useSession();
     const location = useLocation();
@@ -39,7 +42,7 @@ export const BrandFooter = memo(function BrandFooter({ containerClass }: { conta
 
     const defaultFooter = (
         <div
-            className={`mx-auto flex flex-col gap-x-12 gap-y-8 pb-12 pt-8 sm:flex-row sm:items-start sm:justify-between ${containerClass}`}
+            className={`mx-auto flex flex-col gap-x-12 gap-y-8 pb-20 pt-8 sm:flex-row sm:items-start sm:justify-between ${containerClass}`}
         >
             <div className="flex flex-col gap-2">
                 <Link to="/" className="group flex w-fit max-w-full rounded-md">
@@ -90,7 +93,7 @@ export const BrandFooter = memo(function BrandFooter({ containerClass }: { conta
             menuSlots={config.menuSlots as Record<string, ResolvedMenuSlotData[]> | undefined}
             options={{ isAuthenticated: !!isAuthenticated, pathname: location.pathname }}
             fallback={defaultFooter}
-            className={`mx-auto py-8 ${containerClass}`}
+            className={`mx-auto pb-20 pt-8 ${containerClass}`}
         />
     ) : (
         defaultFooter
