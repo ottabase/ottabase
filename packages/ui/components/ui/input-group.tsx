@@ -15,7 +15,7 @@ function InputGroup({ className, ...props }: React.ComponentProps<'div'>) {
             role="group"
             className={cn(
                 'group/input-group relative flex w-full items-center rounded-md border border-input bg-card text-foreground shadow-xs transition duration-fast ease-theme outline-hidden hover:border-faint-foreground has-[[data-slot=input-group-control]:disabled]:bg-muted',
-                'h-9 min-w-0 has-[>textarea]:h-auto',
+                'h-(--control) min-w-0 has-[>textarea]:h-auto',
                 'has-[>[data-align=inline-start]]:[&>input]:pl-2',
                 'has-[>[data-align=inline-end]]:[&>input]:pr-2',
                 'has-[>[data-align=block-start]]:h-auto has-[>[data-align=block-start]]:flex-col has-[>[data-align=block-start]]:[&>input]:pb-3',
@@ -122,7 +122,7 @@ function InputGroupInput({ className, ...props }: React.ComponentProps<'input'>)
             /* focus-visible:outline-hidden: the group wrapper renders the focus
                halo (the field-focus rule in styles/ui.css), not the inner control */
             className={cn(
-                'flex-1 rounded-none border-0 bg-transparent shadow-none focus-visible:outline-hidden dark:bg-transparent',
+                'flex-1 rounded-none border-0 bg-transparent shadow-none focus-visible:outline-hidden disabled:bg-transparent dark:bg-transparent',
                 className,
             )}
             {...props}
@@ -137,7 +137,7 @@ function InputGroupTextarea({ className, ...props }: React.ComponentProps<'texta
             /* focus-visible:outline-hidden: the group wrapper renders the focus
                halo (the field-focus rule in styles/ui.css), not the inner control */
             className={cn(
-                'flex-1 resize-none rounded-none border-0 bg-transparent py-3 shadow-none focus-visible:outline-hidden dark:bg-transparent',
+                'flex-1 resize-none rounded-none border-0 bg-transparent py-3 shadow-none focus-visible:outline-hidden disabled:bg-transparent dark:bg-transparent',
                 className,
             )}
             {...props}

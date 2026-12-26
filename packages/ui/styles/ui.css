@@ -132,6 +132,14 @@
         --layout-density: comfy;
 
         /* ── Spacing tokens: a 4px grid ───────────────────────────── */
+        /* How tall a button and a field are, and the small ones: they stand in one row, so it is one number.
+           A phone gets taller ones, for a thumb. */
+        --control: calc(var(--spacing) * 9);
+        --control-sm: calc(var(--spacing) * 8);
+        @media (width < 40rem) {
+            --control: calc(var(--spacing) * 11);
+            --control-sm: calc(var(--spacing) * 9);
+        }
         --spacing-section: 2rem;
         --spacing-card: 1.25rem;
         --spacing-element: 0.5rem;
@@ -778,6 +786,7 @@
         :where(
             [data-button]:is([data-size^='icon'], [data-size='xs'], [data-size='sm']),
             [data-slot='toggle-group-item'],
+            [data-slot='tabs-list'][data-variant='segmented'] > [data-slot='tabs-trigger'],
             [data-slot='password-input-toggle'],
             [data-slot='number-input-controls'] button,
             [data-slot='color-input-preset'],
@@ -790,11 +799,21 @@
             [data-button]:is([data-size^='icon'], [data-size='xs'], [data-size='sm']),
             [data-slot='password-input-toggle'],
             [data-slot='color-input-preset'],
-            [data-slot='code-block'] button,
-            button[role='switch']
+            [data-slot='code-block'] button
         )::after {
             position: absolute;
             inset: -6px;
+            content: '';
+        }
+        :where(button[role='switch'])::after {
+            position: absolute;
+            inset: -12px -6px;
+            content: '';
+        }
+        /* Its ::after is the value above it */
+        :where([data-slot='slider-thumb'])::before {
+            position: absolute;
+            inset: -13px;
             content: '';
         }
         :where([data-slot='checkbox'], [data-slot='radio-group-item'])::after {
@@ -802,7 +821,10 @@
             inset: -8px;
             content: '';
         }
-        :where([data-slot='toggle-group-item'])::after {
+        :where(
+            [data-slot='toggle-group-item'],
+            [data-slot='tabs-list'][data-variant='segmented'] > [data-slot='tabs-trigger']
+        )::after {
             position: absolute;
             inset: -8px 0;
             content: '';

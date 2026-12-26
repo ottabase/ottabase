@@ -498,7 +498,7 @@ function RoomWindow({
                         value={adding}
                         maxLength={NAME_LENGTH}
                         onChange={(event) => setAdding(event.target.value)}
-                        className="h-7 w-24 border-0 bg-transparent px-1.5 text-[0.8125rem] shadow-none"
+                        className="h-(--control-sm) w-24 border-0 bg-transparent px-1.5 text-[0.8125rem] shadow-none"
                     />
                     <Button
                         type="submit"

@@ -49,7 +49,7 @@ function GoTo({ page, totalPages, onPage }: { page: number; totalPages: number; 
                     event.preventDefault();
                     go();
                 }}
-                className="h-8 w-12 px-0 text-center tabular-nums text-foreground"
+                className="h-(--control-sm) w-12 px-0 text-center tabular-nums text-foreground"
             />
         </label>
     );
@@ -97,7 +97,7 @@ export function DataTablePagination<TData>({
 
     if (isLoading) {
         return (
-            <div data-slot="data-table-pagination" className="flex h-8 items-center">
+            <div data-slot="data-table-pagination" className="flex h-(--control-sm) items-center">
                 <Skeleton className="h-3 w-40" />
             </div>
         );
@@ -129,7 +129,7 @@ export function DataTablePagination<TData>({
                                 <Select value={String(pageSize)} onValueChange={(size) => setPageSize(Number(size))}>
                                     <SelectTrigger
                                         aria-label="Rows per page"
-                                        className="h-8 w-auto gap-1.5 px-2.5 text-foreground"
+                                        className="h-(--control-sm) w-auto gap-1.5 px-2.5 text-foreground"
                                     >
                                         <SelectValue />
                                     </SelectTrigger>

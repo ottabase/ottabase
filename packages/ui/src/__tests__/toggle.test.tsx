@@ -11,9 +11,8 @@ describe('Toggle variants', () => {
         expect(toggle).toHaveAttribute('data-variant', 'default');
         expect(toggle.className).toContain('data-[state=on]:bg-accent');
         expect(toggle.className).not.toContain('data-[state=on]:bg-card');
-        // As tall as a whole default segmented control (28px segment + track padding and border)
-        expect(toggle.className).toContain('h-9');
-        expect(toggle.className).not.toContain('h-7');
+        // As tall as a field, and as a whole default segmented control (a segment and the track around it)
+        expect(toggle.className).toMatch(/(^| )h-\(--control\)( |$)/);
     });
 
     it('makes the items of a default group segments, and keeps an outline group outlined', () => {
@@ -26,7 +25,7 @@ describe('Toggle variants', () => {
         // One choice, one marker: the lifted tile slides between the segments, so the segment itself stays clear
         expect(document.querySelector('[data-slot="glide-marker"][data-variant="tile"]')).not.toBeNull();
         expect(screen.getByRole('radio', { name: 'A' }).className).toContain('data-[state=on]:bg-transparent');
-        expect(screen.getByRole('radio', { name: 'A' }).className).toContain('h-7');
+        expect(screen.getByRole('radio', { name: 'A' }).className).toContain('h-[calc(var(--control)-6px)]');
 
         rerender(
             <ToggleGroup type="single" variant="outline" defaultValue="a">

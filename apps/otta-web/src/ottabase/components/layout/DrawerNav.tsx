@@ -69,7 +69,7 @@ export function DrawerNav({
     return (
         <Sheet open={open} onOpenChange={setOpen}>
             <SheetTrigger asChild>
-                <Button variant="ghost" size="sm" className="h-9 w-9 px-0" aria-label="Open menu">
+                <Button variant="ghost" size="icon" aria-label="Open menu">
                     <Menu className="h-5 w-5" />
                 </Button>
             </SheetTrigger>

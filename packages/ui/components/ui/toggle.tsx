@@ -26,18 +26,22 @@ const toggleVariants = cva(
                 segment:
                     'rounded-sm bg-transparent data-[state=on]:bg-card data-[state=on]:font-semibold data-[state=on]:text-foreground data-[state=on]:shadow-xs',
             },
-            // Segment heights: the track adds its 3px padding and border around them
+            // A segment, and the 3px of track above and below it, stand as tall as a field
             size: {
-                default: 'h-7 px-3',
-                sm: 'h-6 px-2 text-xs',
-                lg: 'h-8 px-4',
+                default: 'h-[calc(var(--control)-6px)] px-3',
+                sm: 'h-[calc(var(--control-sm)-6px)] px-2 text-xs',
+                lg: 'h-[calc(var(--control)-2px)] px-4',
             },
         },
         // A toggle on its own stands as tall as a whole segmented control (and a field) of its size
         compoundVariants: [
-            { variant: ['default', 'outline'], size: 'default', className: 'h-9 min-w-9' },
-            { variant: ['default', 'outline'], size: 'sm', className: 'h-8 min-w-8' },
-            { variant: ['default', 'outline'], size: 'lg', className: 'h-10 min-w-10' },
+            { variant: ['default', 'outline'], size: 'default', className: 'h-(--control) min-w-(--control)' },
+            { variant: ['default', 'outline'], size: 'sm', className: 'h-(--control-sm) min-w-(--control-sm)' },
+            {
+                variant: ['default', 'outline'],
+                size: 'lg',
+                className: 'h-[calc(var(--control)+4px)] min-w-[calc(var(--control)+4px)]',
+            },
         ],
         defaultVariants: {
             variant: 'default',

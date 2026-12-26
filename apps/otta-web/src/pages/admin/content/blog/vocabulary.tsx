@@ -21,7 +21,7 @@ export function SlugField({
     return (
         <Field>
             <FieldLabel htmlFor={id}>Address</FieldLabel>
-            <div className="flex h-9 items-center rounded-md border border-input bg-card pl-3 font-mono text-[0.8125rem] transition-shadow duration-fast focus-within:border-ring focus-within:shadow-[0_0_0_3px_hsl(var(--ring)/0.2)]">
+            <div className="flex h-(--control) items-center rounded-md border border-input bg-card pl-3 font-mono text-[0.8125rem] transition-shadow duration-fast focus-within:border-ring focus-within:shadow-[0_0_0_3px_hsl(var(--ring)/0.2)]">
                 <span className="shrink-0 text-muted-foreground">{prefix}</span>
                 <Input
                     id={id}

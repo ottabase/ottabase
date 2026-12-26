@@ -32,7 +32,7 @@ export function ProDemoPage() {
             <DemoPageHeader
                 description="The parts most products end up building twice: billing, support, status, privacy. Sold as source for this monorepo, and yours to change."
                 actions={
-                    <Button size="lg" asChild className="max-w-full max-sm:h-auto max-sm:whitespace-normal">
+                    <Button size="lg" asChild>
                         <a href={PRO_URL} target="_blank" rel="noopener noreferrer">
                             <ExternalLink className="draw-line" />
                             Prices and details

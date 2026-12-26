@@ -191,7 +191,7 @@ export function ConnectionForm({
                                         onChange={() => change({ provider: entry.id, secret: '' })}
                                         className="peer sr-only"
                                     />
-                                    <span className="flex h-9 cursor-pointer select-none items-center rounded-md border bg-card px-3 text-sm font-medium text-subtle-foreground transition-colors duration-fast ease-theme hover:border-input hover:text-foreground peer-checked:border-primary peer-checked:bg-accent peer-checked:text-accent-foreground peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
+                                    <span className="flex h-(--control) cursor-pointer select-none items-center rounded-md border bg-card px-3 text-sm font-medium text-subtle-foreground transition-colors duration-fast ease-theme hover:border-input hover:text-foreground peer-checked:border-primary peer-checked:bg-accent peer-checked:text-accent-foreground peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
                                         {entry.displayName}
                                     </span>
                                 </label>

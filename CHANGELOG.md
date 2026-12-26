@@ -164,6 +164,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The five demos that need an account show themselves signed out**, on a sample, and only their main button asks for
   one. The nine Cloudflare demos are in the menu and page into each other.
 - **`ChoiceTiles`** takes `manual`: the arrow keys move, a click or Space chooses. For a theme that goes live at once.
+- **One height for buttons, fields, selects and segmented controls**: `--control` (36px, 44px on a phone) and
+  `--control-sm` (32px and 36px). Set them in your theme and everything that stands in a row follows.
 - **`NumberInput`** takes `fixedDecimals`, so a price reads 2.40 and not 2.4.
 - **`SheetSteps`** walks from one record to the next inside a `Sheet`, by button or with J and K. **`usePageBleed`**
   lets a tool run to the edges of the page. **`SearchField`** takes `maxLength`.

@@ -134,7 +134,8 @@ export interface OttaSelectProps {
 // Component-local spacing unit: follows the brand's --spacing-element at half
 // strength, so spacious themes add breathing room without ballooning controls.
 // Type NEVER scales with spacing: fonts and icons are fixed per size variant.
-// At the baseline token (0.5rem) the sizes are the kit's: 28 / 32 / 36 / 44px.
+// At the baseline token (0.5rem) the sizes are the kit's: 28 / 32 / 36 / 44px. sm and md are never lower than the
+// kit's own fields (--control-sm, --control), which grow on a phone.
 const OTTA_SELECT_BASE_VARS = '[--otta-select-space:calc(0.5rem_+_(var(--spacing-element,0.5rem)_-_0.5rem)*0.5)]';
 
 const OTTA_SELECT_SIZE_CLASSES: Record<OttaSelectSize, string> = {
@@ -148,7 +149,7 @@ const OTTA_SELECT_SIZE_CLASSES: Record<OttaSelectSize, string> = {
         '[--otta-select-item-padding-y:calc(var(--otta-select-space)*0.75)]',
     ].join(' '),
     sm: [
-        '[--otta-select-trigger-min-height:calc(1.25rem_+_var(--otta-select-space)*1.5)]',
+        '[--otta-select-trigger-min-height:max(var(--control-sm,0px),calc(1.25rem_+_var(--otta-select-space)*1.5))]',
         '[--otta-select-trigger-padding-x:calc(var(--otta-select-space)*1.25)]',
         '[--otta-select-font-size:0.8125rem]',
         '[--otta-select-icon-size:1rem]',
@@ -156,7 +157,7 @@ const OTTA_SELECT_SIZE_CLASSES: Record<OttaSelectSize, string> = {
         '[--otta-select-item-padding-y:calc(var(--otta-select-space)*0.875)]',
     ].join(' '),
     md: [
-        '[--otta-select-trigger-min-height:calc(1.25rem_+_var(--otta-select-space)*2)]',
+        '[--otta-select-trigger-min-height:max(var(--control,0px),calc(1.25rem_+_var(--otta-select-space)*2))]',
         '[--otta-select-trigger-padding-x:calc(var(--otta-select-space)*1.5)]',
         '[--otta-select-font-size:0.875rem]',
         '[--otta-select-icon-size:1rem]',

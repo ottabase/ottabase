@@ -133,7 +133,7 @@ export function CodeBlockDemoPage() {
                                     setMarked('');
                                 }}
                             >
-                                <SelectTrigger id="code-language" className="h-9 w-28">
+                                <SelectTrigger id="code-language" className="w-28">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -163,7 +163,7 @@ export function CodeBlockDemoPage() {
                                 disabled={!numbers}
                                 placeholder="2, 5-7"
                                 onChange={(event) => setMarked(event.target.value)}
-                                className="h-9 w-24 font-mono"
+                                className="w-24 font-mono"
                             />
                         </StageControl>
                         <StageControl label="Can fold" htmlFor="code-folds">

@@ -109,7 +109,7 @@ PaginationNext.displayName = 'PaginationNext';
 const PaginationEllipsis = ({ className, ...props }: React.ComponentProps<'span'>) => (
     <span
         data-slot="pagination-ellipsis"
-        className={cn('flex h-9 w-9 items-center justify-center', className)}
+        className={cn('flex h-(--control) w-(--control) items-center justify-center', className)}
         {...props}
     >
         <MoreHorizontal className="h-4 w-4" aria-hidden />

@@ -119,7 +119,7 @@ describe('OttaSelect Component', () => {
 
             expect(root).toHaveAttribute('data-size', 'md');
             expect(root.className).toContain(
-                '[--otta-select-trigger-min-height:calc(1.25rem_+_var(--otta-select-space)*2)]',
+                '[--otta-select-trigger-min-height:max(var(--control,0px),calc(1.25rem_+_var(--otta-select-space)*2))]',
             );
             expect(screen.getByRole('button', { name: 'Pick an item' })).toBeTruthy();
         });
@@ -165,7 +165,7 @@ describe('OttaSelect Component', () => {
 
             expect(root).toHaveAttribute('data-size', 'sm');
             expect(root.className).toContain(
-                '[--otta-select-trigger-min-height:calc(1.25rem_+_var(--otta-select-space)*1.5)]',
+                '[--otta-select-trigger-min-height:max(var(--control-sm,0px),calc(1.25rem_+_var(--otta-select-space)*1.5))]',
             );
 
             rerender(<ottaSelect.OttaSelect items={realItems} placeholder="Pick an item" size="lg" />);

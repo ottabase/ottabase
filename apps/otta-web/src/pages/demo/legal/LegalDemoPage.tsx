@@ -71,7 +71,7 @@ ${on.map(({ key }) => `        ${key}: true,`).join('\n')}
                     <>
                         <StageControl label="Document" htmlFor="legal-document">
                             <Select value={docId} onValueChange={(value) => setSelected(value as LegalDocId)}>
-                                <SelectTrigger id="legal-document" className="h-9 w-64">
+                                <SelectTrigger id="legal-document" className="w-64">
                                     <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>

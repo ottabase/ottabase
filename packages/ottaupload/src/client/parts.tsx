@@ -20,7 +20,7 @@ export function Icon({ children, className = 'size-4' }: { children: ReactNode; 
 
 const VARIANTS = {
     default:
-        'h-9 border border-primary bg-primary px-4 font-semibold text-primary-foreground hover:border-primary-hover hover:bg-primary-hover active:bg-primary-active',
+        'h-[var(--control,2.25rem)] border border-primary bg-primary px-4 font-semibold text-primary-foreground hover:border-primary-hover hover:bg-primary-hover active:bg-primary-active',
     outline:
         'border border-border bg-card text-foreground shadow-xs hover:border-input hover:shadow-sm active:bg-muted',
     ghost: 'text-subtle-foreground hover:bg-muted hover:text-foreground',
@@ -29,7 +29,7 @@ const VARIANTS = {
 /** The UI kit's button, without the kit: this package has no UI dependency. A brand reaches it by the same data-slot. */
 export function UploadButton({
     variant = 'outline',
-    className = 'h-9 px-4',
+    className = 'h-[var(--control,2.25rem)] px-4',
     ...props
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: keyof typeof VARIANTS }) {
     return (

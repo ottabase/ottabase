@@ -225,7 +225,7 @@ function UploadTile({
                 </span>
                 {failed && (
                     <span className="mt-1 flex gap-1">
-                        <Button size="sm" variant="outline" className="h-8" onClick={onRetry}>
+                        <Button size="sm" variant="outline" onClick={onRetry}>
                             <RotateCw className="draw-line" />
                             Try again
                         </Button>

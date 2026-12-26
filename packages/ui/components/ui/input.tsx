@@ -8,7 +8,7 @@ import { useBrandComponent } from '@ottabase/ui/brand-components';
 export interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {}
 
 /*
- * Design System v1 field: 36px, 10px corners, the strong border, the surface
+ * Design System v1 field: as tall as a button (36px, 44px on a phone), 10px corners, the strong border, the surface
  * behind it. Hover darkens the edge; focus swaps the ring for a 3px halo
  * (the global [data-slot=input]:focus rule in styles/ui.css). Anything a person
  * pastes into wrangler gets `font-mono` from the caller.
@@ -27,7 +27,7 @@ const Input = React.forwardRef<HTMLInputElement, InputProps>(({ className, type,
             type={type}
             data-slot="input"
             className={cn(
-                'flex h-9 w-full rounded-md border border-input bg-card px-3 py-1 text-sm text-foreground shadow-xs transition duration-fast ease-theme file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-faint-foreground hover:border-faint-foreground disabled:cursor-not-allowed disabled:bg-muted disabled:text-faint-foreground aria-[invalid=true]:border-destructive',
+                'flex h-(--control) w-full rounded-md border border-input bg-card px-3 py-1 text-sm text-foreground shadow-xs transition duration-fast ease-theme file:border-0 file:bg-transparent file:text-sm file:font-medium placeholder:text-faint-foreground hover:border-faint-foreground disabled:cursor-not-allowed disabled:bg-muted disabled:text-faint-foreground aria-[invalid=true]:border-destructive',
                 className,
             )}
             ref={ref}

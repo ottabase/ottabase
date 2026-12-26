@@ -62,7 +62,9 @@ const TabsTrigger = React.forwardRef<
             className={cn(
                 'inline-flex items-center justify-center gap-1.5 whitespace-nowrap text-sm font-medium transition duration-fast ease-theme hover:text-foreground disabled:pointer-events-none disabled:opacity-50 data-[state=active]:text-foreground [&_svg]:size-4 [&_svg]:shrink-0',
                 // The list scrolls sideways, which cuts off anything outside it: the ring goes inside
-                variant === 'line' ? 'rounded-sm pb-3 pt-2.5 focus-visible:-outline-offset-2' : 'h-7 rounded-sm px-3',
+                variant === 'line'
+                    ? 'rounded-sm pb-3 pt-2.5 focus-visible:-outline-offset-2'
+                    : 'h-[calc(var(--control)-6px)] rounded-sm px-3',
                 className,
             )}
             {...props}

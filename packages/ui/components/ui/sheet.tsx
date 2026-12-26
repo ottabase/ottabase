@@ -93,7 +93,7 @@ const SheetContent = React.forwardRef<React.ElementRef<typeof SheetPrimitive.Con
                     {children}
                     <SheetPrimitive.Close
                         data-slot="sheet-close"
-                        className="absolute right-3 top-3 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition duration-fast ease-theme hover:bg-muted hover:text-foreground disabled:pointer-events-none"
+                        className="absolute right-3 top-3 inline-flex size-8 max-sm:right-1.5 max-sm:top-1.5 max-sm:size-11 items-center justify-center rounded-md text-muted-foreground transition duration-fast ease-theme hover:bg-muted hover:text-foreground disabled:pointer-events-none"
                     >
                         <X className="h-4 w-4" />
                         <span className="sr-only">Close</span>

@@ -163,6 +163,13 @@ nothing else.
 - **A chart** shows data worth reading, and true: worked out, or with its source beside it.
 - **A sequence** somebody steps through has a button back and a button on, 44px on a phone and always in the same place.
 
+## Heights
+
+A button, a field, a select and a segmented control stand in one row, so they share one height: `--control`, 36px, and
+44px on a phone. The small ones share `--control-sm`: 32px, and 36px on a phone. Both are in
+`packages/ui/styles/ui.css`. Do not write `h-9` or a phone height on them; something of your own that stands beside them
+takes `h-(--control)`. On a touch screen the small ones also get an invisible edge to land on.
+
 ## Spelling
 
 Colour, organization, license, dialog. "Sign in", "Create account", "Sign out". Code keeps the names it has: a field

@@ -393,7 +393,7 @@ export function OttaTagsInput({
                 data-disabled={disabled ? '' : undefined}
                 aria-invalid={invalid || undefined}
                 className={cn(
-                    'relative flex min-h-9 w-full flex-wrap items-center gap-1 rounded-md border bg-card px-1.5 py-1.5 text-sm text-foreground shadow-xs transition duration-fast ease-theme',
+                    'relative flex min-h-(--control) w-full flex-wrap items-center gap-1 rounded-md border bg-card px-1.5 py-1.5 text-sm text-foreground shadow-xs transition duration-fast ease-theme',
                     invalid ? 'border-destructive' : 'border-input',
                     disabled
                         ? 'cursor-not-allowed bg-muted text-faint-foreground'

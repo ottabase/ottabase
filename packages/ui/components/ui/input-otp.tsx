@@ -43,7 +43,7 @@ function InputOTPSlot({
             data-active={isActive}
             className={cn(
                 // The active slot's edge + halo come from the field-focus rule in styles/ui.css
-                'aria-invalid:border-destructive border-input bg-card text-foreground relative flex h-9 w-9 items-center justify-center border-y border-r text-sm shadow-xs transition duration-fast ease-theme outline-hidden first:rounded-l-md first:border-l last:rounded-r-md data-[active=true]:z-10',
+                'aria-invalid:border-destructive border-input bg-card text-foreground relative flex h-(--control) w-(--control) items-center justify-center border-y border-r text-sm shadow-xs transition duration-fast ease-theme outline-hidden first:rounded-l-md first:border-l last:rounded-r-md data-[active=true]:z-10',
                 className,
             )}
             {...props}
