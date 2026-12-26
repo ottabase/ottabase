@@ -1,7 +1,11 @@
+import { CLIENT_PACKAGES } from '@/ottabase/config/packages';
 import type { AuditLogRecord } from '@/types/rbac';
+import { packageAuditWords, type AuditWords } from '@ottabase/kernel/client';
 
 /** Actions that are a whole sentence once a person's name is in front of them. */
-const WHOLE: Record<string, [done: string, refused: string]> = {
+const WHOLE: Record<string, AuditWords> = {
+    // What each installed package says about its own actions
+    ...packageAuditWords(CLIENT_PACKAGES),
     login: ['signed in', 'could not sign in'],
     logout: ['signed out', 'could not sign out'],
     signup: ['signed up', 'could not sign up'],
@@ -53,6 +57,7 @@ const THINGS: Record<string, string> = {
 };
 
 const spaced = (name: string) => name.replace(/[._-]/g, ' ');
+const thingOf = (type: string) => THINGS[type] ?? spaced(type);
 
 /** The database page deletes a table or one row of it, never the database. Which one is in the id: `posts`, `posts/42`. */
 function dropped(id: string | null | undefined, plain = false): string {
@@ -76,19 +81,35 @@ export function auditSentence({
         return worked ? dropped(resource_id) : `could not ${dropped(resource_id, true)}`;
     }
     const whole = WHOLE[action];
-    if (whole) return worked ? whole[0] : whole[1];
+    // A table is stored as `table:posts`
+    if (whole) return whole[worked ? 0 : 1].replace('{thing}', () => thingOf(resource_type.replace(/^table:/, '')));
+    // An assistant or a script, through the agent tools, with this person's grant
+    if (action.startsWith('agent:')) {
+        return `${worked ? 'used' : 'was refused'} the agent tool ${spaced(action.slice('agent:'.length))}`;
+    }
 
     // "brand.kit.update" names its own thing; a bare verb needs the resource to make sense
     const parts = action.split('.');
     const verb = parts.at(-1) ?? action;
     const thing = parts.length > 1 ? parts.slice(0, -1).join('_') : resource_type;
     const [done, plain] = VERBS[verb] ?? [spaced(verb), spaced(verb)];
-    return `${worked ? done : `could not ${plain}`} ${THINGS[thing] ?? spaced(thing)}`;
+    return `${worked ? done : `could not ${plain}`} ${thingOf(thing)}`;
 }
 
-/** Who an entry is about when it carries no person: row-level security refuses visitors, the rest the app did itself. */
-export const auditNobody = ({ action }: Pick<AuditLogRecord, 'action'>) =>
-    action === 'security_violation' ? 'A visitor' : 'The app';
+/**
+ * Who did it, as far as the entry itself knows: an address, or the account it was, gone since. An entry without either
+ * is somebody at the door (a refused sign-in, a visitor row-level security sent away), or the app acting on its own.
+ */
+export function auditWho({
+    action,
+    user_id,
+    user_email,
+}: Pick<AuditLogRecord, 'action' | 'user_id' | 'user_email'>): string {
+    if (user_email) return user_email;
+    if (user_id) return `Account ${user_id.slice(0, 8)}`;
+    if (action === 'security_violation') return 'A visitor';
+    return ['login', 'signup', 'password_reset'].includes(action) ? 'Someone' : 'The app';
+}
 
 type RunField = 'action' | 'resource_type' | 'resource_id' | 'status' | 'user_email';
 

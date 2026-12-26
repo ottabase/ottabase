@@ -1,5 +1,12 @@
-import { describe, expect, it } from 'vitest';
-import { auditRuns, auditSentence } from '../auditSentence';
+import { describe, expect, it, vi } from 'vitest';
+import { auditRuns, auditSentence, auditWho } from '../auditSentence';
+
+vi.mock('@/ottabase/config/packages', () => ({
+    CLIENT_PACKAGES: [
+        { key: 'core' },
+        { key: 'ledger', audit: { 'ledger.row.insert': ['added a row to {thing}', 'could not add a row to {thing}'] } },
+    ],
+}));
 
 const say = (action: string, resource_type: string, status: 'success' | 'failure' = 'success') =>
     auditSentence({ action, resource_type, status });
@@ -36,8 +43,29 @@ describe('auditSentence', () => {
         expect(say('create', 'licence')).toBe('created a license');
     });
 
+    it('uses the words a package brings for its own actions', () => {
+        expect(say('ledger.row.insert', 'table:post_versions')).toBe('added a row to post versions');
+        expect(say('ledger.row.insert', 'database', 'failure')).toBe('could not add a row to the database');
+    });
+
+    it('says when an assistant or a script did it', () => {
+        expect(say('agent:list_records', 'posts')).toBe('used the agent tool list records');
+        expect(say('agent:list_records', 'posts', 'failure')).toBe('was refused the agent tool list records');
+    });
+
     it('keeps an action it does not know readable', () => {
         expect(say('reticulate', 'media_files')).toBe('reticulate media files');
+    });
+});
+
+describe('auditWho', () => {
+    it('never puts on the app what a person did', () => {
+        const entry = { action: 'update', user_id: '', user_email: null };
+        expect(auditWho({ ...entry, user_id: '0190abcd-12ef', user_email: 'ada@example.com' })).toBe('ada@example.com');
+        expect(auditWho({ ...entry, user_id: '0190abcd-12ef' })).toBe('Account 0190abcd');
+        expect(auditWho({ ...entry, action: 'security_violation' })).toBe('A visitor');
+        expect(auditWho({ ...entry, action: 'login' })).toBe('Someone');
+        expect(auditWho(entry)).toBe('The app');
     });
 });
 

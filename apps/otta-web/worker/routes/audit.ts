@@ -137,9 +137,9 @@ export async function handleAuditLogs(context: AuditRouteContext): Promise<Respo
     if (search) {
         const like = `%${search}%`;
         conditions.push(
-            `(LOWER(user_email) LIKE ? OR LOWER(resource_type) LIKE ? OR LOWER(resource_id) LIKE ? OR LOWER(action) LIKE ?)`,
+            `(LOWER(user_email) LIKE ? OR user_id IN (SELECT id FROM users WHERE LOWER(email) LIKE ?) OR LOWER(resource_type) LIKE ? OR LOWER(resource_id) LIKE ? OR LOWER(action) LIKE ?)`,
         );
-        values.push(like, like, like, like);
+        values.push(like, like, like, like, like);
     }
 
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -157,8 +157,22 @@ export async function handleAuditLogs(context: AuditRouteContext): Promise<Respo
         .bind(...values, perPage, offset)
         .all<any>();
 
+    // Not every writer knows the address (an API key acts by account id alone), and a row that names nobody would
+    // read as something the app did by itself.
+    const rows = results.results || [];
+    const unnamed = [...new Set(rows.filter((row) => row.user_id && !row.user_email).map((row) => row.user_id))];
+    if (unnamed.length > 0) {
+        const people = await env.OBCF_D1.prepare(
+            `SELECT id, email FROM users WHERE id IN (SELECT value FROM json_each(?))`,
+        )
+            .bind(JSON.stringify(unnamed))
+            .all<{ id: string; email: string | null }>();
+        const emails = new Map(people.results.map((person) => [person.id, person.email]));
+        for (const row of rows) row.user_email ||= emails.get(row.user_id) ?? null;
+    }
+
     return paginatedJsonResponse({
-        data: results.results || [],
+        data: rows,
         total,
         page,
         perPage,

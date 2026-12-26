@@ -125,6 +125,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   hide the text of the selected sidebar item.
 - **The access page answers from granted roles.** It read the place on the team, which grants nothing, and could say yes
   where the API answers 403.
+- **An audit row names the person** also when it was written with the account id alone, as an API key does, and can be
+  found by their address.
 - **Analytics numbers are right.** Averages and sums count what Cloudflare's sampling left out, percentiles use the
   function its SQL has (`quantileExactWeighted`), and demo, staging and preview read their own events instead of
   production's. Event names may hold a dot.

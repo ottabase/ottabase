@@ -32,8 +32,13 @@ async function logs(as: string | null, query = '', headers: Record<string, strin
         ctx,
     );
     const body = (await response.json()) as any;
-    const ids = response.ok ? (body.data as Array<{ resource_id: string }>).map((row) => row.resource_id).sort() : [];
-    return { status: response.status, ids, total: response.ok ? body.pagination.total : null };
+    const rows = response.ok ? (body.data as Array<{ resource_id: string; user_email: string | null }>) : [];
+    return {
+        status: response.status,
+        ids: rows.map((row) => row.resource_id).sort(),
+        who: Object.fromEntries(rows.map((row) => [row.resource_id, row.user_email])),
+        total: response.ok ? body.pagination.total : null,
+    };
 }
 
 /** The shared Map KV plus the metadata reads the session registry makes. */
@@ -167,6 +172,16 @@ beforeAll(async () => {
     await AuditLog.log({ action: 'log', resourceType: 'system', resourceId: 'row-null' });
     await AuditLog.log({ action: 'update', resourceType: 'test', resourceId: 'row-system', organizationId: 'system' });
 }, 60_000);
+
+describe('a row that was written with an account and no address', () => {
+    it('is answered with the address, and found by it', async () => {
+        const { who } = await logs('olga');
+        expect(who).toEqual({ 'row-a': null, 'row-a-mia': 'mia@acme.test', 'row-a-wanda': 'wanda@acme.test' });
+        expect((await logs('olga', '?search=MIA@acme')).ids).toEqual(['row-a-mia']);
+        // Only among the rows that were theirs to see
+        expect((await logs('bob', '?search=mia@acme')).ids).toEqual([]);
+    });
+});
 
 describe('the platform owner, signed in with their workspace as the active organization', () => {
     it('sees their organizations rows and the platform rows (no organization, or system)', async () => {

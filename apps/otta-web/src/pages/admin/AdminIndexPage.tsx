@@ -3,10 +3,10 @@ import { RelativeTime } from '@/components/RelativeTime';
 import { useAuditLogs } from '@/hooks/useRBAC';
 import type { PaginatedResponse } from '@/lib/api-types';
 import { isOrgAdmin, isPlatformAdmin, useSession } from '@/lib/auth';
-import { auditNobody, auditRuns, auditSentence } from '@/lib/auditSentence';
+import { auditRuns, auditSentence, auditWho } from '@/lib/auditSentence';
 import { getEnabledAdminNav } from '@/ottabase/config/admin-nav';
 import { useApiQuery } from '@ottabase/ottaorm/client';
-import { Button, PageSection, PremiumMark, Skeleton, Stat, StatGroup } from '@ottabase/ui';
+import { Button, cn, PageSection, PremiumMark, Skeleton, Stat, StatGroup } from '@ottabase/ui';
 import { Link } from '@tanstack/react-router';
 import { useMemo } from 'react';
 import { readinessProblems, useReadiness } from './useReadiness';
@@ -214,19 +214,26 @@ function Lately() {
                 </Button>
             }
         >
-            <ol className="grid grid-cols-1 gap-x-12 lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-3">
+            <ol
+                className={cn(
+                    'grid grid-cols-1 gap-x-12',
+                    // Down the first column, then the second; the few of a quiet day get the whole width
+                    runs.length > 3 && 'lg:grid-flow-col lg:grid-cols-2 lg:grid-rows-3',
+                )}
+            >
                 {runs.map(({ entry, times }) => (
                     <li key={entry.id} className="flex items-baseline gap-4 border-b py-3 text-sm">
-                        <span className="min-w-0 flex-1 truncate">
-                            <span className="font-medium">{entry.user_email ?? auditNobody(entry)}</span>{' '}
-                            <span
-                                className={
-                                    entry.status === 'success' ? 'text-muted-foreground' : 'text-destructive-text'
-                                }
-                            >
+                        <span
+                            className={cn(
+                                'flex min-w-0 flex-1',
+                                entry.status === 'success' ? 'text-muted-foreground' : 'text-destructive-text',
+                            )}
+                        >
+                            <span className="truncate">
+                                <span className="font-medium text-foreground">{auditWho(entry)}</span>{' '}
                                 {auditSentence(entry)}
-                                {times > 1 && `, ${times} times`}
                             </span>
+                            {times > 1 && <span className="shrink-0 whitespace-pre">, {times} times</span>}
                         </span>
                         <RelativeTime value={entry.created_at} className="shrink-0 text-muted-foreground" />
                     </li>

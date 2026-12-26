@@ -3,7 +3,7 @@ import { PersonAvatar, personName, type PersonLike } from '@/components/Person';
 import { RelativeTime } from '@/components/RelativeTime';
 import { useOrganizations } from '@/hooks/useRBAC';
 import { api, getErrorMessage } from '@/lib/api';
-import { auditNobody, auditSentence, type AuditRun } from '@/lib/auditSentence';
+import { auditSentence, auditWho, type AuditRun } from '@/lib/auditSentence';
 import { isPlatformAdmin, useSession } from '@/lib/auth';
 import type { AuditLogRecord } from '@/types/rbac';
 import { toCsv } from '@ottabase/charts';
@@ -114,9 +114,7 @@ function useWho(): WhoOf {
         const known = new Map([...(data ?? []), ...(user ? [user as Account] : [])].map((one) => [one.id, one]));
         return (entry) =>
             (entry.user_id && known.get(entry.user_id)) ||
-            (entry.user_email || entry.user_id
-                ? { email: entry.user_email || `Account ${entry.user_id?.slice(0, 8)}` }
-                : null);
+            (entry.user_email || entry.user_id ? { email: auditWho(entry) } : null);
     }, [data, user]);
 }
 
@@ -503,7 +501,7 @@ function IdFilters({ filters, onFilter }: { filters: Filters; onFilter: (key: Fi
 /** What a stroke or a row stands for: the entry itself, so a folded run lights as one. */
 const runId = (run: AuditRun<AuditLogRecord>) => run.entry.id;
 /** Someone going by an address and someone unknown are not the same person twice. */
-const actor = ({ user_id, user_email, action }: AuditLogRecord) => user_id ?? user_email ?? auditNobody({ action });
+const actor = (entry: AuditLogRecord) => entry.user_id ?? auditWho(entry);
 
 /**
  * One day: its line, midnight to midnight, with a stroke for each entry, then the entries in words. Pointing at a row
@@ -632,7 +630,7 @@ function RunRow({
     const detail = entryDetail(entry);
     const many = times > 1;
     const threadDown = !last || (many && unfolded);
-    const name = person ? personName(person) : auditNobody(entry);
+    const name = person ? personName(person) : auditWho(entry);
     const time = (at: number) => formatDateForUser(at, 'time');
     const since = time(entries[times - 1].created_at);
     return (
@@ -778,7 +776,7 @@ function EntryDetails({
         <>
             <SheetHeader>
                 <SheetTitle className="break-words">
-                    {person ? personName(person) : auditNobody(entry)} {auditSentence(entry)}
+                    {person ? personName(person) : auditWho(entry)} {auditSentence(entry)}
                 </SheetTitle>
                 <SheetDescription>
                     {formatDateForUser(entry.created_at, 'long')}, <RelativeTime value={entry.created_at} />
