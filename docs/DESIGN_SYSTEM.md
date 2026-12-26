@@ -14,6 +14,12 @@ control is touched, and the mark draws itself while a page loads. Nothing moves 
 The line is said once and in one place. It never runs down a page, through its content or across the whole width as an
 ornament: what divides is a hairline.
 
+**Packages are neutral.** Other people's brands wear them, so a component takes the shape readers know from everywhere:
+a bar beside a quote, three dots for a break, a blur over a spoiler, a band of the brand's colour on a share picture. It
+gets its character from the tokens. The line as a drawing, its loops and curls, belongs to Ottabase: the app's own pages
+and the demos may draw it, `packages/*` may not. Where a package shows a picture an app might want as its own, it takes
+a prop with a plain default (`EmailSent` and its `picture`).
+
 ## Where it lives
 
 | Layer              | File                                                  | What                                                                                     |

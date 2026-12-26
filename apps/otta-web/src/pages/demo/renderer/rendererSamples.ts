@@ -209,7 +209,7 @@ export const BLOCK_GROUPS: BlockGroup[] = [
                 id: 'delimiter',
                 label: 'Break',
                 versions: (['star', 'dash', 'line'] as const).map((style) => ({
-                    label: { star: 'Loop', dash: 'Dash', line: 'Line' }[style],
+                    label: { star: 'Dots', dash: 'Dash', line: 'Line' }[style],
                     blocks: [
                         p('The last light went at nine.'),
                         block('delimiter', { style, lineWidth: 60 }),

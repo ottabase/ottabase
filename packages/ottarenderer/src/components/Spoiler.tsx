@@ -3,9 +3,8 @@ import { Icon } from '../parts';
 import type { BlockRenderer } from '../types';
 
 /**
- * Words under a scribble. The one button covers them until it is pressed, then sits under them to put the scribble
- * back. The text is always in the page, for search engines and for readers without scripts; screen readers get it
- * once it is shown.
+ * Blurred words. The one button covers them until it is pressed, then sits under them to blur them again. The text
+ * is always in the page, for search engines and for readers without scripts; screen readers get it once it is shown.
  */
 const Spoiler: BlockRenderer<{ text?: string }> = ({ data, className = '' }) => {
     const [shown, setShown] = useState(false);
@@ -31,7 +30,7 @@ const Spoiler: BlockRenderer<{ text?: string }> = ({ data, className = '' }) => 
             >
                 <Icon className="draw-line">
                     {shown ? (
-                        <path d="M3 10c5 7 13 7 18 0M7 14.5 5.5 17M12 15.5v3M17 14.5l1.5 2.5" />
+                        <path d="M2.5 12C6 6 18 6 21.5 12 18 18 6 18 2.5 12zM4 4l16 16" />
                     ) : (
                         <>
                             <path d="M2.5 12C6 6 18 6 21.5 12 18 18 6 18 2.5 12z" />

@@ -7,7 +7,7 @@ export interface QuoteData {
     alignment?: 'left' | 'center' | 'right';
 }
 
-/** A pull quote: larger, lighter text on a hairline rule, attribution as a micro-label. */
+/** A quote: a bar beside slightly larger words, and who said them. */
 const Quote: BlockRenderer<QuoteData> = ({ data }) => {
     if (!data?.text && !data?.caption) return null;
     const align = data.alignment === 'center' || data.alignment === 'right' ? data.alignment : 'left';

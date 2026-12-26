@@ -71,9 +71,7 @@
     --oe-gap: var(--oe-flow, 1.5rem);
     --oe-gap-section: var(--oe-section, 3rem);
 
-    /* The renderer's own pen strokes: a quote's marks and a break's loop */
-    --oe-quote-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 32' fill='none' stroke='%23000' stroke-width='5.5' stroke-linecap='round'%3E%3Cpath d='M17 3.5C9 7 4.5 13.5 4.5 21a6 6 0 1 0 6-6'/%3E%3Cpath d='M41 3.5C33 7 28.5 13.5 28.5 21a6 6 0 1 0 6-6'/%3E%3C/svg%3E");
-    --oe-loop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 176 44' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M2 40H70C90 40 101 33 101 23C101 13 95 4 88 4C81 4 75 13 75 23C75 33 86 40 106 40H174'/%3E%3C/svg%3E");
+    /* The peak the renderer draws for a warning */
     --oe-peak: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 39' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M0 36C9 36 12 33.5 14.5 29L26.5 7C28 4.3 32 4.3 33.5 7L45.5 29C48 33.5 51 36 60 36'/%3E%3Cpath stroke-width='2.5' d='M30 15V23.5M30 29.6V29.65'/%3E%3C/svg%3E");
     --oe-peak-fill: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 39'%3E%3Cpath d='M0 36C9 36 12 33.5 14.5 29L26.5 7C28 4.3 32 4.3 33.5 7L45.5 29C48 33.5 51 36 60 36V39H0Z'/%3E%3C/svg%3E");
 
@@ -216,35 +214,23 @@
     min-width: 0;
 }
 
-/* Quote: two strokes of the pen, then the words, set large */
+/* Quote: a bar beside the words, as the page has it */
 .ottaeditor .cdx-quote {
-    padding: 0.5rem 0;
-}
-.ottaeditor .cdx-quote::before {
-    content: '';
-    display: block;
-    width: 2.875rem;
-    height: 2rem;
-    margin-bottom: 1.125rem;
-    background: hsl(var(--primary));
-    -webkit-mask: var(--oe-quote-mark) left center / contain no-repeat;
-    mask: var(--oe-quote-mark) left center / contain no-repeat;
+    padding: 0.25rem 0 0.25rem 1.5rem;
+    border-inline-start: 3px solid hsl(var(--primary) / 0.5);
 }
 .ottaeditor .cdx-quote__text {
     min-height: 0;
     margin-bottom: 0;
-    font-family: var(--oe-font-heading);
-    font-size: calc(var(--oe-body) * 1.5);
-    font-weight: 500;
-    line-height: 1.36;
-    letter-spacing: var(--typography-heading-spacing, -0.03em);
+    font-size: calc(var(--oe-body) * 1.25);
+    line-height: 1.5;
+    letter-spacing: -0.01em;
     text-wrap: pretty;
 }
 .ottaeditor .cdx-quote__caption {
-    margin-top: 1.125rem;
-    padding-left: 2.25rem;
-    background: linear-gradient(var(--oe-edge), var(--oe-edge)) 0 50% / 1.5rem 1.5px no-repeat;
+    margin-top: 0.75rem;
     font-size: 0.875rem;
+    font-weight: 500;
     line-height: 1.5;
     color: var(--oe-muted);
 }
@@ -304,20 +290,18 @@
     color: var(--oe-muted);
 }
 
-/* Divider: the line loops once, instead of Editor.js's asterisks */
+/* Divider: the page's three quiet dots, instead of Editor.js's asterisks */
 .ottaeditor .ce-delimiter {
     padding: 0;
     line-height: 1;
 }
 .ottaeditor .ce-delimiter::before {
-    content: '';
-    display: block;
-    width: 11rem;
-    height: 2.75rem;
-    margin: 0 auto;
-    background: var(--oe-edge);
-    -webkit-mask: var(--oe-loop) center / contain no-repeat;
-    mask: var(--oe-loop) center / contain no-repeat;
+    content: '\2022\00a0\00a0\00a0\2022\00a0\00a0\00a0\2022';
+    font-size: 0.875rem;
+    letter-spacing: 0.05em;
+    line-height: 1;
+    color: var(--oe-muted);
+    opacity: 0.7;
 }
 
 /* Callout (warning): the edge of the notice rises into a peak */

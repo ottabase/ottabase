@@ -6,9 +6,8 @@
  * `:where(:root)` block below only gives a themeless page sane defaults at zero specificity, so any
  * loaded theme wins.
  *
- * One idea runs through the blocks: a single line, bent into what the block means. It loops once for a
- * break, rises into a peak for a warning, runs down through the steps, scribbles over a spoiler, and is
- * the thing you hold in a before/after. It is drawn when the block is read, once, and then it rests.
+ * These blocks are worn by other people's brands, so their shapes are the ones readers know from everywhere:
+ * a bar beside a quote, three dots for a break, a blur over a spoiler. Character comes from the tokens.
  *
  * Structure
  *   .ottarenderer                 root: body text, measure-agnostic (the host owns width)
@@ -276,15 +275,6 @@
 
 @supports (animation-timeline: view()) {
     @media (prefers-reduced-motion: no-preference) {
-        .otta-quote::before,
-        .ottarenderer--html blockquote::before,
-        .otta-delimiter--star::before,
-        .otta-delimiter--line {
-            animation: otta-pull linear both;
-            animation-timeline: view();
-            animation-range: entry 60% cover 34%;
-        }
-
         .otta-mark {
             animation: otta-swipe linear both;
             animation-timeline: view();
@@ -316,15 +306,6 @@
             animation-timeline: view();
             animation-range: cover 14% cover 26%;
         }
-    }
-}
-
-@keyframes otta-pull {
-    from {
-        clip-path: inset(-0.5rem 100% -0.5rem 0);
-    }
-    to {
-        clip-path: inset(-0.5rem -0.5rem -0.5rem 0);
     }
 }
 
@@ -464,7 +445,7 @@
     background: hsl(var(--card));
 }
 
-/* Inline spoiler: the words are scribbled over until they are pressed */
+/* Inline spoiler: a blurred chip until it is pressed, then a faint one, so it is still clear what was hidden */
 .otta-spoiler {
     display: inline;
     padding: 0.08em 0.3em;
@@ -478,17 +459,10 @@
 }
 
 .otta-spoiler__text {
-    color: transparent;
-    text-shadow: 0 0 0.55em hsl(var(--foreground) / 0.55);
-    text-decoration: line-through wavy hsl(var(--muted-foreground));
-    text-decoration-thickness: 2px;
-    text-decoration-skip-ink: none;
+    filter: blur(0.3em);
     user-select: none;
     -webkit-user-select: none;
-    transition:
-        color var(--duration-slow, 360ms) var(--ease, ease),
-        text-shadow var(--duration-slow, 360ms) var(--ease, ease),
-        text-decoration-color var(--duration-slow, 360ms) var(--ease, ease);
+    transition: filter var(--duration-slow, 360ms) var(--ease, ease);
 }
 
 .otta-spoiler:hover {
@@ -500,9 +474,7 @@
 }
 
 .otta-spoiler[data-state='revealed'] .otta-spoiler__text {
-    color: inherit;
-    text-shadow: 0 0 0 transparent;
-    text-decoration-color: transparent;
+    filter: none;
     user-select: text;
     -webkit-user-select: text;
 }
@@ -837,40 +809,21 @@
 }
 
 /* ======================================================================
- * Quote — two strokes of the pen, then the words, set large
+ * Quote — a bar beside the words
  * ==================================================================== */
 
 .otta-quote,
 .ottarenderer--html :where(blockquote) {
     margin: 0;
-    padding: 0.5rem 0;
-}
-
-.otta-quote::before,
-.ottarenderer--html :where(blockquote)::before {
-    content: '';
-    display: block;
-    width: 2.875rem;
-    height: 2rem;
-    margin-bottom: 1.125rem;
-    background: hsl(var(--primary));
-    -webkit-mask: var(--otta-quote-mark) left center / contain no-repeat;
-    mask: var(--otta-quote-mark) left center / contain no-repeat;
-}
-
-.ottarenderer {
-    --otta-quote-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 46 32' fill='none' stroke='%23000' stroke-width='5.5' stroke-linecap='round'%3E%3Cpath d='M17 3.5C9 7 4.5 13.5 4.5 21a6 6 0 1 0 6-6'/%3E%3Cpath d='M41 3.5C33 7 28.5 13.5 28.5 21a6 6 0 1 0 6-6'/%3E%3C/svg%3E");
-    --otta-loop: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 176 44' fill='none' stroke='%23000' stroke-width='2.5' stroke-linecap='round'%3E%3Cpath d='M2 40H70C90 40 101 33 101 23C101 13 95 4 88 4C81 4 75 13 75 23C75 33 86 40 106 40H174'/%3E%3C/svg%3E");
-    --otta-scribble: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 24' preserveAspectRatio='none' fill='none' stroke='%23000' stroke-width='1.7'%3E%3Cpath d='M-1 21.5H0C9.2 21.5 14 16.5 14 10.5C14 5.5 11 2.5 7.9 2.5C4.8 2.5 2 5.5 2 10.5C2 16.5 6.8 21.5 16 21.5H17'/%3E%3C/svg%3E");
+    padding: 0.25rem 0 0.25rem 1.5rem;
+    border-inline-start: 3px solid hsl(var(--primary) / 0.5);
 }
 
 .otta-quote__text,
 .ottarenderer--html :where(blockquote) {
-    font-family: var(--otta-font-heading);
-    font-size: calc(var(--otta-text) * 1.5);
-    line-height: 1.36;
-    font-weight: 500;
-    letter-spacing: var(--typography-heading-spacing, -0.03em);
+    font-size: calc(var(--otta-text) * 1.25);
+    line-height: 1.5;
+    letter-spacing: -0.01em;
     color: hsl(var(--foreground));
     text-wrap: pretty;
 }
@@ -880,63 +833,40 @@
 }
 
 .otta-quote__caption {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    margin-top: 1.125rem;
+    margin-top: 0.75rem;
     font-size: var(--otta-label-size);
+    font-weight: 500;
     line-height: 1.5;
     color: hsl(var(--muted-foreground));
-}
-
-.otta-quote__caption::before {
-    content: '';
-    flex: 0 0 1.5rem;
-    height: 1.5px;
-    background: var(--otta-stroke);
 }
 
 .otta-quote__caption cite {
     font-style: normal;
 }
 
-.otta-quote[data-align='center'] {
-    text-align: center;
+.otta-quote__caption cite::before {
+    content: '\2014\00a0';
 }
 
-.otta-quote[data-align='center']::before {
-    margin-inline: auto;
+.otta-quote[data-align='center'] {
+    padding: 1rem 0;
+    border-inline-start: 0;
+    text-align: center;
 }
 
 .otta-quote[data-align='center'] .otta-quote__text {
     text-wrap: balance;
 }
 
-.otta-quote[data-align='center'] .otta-quote__caption {
-    justify-content: center;
-}
-
-.otta-quote[data-align='center'] .otta-quote__caption::after {
-    content: '';
-    flex: 0 0 1.5rem;
-    height: 1.5px;
-    background: var(--otta-stroke);
-}
-
 .otta-quote[data-align='right'] {
+    padding: 0.25rem 1.5rem 0.25rem 0;
+    border-inline-start: 0;
+    border-inline-end: 3px solid hsl(var(--primary) / 0.5);
     text-align: end;
 }
 
-.otta-quote[data-align='right']::before {
-    margin-inline-start: auto;
-}
-
-.otta-quote[data-align='right'] .otta-quote__caption {
-    flex-direction: row-reverse;
-}
-
 /* ======================================================================
- * Delimiter — the line loops once, or it is short, or it is as wide as you say
+ * Delimiter — three quiet dots, a short dash, or a hairline as wide as you say
  * ==================================================================== */
 
 .otta-delimiter {
@@ -944,32 +874,30 @@
     border: 0;
     height: auto;
     color: hsl(var(--muted-foreground));
+    line-height: 1;
+    text-align: center;
 }
 
 .otta-delimiter--star::before {
-    content: '';
-    display: block;
-    width: 11rem;
-    height: 2.75rem;
-    margin: 0 auto;
-    background: var(--otta-stroke);
-    -webkit-mask: var(--otta-loop) center / contain no-repeat;
-    mask: var(--otta-loop) center / contain no-repeat;
+    content: '\2022\00a0\00a0\00a0\2022\00a0\00a0\00a0\2022';
+    font-size: 0.875rem;
+    letter-spacing: 0.05em;
+    opacity: 0.7;
 }
 
 .otta-delimiter--dash::before {
     content: '';
     display: block;
     width: 3rem;
-    height: 2.5px;
+    height: 2px;
     margin: 0.75rem auto;
-    border-radius: 3px;
-    background: hsl(var(--primary));
+    border-radius: 2px;
+    background: var(--otta-stroke);
 }
 
 .otta-delimiter--line {
     width: 100%;
-    border-top: 1px solid var(--otta-stroke);
+    border-top: 1px solid var(--otta-hairline);
 }
 
 /* ======================================================================
@@ -2316,7 +2244,7 @@ button.otta-gallery__open:hover :is(img, video) {
 }
 
 /* ======================================================================
- * Spoiler block — one line scribbled over the words, pulled away when asked
+ * Spoiler block — blurred until asked
  * ==================================================================== */
 
 .otta-hidden {
@@ -2333,32 +2261,13 @@ button.otta-gallery__open:hover :is(img, video) {
 
 .otta-hidden__words {
     display: block;
-    transition:
-        filter var(--duration-slow, 360ms) var(--ease, ease),
-        opacity var(--duration-slow, 360ms) var(--ease, ease);
+    transition: filter var(--duration-slow, 360ms) var(--ease, ease);
 }
 
 .otta-hidden[data-state='hidden'] .otta-hidden__words {
-    filter: blur(0.32em);
-    opacity: 0.45;
+    filter: blur(0.35em);
     user-select: none;
     -webkit-user-select: none;
-}
-
-.otta-hidden__text::after {
-    content: '';
-    position: absolute;
-    inset: 0 -0.25rem;
-    background: hsl(var(--foreground) / 0.72);
-    -webkit-mask: var(--otta-scribble) left top / 1.02em calc(1em * var(--otta-leading)) round repeat;
-    mask: var(--otta-scribble) left top / 1.02em calc(1em * var(--otta-leading)) round repeat;
-    clip-path: inset(0);
-    transition: clip-path calc(var(--duration-slow, 360ms) * 2) cubic-bezier(0.65, 0, 0.2, 1);
-    pointer-events: none;
-}
-
-.otta-hidden[data-state='revealed'] .otta-hidden__text::after {
-    clip-path: inset(0 0 0 100%);
 }
 
 /* One button all along: it covers the words, then it is the small one after them */
@@ -2382,7 +2291,7 @@ button.otta-gallery__open:hover :is(img, video) {
     border-color: var(--otta-stroke);
 }
 
-/* Any part of the scribble is the button */
+/* Any part of the blurred words is the button */
 .otta-hidden[data-state='hidden'] .otta-hidden__toggle::before {
     content: '';
     position: absolute;
@@ -3055,14 +2964,15 @@ a.otta-testimonial-name:is(:hover, :focus-visible) {
 }
 
 .otta-testimonial-featured .otta-testimonial-quote::before {
-    content: '';
+    content: '\201C';
     display: block;
-    width: 3.75rem;
-    height: 2.625rem;
-    margin-bottom: 1.5rem;
-    background: color-mix(in oklab, hsl(var(--primary)) 45%, #fff);
-    -webkit-mask: var(--otta-quote-mark) left center / contain no-repeat;
-    mask: var(--otta-quote-mark) left center / contain no-repeat;
+    height: 2.5rem;
+    margin-bottom: 1rem;
+    color: color-mix(in oklab, hsl(var(--primary)) 45%, #fff);
+    font:
+        700 5rem/1 Georgia,
+        'Times New Roman',
+        serif;
 }
 
 .otta-testimonial-quote--large p {
@@ -3396,18 +3306,11 @@ a.otta-testimonial-name:is(:hover, :focus-visible) {
         animation: none !important;
     }
 
-    .otta-spoiler__text {
-        color: inherit;
-        text-shadow: none;
-        text-decoration: none;
-    }
-
+    .otta-spoiler__text,
     .otta-hidden .otta-hidden__words {
         filter: none;
-        opacity: 1;
     }
 
-    .otta-hidden__text::after,
     .otta-hidden__toggle,
     .otta-heading__anchor,
     .otta-gallery__reel {
