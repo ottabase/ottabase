@@ -21,7 +21,7 @@ function tokenToHex(token: unknown): string | undefined {
 }
 
 /** The app's name and host, and the brand kit's name, logo and color when there is one. */
-async function brandDefaults(env: CloudflareEnv, request: Request): Promise<Partial<OgCard>> {
+export async function brandDefaults(env: CloudflareEnv, request: Request): Promise<Partial<OgCard>> {
     const config = getOttabaseConfig(env);
     const base: Partial<OgCard> = { siteName: config.appName, domain: new URL(request.url).host };
     try {

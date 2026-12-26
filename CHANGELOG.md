@@ -138,6 +138,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   on the sign-in page and hands over where the person was going, and `audit` holds two sentences for each action the
   package writes (`@ottabase/kernel/client`). `otta add` wires both from `package.json`. `LoginForm` takes `otherWays`.
 - **A PDF is printed on the paper its page names**: `pageSize: 'a4'` was laid out for A4 and printed on Letter.
+- **A long title gets a share picture.** `ogImageUrl` cuts words over `CARD_LIMITS`; it signed them as they were, and
+  the route refused the card. `@ottabase/og` exports `contrast`, `ems` and `visibleOn`.
 - **`@ottabase/spotlight`** calls `onOpenChange` once for every opening and closing (never for a key, twice for Escape
   before), and `createApiSearchHandler` stops a search that newer typing replaced.
 - **`@ottabase/ui-mantine` stays on its page.** One visit to a page with Mantine restyled the whole app until a reload.

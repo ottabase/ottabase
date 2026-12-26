@@ -51,6 +51,8 @@ in R2. Later ones read it from there.
 | `accent`, `background` | Colours, as `#rrggbb`                         |                |
 | `theme`                | `light` or `dark`                             |                |
 
+`ogImageUrl` cuts words that are longer and ends them with "…".
+
 What every card has in common belongs into `defaults` of the composition. otta-web takes the name, the logo and the
 colour from the [brand kit](../brand-engine/README.md) there. Then a new logo needs no new addresses.
 

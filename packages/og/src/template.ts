@@ -50,7 +50,7 @@ const SIZES = [132, 108, 84, 68, 56, 46, 38];
  * whatever the browser that draws it has: a full-width letter is one em, an Indic one more, a capital
  * three quarters, a small letter or a space a little over half, a combining mark nothing.
  */
-function ems(title: string): number {
+export function ems(title: string): number {
     let width = 0;
     for (const letter of title) {
         if (/\p{Mn}|\p{Me}/u.test(letter)) continue;
@@ -91,20 +91,24 @@ function luminance(hex: string): number {
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+/** How far two `#rrggbb` colours stand apart, from 1 to 21. */
+export function contrast(a: string, b: string): number {
+    const [one, two] = [luminance(a), luminance(b)];
+    return (Math.max(one, two) + 0.05) / (Math.min(one, two) + 0.05);
+}
+
 /**
  * The accent as it can be seen on this ground: a brand's deep green is made for buttons on white, and on
  * a dark card it would sink. Mixed toward the ink a tenth at a time until it stands out 4 to 1.
  */
 export function visibleOn(accent: string, ground: string, ink: string): string {
-    const base = luminance(ground);
     const target = channels(ink);
     for (let mix = 0; mix <= 10; mix++) {
         const hex = `#${channels(accent)
             .map((value, at) => Math.round(value + ((target[at] - value) * mix) / 10))
             .map((value) => value.toString(16).padStart(2, '0'))
             .join('')}`;
-        const light = luminance(hex);
-        if ((Math.max(light, base) + 0.05) / (Math.min(light, base) + 0.05) >= 4) return hex;
+        if (contrast(hex, ground) >= 4) return hex;
     }
     return ink;
 }

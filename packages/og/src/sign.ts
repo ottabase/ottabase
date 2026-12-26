@@ -8,7 +8,7 @@
 // ============================================================
 
 import { timingSafeEqual } from '@ottabase/utils/hmac-signature';
-import { canonicalCard, cardParams, type OgCard } from './card';
+import { canonicalCard, CARD_LIMITS, cardParams, type OgCard } from './card';
 
 export const OG_BASE_PATH = '/api/og';
 export const SIGNATURE_PARAM = 'sig';
@@ -32,10 +32,25 @@ export async function verifyCard(secret: string, card: Partial<OgCard>, signatur
     return timingSafeEqual(await signCard(secret, card), signature);
 }
 
+const WORDS = ['title', 'subtitle', 'eyebrow', 'siteName', 'domain', 'author', 'date'] as const;
+
+/** The card with its words cut to what the route takes: a long title gets a picture, not a refusal. */
+function withinLimits(card: OgCard): OgCard {
+    const cut = { ...card };
+    for (const field of WORDS) {
+        const words = cut[field];
+        if (!words || words.length <= CARD_LIMITS[field]) continue;
+        // Not through the middle of an emoji, which is two characters long
+        const kept = words.slice(0, CARD_LIMITS[field] - 1).replace(/[\uD800-\uDBFF]$/, '');
+        cut[field] = `${kept.trimEnd()}…`;
+    }
+    return cut;
+}
+
 /**
  * The absolute URL of a card's image, signed. `origin` is the app's (`https://acme.dev`); the
  * route is mounted at `basePath`. Fields the route fills from its defaults (site name, domain,
- * colors, logo) can be left out of the card to keep the URL short.
+ * colors, logo) can be left out of the card to keep the URL short. Words over their `CARD_LIMITS` are cut.
  */
 export async function ogImageUrl(
     origin: string,
@@ -43,7 +58,8 @@ export async function ogImageUrl(
     secret: string,
     basePath: string = OG_BASE_PATH,
 ): Promise<string> {
-    const params = cardParams(card);
-    params.set(SIGNATURE_PARAM, await signCard(secret, card));
+    const drawn = withinLimits(card);
+    const params = cardParams(drawn);
+    params.set(SIGNATURE_PARAM, await signCard(secret, drawn));
     return `${origin}${basePath}/image?${params.toString()}`;
 }

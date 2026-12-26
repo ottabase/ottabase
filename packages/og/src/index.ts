@@ -31,11 +31,14 @@ export {
 export { createOgRouter, registerOgTemplateSource, type OgRouterOptions, type OgTemplateSource } from './routes';
 export { OG_BASE_PATH, ogImageUrl, SIGNATURE_PARAM, signCard, verifyCard } from './sign';
 export {
+    contrast,
     createOgTemplate,
+    ems,
     escapeHtml,
     renderOgHtml,
     TEMPLATE_VERSION,
     titleSize,
+    visibleOn,
     type OgTemplate,
     type OgTemplateOptions,
 } from './template';
