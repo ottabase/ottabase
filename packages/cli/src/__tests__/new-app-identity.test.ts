@@ -53,6 +53,19 @@ describe('otta new web: the new app names itself outside ottabase.config.ts', { 
         expect(title).toBe('My App');
     });
 
+    it('opens on a plain spinner, not on the drawing of the template', () => {
+        const root = realTemplateRoot();
+        scaffoldApp(root, 'web', 'my-app');
+        const marks = (app: string) => {
+            const html = fs.readFileSync(path.join(root, 'apps', app, 'index.html'), 'utf8');
+            return html.match(/--first-mark: url\('[^']*'\);/g) ?? [];
+        };
+        // Light, dark by choice, dark by the system
+        expect(marks('my-app')).toHaveLength(3);
+        expect(new Set(marks('my-app')).size).toBe(1);
+        expect(marks('otta-web')).not.toContain(marks('my-app')[0]);
+    });
+
     it("does not leave the framework's site URL in the new app's legal config", () => {
         const root = realTemplateRoot();
         scaffoldApp(root, 'web', 'my-app');

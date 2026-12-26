@@ -71,7 +71,8 @@ so change what a page shows in the file. `ottabase/config.loader.ts` puts the tw
 
 Three files hold the drawing: `public/favicon.svg` for the browser's tab, `src/components/AppMark.tsx` for the header
 and the sign-in pages, and `--first-mark` in `index.html` for the moment before the app starts. A logo in a brand kit
-replaces the one in the header.
+replaces the one in the header. In an app made with `otta new`, the loading screen starts as a plain spinner and the
+mark as the first letter of its name.
 
 ### Take out the demo
 

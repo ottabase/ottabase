@@ -287,6 +287,13 @@ function transformFiles(targetDir: string, appName: string, sourceName: string):
     if (!fs.existsSync(readmePath)) fs.writeFileSync(readmePath, starterReadme(appName, sourceName), 'utf8');
 }
 
+/** What a new app shows until it has started: a grey ring that turns. The template shows Ottabase's own mark. */
+const PLAIN_SPINNER = `data:image/svg+xml,${encodeURIComponent(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" fill="none" stroke="#868e96" stroke-width="9" stroke-linecap="round">' +
+        '<style>path{transform-origin:50px 50px;animation:s .9s linear infinite}@keyframes s{to{transform:rotate(1turn)}}@media(prefers-reduced-motion:reduce){path{animation:none}}</style>' +
+        '<circle cx="50" cy="50" r="40" opacity=".25"/><path d="M50 10A40 40 0 0 1 90 50"/></svg>',
+)}`;
+
 /**
  * The app's identity is its own: `appId` (which scopes rows in a database apps may share, e.g. alerts, and the
  * auth cookies) and `appName` live once, in `ottabase/ottabase.config.ts`; the health route, logs and the app
@@ -316,11 +323,18 @@ function nameIdentity(targetDir: string, appName: string): void {
         fs.writeFileSync(envExample, text.replace(/^APP_ID=.*$/m, `APP_ID=${appName}`), 'utf8');
     }
 
-    // The tab's title on every page that sets none of its own.
+    // The tab's title on every page that sets none of its own, and the drawing shown before the app has started.
     const indexHtml = path.join(targetDir, 'index.html');
     if (fs.existsSync(indexHtml)) {
         const html = fs.readFileSync(indexHtml, 'utf8');
-        fs.writeFileSync(indexHtml, html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`), 'utf8');
+        fs.writeFileSync(
+            indexHtml,
+            html
+                .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
+                .replace(/--first-mark: url\('[^']*'\);/g, `--first-mark: url('${PLAIN_SPINNER}');`)
+                .replace('and the mark drawing itself until', 'and a spinner until'),
+            'utf8',
+        );
     }
 
     // The legal pages speak of the app's site. A placeholder the `legal:config` health check reports, not the
