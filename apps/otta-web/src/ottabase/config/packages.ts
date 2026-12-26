@@ -134,3 +134,8 @@ export const PACKAGE_NOTICES = packageNotices(CLIENT_PACKAGES);
 export const PACKAGE_ACCOUNT_LINKS = PACKAGE_ROUTES.flatMap((route) =>
     route.menu ? [{ path: route.path, title: route.menu.title, icon: route.menu.icon, pkg: route.pkg }] : [],
 );
+
+/** The package pages that are another way in, in list order: buttons on the sign-in page. */
+export const PACKAGE_SIGN_IN_LINKS = PACKAGE_ROUTES.flatMap((route) =>
+    route.signIn ? [{ path: route.path, title: route.signIn.title, icon: route.signIn.icon }] : [],
+);

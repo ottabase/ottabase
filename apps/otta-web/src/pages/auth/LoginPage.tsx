@@ -1,6 +1,7 @@
 import { AuthFrame } from '@/components/auth/AuthFrame';
 import { useNotice } from '@/components/UrlNotices';
 import { useAppBrand } from '@/hooks/useAppBrand';
+import { PACKAGE_SIGN_IN_LINKS } from '@/ottabase/config/packages';
 import { useSession } from '@/lib/auth';
 import {
     isPasskeySupported,
@@ -303,6 +304,29 @@ export function LoginPage() {
                     showMagicLink={loginConfig.showMagicLink}
                     showPasskey={loginConfig.passkeys === true && isPasskeySupported()}
                     onPasskeyLogin={(options) => void handlePasskeyLogin(options)}
+                    otherWays={
+                        PACKAGE_SIGN_IN_LINKS.length > 0
+                            ? PACKAGE_SIGN_IN_LINKS.map(({ path, title, icon: Icon }) => (
+                                  <Button
+                                      key={path}
+                                      asChild
+                                      variant="outline"
+                                      size="lg"
+                                      className="w-full gap-2.5 text-[0.9375rem]"
+                                  >
+                                      <Link
+                                          to={path}
+                                          search={{ callbackUrl: redirectTarget.current }}
+                                          // So that coming back here still leads where the person was going
+                                          onClick={() => rememberReturnPath(redirectTarget.current)}
+                                      >
+                                          <Icon className="draw-line size-[1.125rem]" />
+                                          {title}
+                                      </Link>
+                                  </Button>
+                              ))
+                            : undefined
+                    }
                     onSocialLogin={handleSocialLogin}
                     onCredentialsLogin={handleCredentialsLogin}
                     onMagicLinkSend={handleMagicLinkSend}

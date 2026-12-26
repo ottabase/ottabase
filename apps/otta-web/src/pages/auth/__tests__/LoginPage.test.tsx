@@ -24,6 +24,9 @@ vi.mock('@/lib/auth-api', () => ({
     signInWithProvider: vi.fn(),
 }));
 vi.mock('@/components/UrlNotices', () => ({ useNotice: () => null }));
+vi.mock('@/ottabase/config/packages', () => ({
+    PACKAGE_SIGN_IN_LINKS: [{ path: '/sso', title: 'Use your company account', icon: () => null }],
+}));
 vi.mock('@/hooks/useAppBrand', () => ({
     useAppBrand: () => ({ name: 'Test App', canSwitchScheme: true, showBuiltWith: true }),
 }));
@@ -40,8 +43,21 @@ vi.mock('@/components/auth/AuthFrame', () => ({
 vi.mock('@ottabase/ui/turnstile', () => ({ useTurnstile: () => ({ widget: null, headers: async () => ({}) }) }));
 vi.mock('@tanstack/react-router', () => ({
     useNavigate: () => h.navigate,
-    Link: ({ to, children, ...props }: AnchorHTMLAttributes<HTMLAnchorElement> & { to: string }) => (
-        <a href={to} {...props}>
+    Link: ({
+        to,
+        search,
+        children,
+        onClick,
+        ...props
+    }: AnchorHTMLAttributes<HTMLAnchorElement> & { to: string; search?: Record<string, string> }) => (
+        <a
+            href={search ? `${to}?${new URLSearchParams(search)}` : to}
+            onClick={(event) => {
+                event.preventDefault();
+                onClick?.(event);
+            }}
+            {...props}
+        >
             {children}
         </a>
     ),
@@ -54,6 +70,7 @@ vi.mock('@ottabase/auth/components', () => ({
     LoginForm: (props: {
         showPasskey?: boolean;
         error?: string;
+        otherWays?: ReactNode;
         onPasskeyLogin?: (o: { rememberMe: boolean }) => void;
         onCredentialsLogin?: (c: { email: string; password: string; rememberMe: boolean }) => Promise<void>;
     }) => (
@@ -61,6 +78,7 @@ vi.mock('@ottabase/auth/components', () => ({
             <span>{props.showPasskey ? 'passkey offered' : 'no passkey'}</span>
             {props.error && <p role="alert">{props.error}</p>}
             <button onClick={() => props.onPasskeyLogin?.({ rememberMe: false })}>passkey</button>
+            {props.otherWays}
             <button
                 onClick={() => void props.onCredentialsLogin?.({ email: 'a@b.c', password: 'pw', rememberMe: false })}
             >
@@ -160,6 +178,16 @@ describe('LoginPage', () => {
     it('offers a passkey only when the site and the browser can both do them', async () => {
         await renderPage();
         expect(screen.getByText('passkey offered')).toBeTruthy();
+    });
+
+    it("hands the destination to a package's own way in, and keeps it for coming back", async () => {
+        sessionStorage.setItem('ottabase.auth.returnTo', '/admin');
+        await renderPage();
+        expect(sessionStorage.getItem('ottabase.auth.returnTo')).toBeNull();
+        const link = screen.getByRole('link', { name: 'Use your company account' });
+        expect(link.getAttribute('href')).toBe('/sso?callbackUrl=%2Fadmin');
+        fireEvent.click(link);
+        expect(sessionStorage.getItem('ottabase.auth.returnTo')).toBe('/admin');
     });
 
     it('hides the passkey when the site cannot do them', async () => {

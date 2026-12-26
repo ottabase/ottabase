@@ -81,6 +81,17 @@ describe('LoginForm', () => {
         expect(screen.getByText('Enter your email address.')).toBeTruthy();
     });
 
+    it('puts a further way in above the form, with the "or" between them', () => {
+        const { container } = render(
+            <LoginForm onCredentialsLogin={async () => undefined} otherWays={<a href="/sso">Company account</a>} />,
+        );
+        const way = screen.getByRole('link', { name: 'Company account' });
+        const divider = screen.getByText('or');
+        const form = container.querySelector('form') as HTMLFormElement;
+        expect(way.compareDocumentPosition(divider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(divider.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
     it('keeps the names password managers look for', () => {
         const { container } = render(<Harness onPassword={() => undefined} />);
         expect(container.querySelector('input[type=email]')?.getAttribute('autocomplete')).toMatch(/username|email/);

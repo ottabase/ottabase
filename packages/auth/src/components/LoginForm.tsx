@@ -52,6 +52,8 @@ export interface LoginFormProps {
     rememberMeLabel?: string;
     defaultRememberMe?: boolean;
     passkeyLabel?: string;
+    /** Further ways in that take one press, under the passkey and the providers. */
+    otherWays?: React.ReactNode;
     /**
      * A bot check (the `useTurnstile` widget) shared by the credentials and magic-link forms,
      * rendered above whichever submit button is showing. One widget covers both methods.
@@ -85,6 +87,7 @@ export function LoginForm({
     rememberMeLabel = 'Remember me',
     defaultRememberMe = true,
     passkeyLabel = 'Sign in with a passkey',
+    otherWays,
     botCheck,
 }: LoginFormProps) {
     const [method, setMethod] = useState(defaultTab);
@@ -99,6 +102,7 @@ export function LoginForm({
     const hasPassword = showCredentials && !!onCredentialsLogin;
     const hasLink = showMagicLink && !!onMagicLinkSend;
     const hasForms = hasPassword || hasLink;
+    const hasOnePress = hasPasskey || hasSocial || !!otherWays;
     const byLink = hasLink && (method === 'magic-link' || !hasPassword);
     const linkSent = byLink && magicLinkSuccess;
     const current = byLink ? 'magic-link' : 'credentials';
@@ -107,7 +111,7 @@ export function LoginForm({
     const body = (
         <>
             {/* One press each, the passkey first: the quickest way in when the device has one. Gone once a link is on its way. */}
-            {(hasPasskey || hasSocial) && !linkSent && (
+            {hasOnePress && !linkSent && (
                 <div className="flex flex-col gap-2.5">
                     {hasPasskey && (
                         <Button
@@ -130,9 +134,10 @@ export function LoginForm({
                             disabled={isSuccess}
                         />
                     )}
+                    {otherWays}
                 </div>
             )}
-            {(hasPasskey || hasSocial) && hasForms && !linkSent && <SocialLoginDivider text="or" />}
+            {hasOnePress && hasForms && !linkSent && <SocialLoginDivider text="or" />}
 
             {/* One form at a time, with the other way as a quiet line under it: nobody has to choose before they start */}
             {hasPassword && !byLink && (

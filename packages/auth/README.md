@@ -110,6 +110,7 @@ at `GET /api/auth/config` and adds `passkeys`: whether the app's address can hav
 | -------------------------------------- | ---------------------------------------------------------------------------- |
 | `defaultTab`                           | Which form shows first when password and email link are both on              |
 | `isLoading`, `isSuccess`, `error`      | The states of the submit button, and a refusal said beside the form          |
+| `otherWays`                            | Your own one-press ways in, under the passkey and provider buttons           |
 | `magicLinkSuccess`, `onMagicLinkReset` | Swap the form for "link sent", and back                                      |
 | `showPasskey`, `onPasskeyLogin`        | Puts "Sign in with a passkey" first                                          |
 | `onForgotPassword`                     | Shows "Forgot password?" and hands you the address typed so far              |
