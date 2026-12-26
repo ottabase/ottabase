@@ -132,6 +132,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   belongs to (`handleAnalyticsTrack({ appId })`, was `defaultAppId`).
 - **`PremiumGate` opens for members.** Only administrators could read `/api/premium`, so a paid feature stayed closed
   for everybody else. Who holds a license and until when is for platform administrators only.
+- **A package can bring its own way in and its own words for the audit log.** `signIn` on a public route puts a button
+  on the sign-in page and hands over where the person was going, and `audit` holds two sentences for each action the
+  package writes (`@ottabase/kernel/client`). `otta add` wires both from `package.json`. `LoginForm` takes `otherWays`.
 - **A PDF is printed on the paper its page names**: `pageSize: 'a4'` was laid out for A4 and printed on Letter.
 - **`@ottabase/spotlight`** calls `onOpenChange` once for every opening and closing (never for a key, twice for Escape
   before), and `createApiSearchHandler` stops a search that newer typing replaced.

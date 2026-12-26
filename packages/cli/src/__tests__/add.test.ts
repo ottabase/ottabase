@@ -313,7 +313,7 @@ describe('planAdd and applyAdd', () => {
                 '            {',
                 "                path: '/admin/infrastructure/tower',",
                 "                title: 'Tower',",
-                "                description: 'Every app you run, on one board. It\\'s live.',",
+                '                description: "Every app you run, on one board. It\'s live.",',
                 '                icon: Radar,',
                 "                group: 'infrastructure',",
                 "                scope: 'platform',",
@@ -426,7 +426,7 @@ describe('routes and the error reporter', () => {
                 '        notices: {',
                 "            'checkout-complete': {",
                 "                type: 'success',",
-                "                message: 'You\\'re in.',",
+                '                message: "You\'re in.",',
                 '                inline: true,',
                 '            },',
                 '        },',
@@ -486,6 +486,26 @@ describe('routes and the error reporter', () => {
         expect(attempt((meta) => (meta.errorReporter.import = "./x';evil()//"))).toThrow(/errorReporter needs/);
     });
 
+    it('puts a public page that is a way in on the sign-in page, with its icon', () => {
+        const root = fixture();
+        const file = path.join(root, 'packages/pulse/package.json');
+        const pkg = fs.readJsonSync(file);
+        const signIn = { title: 'Use your company account', icon: 'Building2' };
+        const onRoute = (index: number, value: unknown) => {
+            const ottabase = structuredClone(pkg.ottabase);
+            ottabase.routes[index].signIn = value;
+            fs.writeJsonSync(file, { ...pkg, ottabase });
+            return () => readPackageDescriptor(root, 'pulse');
+        };
+        expect(onRoute(1, signIn)).toThrow(/its access must be "public"/);
+        expect(onRoute(0, { ...signIn, icon: 'evil()' })).toThrow(/signIn needs a title and a lucide/);
+
+        applyAdd(root, planAdd(root, 'bar', onRoute(0, signIn)()));
+        const client = text(root, 'apps/bar/src/ottabase/config/packages.ts');
+        expect(client).toContain("signIn: { title: 'Use your company account', icon: Building2 },");
+        expect(client).toContain("import { Building2, Sparkles } from 'lucide-react';");
+    });
+
     it("prints a package's note when it wires something, and not once it is already there", () => {
         const root = fixture();
         const file = path.join(root, 'packages/pulse/package.json');
@@ -504,15 +524,20 @@ describe('routes and the error reporter', () => {
         expect(formatAddPlan(planAdd(root, 'bar', descriptor))).not.toContain('Note:');
     });
 
-    it('quotes a menu title rather than splicing it', () => {
+    it.each([
+        ["Plans' }), evil({ x: '", `"Plans' }), evil({ x: '"`],
+        ['Plans" }), evil({ x: "', `'Plans" }), evil({ x: "'`],
+        [`It's "Plans" }), evil({`, String.raw`'It\'s "Plans" }), evil({'`],
+        [`Plans\\' }), evil({`, String.raw`"Plans\\' }), evil({"`],
+    ])('quotes a menu title rather than splicing it: %s', (title, literal) => {
         const root = fixture();
         const file = path.join(root, 'packages/pulse/package.json');
         const pkg = fs.readJsonSync(file);
-        pkg.ottabase.routes[1].menu.title = "Plans' }), evil({ x: '";
+        pkg.ottabase.routes[1].menu.title = title;
         fs.writeJsonSync(file, pkg);
         applyAdd(root, planAdd(root, 'bar', readPackageDescriptor(root, 'pulse')));
         expect(text(root, 'apps/bar/src/ottabase/config/packages.ts')).toContain(
-            "menu: { title: 'Plans\\' }), evil({ x: \\'', icon: Sparkles },",
+            `menu: { title: ${literal}, icon: Sparkles },`,
         );
     });
 
@@ -767,6 +792,42 @@ describe('a later release that adds a notice', () => {
             "                inline: true,\n            },\n            'plan-changed': {\n                type: 'info',\n                message: 'Plan changed.',\n            },\n        },\n    }),",
         );
         expect(plan().steps.find((s) => s.file === 'apps/bar/src/ottabase/config/packages.ts')!.action).toBe('skip');
+    });
+
+    it('opens the audit words when a later release brings the first ones, adds to them after that, once', () => {
+        const root = fixture();
+        const file = 'apps/bar/src/ottabase/config/packages.ts';
+        const plan = () => planAdd(root, 'bar', readPackageDescriptor(root, 'pulse'));
+        const step = () => plan().steps.find((s) => s.file === file)!;
+        const declare = (audit: Record<string, unknown>) => {
+            const descriptor = path.join(root, 'packages/pulse/package.json');
+            const pkg = fs.readJsonSync(descriptor);
+            pkg.ottabase.audit = { ...pkg.ottabase.audit, ...audit };
+            fs.writeJsonSync(descriptor, pkg);
+        };
+        applyAdd(root, plan());
+        declare({ 'pulse.pause': ["stopped the clock, and didn't say why", 'could not stop the clock'] });
+        expect(step()).toMatchObject({ action: 'edit', detail: "add words for pulse.pause to client key 'pulse'" });
+        applyAdd(root, plan());
+        expect(step().action).toBe('skip');
+        const long = 'started the clock again after it had been standing still for a while';
+        declare({ 'pulse.resume': [long, 'could not start the clock again'] });
+        applyAdd(root, plan());
+        expect(text(root, file)).toContain(
+            [
+                '        audit: {',
+                `            'pulse.pause': ["stopped the clock, and didn't say why", 'could not stop the clock'],`,
+                "            'pulse.resume': [",
+                `                '${long}',`,
+                "                'could not start the clock again',",
+                '            ],',
+                '        },',
+                '    }),',
+            ].join('\n'),
+        );
+        expect(step().action).toBe('skip');
+        declare({ 'pulse.stop': ['stopped it'] });
+        expect(() => plan()).toThrow(/audit action "pulse.stop" needs two sentences/);
     });
 
     it('counts a notice whose key Prettier unquoted as present', () => {

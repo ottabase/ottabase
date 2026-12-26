@@ -301,8 +301,9 @@ A package can be added when its `package.json` has an `ottabase` field:
 | `manifestImport` | Where the factory is, when not at the package's root                                             |
 | `tables`         | The tables and the entry point that exports them                                                 |
 | `adminPages`     | Admin pages: `path`, `title`, `description`, `icon`, `group`, `scope`, `page`, `export`          |
-| `routes`         | Other pages: `path`, `page`, `export`, `access`, and `menu` with a `title` and an `icon`         |
+| `routes`         | Other pages: `path`, `page`, `export`, `access`, and `menu` or `signIn` (`title`, `icon`)        |
 | `notices`        | Messages a redirect may show, by code: `type`, `message`, `title`, `inline`                      |
+| `audit`          | Words for what the package writes to the audit log, by action: what was done, what could not be  |
 | `errorReporter`  | `import` and `export` of a function that gets the errors `<ErrorBoundary>` catches in `main.tsx` |
 | `note`           | One line that `otta add` prints                                                                  |
 

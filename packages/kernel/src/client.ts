@@ -42,6 +42,8 @@ export interface PageRouteContribution {
     exportName: string;
     /** A link to the page in the signed-in account menu. */
     menu?: { title: string; icon: PackageIcon };
+    /** A button on the sign-in page, for a public page that is another way in. */
+    signIn?: { title: string; icon: PackageIcon };
 }
 
 /**
@@ -56,6 +58,12 @@ export interface NoticeContribution {
     inline?: boolean;
 }
 
+/**
+ * What one kind of audit entry says, as the rest of a sentence that starts with a person: what they did, and
+ * what they could not do. `{thing}` stands for the record it is about: "added a row to {thing}".
+ */
+export type AuditWords = readonly [done: string, refused: string];
+
 export interface OttaPackageClient {
     /** The same key as the server manifest. */
     key: string;
@@ -63,11 +71,14 @@ export interface OttaPackageClient {
     routes?: PageRouteContribution[];
     /** URL notices this package may redirect with, keyed by a kebab-case code (namespaced as `key.code`). */
     notices?: Record<string, NoticeContribution>;
+    /** The words for the actions this package writes to the audit log, keyed by the action as it is stored. */
+    audit?: Record<string, AuditWords>;
 }
 
 const PACKAGE_KEY_RE = /^[a-z][a-z0-9-]{1,48}$/;
 const ROUTE_PATH_RE = /^\/[a-z0-9/_-]*$/;
 const NOTICE_CODE_RE = /^[a-z][a-z0-9-]*$/;
+const AUDIT_ACTION_RE = /^[a-z][a-z0-9_.:-]*$/;
 
 /** Validate a client descriptor at definition time. A checked identity function. */
 export function definePackageClient(client: OttaPackageClient): OttaPackageClient {
@@ -87,6 +98,12 @@ export function definePackageClient(client: OttaPackageClient): OttaPackageClien
     for (const code of Object.keys(client.notices ?? {})) {
         if (!NOTICE_CODE_RE.test(code)) fail(`notice code "${code}" must be kebab-case`);
     }
+    for (const [action, words] of Object.entries(client.audit ?? {})) {
+        if (!AUDIT_ACTION_RE.test(action)) fail(`audit action "${action}" must be lowercase, as it is stored`);
+        if (words.length !== 2 || words.some((text) => !text.trim())) {
+            fail(`audit action "${action}" needs two sentences: what was done, and what could not be`);
+        }
+    }
     for (const route of client.routes ?? []) {
         if (!ROUTE_PATH_RE.test(route.path) || route.path === '/admin' || route.path.startsWith('/admin/')) {
             fail(`route "${route.path}" must be a lowercase path outside /admin (admin pages go in adminPages)`);
@@ -96,6 +113,12 @@ export function definePackageClient(client: OttaPackageClient): OttaPackageClien
         }
         if (route.menu && (!route.menu.title?.trim() || !route.menu.icon)) {
             fail(`route "${route.path}" menu needs a title and an icon`);
+        }
+        if (route.signIn && (!route.signIn.title?.trim() || !route.signIn.icon)) {
+            fail(`route "${route.path}" signIn needs a title and an icon`);
+        }
+        if (route.signIn && route.access !== 'public') {
+            fail(`route "${route.path}" is on the sign-in page, so its access must be "public"`);
         }
     }
     return client;
@@ -120,6 +143,11 @@ export function packageNotices(clients: ReadonlyArray<OttaPackageClient>): Recor
         for (const [code, notice] of Object.entries(client.notices ?? {})) out[`${client.key}.${code}`] = notice;
     }
     return out;
+}
+
+/** The audit words of every listed package, by action. */
+export function packageAuditWords(clients: ReadonlyArray<OttaPackageClient>): Record<string, AuditWords> {
+    return Object.assign({}, ...clients.map((client) => client.audit ?? {}));
 }
 
 /** Every other page across the listed packages, tagged with its package key. Two packages may not share a path. */

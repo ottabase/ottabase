@@ -140,7 +140,8 @@ export const CLIENT_PACKAGES = [
 - `group` is one of `customers`, `observe`, `content`, `growth`, `infrastructure`, `access`, `security` or `appearance`.
   A page in any other group is listed under Infrastructure, with a line in the console.
 - `routes` are the other pages. `access` is `protected` (the default: signed in) or `public`. `menu` links the page from
-  the account menu.
+  the account menu. `signIn`, with a `title` and an `icon` too, puts a button on the sign-in page: for a public page
+  that is another way in. The button hands over where the person was going as `?callbackUrl=`.
 
 Every admin page also needs an entry in the manifest's `nav`, with the same address.
 
@@ -158,6 +159,20 @@ The server adds the code to the address with `withNotice(url, 'billing.checkout-
 and the app shows the message. A page that shows its own message sets `inline: true` and calls
 `claimNotice((code) => code.startsWith('billing.'))`. Do not read `location.search`: the app takes the code out of the
 address before a page that loads late has drawn.
+
+### Say what the audit log records
+
+The app's audit log shows sentences that start with a person. Give each action your package writes two of them: what
+they did, and what they could not do. `{thing}` stands for the record's type.
+
+```typescript
+definePackageClient({
+    key: 'billing',
+    audit: { 'billing.refund': ['gave money back', 'could not give money back'] },
+});
+```
+
+An action without words still shows, read off its name.
 
 ## Store files
 

@@ -46,9 +46,10 @@ import {
  *
  * `routes` join the client descriptor next to `adminPages`, and the app router mounts them from
  * there (`access` defaults to `protected`, a signed-in page); `menu` links the page from the
- * signed-in account menu. `notices` are the URL notices the package redirects with, keyed by a
+ * signed-in account menu, and `signIn` puts a button on the sign-in page. `notices` are the URL notices the package redirects with, keyed by a
  * kebab-case code (`{ "checkout-complete": { "type": "success", "message": "…" } }`); the app
- * registry namespaces them as `<key>.<code>`. `errorReporter` is handed every render error the root `<ErrorBoundary>`
+ * registry namespaces them as `<key>.<code>`. `audit` holds the words for what the package writes to the audit
+ * log, by action (`{ "billing.refund": ["gave money back", "could not give money back"] }`). `errorReporter` is handed every render error the root `<ErrorBoundary>`
  * in `src/main.tsx` catches.
  *
  * A package lives in `packages/<name>` or, inside a bundle such as Ottabase Pro, in
@@ -78,6 +79,8 @@ export interface RouteDescriptor {
     access?: 'public' | 'protected';
     /** A link in the signed-in account menu; `icon` is a lucide-react icon name. */
     menu?: { title: string; icon: string };
+    /** A button on the sign-in page, for a public page that is another way in. */
+    signIn?: { title: string; icon: string };
 }
 
 /** A URL notice a package redirects with (`?notice=<key>.<code>`). */
@@ -101,6 +104,8 @@ export interface PackageDescriptor {
     adminPages?: AdminPageDescriptor[];
     routes?: RouteDescriptor[];
     notices?: Record<string, NoticeDescriptor>;
+    /** Audit words by action: what was done, and what could not be. */
+    audit?: Record<string, [string, string]>;
     /** A function the root `<ErrorBoundary>` hands every caught render error to; `import` is as `src/main.tsx` reads it. */
     errorReporter?: { import: string; export: string };
     /** One line printed when `otta add` wires the package: what to know before going on. */
@@ -145,6 +150,7 @@ const isBinding = (value: unknown): value is string =>
     typeof value === 'string' && IDENTIFIER.test(value) && !RESERVED.has(value);
 const ROUTE_PATH = /^\/[a-z0-9/_-]*$/;
 const NOTICE_CODE = /^[a-z][a-z0-9-]*$/;
+const AUDIT_ACTION = /^[a-z][a-z0-9_.:-]*$/;
 const NOTICE_TYPES = new Set(['success', 'info', 'warning', 'error']);
 /** A page module under the app's `src/pages`: path segments only, no `..`, nothing to escape. */
 const PAGE = /^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+)*$/;
@@ -248,16 +254,23 @@ export function readPackageDescriptor(root: string, requested: string): PackageD
         if (route.access !== undefined && route.access !== 'public' && route.access !== 'protected') {
             throw new Error(`${dir}/package.json: route access must be "public" or "protected".`);
         }
-        const { menu } = route;
-        if (
-            menu !== undefined &&
-            (typeof menu?.title !== 'string' ||
-                !menu.title.trim() ||
-                typeof menu.icon !== 'string' ||
-                !ICON.test(menu.icon))
-        ) {
+        for (const place of ['menu', 'signIn'] as const) {
+            const link = route[place];
+            if (
+                link !== undefined &&
+                (typeof link?.title !== 'string' ||
+                    !link.title.trim() ||
+                    typeof link.icon !== 'string' ||
+                    !ICON.test(link.icon))
+            ) {
+                throw new Error(
+                    `${dir}/package.json: route "${route.path}" ${place} needs a title and a lucide-react icon name.`,
+                );
+            }
+        }
+        if (route.signIn && route.access !== 'public') {
             throw new Error(
-                `${dir}/package.json: route "${route.path}" menu needs a title and a lucide-react icon name.`,
+                `${dir}/package.json: route "${route.path}" is on the sign-in page, so its access must be "public".`,
             );
         }
     }
@@ -275,6 +288,20 @@ export function readPackageDescriptor(root: string, requested: string): PackageD
         ) {
             throw new Error(
                 `${dir}/package.json: notice "${code}" needs a type (success, info, warning, error) and a message.`,
+            );
+        }
+    }
+    const audit: Record<string, [string, string]> =
+        meta.audit && typeof meta.audit === 'object' && !Array.isArray(meta.audit) ? meta.audit : {};
+    for (const [action, words] of Object.entries(audit)) {
+        if (
+            !AUDIT_ACTION.test(action) ||
+            !Array.isArray(words) ||
+            words.length !== 2 ||
+            words.some((text) => typeof text !== 'string' || !text.trim())
+        ) {
+            throw new Error(
+                `${dir}/package.json: audit action "${action}" needs two sentences: what was done, and what could not be.`,
             );
         }
     }
@@ -304,6 +331,7 @@ export function readPackageDescriptor(root: string, requested: string): PackageD
         ...(adminPages.length > 0 ? { adminPages } : {}),
         ...(routes.length > 0 ? { routes } : {}),
         ...(Object.keys(notices).length > 0 ? { notices } : {}),
+        ...(Object.keys(audit).length > 0 ? { audit } : {}),
         ...(reporter ? { errorReporter: { import: reporter.import, export: reporter.export } } : {}),
         ...(note ? { note: note.trim() } : {}),
     };
@@ -395,8 +423,13 @@ function withIcons(source: string, icons: string[]): string {
     return insertLine(source, line, { after: /^import .* from '.*';$/, before: /^export const/ });
 }
 
-const quote = (value: string) =>
-    `'${value.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\r/g, '\\r').replace(/\n/g, '\\n')}'`;
+/** A string literal the way Prettier writes it: single quotes, unless the text has more of those than double ones. */
+const quote = (value: string) => {
+    const count = (mark: string) => value.split(mark).length;
+    const mark = count("'") > count('"') ? '"' : "'";
+    const text = value.replace(/\\/g, '\\\\').replaceAll(mark, `\\${mark}`);
+    return `${mark}${text.replace(/\r/g, '\\r').replace(/\n/g, '\\n')}${mark}`;
+};
 
 const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -429,6 +462,9 @@ function routeEntry(route: PackageRoute, eol: string): string {
         `                exportName: ${quote(route.export)},`,
         ...(route.menu
             ? [`                menu: { title: ${quote(route.menu.title)}, icon: ${route.menu.icon} },`]
+            : []),
+        ...(route.signIn
+            ? [`                signIn: { title: ${quote(route.signIn.title)}, icon: ${route.signIn.icon} },`]
             : []),
         '            },',
     ].join(eol);
@@ -470,11 +506,28 @@ function noticeEntry(code: string, notice: NoticeDescriptor, eol: string): strin
     ].join(eol);
 }
 
-function addMissingClientPages(
-    source: string,
-    pkg: PackageDescriptor,
-    missing: { pages: AdminPage[]; routes: PackageRoute[]; notices: [string, NoticeDescriptor][] },
-): string | null {
+type AuditEntry = [action: string, words: [string, string]];
+
+function auditEntry([action, [done, refused]]: AuditEntry, eol: string): string {
+    const line = `            ${quote(action)}: [${quote(done)}, ${quote(refused)}],`;
+    // As Prettier breaks it, so the app's own format check has nothing to say
+    if (line.length <= 120) return line;
+    return [
+        `            ${quote(action)}: [`,
+        `                ${quote(done)},`,
+        `                ${quote(refused)},`,
+        '            ],',
+    ].join(eol);
+}
+
+interface MissingFromClient {
+    pages: AdminPage[];
+    routes: PackageRoute[];
+    notices: [string, NoticeDescriptor][];
+    audit: AuditEntry[];
+}
+
+function addMissingClientPages(source: string, pkg: PackageDescriptor, missing: MissingFromClient): string | null {
     const eol = eolOf(source);
     const lines = source.split(/\r?\n/);
     const keyLine = clientKeyLine(lines, pkg.key);
@@ -487,18 +540,19 @@ function addMissingClientPages(
     }
     const end = lines.findIndex((line, index) => index > keyLine && line === '    }),');
     if (end < 0) return null;
-    // `adminPages: [ ... ],`, `routes: [ ... ],` and `notices: { ... },` inside the entry: appended to
-    // the list when it exists, else the list is opened (arrays after the key, notices last).
-    const insertInto = (name: 'adminPages' | 'routes' | 'notices', entries: string[]) => {
+    // `adminPages: [ ... ],`, `routes: [ ... ],`, `notices: { ... },` and `audit: { ... },` inside the entry:
+    // appended to the list when it exists, else the list is opened (arrays after the key, the others last).
+    const insertInto = (name: 'adminPages' | 'routes' | 'notices' | 'audit', entries: string[]) => {
         if (entries.length === 0) return true;
-        const [opening, closing] = name === 'notices' ? ['{', '}'] : ['[', ']'];
+        const keyed = name === 'notices' || name === 'audit';
+        const [opening, closing] = keyed ? ['{', '}'] : ['[', ']'];
         const blockEnd = lines.findIndex((line, index) => index > keyLine && line === '    }),');
         const open = lines.findIndex(
             (line, index) => index > keyLine && index < blockEnd && line === `        ${name}: ${opening}`,
         );
         const body = entries.flatMap((entry) => entry.split('\n'));
         if (open < 0) {
-            const at = name === 'notices' ? blockEnd : keyLine + 1;
+            const at = keyed ? blockEnd : keyLine + 1;
             lines.splice(at, 0, `        ${name}: ${opening}`, ...body, `        ${closing},`);
             return true;
         }
@@ -521,20 +575,28 @@ function addMissingClientPages(
         'notices',
         missing.notices.map(([code, notice]) => noticeEntry(code, notice, '\n')),
     );
-    return routesOk && pagesOk && noticesOk ? lines.join(eol) : null;
+    const auditOk = insertInto(
+        'audit',
+        missing.audit.map((entry) => auditEntry(entry, '\n')),
+    );
+    return routesOk && pagesOk && noticesOk && auditOk ? lines.join(eol) : null;
 }
 
 function clientEntry(pkg: PackageDescriptor, eol: string): string {
-    if (!pkg.adminPages && !pkg.routes && !pkg.notices) return `    definePackageClient({ key: ${quote(pkg.key)} }),`;
+    if (!pkg.adminPages && !pkg.routes && !pkg.notices && !pkg.audit) {
+        return `    definePackageClient({ key: ${quote(pkg.key)} }),`;
+    }
     const pages = (pkg.adminPages ?? []).map((page) => pageEntry(page, eol));
     const routes = (pkg.routes ?? []).map((route) => routeEntry(route, eol));
     const notices = Object.entries(pkg.notices ?? {}).map(([code, notice]) => noticeEntry(code, notice, eol));
+    const audit = Object.entries(pkg.audit ?? {}).map((entry) => auditEntry(entry, eol));
     return [
         '    definePackageClient({',
         `        key: ${quote(pkg.key)},`,
         ...(pages.length ? ['        adminPages: [', ...pages, '        ],'] : []),
         ...(routes.length ? ['        routes: [', ...routes, '        ],'] : []),
         ...(notices.length ? ['        notices: {', ...notices, '        },'] : []),
+        ...(audit.length ? ['        audit: {', ...audit, '        },'] : []),
         '    }),',
     ].join(eol);
 }
@@ -644,7 +706,7 @@ export function planAdd(root: string, appName: string, pkg: PackageDescriptor): 
     if (client === null) {
         steps.push({ file: rel(clientFile), action: 'skip', detail: 'no client package list' });
     } else if (new RegExp(`key:\\s*'${pkg.key}'`).test(client)) {
-        // Present: add the pages, routes and notices a later release declares that THIS package's
+        // Present: add the pages, routes, notices and audit words a later release declares that THIS package's
         // entry does not list (another package listing the same path does not count). A
         // hand-formatted entry is searched for in the whole file, so a complete one does not nag.
         const scope = clientBlock(client, pkg.key) ?? client;
@@ -656,10 +718,14 @@ export function planAdd(root: string, appName: string, pkg: PackageDescriptor): 
             notices: Object.entries(pkg.notices ?? {}).filter(
                 ([code]) => !new RegExp(`(['"]?)${escapeRegex(code)}\\1\\s*:\\s*\\{`).test(scope),
             ),
+            audit: Object.entries(pkg.audit ?? {}).filter(
+                ([action]) => !new RegExp(`(['"]?)${escapeRegex(action)}\\1\\s*:\\s*\\[`).test(scope),
+            ),
         };
         const paths = [
             ...[...missing.pages, ...missing.routes].map((entry) => entry.path),
             ...missing.notices.map(([code]) => `notice ${code}`),
+            ...(missing.audit.length ? [`words for ${missing.audit.map(([action]) => action).join(', ')}`] : []),
         ];
         const updated = paths.length > 0 ? addMissingClientPages(client, pkg, missing) : null;
         if (paths.length === 0) {
@@ -673,7 +739,7 @@ export function planAdd(root: string, appName: string, pkg: PackageDescriptor): 
         } else {
             const icons = [
                 ...missing.pages.map((page) => page.icon),
-                ...missing.routes.map((route) => route.menu?.icon),
+                ...missing.routes.flatMap((route) => [route.menu?.icon, route.signIn?.icon]),
             ].filter((icon): icon is string => !!icon);
             steps.push({
                 file: rel(clientFile),
@@ -685,7 +751,7 @@ export function planAdd(root: string, appName: string, pkg: PackageDescriptor): 
     } else {
         const icons = [
             ...(pkg.adminPages ?? []).map((page) => page.icon),
-            ...(pkg.routes ?? []).map((route) => route.menu?.icon),
+            ...(pkg.routes ?? []).flatMap((route) => [route.menu?.icon, route.signIn?.icon]),
         ].filter((icon): icon is string => !!icon);
         const updated = withIcons(
             insertLine(client, clientEntry(pkg, eolOf(client)), {

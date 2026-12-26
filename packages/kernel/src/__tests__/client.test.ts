@@ -43,6 +43,10 @@ describe('definePackageClient', () => {
         expect(attempt({ menu: { title: '', icon: Icon } })).toThrow(/a title and an icon/);
         expect(attempt({ menu: { title: 'Billing' } })).toThrow(/a title and an icon/);
         expect(attempt({ menu: undefined, access: 'public' })).not.toThrow();
+        const signIn = { title: 'Use your company account', icon: Icon };
+        expect(attempt({ access: 'public', signIn: { ...signIn, title: ' ' } })).toThrow(/signIn needs a title/);
+        expect(attempt({ signIn })).toThrow(/its access must be "public"/);
+        expect(attempt({ access: 'public', signIn })).not.toThrow();
     });
 
     it('derives the installed map and the flat page lists', () => {
@@ -77,6 +81,28 @@ describe('packageNotices', () => {
         });
         expect(() => definePackageClient({ key: 'x1', notices: { BadCode: { type: 'info', message: 'x' } } })).toThrow(
             /kebab-case/,
+        );
+    });
+});
+
+describe('packageAuditWords', () => {
+    it('gathers the words of every package by action, and wants both sentences', async () => {
+        const { packageAuditWords } = await import('../client');
+        const privacy = definePackageClient({
+            key: 'privacy',
+            audit: { 'privacy.export': ['downloaded a copy', 'could not download a copy'] },
+        });
+        const workbench = definePackageClient({
+            key: 'workbench',
+            audit: { 'workbench.reveal': ['looked behind the mask', 'could not look behind the mask'] },
+        });
+        expect(Object.keys(packageAuditWords([definePackageClient({ key: 'core' }), privacy, workbench]))).toEqual([
+            'privacy.export',
+            'workbench.reveal',
+        ]);
+        expect(() => definePackageClient({ key: 'x1', audit: { 'x1.go': ['went', ' '] } })).toThrow(/two sentences/);
+        expect(() => definePackageClient({ key: 'x1', audit: { 'X1 go': ['went', 'could not go'] } })).toThrow(
+            /lowercase/,
         );
     });
 });
