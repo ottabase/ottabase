@@ -6,24 +6,14 @@ export interface WarningData {
     message?: string;
 }
 
-/** A callout the reader should not skip: a notice whose top edge rises into a peak around the mark. */
+/** A callout the reader should not skip: a soft panel with the usual warning sign beside its words. */
 const Warning: BlockRenderer<WarningData> = ({ data }) => {
     if (!data?.title && !data?.message) return null;
     return (
         <aside className="otta-warning not-prose" role="note">
             <span className="otta-warning__icon" aria-hidden="true">
-                <svg viewBox="0 0 60 38">
-                    {/* Closed 3px lower than its feet: that part covers the notice's own border */}
-                    <path
-                        stroke="none"
-                        d="M0 36C9 36 12 33.5 14.5 29L26.5 7C28 4.3 32 4.3 33.5 7L45.5 29C48 33.5 51 36 60 36V39H0Z"
-                    />
-                    <path
-                        fill="none"
-                        d="M0 36C9 36 12 33.5 14.5 29L26.5 7C28 4.3 32 4.3 33.5 7L45.5 29C48 33.5 51 36 60 36"
-                    />
-                    <path data-mark="" d="M30 15V23.5" />
-                    <path data-mark="" d="M30 29.6V29.65" />
+                <svg viewBox="0 0 24 24">
+                    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01" />
                 </svg>
             </span>
             <div className="otta-warning__body">

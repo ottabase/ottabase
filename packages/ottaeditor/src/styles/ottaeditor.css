@@ -71,9 +71,8 @@
     --oe-gap: var(--oe-flow, 1.5rem);
     --oe-gap-section: var(--oe-section, 3rem);
 
-    /* The peak the renderer draws for a warning */
-    --oe-peak: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 39' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M0 36C9 36 12 33.5 14.5 29L26.5 7C28 4.3 32 4.3 33.5 7L45.5 29C48 33.5 51 36 60 36'/%3E%3Cpath stroke-width='2.5' d='M30 15V23.5M30 29.6V29.65'/%3E%3C/svg%3E");
-    --oe-peak-fill: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 39'%3E%3Cpath d='M0 36C9 36 12 33.5 14.5 29L26.5 7C28 4.3 32 4.3 33.5 7L45.5 29C48 33.5 51 36 60 36V39H0Z'/%3E%3C/svg%3E");
+    /* The sign the renderer puts beside a warning */
+    --oe-warning: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3M12 9v4M12 17h.01'/%3E%3C/svg%3E");
 
     position: relative;
     padding-inline-start: var(--oe-gutter);
@@ -304,34 +303,29 @@
     opacity: 0.7;
 }
 
-/* Callout (warning): the edge of the notice rises into a peak */
+/* Callout (warning): a soft panel, with the sign beside its first line */
 .ottaeditor .cdx-warning {
     position: relative;
-    padding: 1.75rem 1.5rem 1.375rem;
-    border: 1.5px solid hsl(var(--warning));
+    padding: 1rem 1.25rem;
+    padding-inline-start: 3.25rem;
+    border: 1px solid hsl(var(--warning-line, var(--warning) / 0.4));
     border-radius: calc(var(--radius, 0.75rem) + 4px);
     background: hsl(var(--warning-soft, var(--warning) / 0.1));
 }
-.ottaeditor .cdx-warning::before,
-.ottaeditor .cdx-warning::after {
+.ottaeditor .cdx-warning::before {
     content: '';
     display: block;
     position: absolute;
-    inset: auto auto calc(100% - 1.4px) 1.125rem;
-    z-index: 1;
-    width: 3.75rem;
-    height: 2.4375rem;
+    inset-block: 1rem auto;
+    inset-inline: 1.25rem auto;
+    width: 1.25rem;
+    /* As tall as the first line, which it stands beside */
+    height: calc(var(--oe-body) * 1.5);
     margin: 0;
-    background: hsl(var(--warning));
-    -webkit-mask: var(--oe-peak) center / contain no-repeat;
-    mask: var(--oe-peak) center / contain no-repeat;
+    background: hsl(var(--warning-text, var(--warning)));
+    -webkit-mask: var(--oe-warning) center / 1.25rem no-repeat;
+    mask: var(--oe-warning) center / 1.25rem no-repeat;
     pointer-events: none;
-}
-.ottaeditor .cdx-warning::after {
-    z-index: 0;
-    background: hsl(var(--warning-soft, var(--warning) / 0.1));
-    -webkit-mask-image: var(--oe-peak-fill);
-    mask-image: var(--oe-peak-fill);
 }
 .ottaeditor .cdx-warning__title {
     margin-bottom: 0.25rem;
