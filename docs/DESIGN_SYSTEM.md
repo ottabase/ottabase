@@ -20,6 +20,9 @@ gets its character from the tokens. The line as a drawing, its loops and curls, 
 and the demos may draw it, `packages/*` may not. Where a package shows a picture an app might want as its own, it takes
 a prop with a plain default (`EmailSent` and its `picture`).
 
+The front of the demos shows the packages' own components at work, as somebody would use them. Nothing is made for that
+page alone: no set piece, no story of its own.
+
 ## Where it lives
 
 | Layer              | File                                                  | What                                                                                     |

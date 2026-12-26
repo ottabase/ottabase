@@ -1,4 +1,4 @@
-import { dateFormatter, formatCompact, formatNumber, toCsv, type Curve, type StackMode } from '@ottabase/charts';
+import { dateFormatter, formatNumber, toCsv, type Curve, type StackMode } from '@ottabase/charts';
 import {
     AreaChart,
     BarChart,
@@ -6,10 +6,6 @@ import {
     downloadText,
     exportChart,
     LineChart,
-    ScatterChart,
-    Tracker,
-    TreemapChart,
-    WaterfallChart,
     type RangeSelectPayload,
 } from '@ottabase/charts/react';
 import {
@@ -25,28 +21,15 @@ import {
     SelectTrigger,
     SelectValue,
     Switch,
-    ToggleGroup,
-    ToggleGroupItem,
 } from '@ottabase/ui';
 import { Check, Download } from 'lucide-react';
-import { Profiler, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { DemoPageHeader } from '../DemoPageHeader';
+import { BigStage } from './BigChart';
+import { Pick } from './Pick';
 import { Facts, Stage, StageControl } from '../Stage';
 import { QuestionStage } from './QuestionStage';
-import {
-    checks,
-    files,
-    ledger,
-    longDay,
-    makeSample,
-    minuteLabel,
-    minutes,
-    requests,
-    shaped,
-    SHAPES,
-    type Sample,
-    type Shape,
-} from './sample';
+import { longDay, makeSample, shaped, SHAPES, type Sample, type Shape } from './sample';
 
 const DAY = dateFormatter('day');
 // Module constants, not literals in the JSX: a new array each render makes a chart work its layout out again.
@@ -54,29 +37,6 @@ const ORDERS = [
     { key: 'shop', label: 'In the shop' },
     { key: 'online', label: 'Online' },
 ];
-
-/** Choices of a few, in a stage's dock. */
-function Pick<T extends string>({
-    label,
-    value,
-    onChange,
-    options,
-}: {
-    label: string;
-    value: T;
-    onChange: (value: T) => void;
-    options: Record<T, string>;
-}) {
-    return (
-        <ToggleGroup type="single" value={value} onValueChange={(v) => v && onChange(v as T)} aria-label={label}>
-            {(Object.entries(options) as [T, string][]).map(([key, text]) => (
-                <ToggleGroupItem key={key} value={key}>
-                    {text}
-                </ToggleGroupItem>
-            ))}
-        </ToggleGroup>
-    );
-}
 
 const FORMS = { line: 'Line', area: 'Area', bar: 'Bars' } as const;
 const STACKS = { none: 'Side by side', stacked: 'Stacked', percent: 'Share' } as const;
@@ -286,147 +246,6 @@ function ShapeStage() {
         </Stage>
     );
 }
-
-const P95 = [
-    { key: 'p95', label: '95th', color: 'warning' },
-    { key: 'p50', label: 'Median' },
-];
-const MS = (v: number) => `${formatCompact(v)} ms`;
-const KB = (v: number) => `${formatCompact(v)} KB`;
-const MB = (v: number) => (v >= 1000 ? `${formatCompact(v / 1000)} GB` : `${formatCompact(v)} MB`);
-const ROWS = { '5000': '5,000', '10000': '10,000', '50000': '50,000', '100000': '100,000' } as const;
-const BIG = {
-    line: 'Line',
-    bar: 'Bars',
-    scatter: 'Points',
-    treemap: 'Tiles',
-    waterfall: 'Waterfall',
-    tracker: 'Status',
-} as const;
-
-/** A chart is a few hundred pixels wide. This is what it does with a hundred rows for each of them. */
-function BigStage() {
-    const [form, setForm] = useState<keyof typeof BIG>('line');
-    const [size, setSize] = useState<keyof typeof ROWS>('5000');
-    const [ms, setMs] = useState<number | null>(null);
-    const n = Number(size);
-    const drawing = useMemo(() => {
-        switch (form) {
-            case 'line':
-                return (
-                    <LineChart
-                        data={minutes(n)}
-                        index="t"
-                        series={P95}
-                        indexFormatter={minuteLabel}
-                        valueFormatter={MS}
-                        height={320}
-                        title="Response time"
-                    />
-                );
-            case 'bar':
-                return (
-                    <BarChart
-                        data={minutes(n)}
-                        index="t"
-                        series={[P95[0] ?? 'p95']}
-                        indexFormatter={minuteLabel}
-                        valueFormatter={MS}
-                        height={320}
-                        title="Response time"
-                    />
-                );
-            case 'scatter':
-                return (
-                    <ScatterChart
-                        data={requests(n)}
-                        x="kb"
-                        y="ms"
-                        groupBy="region"
-                        xFormatter={KB}
-                        valueFormatter={MS}
-                        xTitle="Payload"
-                        yTitle="Response time"
-                        height={320}
-                        title="Response time by payload"
-                    />
-                );
-            case 'treemap':
-                return (
-                    <TreemapChart
-                        data={files(n)}
-                        category="mb"
-                        groupBy="tenant"
-                        valueFormatter={MB}
-                        height={320}
-                        title="Files by tenant"
-                    />
-                );
-            case 'waterfall':
-                return (
-                    <WaterfallChart data={ledger(n)} index="entry" category="amount" height={320} title="The ledger" />
-                );
-            case 'tracker':
-                return <Tracker data={checks(n)} height={64} title="Checks, one a minute" />;
-        }
-    }, [form, n]);
-
-    // React's own time for the render (the geometry is worked out while rendering), summed until the chart settles.
-    // A production build does not collect it, so there the line is simply not shown.
-    const timing = useRef({ key: '', total: 0, timer: 0 });
-    const key = `${form}-${size}`;
-    const onRender = (_id: string, _phase: string, actual: number) => {
-        const t = timing.current;
-        if (t.key !== key) timing.current = { key, total: 0, timer: 0 };
-        const now = timing.current;
-        if (now.timer === -1) return;
-        now.total += actual;
-        window.clearTimeout(now.timer);
-        now.timer = window.setTimeout(() => {
-            now.timer = -1;
-            setMs(now.total > 0 ? Math.max(1, Math.round(now.total)) : null);
-        }, 300);
-    };
-
-    return (
-        <Stage
-            title={`${ROWS[size]} rows`}
-            description="It draws the rows that hold each pixel's first, last, highest and lowest value, so every spike stays. Nothing is averaged, and hover still reads every row."
-            className="bg-card"
-            code={BIG_CODE[form]}
-            controls={
-                <>
-                    <Pick label="Draw as" value={form} onChange={setForm} options={BIG} />
-                    <Pick label="Rows" value={size} onChange={setSize} options={ROWS} />
-                    {ms !== null && (
-                        <span className="ml-auto text-sm tabular-nums text-muted-foreground">
-                            Drawn in <span className="font-medium text-foreground">{ms} ms</span>
-                        </span>
-                    )}
-                </>
-            }
-        >
-            <div className="w-full">
-                <Profiler key={key} id="big" onRender={onRender}>
-                    {drawing}
-                </Profiler>
-            </div>
-        </Stage>
-    );
-}
-
-const BIG_CODE: Record<keyof typeof BIG, string> = {
-    line: `// Nothing to turn on: past four rows a pixel, every chart samples itself.
-<LineChart data={everyMinute} index="t" series={['p95', 'p50']} />`,
-    bar: `<BarChart data={everyMinute} index="t" series={['p95']} />`,
-    scatter: `<ScatterChart data={requests} x="kb" y="ms" groupBy="region" />`,
-    treemap: `// The largest 150 keep a tile, the rest fold into "Other" and keep their sum.
-<TreemapChart data={files} category="mb" groupBy="tenant" />`,
-    waterfall: `// Runs of changes are added up into one bar each, which is exact for a running total.
-<WaterfallChart data={ledger} index="entry" category="amount" />`,
-    tracker: `// A bar that stands for many checks takes the worst of them.
-<Tracker data={checks} height={64} />`,
-};
 
 export function ChartsDemoPage() {
     const sample = useMemo(makeSample, []);

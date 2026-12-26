@@ -1,6 +1,7 @@
 import { DirectoryGroup, DirectoryRow } from '@/components/Directory';
 import { CronPresets, getNextRun } from '@ottabase/cron';
-import { DatePicker } from '@ottabase/ottadate/react';
+import { decodeFuzzyDateTime, type DateResolution, type FuzzyDateTime } from '@ottabase/ottadate';
+import { FuzzyDateTimePicker } from '@ottabase/ottadate/react';
 import '@ottabase/ottadate/styles.css';
 import { useSpotlight } from '@ottabase/spotlight';
 import { Button, Input, Kbd, Label, Progress, Switch, cn } from '@ottabase/ui';
@@ -9,7 +10,7 @@ import { Search } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import '../home/home.css';
 import { PAINTS, type Paint } from '../home/OttabaseHero';
-import { DaylightChart } from './DaylightChart';
+import { useBigChart } from './charts/BigChart';
 import { DEMO_ACCOUNT_GATES } from './demoAccountGates';
 import { DEMO_GROUPS, DEMO_ITEMS } from './demoItems';
 import { runTime } from './dates';
@@ -18,19 +19,20 @@ import { FreeAccountBadge } from './FreeAccountBadge';
 /** The front of the gallery: a few packages already at work, then every demo in one readable list. */
 export function DemoIndexPage() {
     return (
-        <div className="flex flex-col gap-16">
-            <header className="flex flex-col gap-4">
-                <h1 className="max-w-[12ch] text-[clamp(2.75rem,6vw,4.5rem)] font-semibold leading-[0.98] tracking-[-0.055em]">
-                    Everything, running
-                </h1>
-                <p className="max-w-[52ch] text-pretty text-lg leading-relaxed text-muted-foreground">
+        <div className="flex flex-col">
+            <header className="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-1 pb-5">
+                <h1 className="text-3xl font-semibold leading-tight tracking-[-0.04em]">Everything, running</h1>
+                <p className="text-pretty text-[0.9375rem] text-muted-foreground">
                     {DEMO_ITEMS.length} pages where the packages do their work. These five run right here.
                 </p>
             </header>
 
-            <div className="grid gap-4 md:grid-cols-6">
-                <Live to="/demo/charts" className="md:col-span-6 xl:col-span-4 xl:row-span-2">
-                    <DaylightChart />
+            <div className="grid gap-4 pb-16 md:grid-cols-6">
+                <Live to="/demo/charts" className="md:col-span-6">
+                    <ManyRows />
+                </Live>
+                <Live to="/demo/ottadate" className="md:col-span-3 md:row-span-2 xl:col-span-2">
+                    <Remember />
                 </Live>
                 <Live to="/demo/cron" className="md:col-span-3 xl:col-span-2">
                     <NextRuns />
@@ -38,10 +40,7 @@ export function DemoIndexPage() {
                 <Live to="/demo/spotlight" className="md:col-span-3 xl:col-span-2">
                     <Shortcut />
                 </Live>
-                <Live to="/demo/ottadate" className="md:col-span-3">
-                    <PickADay />
-                </Live>
-                <Live to="/demo/theming" className="md:col-span-3">
+                <Live to="/demo/theming" className="md:col-span-6 xl:col-span-4">
                     <Repaint />
                 </Live>
             </div>
@@ -80,6 +79,22 @@ function Live({ to, className, children }: { to: string; className?: string; chi
                 <item.icon className="draw-line size-4 text-primary" />
                 {item.label}
             </Link>
+        </div>
+    );
+}
+
+function ManyRows() {
+    const { title, untouched, chart, controls } = useBigChart();
+    return (
+        <div className="flex flex-col gap-5">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-1">
+                <h2 className="text-xl font-semibold leading-tight tracking-[-0.03em]">{title}</h2>
+                <p className="text-sm text-muted-foreground">
+                    Every spike stays, and hover reads every row.{untouched && ' Try 100,000.'}
+                </p>
+            </div>
+            {chart}
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">{controls}</div>
         </div>
     );
 }
@@ -149,10 +164,17 @@ function NextRuns() {
     );
 }
 
-function PickADay() {
+const RESOLUTIONS: DateResolution[] = ['decade', 'year', 'month'];
+
+/** A question nobody answers with a date, so no day is asked for. As tall with an answer as without one. */
+function Remember() {
+    const [when, setWhen] = useState<FuzzyDateTime | null>(() => decodeFuzzyDateTime('1998:summer'));
     return (
-        <div className="flex flex-1 items-center justify-center">
-            <DatePicker inline />
+        <div className="flex min-h-[38.25rem] flex-1 flex-col gap-5">
+            <h2 className="text-balance text-xl font-semibold leading-tight tracking-[-0.03em]">
+                When did you learn to swim?
+            </h2>
+            <FuzzyDateTimePicker inline resolutions={RESOLUTIONS} value={when} onChange={setWhen} />
         </div>
     );
 }
@@ -161,7 +183,7 @@ function Repaint() {
     const [paint, setPaint] = useState<Paint>('monsoon');
     const [on, setOn] = useState(true);
     return (
-        <div className="flex h-full flex-col gap-5">
+        <div className="flex flex-1 flex-col justify-between gap-8">
             <div role="group" aria-label="Paint" className="-ml-1.5 flex gap-1">
                 {PAINTS.map((option) => (
                     <button
@@ -177,19 +199,21 @@ function Repaint() {
                     </button>
                 ))}
             </div>
-            <div data-paint={paint} className="flex flex-1 flex-col gap-5">
-                <div className="flex items-center justify-between">
-                    <Label htmlFor="gallery-paint">Open for orders</Label>
-                    <Switch id="gallery-paint" checked={on} onCheckedChange={setOn} />
-                </div>
-                <div className="flex flex-col gap-2">
-                    <div className="flex justify-between text-sm">
-                        <span className="text-muted-foreground">Packed today</span>
-                        <span className="font-medium tabular-nums">{on ? '18 of 24' : 'Closed'}</span>
+            <div data-paint={paint} className="grid items-end gap-x-10 gap-y-6 sm:grid-cols-[minmax(0,1fr)_auto]">
+                <div className="flex flex-col gap-5">
+                    <div className="flex items-center justify-between">
+                        <Label htmlFor="gallery-paint">Open for orders</Label>
+                        <Switch id="gallery-paint" checked={on} onCheckedChange={setOn} />
                     </div>
-                    <Progress value={on ? 75 : 0} aria-label="Packed today" />
+                    <div className="flex flex-col gap-2">
+                        <div className="flex justify-between text-sm">
+                            <span className="text-muted-foreground">Packed today</span>
+                            <span className="font-medium tabular-nums">{on ? '18 of 24' : 'Closed'}</span>
+                        </div>
+                        <Progress value={on ? 75 : 0} aria-label="Packed today" />
+                    </div>
                 </div>
-                <div className="mt-auto flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                     <Button disabled={!on}>Pack the next one</Button>
                     <Button variant="secondary">Print labels</Button>
                 </div>
