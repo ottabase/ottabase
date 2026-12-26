@@ -3,7 +3,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger, Button, c
 import { Link } from '@tanstack/react-router';
 import { useState, type ReactNode } from 'react';
 import { OneClass } from './OneClass';
-import { OneOrder } from './OneOrder';
+import { OneInvoice } from './OneInvoice';
 import { OttabaseHero, type Paint } from './OttabaseHero';
 import { PACKAGES, PackageLine } from './PackageLine';
 import { PaintedCode } from './PaintedCode';
@@ -43,16 +43,16 @@ export function HomePage() {
             <OttabaseHero paint={paint} onPaint={setPaint} />
 
             <HomeSection
-                title={'One order, all\u00a0the\u00a0way\u00a0through.'}
-                lead="Isaac Newton buys apple turnovers. Step through, or pull the ball along the line, and see what the app does about it. All of it is there on the first day."
+                title={'One invoice, all\u00a0the\u00a0way\u00a0through.'}
+                lead="Say you build an app for invoices, and Michelangelo bills the Pope for a ceiling. Step through, or pull the ball along the line. What the app does at each step is there on the first day."
                 wide
             >
-                <OneOrder />
+                <OneInvoice />
             </HomeSection>
 
             <HomeSection
                 title="Write the class. The app follows."
-                lead="An order is a table, a form, a rule and something you do to it. In Ottabase they live together. Touch either side to find its other half."
+                lead="One app, two rival studios. An invoice is a table, a form, a rule and something you do to it, and in Ottabase they live together. Touch either side to find its other half."
             >
                 <OneClass />
             </HomeSection>

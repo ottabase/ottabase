@@ -9,65 +9,66 @@ const PARTS = [
     {
         id: 'table',
         says: 'The table, its list and its API. Press one button and the database follows the class.',
-        code: `export class Order extends BaseModel {
-    static entity = 'orders';
-    static table = ordersTable;`,
+        code: `export class Invoice extends BaseModel {
+    static entity = 'invoices';
+    static table = invoicesTable;`,
     },
     {
         id: 'form',
         says: 'The form. Labels, checks and the right control for each field come from here.',
         code: `    protected static fields: ModelFields = {
         customer: { type: 'string', editable: true },
-        total: { type: 'number', editable: true },
+        amount: { type: 'number', editable: true },
         status: { type: 'string' },
     };`,
     },
     {
         id: 'method',
         says: 'What the business does. It lives with the data, so a button, a job and an agent all call the same thing.',
-        code: `    async ship() {
-        this.set('status', 'shipped');
+        code: `    async markPaid() {
+        this.set('status', 'paid');
         return this.save();
     }
 }`,
     },
     {
         id: 'policy',
-        says: 'Who sees which rows. The API asks it on every request, so no page can forget.',
+        says: 'Who sees which rows. The API asks it on every request, so Leonardo never learns what the ceiling paid.',
         code: `const policies: ModelRLSConfig[] = [
-    { model: 'orders', policy: RLSPolicies.TenantScoped(false) },
+    { model: 'invoices', policy: RLSPolicies.TenantScoped(false) },
 ];`,
     },
 ] as const;
 type PartId = (typeof PARTS)[number]['id'];
 
-const SHOPS = ['Muffin Bakery', 'Monsoon Books'] as const;
-interface Order {
+/** Two customers of one app, and rivals: nobody has to be told why their rows are kept apart. */
+const STUDIOS = ['Studio Buonarroti', 'Leonardo & Co.'] as const;
+interface Invoice {
     id: number;
-    shop: (typeof SHOPS)[number];
+    studio: (typeof STUDIOS)[number];
     customer: string;
-    total: number;
-    shipped: boolean;
+    amount: number;
+    paid: boolean;
 }
-const ORDERS: Order[] = [
-    { id: 1, shop: 'Muffin Bakery', customer: 'Isaac Newton', total: 42, shipped: true },
-    { id: 2, shop: 'Monsoon Books', customer: 'Jane Austen', total: 18, shipped: false },
-    { id: 3, shop: 'Muffin Bakery', customer: 'Marie Antoinette', total: 27, shipped: false },
-    { id: 4, shop: 'Monsoon Books', customer: 'Miguel de Cervantes', total: 64, shipped: true },
-    { id: 5, shop: 'Muffin Bakery', customer: 'Ibn Battuta', total: 35, shipped: false },
+const INVOICES: Invoice[] = [
+    { id: 1, studio: 'Studio Buonarroti', customer: 'Pope Julius II', amount: 3000, paid: false },
+    { id: 2, studio: 'Leonardo & Co.', customer: 'Mona Lisa', amount: 350, paid: false },
+    { id: 3, studio: 'Studio Buonarroti', customer: 'The Wool Guild', amount: 400, paid: true },
+    { id: 4, studio: 'Leonardo & Co.', customer: 'Ludovico Sforza', amount: 900, paid: true },
+    { id: 5, studio: 'Studio Buonarroti', customer: 'Agnolo Doni', amount: 140, paid: false },
 ];
 
 /** A class on the left, the small app it makes on the right, and a line between the part in hand and what it does. */
 export function OneClass() {
     const [part, setPart] = useState<PartId>('table');
-    const [shop, setShop] = useState<(typeof SHOPS)[number]>(SHOPS[0]);
-    const [orders, setOrders] = useState(ORDERS);
+    const [studio, setStudio] = useState<(typeof STUDIOS)[number]>(STUDIOS[0]);
+    const [invoices, setInvoices] = useState(INVOICES);
     const [customer, setCustomer] = useState('');
-    const [total, setTotal] = useState('');
+    const [amount, setAmount] = useState('');
     const [thread, setThread] = useState('');
     const root = useRef<HTMLDivElement>(null);
-    const visible = orders.filter((order) => order.shop === shop);
-    const hidden = orders.filter((order) => order.shop !== shop);
+    const visible = invoices.filter((invoice) => invoice.studio === studio);
+    const hidden = invoices.filter((invoice) => invoice.studio !== studio);
 
     useEffect(() => {
         const el = root.current;
@@ -93,14 +94,14 @@ export function OneClass() {
 
     const add = (event: FormEvent) => {
         event.preventDefault();
-        const amount = Number(total);
-        if (!customer.trim() || !Number.isFinite(amount) || amount <= 0) return;
-        setOrders((rows) => [
+        const sum = Number(amount);
+        if (!customer.trim() || !Number.isFinite(sum) || sum <= 0) return;
+        setInvoices((rows) => [
             ...rows,
-            { id: rows.length + 1, shop, customer: customer.trim(), total: amount, shipped: false },
+            { id: rows.length + 1, studio, customer: customer.trim(), amount: sum, paid: false },
         ]);
         setCustomer('');
-        setTotal('');
+        setAmount('');
     };
 
     /** A piece of the small app. Touching it finds the code behind it. */
@@ -175,11 +176,11 @@ export function OneClass() {
                             <span className="text-sm text-muted-foreground">Signed in at</span>
                             <ToggleGroup
                                 type="single"
-                                value={shop}
-                                onValueChange={(value) => value && setShop(value as typeof shop)}
-                                aria-label="Shop"
+                                value={studio}
+                                onValueChange={(value) => value && setStudio(value as typeof studio)}
+                                aria-label="Studio"
                             >
-                                {SHOPS.map((name) => (
+                                {STUDIOS.map((name) => (
                                     <ToggleGroupItem key={name} value={name}>
                                         {name}
                                     </ToggleGroupItem>
@@ -190,53 +191,51 @@ export function OneClass() {
                     {made(
                         'table',
                         <div className="flex items-baseline justify-between gap-4">
-                            <h3 className="text-lg font-semibold tracking-[-0.03em]">Orders</h3>
+                            <h3 className="text-lg font-semibold tracking-[-0.03em]">Invoices</h3>
                             <span className="text-sm tabular-nums text-muted-foreground">
                                 sees <RollingNumber value={visible.length} className="font-medium text-foreground" /> of
-                                the {orders.length} rows
+                                the {invoices.length} rows
                             </span>
                         </div>,
                     )}
                     {made(
                         'method',
                         <ul className="-my-1 flex flex-col">
-                            {visible.map((order) => (
-                                <li key={order.id} className="home-row flex h-12 items-center gap-4 text-sm">
-                                    <span className="min-w-0 flex-1 truncate font-medium">{order.customer}</span>
-                                    <span className="tabular-nums text-muted-foreground">${order.total}</span>
+                            {visible.map((invoice) => (
+                                <li key={invoice.id} className="home-row flex h-12 items-center gap-4 text-sm">
+                                    <span className="min-w-0 flex-1 truncate font-medium">{invoice.customer}</span>
+                                    <span className="tabular-nums text-muted-foreground">
+                                        ${invoice.amount.toLocaleString('en-US')}
+                                    </span>
                                     <span className="flex w-24 justify-end">
-                                        {order.shipped ? (
-                                            <StatusChip tone="green">Shipped</StatusChip>
+                                        {invoice.paid ? (
+                                            <StatusChip tone="green">Paid</StatusChip>
                                         ) : (
                                             <Button
                                                 size="sm"
                                                 variant="outline"
-                                                aria-label={`Ship ${order.customer}'s order`}
+                                                aria-label={`Mark paid: ${invoice.customer}`}
                                                 onClick={() =>
-                                                    setOrders((rows) =>
+                                                    setInvoices((rows) =>
                                                         rows.map((row) =>
-                                                            row === order ? { ...row, shipped: true } : row,
+                                                            row === invoice ? { ...row, paid: true } : row,
                                                         ),
                                                     )
                                                 }
                                             >
-                                                Ship
+                                                Mark paid
                                             </Button>
                                         )}
                                     </span>
                                 </li>
                             ))}
-                            {/* What the policy keeps back, in its place: the list is as long for either shop */}
-                            {hidden.map((order, index) => (
-                                <li key={order.id} className="flex h-12 items-center gap-4 text-sm">
+                            {/* What the policy keeps back, in its place: the list is as long for either studio */}
+                            {hidden.map((invoice) => (
+                                <li key={invoice.id} aria-hidden="true" className="flex h-12 items-center">
                                     <span
-                                        aria-hidden="true"
                                         className="h-2 rounded-full bg-[repeating-linear-gradient(-45deg,hsl(var(--input))_0_2px,transparent_2px_5px)]"
-                                        style={{ width: `${6 + (order.customer.length % 5)}rem` }}
+                                        style={{ width: `${6 + (invoice.customer.length % 5)}rem` }}
                                     />
-                                    <span className="ml-auto text-xs text-faint-foreground">
-                                        {index === 0 && `${hidden[0].shop} only. Never leaves the database.`}
-                                    </span>
                                 </li>
                             ))}
                         </ul>,
@@ -255,16 +254,16 @@ export function OneClass() {
                                 />
                             </div>
                             <div className="flex w-20 flex-col gap-1.5">
-                                <Label htmlFor="home-total">Total</Label>
+                                <Label htmlFor="home-amount">Amount</Label>
                                 <Input
-                                    id="home-total"
+                                    id="home-amount"
                                     inputMode="decimal"
-                                    value={total}
-                                    onChange={(event) => setTotal(event.target.value)}
+                                    value={amount}
+                                    onChange={(event) => setAmount(event.target.value)}
                                     autoComplete="off"
                                 />
                             </div>
-                            <Button type="submit">Add order</Button>
+                            <Button type="submit">Add invoice</Button>
                         </form>,
                     )}
                 </div>

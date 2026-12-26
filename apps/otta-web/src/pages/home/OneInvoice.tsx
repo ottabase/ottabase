@@ -15,7 +15,7 @@ import {
 import { SampleTag } from './SampleTag';
 
 // The chart comes with the moment that needs it
-const SalesChart = lazy(() => import('./SalesChart'));
+const EarningsChart = lazy(() => import('./EarningsChart'));
 
 interface Moment {
     /** Under the line: a word, so five of them fit on a phone. */
@@ -30,40 +30,40 @@ interface Moment {
 const MOMENTS: Moment[] = [
     {
         word: 'Sign in',
-        title: 'Isaac signs in.',
-        text: 'With a passkey, a password, his Google account or a link by mail. The session knows which shop he is in, and you can end it from the server.',
+        title: 'Michelangelo signs in.',
+        text: 'With a passkey, a password, his Google account or a link by mail. The session knows which studio he is in, and you can end it from the server.',
         packages: ['auth', 'rbac'],
         see: { to: '/demo/auth', label: 'Try the sign-in' },
         scene: SignIn,
     },
     {
-        word: 'Order',
-        title: 'He places an order.',
+        word: 'Invoice',
+        title: 'He bills the Pope.',
         text: 'The form, its checks and the rule for who may read the row come from one class. Nobody wrote an endpoint for it.',
         packages: ['ottaorm', 'forms'],
         see: { to: '/demo/ottaorm', label: 'Save a record' },
-        scene: PlaceOrder,
+        scene: WriteInvoice,
     },
     {
-        word: 'Receipt',
-        title: 'A receipt goes out.',
+        word: 'Sent',
+        title: 'The invoice goes out.',
         text: 'Saving does not wait for the mail. A job sends it and tries again when the mail service is down. On your own machine you read every letter before anyone gets one.',
         packages: ['queue', 'email'],
         see: { to: '/demo/cloudflare/queues', label: 'Send a job' },
-        scene: Receipt,
+        scene: Sent,
     },
     {
-        word: 'Sales',
-        title: 'The shop sees it.',
-        text: 'The count rolls up and the chart takes a step, in the shop’s own colours. Repaint this page above and look again.',
+        word: 'Paid',
+        title: 'Rome pays.',
+        text: 'Somebody marks it paid, the count goes up and the chart takes a step, in the studio’s own colours. Repaint this page above and look again.',
         packages: ['charts', 'brand-engine'],
         see: { to: '/demo/charts', label: 'Play with the charts' },
-        scene: Sales,
+        scene: Paid,
     },
     {
         word: 'Record',
         title: 'And it is on record.',
-        text: 'Who did what, when and from where, for the people who run the shop to look up. What was refused is there too.',
+        text: 'Who did what, when and from where, for the people who run the studio to look up. What was refused is there too: Raphael wanted a look.',
         packages: ['audit'],
         see: { to: '/docs/packages/audit', label: 'Read about the audit log' },
         scene: OnRecord,
@@ -90,10 +90,10 @@ function linePath(width: number, stop?: number): string {
 }
 
 /**
- * One order, followed through the app. The line runs through five moments, a loop at each. A ball sits on it: drag it,
+ * One invoice, followed through the app. The line runs through five moments, a loop at each. A ball sits on it: drag it,
  * press a moment, step with the two buttons or swipe the scene, and it rolls there, round every loop on its way.
  */
-export function OneOrder() {
+export function OneInvoice() {
     const [step, setStep] = useState(0);
     const [forward, setForward] = useState(true);
     const [width, setWidth] = useState(0);
@@ -312,7 +312,7 @@ export function OneOrder() {
                     </svg>
                     <div
                         role="tablist"
-                        aria-label="One order, moment by moment"
+                        aria-label="One invoice, moment by moment"
                         className="grid grid-cols-5"
                         onKeyDown={onKeyDown}
                     >
@@ -477,62 +477,71 @@ function SignIn() {
             </span>
             <div>
                 <p className="font-heading text-xl font-semibold tracking-[-0.03em]">
-                    {then ? 'Welcome back, Isaac' : 'Muffin Bakery'}
+                    {then ? 'Hello, Michelangelo' : 'Your app'}
                 </p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                    {then ? 'Signed in at Muffin Bakery' : 'isaac@example.com'}
+                    {then ? 'Signed in at Studio Buonarroti' : 'michelangelo@example.com'}
                 </p>
             </div>
-            <Button className="w-full">{then ? 'See the breads' : 'Sign in with a passkey'}</Button>
+            <Button className="w-full">{then ? 'See the invoices' : 'Sign in with a passkey'}</Button>
         </div>
     );
 }
 
+/** Three thousand in all, some twenty-five of it for colours: so he told Condivi. The neck is in a poem of his. */
 const LINES = [
-    ['Apple turnovers', 2, 28],
-    ['Cardamom buns', 4, 14],
+    ['One ceiling', '4 years', 2975],
+    ['Paint', '', 25],
+    ['Stiff neck', '4 years', 0],
 ] as const;
+const dollars = (amount: number) => `$${amount.toLocaleString('en-US')}`;
 
-function PlaceOrder() {
+function WriteInvoice() {
     const then = useThen();
     return (
         <div className={cn(SHEET, 'flex flex-col gap-5 p-4 sm:p-6')}>
-            <div className="grid grid-cols-2 gap-3 sm:gap-4">
+            <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] gap-3 sm:gap-4">
                 <div className="flex flex-col gap-2">
-                    <FieldLabel>Name</FieldLabel>
-                    <Input defaultValue="Isaac Newton" />
+                    <FieldLabel>Bill to</FieldLabel>
+                    <Input defaultValue="Pope Julius II" />
                 </div>
                 <div className="flex flex-col gap-2">
-                    <FieldLabel>Deliver</FieldLabel>
-                    <Input defaultValue="Tomorrow" />
+                    <FieldLabel>Due</FieldLabel>
+                    <Input defaultValue="1 Nov" />
                 </div>
             </div>
             <ul className="divide-y border-y text-sm">
-                {LINES.slice(0, then ? 2 : 1).map(([what, many, price]) => (
-                    <li key={what} className="home-row flex h-12 items-center gap-4">
-                        <span className="min-w-0 flex-1 truncate font-medium">{what}</span>
-                        <span className="tabular-nums text-muted-foreground">{many}</span>
-                        <span className="w-12 text-right tabular-nums">${price}</span>
+                {LINES.map(([what, detail, price], index) => (
+                    <li key={what} className="h-11">
+                        {(then || index === 0) && (
+                            <div
+                                className="home-row flex h-full items-center gap-4"
+                                style={{ animationDelay: `${Math.max(0, index - 1) * 160}ms` }}
+                            >
+                                <span className="min-w-0 flex-1 truncate font-medium">{what}</span>
+                                <span className="text-muted-foreground">{detail}</span>
+                                <span className="w-14 text-right tabular-nums">{dollars(price)}</span>
+                            </div>
+                        )}
                     </li>
                 ))}
-                {!then && <li className="h-12" />}
             </ul>
             <div className="flex items-center justify-between gap-4">
                 <span className="font-heading text-2xl font-semibold tracking-[-0.03em]">
-                    $<RollingNumber value={then ? 42 : 28} />
+                    <RollingNumber value={dollars(then ? 3000 : 2975)} />
                 </span>
-                <Button>Place the order</Button>
+                <Button>Send the invoice</Button>
             </div>
         </div>
     );
 }
 
-function Receipt() {
+function Sent() {
     const then = useThen(700);
     return (
         <div className="flex h-[26rem] flex-col gap-4 pt-8">
             <div className={cn(SHEET, 'flex items-center gap-4 px-5 py-3.5 text-sm')}>
-                <span className="font-mono text-[0.8125rem]">email:receipt</span>
+                <span className="font-mono text-[0.8125rem]">email:invoice</span>
                 <span className="relative h-0.5 flex-1 overflow-hidden rounded-full bg-secondary">
                     <span
                         className={cn(
@@ -548,27 +557,26 @@ function Receipt() {
             <div
                 className={cn(
                     SHEET,
-                    'mx-3 flex flex-1 flex-col gap-5 rounded-b-none border-b-0 px-7 pt-7 transition duration-500 ease-theme sm:mx-8',
+                    'mx-3 flex flex-1 flex-col gap-4 rounded-b-none border-b-0 px-7 pt-6 transition duration-500 ease-theme sm:mx-8',
                     then ? 'translate-y-0 opacity-100' : 'translate-y-10 opacity-0',
                 )}
             >
-                <p className="text-xs text-muted-foreground">Muffin Bakery, to isaac@example.com</p>
-                <p className="font-heading text-2xl font-semibold tracking-[-0.035em]">Thank you, Isaac</p>
+                <p className="text-xs text-muted-foreground">Studio Buonarroti, to julius@example.com</p>
+                <p className="font-heading text-2xl font-semibold tracking-[-0.035em]">Please look up</p>
+                {/* Condivi again: the Pope kept asking when it would be done, and "When I can" was the answer he got */}
                 <p className="text-sm leading-relaxed text-subtle-foreground">
-                    We bake tonight. It all comes down to your door tomorrow at nine.
+                    You asked when, I said when I can. The ceiling is done.
                 </p>
-                <dl className="flex flex-col gap-2 border-t pt-4 text-sm">
-                    {LINES.map(([what, many, price]) => (
+                <dl className="flex flex-col gap-1.5 border-t pt-4 text-sm">
+                    {LINES.map(([what, detail, price]) => (
                         <div key={what} className="flex justify-between gap-4">
-                            <dt className="text-muted-foreground">
-                                {many} {what}
-                            </dt>
-                            <dd className="tabular-nums">${price}</dd>
+                            <dt className="text-muted-foreground">{detail ? `${what}, ${detail}` : what}</dt>
+                            <dd className="tabular-nums">{dollars(price)}</dd>
                         </div>
                     ))}
                     <div className="flex justify-between gap-4 font-semibold">
-                        <dt>Order 1729</dt>
-                        <dd className="tabular-nums">$42</dd>
+                        <dt>Invoice 1512</dt>
+                        <dd className="tabular-nums">{dollars(3000)}</dd>
                     </div>
                 </dl>
             </div>
@@ -576,61 +584,66 @@ function Receipt() {
     );
 }
 
-function Sales() {
+function Paid() {
     const then = useThen();
     return (
         <div className="flex flex-col gap-4">
             <StatGroup className="grid-cols-2">
-                <Stat label="Orders today" value={then ? 19 : 18} />
-                <Stat label="Taken" value={then ? '$654' : '$612'} />
+                <Stat label="Invoices paid" value={then ? 5 : 4} />
+                <Stat label="Earned" value={dollars(then ? 4950 : 1950)} />
             </StatGroup>
             <div className={cn(SHEET, 'p-4 sm:p-5')}>
-                <Suspense fallback={<div className="h-[190px]" />}>
-                    <SalesChart latest={then} />
+                <Suspense fallback={<div className="h-[170px]" />}>
+                    <EarningsChart latest={then} />
                 </Suspense>
+                <p className="mt-2 text-xs text-muted-foreground">
+                    Real amounts, from his contracts and his biographer. Ducats, back then.
+                </p>
             </div>
         </div>
     );
 }
 
+/** The minute, then who and what. All of these are rows the app writes by itself, the refusal too. */
 const RECORD = [
-    ['9:41', 'IN', 'Isaac Newton', 'signed in'],
-    ['9:43', 'IN', 'Isaac Newton', 'placed order 1729'],
-    ['9:43', null, 'The app', 'sent a receipt'],
-    ['9:58', 'SR', 'Srinivasa Ramanujan', 'confirmed order 1729'],
+    [41, 'MB', 'Michelangelo', 'signed in'],
+    [43, 'MB', 'Michelangelo', 'sent invoice 1512'],
+    [52, 'RS', 'Raphael', 'tried to invite himself. Refused.'],
+    [58, 'LP', 'Luca Pacioli', 'marked it paid'],
 ] as const;
+const REFUSED = 2;
 
 function OnRecord() {
     return (
         <div className={cn(SHEET, 'px-4 pb-4 pt-6 sm:px-6')}>
             <svg viewBox="0 0 400 34" className="block w-full overflow-visible" fill="none">
                 <path d="M0 32H400" className="stroke-input" strokeWidth={1.5} />
-                {[62, 96, 131, 158, 161, 163, 172].map((x, index) => (
+                {RECORD.map(([minute], index) => (
                     <path
-                        key={x}
-                        d={`M${x} 31V12`}
+                        key={minute}
+                        d={`M${(minute - 40) * 20} 31V12`}
                         strokeWidth={2.5}
-                        className={cn('home-tick', index === 1 ? 'stroke-destructive' : 'stroke-foreground')}
-                        style={{ animationDelay: `${250 + index * 60}ms` }}
+                        className={cn('home-tick', index === REFUSED ? 'stroke-destructive' : 'stroke-foreground')}
+                        style={{ animationDelay: `${300 + index * 110}ms` }}
                     />
                 ))}
             </svg>
             <ul className="mt-3 flex flex-col text-sm">
-                {RECORD.map(([time, initials, who, what], index) => (
+                {RECORD.map(([minute, initials, who, what], index) => (
                     <li
-                        key={who + what}
-                        className="home-row flex h-12 items-center gap-3.5"
+                        key={minute}
+                        className="home-row flex min-h-12 items-center gap-3.5 py-1"
                         style={{ animationDelay: `${300 + index * 110}ms` }}
                     >
-                        <span className="w-10 shrink-0 tabular-nums text-muted-foreground">{time}</span>
+                        <span className="w-10 shrink-0 tabular-nums text-muted-foreground">9:{minute}</span>
                         <Avatar className="size-7">
-                            <AvatarFallback className="text-[0.625rem]">
-                                {initials ?? <span className="size-1.5 rounded-full bg-current" />}
-                            </AvatarFallback>
+                            <AvatarFallback className="text-[0.625rem]">{initials}</AvatarFallback>
                         </Avatar>
                         <span className="flex min-w-0 flex-col leading-snug sm:flex-row sm:gap-1">
                             <span className="font-medium">{who}</span>{' '}
-                            <span className="text-muted-foreground">{what}</span>
+                            <span className={index === REFUSED ? 'text-destructive' : 'text-muted-foreground'}>
+                                {what}
+                            </span>
                         </span>
                     </li>
                 ))}

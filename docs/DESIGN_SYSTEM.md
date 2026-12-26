@@ -167,8 +167,11 @@ nothing else.
 ## Examples
 
 - **People** in the demos and on the home page are famous, from all over the world and long gone, each where they fit:
-  Isaac Newton buys apple turnovers, Gutenberg runs the first press, Linnaeus will not have a fern called Gerald. Never
-  somebody living, whose name would read as praise for the product, and never a made-up quote about it.
+  Michelangelo bills the Pope for a ceiling, Gutenberg runs the first press, Linnaeus will not have a fern called
+  Gerald. Never somebody living, whose name would read as praise for the product, and never a made-up quote about it.
+- **The home page's sample is a product like the reader's**: one app that businesses sign up to, not a shop. It is an
+  invoicing app, and its two customers are rivals (Michelangelo's studio and Leonardo's), so nobody has to be told why
+  their rows are kept apart. What it shows the app doing is what the app does: an audit row is one it really writes.
 - **What only looks like a finished app** carries "Sample implementation" on its top edge (`pages/home/SampleTag`).
 - **A chart** shows data worth reading, and true: worked out, or with its source beside it.
 - **A sequence** somebody steps through has a button back and a button on, 44px on a phone and always in the same place.

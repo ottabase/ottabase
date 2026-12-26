@@ -30,9 +30,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
       things, the last few audit entries in words, and a directory of every page.
         - **On an upright tablet the side navigation folds into a bar**, as on a phone. It used to take a third of the
           width while the page beside it still laid itself out for all of it.
-    - **The home page follows one order through the app.** A ball sits on the line: pull it, or press a moment, and it
-      rolls round every loop to the sign-in, the order, the receipt, the shop's numbers and the record, each drawn with
-      the real components in the paint you picked. Two buttons step through it and a swipe does on a phone.
+    - **The home page follows one invoice through an app.** The sample is a small invoicing product with two rival
+      studios as its customers. A ball sits on the line: pull it, or press a moment, and it rolls round every loop to
+      the sign-in, the invoice, its mail, the studio's earnings and the record, each drawn with the real components in
+      the paint you picked. Two buttons step through it and a swipe does on a phone.
     - **The home page below the hero is new**: a model class wired to the small app it makes, every package in the repo
       with one line through whatever it builds on (read from the `package.json` files by `vite.package-index.ts`), and
       the four commands that start it. It no longer renders Editor.js blocks.

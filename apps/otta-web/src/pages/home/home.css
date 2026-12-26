@@ -97,7 +97,7 @@
     --ring: 322 68% 74%;
 }
 
-/* The first line of a chart is in the shop's colour. The app's own brand has one of its own for it. */
+/* The first line of a chart is in the studio's colour. The app's own brand has one of its own for it. */
 [data-paint]:not([data-paint='leaf']) {
     --chart-1: var(--primary);
 }
