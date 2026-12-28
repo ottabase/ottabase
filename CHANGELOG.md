@@ -1136,6 +1136,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **The photo journal editor stays open while you type a title.** The first letter used to replace the page with an
+  error, because a title of one or two letters is too short to save. It is now refused when the journal is saved (#277).
 - **A restore that fails leaves nothing public.** When restoring a quarantined file stopped halfway, some of its copies
   were already public again while the file still counted as quarantined, and quarantining it again did nothing. A failed
   restore now hides the file again and purges its URLs, or logs them when they have to be purged by hand. The purge

@@ -476,7 +476,8 @@ export function AdminPhotoJournalEditor({ initialData }: { initialData?: PhotoJo
         }
     };
 
-    const previewTitle = createPhotoJournalTitle(title, photos[0]);
+    // As typed: `createPhotoJournalTitle` refuses a title that is still too short, which is for saving to say.
+    const previewTitle = title.trim() || createPhotoJournalTitle(null, photos[0]);
 
     return (
         <div className="space-y-6 pb-16">
