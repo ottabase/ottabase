@@ -1196,6 +1196,63 @@ describe('a restore that fails', () => {
         expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
     });
 
+    it('stays quarantined when a restore finishes between its status and its second clear', async () => {
+        const world = await quarantined();
+        const { files, store, view } = world;
+        await files.restore({}, view.id);
+        const update = store.update;
+        store.update = async (id, fields) => {
+            const saved = await update(id, fields);
+            if (fields.status === 'quarantined') {
+                store.update = update;
+                await files.restore({}, id);
+            }
+            return saved;
+        };
+        expect((await files.quarantine({}, view.id))!.file.status).toBe('quarantined');
+        expectHidden(world);
+    });
+
+    it('stays quarantined when a second restore finishes just before the status is written again', async () => {
+        const world = await quarantined();
+        const { files, store, view } = world;
+        await files.restore({}, view.id);
+        const update = store.update;
+        let restores = 0;
+        store.update = async (id, fields) => {
+            // The first right after the status, the second right before it is written again.
+            if (fields.status === 'quarantined' && restores === 1) {
+                restores = 2;
+                await files.restore({}, id);
+            }
+            const saved = await update(id, fields);
+            if (fields.status === 'quarantined' && restores === 0) {
+                restores = 1;
+                await files.restore({}, id);
+            }
+            return saved;
+        };
+        expect((await files.quarantine({}, view.id))!.file.status).toBe('quarantined');
+        expect(restores).toBe(2);
+        expectHidden(world);
+    });
+
+    it('gives up with 409 when a restore lands every time', async () => {
+        const world = await quarantined();
+        const { files, store, view } = world;
+        await files.restore({}, view.id);
+        const update = store.update;
+        store.update = async (id, fields) => {
+            const saved = await update(id, fields);
+            if (fields.status === 'quarantined') await files.restore({}, id);
+            return saved;
+        };
+        await expect(files.quarantine({}, view.id)).rejects.toMatchObject({ status: 409, code: 'RESTORED' });
+        store.update = update;
+        expect((await files.quarantine({}, view.id))!.file.status).toBe('quarantined');
+        expectHidden(world);
+    });
+
     it('purges what an overlapping restore made public for a moment', async () => {
         const world = await quarantined();
         const { files, pub, purge, view } = world;

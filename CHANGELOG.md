@@ -1140,6 +1140,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   error, because a title of one or two letters is too short to save. It is now refused when the journal is saved (#277).
 - **`otta strip` leaves the text of copied templates alone.** It read `.ottabase-templates.json` as source code, so a
   marker inside a template stopped it or broke the file (#278).
+- **A quarantined file stays quarantined when a restore finishes in the middle.** Both used to succeed and leave a file
+  marked ready whose public copies were gone (#279).
 - **A restore that fails leaves nothing public.** When restoring a quarantined file stopped halfway, some of its copies
   were already public again while the file still counted as quarantined, and quarantining it again did nothing. A failed
   restore now hides the file again and purges its URLs, or logs them when they have to be purged by hand. The purge
