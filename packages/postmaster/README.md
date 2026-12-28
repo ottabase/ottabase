@@ -111,10 +111,10 @@ accepts `GET` (a person clicking) and `POST` (a mail client's one-click button).
 
 ## Webhooks
 
-| Route               | Provider | Verification                                                                                                                   |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /resend`      | Resend   | Svix signature (`svix-id`, `svix-timestamp`, `svix-signature`) with the `whsec_` secret, five-minute window                    |
-| `POST /ses/:secret` | SES/SNS  | A path secret you choose, plus an optional `verify` hook for the SNS signature; subscription confirmations are visited for you |
+| Route               | Provider | Verification                                                                                                                                                                          |
+| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /resend`      | Resend   | Svix signature (`svix-id`, `svix-timestamp`, `svix-signature`) with the `whsec_` secret, five-minute window                                                                           |
+| `POST /ses/:secret` | SES/SNS  | A path secret you choose; without one it answers 503. A `verify` hook can check the SNS signature as well. Subscription confirmations are visited for you, on Amazon's SNS hosts only |
 
 Every event reaches `onProviderEvent` after suppression is recorded, so a lifecycle-email package can react to a
 delivery and a dashboard can count bounces.
@@ -167,5 +167,5 @@ mailing the same dead address.
   list checks both.
 - **Soft bounces are reported, not suppressed.** A full mailbox is not a dead address.
 - **Verification is where it can be done.** Resend's signature is checked here; SNS needs its certificate fetched, which
-  is the host's call, so that route takes a path secret and a `verify` hook. A Cloudflare event needs none: it comes off
-  your own queue, which only your account can write to.
+  is the host's call, so that route needs a path secret and takes a `verify` hook. A Cloudflare event needs none: it
+  comes off your own queue, which only your account can write to.

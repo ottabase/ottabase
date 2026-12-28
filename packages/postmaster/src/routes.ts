@@ -1,5 +1,6 @@
 import { Router } from '@ottabase/ottarouter';
 import { errorResponse } from '@ottabase/utils/http-errors';
+import { timingSafeEqual } from '@ottabase/utils/hmac-signature';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import type { Suppressions } from './suppression';
 import type { Awaitable, ProviderEvent, SuppressionEntry } from './types';
@@ -22,11 +23,12 @@ export interface PostmasterRouterOptions<Env> extends PostmasterHooks<Env> {
     /** Resend webhook signing secret (`whsec_…`). Without it the Resend route is not mounted. */
     resend?: { webhookSecret: (env: Env) => string | undefined };
     /**
-     * SES via SNS. `verify` checks the SNS signature (the host fetches SNS's certificate);
-     * without it, protect the route another way (`pathSecret`, Cloudflare Access).
+     * SES via SNS. `pathSecret` is the last part of the address SNS is told; without it the route says 503, because
+     * anybody could report any address as dead. `verify` checks the SNS signature as well (the host fetches SNS's
+     * certificate). It does not replace the secret: a good signature says Amazon sent it, not that the topic is yours.
      */
     ses?: {
-        pathSecret?: (env: Env) => string | undefined;
+        pathSecret: (env: Env) => string | undefined;
         verify?: (body: unknown, request: Request) => Awaitable<boolean>;
     };
     /** Confirm an SNS subscription by visiting its URL. Default `fetch`. */
@@ -66,6 +68,22 @@ export function createProviderEventRecorder<Env>(
     };
 }
 
+/** The body names the address to visit, so only Amazon's own SNS hosts are. */
+function isSnsAddress(address: string): boolean {
+    try {
+        const url = new URL(address);
+        return (
+            url.protocol === 'https:' &&
+            !url.username &&
+            !url.password &&
+            // A region, so that a storage bucket named `sns` does not pass
+            /^sns\.[a-z]{2}(-[a-z]+)+-\d+\.amazonaws\.com(\.cn)?$/.test(url.host)
+        );
+    } catch {
+        return false;
+    }
+}
+
 /**
  * `POST /resend` and `POST /ses/:secret?` record hard bounces and complaints as `*`
  * suppressions and hand every event to the host. `GET|POST /unsubscribe?token=` records an
@@ -101,8 +119,13 @@ export function createPostmasterRouter<Env>(options: PostmasterRouterOptions<Env
 
     if (options.ses) {
         const handleSes = async (c: { req: Request; env: Env; params: Record<string, string> }) => {
-            const expected = options.ses!.pathSecret?.(c.env);
-            if (expected && c.params.secret !== expected) return errorResponse('Not found', 404, { code: 'NOT_FOUND' });
+            const expected = options.ses!.pathSecret(c.env);
+            if (!expected) {
+                return errorResponse('SES webhooks are not configured', 503, { code: 'NOT_CONFIGURED' });
+            }
+            if (!timingSafeEqual(c.params.secret ?? '', expected)) {
+                return errorResponse('Not found', 404, { code: 'NOT_FOUND' });
+            }
             let payload: unknown;
             try {
                 payload = await c.req.json();
@@ -114,7 +137,10 @@ export function createPostmasterRouter<Env>(options: PostmasterRouterOptions<Env
             }
             const parsed = parseSesNotification(payload);
             if (parsed.kind === 'subscribe') {
-                await doFetch(parsed.subscribeUrl);
+                if (!isSnsAddress(parsed.subscribeUrl)) {
+                    return errorResponse('Not an SNS confirmation address', 400, { code: 'VALIDATION_ERROR' });
+                }
+                await doFetch(parsed.subscribeUrl, { redirect: 'manual' });
                 return jsonResponse({ data: { subscribed: parsed.topicArn } });
             }
             if (parsed.kind === 'ignore') return jsonResponse({ data: { ignored: parsed.reason } });

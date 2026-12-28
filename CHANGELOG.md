@@ -569,6 +569,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   opened. The author, a comment moderator and a post manager of the organization still reach them, and everyone reaches
   a comment of their own by its id. The blog page sends the proof; `QueryOptions` of the OttaORM client takes `headers`
   for it.
+- **The Amazon SES webhook needs its secret.** Without `EMAIL_SES_WEBHOOK_SECRET` it answers 503 instead of accepting
+  events from anyone, a `verify` hook no longer replaces the secret, and a subscription is confirmed only at Amazon's
+  own SNS addresses. **If you use SES, set the secret before you deploy, and point the SNS subscription at
+  `/api/email/hooks/ses/<secret>`:** events sent to the address without it are refused, and bounces with them.
 - **The audit log shows a member only their own rows in an organization they do not run.** `GET /api/audit/logs` gave a
   caller who passed the admin guard every row of every organization they were an active member of, whatever their role
   there, and everyone passes that guard as the owner of their own workspace. So a plain member of an organization could
