@@ -8,8 +8,10 @@ import { OAuthCode } from '../ottaorm-models/OAuthCode';
 import { OAuthToken } from '../ottaorm-models/OAuthToken';
 import {
     authorize,
+    authorizeParams,
     closeDatabase,
     connect,
+    decide,
     ENV,
     exchange,
     makeServer,
@@ -161,6 +163,74 @@ describe('disconnect racing an exchange', () => {
     });
 });
 
+describe('the order: codes first, then tokens', () => {
+    // An exchange that runs from start to end between the two steps must not come out with a live pair
+    it.each(['disconnect', 'new password'] as const)('%s: an exchange between the two steps fails', async (how) => {
+        const h = makeServer();
+        const { client } = await connect(h);
+        const kept = await pendingCode(h, client.client_id, client.redirect_uris[0]);
+        let between: Awaited<ReturnType<typeof exchange>> | undefined;
+        const step = how === 'disconnect' ? 'revokeForClient' : 'revokeForUser';
+        const revoke = (OAuthToken as any)[step].bind(OAuthToken);
+        vi.spyOn(OAuthToken as any, step).mockImplementationOnce(async (...args: unknown[]) => {
+            const revoked = await revoke(...args);
+            between = await exchange(h, kept);
+            return revoked;
+        });
+        if (how === 'disconnect') await disconnect(h, client.client_id);
+        else await h.server.revokeAllForUser(ENV, 'u-1', 'password-reset');
+        expect(between?.body.error).toBe('invalid_grant');
+        expect(await liveFor('u-1', client.client_id, h.clock.now)).toEqual([]);
+    });
+});
+
+describe('a consent under way when access ends', () => {
+    /** The session answers once more after `then` ran, as when the client's metadata took its time. */
+    async function consentWhile(then: (h: Harness) => Promise<void> | void) {
+        let asked = 0;
+        const h: Harness = makeServer({
+            resolveSession: async () => {
+                if (++asked === 2) await then(h);
+                return h.state.session;
+            },
+        });
+        const client = await register(h);
+        const { challenge } = await pkcePair();
+        const input = { client_id: client.client_id, redirect_uri: client.redirect_uris[0], code_challenge: challenge };
+        const issue = vi.spyOn(OAuthCode, 'issue');
+        const response = await decide(h, authorizeParams(input));
+        return { h, response, issue };
+    }
+
+    it.each([
+        ['the person was signed out', null],
+        ['someone else is signed in', { userId: 'u-2', organizations: [{ id: 'org-1', name: 'Acme' }] }],
+        ['the person left the organization', { userId: 'u-1', organizations: [] }],
+    ])('gives no code when %s meanwhile, and leaves none behind', async (_what, session) => {
+        const { response, issue } = await consentWhile((h) => {
+            h.state.session = session;
+        });
+        expect(response.status).toBe(401);
+        expect(await response.text()).not.toContain('code=');
+        expect(issue).toHaveBeenCalledTimes(1);
+        expect(await OAuthCode.count({ appId: 'app' })).toBe(0);
+    });
+
+    it('gives no code when the second look fails', async () => {
+        const { response } = await consentWhile(() => {
+            throw new Error('D1 is away');
+        }).catch((error: Error) => ({ response: new Response(error.message, { status: 500 }) }));
+        expect(response.status).toBe(500);
+        expect(await response.text()).not.toContain('code=');
+    });
+
+    it('control: nothing happened meanwhile, so the code comes', async () => {
+        const { response } = await consentWhile(() => undefined);
+        expect(response.status).toBe(200);
+        expect(await OAuthCode.count({ appId: 'app' })).toBe(1);
+    });
+});
+
 describe('a client that is no longer registered', () => {
     // No route deletes a client; a platform admin can remove its row in the database editor. Its
     // pending codes and refresh tokens go with it.
@@ -187,6 +257,41 @@ describe('a client that is no longer registered', () => {
         const after = await refresh(h, { client_id: client.client_id, refresh_token: tokens.refresh_token });
         expect(after.response.status).toBe(400);
         expect(after.body.error).toMatch(/^invalid_(client|grant)$/);
+    });
+});
+
+describe('revokeAllForUser (a new password)', () => {
+    it("ends one person's tokens and codes for every app, says so once per app, and leaves everyone else", async () => {
+        const h = makeServer();
+        const first = await connect(h);
+        const second = await connect(h);
+        const kept = await pendingCode(h, first.client.client_id, first.client.redirect_uris[0]);
+        h.state.session = { userId: 'u-2', organizations: [{ id: 'org-1', name: 'Acme' }] };
+        const theirs = await pendingCode(h, first.client.client_id, first.client.redirect_uris[0]);
+        h.events.length = 0;
+
+        expect(await h.server.revokeAllForUser(ENV, 'u-1', 'password-reset')).toBe(2);
+        expect(h.events.map((event) => event.type === 'token.revoked' && [event.clientId, event.via]).sort()).toEqual(
+            [first, second].map(({ client }) => [client.client_id, 'password-reset']).sort(),
+        );
+        for (const { tokens } of [first, second]) expect(await h.server.verify(ENV, tokens.access_token)).toBeNull();
+        expect((await exchange(h, kept)).body.error).toBe('invalid_grant');
+        expect((await exchange(h, theirs)).response.status).toBe(200);
+        expect(await h.server.revokeAllForUser(ENV, '', 'password-reset')).toBe(0);
+        expect(await liveFor('u-2', first.client.client_id, h.clock.now)).toHaveLength(1);
+    });
+
+    it('withdraws quietly: a code taken back mid-exchange is not recorded as a stolen one', async () => {
+        const h = makeServer();
+        const { client } = await connect(h);
+        const kept = await pendingCode(h, client.client_id, client.redirect_uris[0]);
+        const markUsed = OAuthCode.markUsed.bind(OAuthCode);
+        vi.spyOn(OAuthCode, 'markUsed').mockImplementationOnce(async (...args) => {
+            await h.server.revokeAllForUser(ENV, 'u-1', 'password-change');
+            return markUsed(...args);
+        });
+        expect((await exchange(h, kept)).body.error).toBe('invalid_grant');
+        expect(h.events.some((event) => event.type === 'code.reuse')).toBe(false);
     });
 });
 

@@ -8,6 +8,7 @@ import {
     handleAuthRequest,
     hashPassword,
     hashToken,
+    markAccessEnded,
     passkeysAvailable,
     passwordAttemptRefused,
     readSessionIdentity,
@@ -20,7 +21,7 @@ import {
 import { getLoginConfig } from '@ottabase/auth/config';
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
 import { sendTemplatedEmail } from '@ottabase/email';
-import { registerConnection } from '@ottabase/ottaorm';
+import { ConcurrentMutationError, registerConnection } from '@ottabase/ottaorm';
 import { OrganizationMember, User, VerificationToken } from '@ottabase/ottaorm/models';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
@@ -31,6 +32,8 @@ import { getOttabaseConfig } from '../../ottabase/config.loader';
 import { SUPPORTED_LANGUAGES } from '../../ottabase/locale';
 import { TURNSTILE_ACTIONS } from '../../ottabase/turnstile';
 import { processReferralAttribution } from '../../ottabase/helpers/referral-attribution'; // otta:only referrals
+import { apiKeys } from '../../ottabase/packages/apikeys'; // otta:only apikeys
+import { oauthServer } from '../../ottabase/packages/oauth-server'; // otta:only oauth-server
 import { registerAppEmailTemplates } from '../../src/email/templates';
 import {
     bumpProfileVersion,
@@ -61,6 +64,40 @@ function logAuthFailure(event: string, error: unknown): void {
             error: redactErrorForLog(error),
         }),
     );
+}
+
+/**
+ * After a new password: end what was handed out while someone may have known the old one. A reset takes the account
+ * back, so personal API keys go too; a change keeps them. Every step runs even when another fails. The mark comes first:
+ * a session from before it hands out nothing that the steps below could miss (`markAccessEnded`). Returns what
+ * could not be ended, in words for the person; null when all is.
+ */
+async function endOldAccess(userId: string, env: CloudflareEnv, via: 'reset' | 'change'): Promise<string | null> {
+    const failed = new Set<string>();
+    const end = async (what: string, message: string, step: () => Promise<unknown>) => {
+        try {
+            await step();
+        } catch (error) {
+            logAuthFailure(`auth_password_${via}_${what}_revocation_failed`, error);
+            failed.add(message);
+        }
+    };
+    const devices = 'devices that were already signed in could not be signed out';
+    await end('mark', devices, () => markAccessEnded(userId, env as any));
+    await end('session', devices, () => revokeAllUserSessions(userId, env as any, getAuthOptions(env)));
+    // otta:begin oauth-server
+    await end('connected_app', 'connected apps could not be disconnected', () =>
+        oauthServer.revokeAllForUser(env, userId, `password-${via}`),
+    );
+    // otta:end oauth-server
+    // otta:begin apikeys
+    if (via === 'reset') {
+        await end('api_key', 'your API keys could not be revoked', () =>
+            apiKeys.revokeAllForUser(env, { appId: getOttabaseConfig(env).appId, userId }),
+        );
+    }
+    // otta:end apikeys
+    return failed.size ? [...failed].join(', and ') : null;
 }
 
 /** 503 for a session that could not be stored after the work before it went through; the message says so. */
@@ -273,8 +310,8 @@ export async function handleVerifyEmail(context: AuthRouteContext): Promise<Resp
     if (user && !user.get('emailVerified')) {
         const at = Date.now();
         const userId = user.get('id') as string;
-        user.set('emailVerified', at);
-        await user.save();
+        // This field only: a whole row read before a password reset would put the old password back
+        await User.update(userId, { emailVerified: at });
         // Reflect verification in any session that was already open before verifying.
         await bumpProfileVersion(env, userId);
         await emitAccountEvent(env, 'user.verified', { userId, email, at });
@@ -448,29 +485,26 @@ export async function handlePasswordResetConfirm(context: AuthRouteContext): Pro
         );
     }
 
-    const passwordHash = await hashPassword(password);
-    user.set('passwordHash', passwordHash);
-    await user.save();
+    // This field only: the row was read before the hashing, and saving all of it would undo what changed meanwhile
+    await User.update(String(user.get('id')), { passwordHash: await hashPassword(password) });
 
-    // Revoke every existing session after a password reset. This is the exact scenario
-    // revocation exists for, so a KV failure must surface (fail loud) rather than return
-    // success while the attacker's stolen sessions stay valid.
-    try {
-        await revokeAllUserSessions(String(user.get('id')), env as any, getAuthOptions(env));
-    } catch (error) {
-        logAuthFailure('auth_password_reset_session_revocation_failed', error);
+    // This is the exact scenario revocation exists for, so a failure must surface (fail loud)
+    // rather than return success while whoever had the old password keeps a way in.
+    const stillOpen = await endOldAccess(String(user.get('id')), env, 'reset');
+
+    // Wrong guesses may have locked sign-in: the new password must work now, also when a step above
+    // failed. The clear never throws; a failure is logged inside it and only means waiting out the window.
+    await clearPasswordAttempts(email);
+
+    if (stillOpen) {
         return withAuthCors(
             errorResponse(
-                'Your password was reset, but devices that were already signed in could not be signed out. Please ask for a new reset link later to sign them out.',
+                `Your password was reset, but ${stillOpen}. Please ask for a new reset link later to finish this.`,
                 500,
                 { code: 'REVOCATION_FAILED', exposure: 'public' },
             ),
         );
     }
-
-    // Wrong guesses may have locked sign-in: the new password must work now. The clear never
-    // throws; a failure is logged inside it and only means waiting out the window.
-    await clearPasswordAttempts(email);
 
     return withAuthCors(jsonResponse({ success: true }));
 }
@@ -572,23 +606,31 @@ export async function handlePasswordChange(context: AuthRouteContext): Promise<R
     }
 
     const passwordHash = await hashPassword(newPassword);
-    user.set('passwordHash', passwordHash);
-    await user.save();
-
-    // Revoke every existing session (including any stolen ones). This is security-critical,
-    // so a KV failure must surface rather than silently leave old sessions valid.
-    try {
-        await revokeAllUserSessions(userId, env as any, getAuthOptions(env));
-    } catch (error) {
-        logAuthFailure('auth_password_change_session_revocation_failed', error);
-        return withAuthCors(
-            errorResponse(
-                'Your password was changed, but devices that were already signed in could not be signed out. Please change it again later to sign them out.',
-                500,
-                { code: 'REVOCATION_FAILED', exposure: 'public' },
-            ),
+    const overtaken = () =>
+        withAuthCors(
+            errorResponse('Your password was changed somewhere else meanwhile. Sign in with the new one.', 409, {
+                code: 'PASSWORD_CHANGED_MEANWHILE',
+                exposure: 'public',
+            }),
         );
+    try {
+        // Only over the password that was checked above: a reset that finished meanwhile is the owner taking the
+        // account back, and must not be undone by whoever knew the old one.
+        await User.updateConstrained(userId, { passwordHash }, { where: {}, expected: { passwordHash: existingHash } });
+    } catch (error) {
+        if (!(error instanceof ConcurrentMutationError)) throw error;
+        return overtaken();
     }
+
+    // Every existing session (including any stolen ones) and every connected app. This is
+    // security-critical, so a failure must surface rather than silently leave a way in.
+    const stillOpen = await endOldAccess(userId, env, 'change');
+    const notFinished = () =>
+        errorResponse(
+            `Your password was changed, but ${stillOpen}. Please change your password again later to finish this.`,
+            500,
+            { code: 'REVOCATION_FAILED', exposure: 'public' },
+        );
 
     // Re-issue a session for THIS device so the user stays signed in. The reissued session
     // is created after the revocation marker, so it survives while all prior sessions die. It
@@ -614,12 +656,19 @@ export async function handlePasswordChange(context: AuthRouteContext): Promise<R
         ));
     } catch (error) {
         if (!(error instanceof SignInUnavailableError)) throw error;
+        if (stillOpen) return withAuthCors(notFinished());
         return withAuthCors(
             signInUnavailable('Your password was changed, but you were signed out. Please sign in again later.'),
         );
     }
 
-    return withAuthCors(jsonResponse({ success: true }, 200, { headers: { 'Set-Cookie': cookie } }));
+    // A reset right after our own write ended every session, and this one is newer: it is not handed out
+    if ((await User.find(userId))?.get('passwordHash') !== passwordHash) return overtaken();
+
+    // This device keeps its new session either way: the person proved the password, and has to be able to try again
+    const response = stillOpen ? notFinished() : jsonResponse({ success: true });
+    response.headers.append('Set-Cookie', cookie);
+    return withAuthCors(response);
 }
 
 export async function handleUserProfile(context: AuthRouteContext): Promise<Response> {

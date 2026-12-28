@@ -576,6 +576,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Disconnecting an app takes back its unused codes too.** A sign-in the app had not finished yet can no longer be
   completed afterwards, also when both happen at the same moment. A registered client whose row is deleted can no longer
   exchange a code or refresh a token.
+- **A new password disconnects apps.** A password reset now also disconnects every connected app and revokes the
+  person's own API keys; a password change disconnects the apps and keeps the keys. An organization's keys stay. A
+  session from before the new password can no longer create a key or connect an app, also while the sign-out is still
+  reaching every location, and a request that was under way during a reset can no longer put an old password back. When
+  any of it fails, the answer says what is still open (`REVOCATION_FAILED`). New: `revokeAllForUser` on the OAuth server
+  and on `createApiKeys`.
 - **The storage quota counts image variants**, not only originals, and a variant that is no smaller than its original or
   no longer fits the quota is not kept. Owners close to their quota may find they are over it: existing files stay, new
   uploads are refused.

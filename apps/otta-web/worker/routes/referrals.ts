@@ -150,8 +150,9 @@ export async function handleReferralUser(context: ReferralRouteContext): Promise
                     return !!holder && holder.get('id') !== userId;
                 },
             );
+            // This field only: a whole row read before a password reset would put the old password back
+            await User.update(userId, { referralUsername });
             user.set('referralUsername', referralUsername);
-            await user.save();
         } catch (error) {
             // Non-fatal: the dashboard still lets the user pick one by hand.
             console.warn('Could not assign a default referral username:', error);
@@ -218,12 +219,12 @@ export async function handleReferralUsernameUpdate(context: ReferralRouteContext
         return errorResponse('User not found', 404);
     }
 
-    user.set('referralUsername', body.referralUsername);
-    await user.save();
+    // This field only, as above
+    const updated = await User.update(userId, { referralUsername: body.referralUsername });
 
     return jsonResponse({
         success: true,
-        user: user.toJson(),
+        user: updated.toJson(),
     });
 }
 

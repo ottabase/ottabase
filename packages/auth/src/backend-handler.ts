@@ -88,6 +88,7 @@ export {
     type SessionRefusal,
 } from './session-store';
 export { bootstrapFirstUser, provisionPlatformOwnerOrganization } from './bootstrap';
+export { markAccessEnded, sessionPredatesAccessEnd } from './access-ended';
 export {
     getSession,
     revokeAllUserSessions,

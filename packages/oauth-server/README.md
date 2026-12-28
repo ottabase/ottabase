@@ -69,7 +69,7 @@ are not reachable through generic CRUD or the admin hub), both mounts, and the `
 | Option                                         | Default                | Notes                                                                                                           |
 | ---------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `appId(env)`                                   | required               | Every row is stamped with it; tokens from another app fail                                                      |
-| `resolveSession(request, env)`                 | required               | `{ userId, organizations: [{ id, name }] }` or null                                                             |
+| `resolveSession(request, env)`                 | required               | `{ userId, organizations: [{ id, name }] }` or null. Consent asks twice, before and after the code is stored    |
 | `verifyConsent(request, env, body)`            | required               | CSRF and Origin check on the decision                                                                           |
 | `rateLimit?(env, key, request)`                | none                   | `key` is `register`, `authorize`, `token` or `revoke`                                                           |
 | `scopes`                                       | `read`, `write`        | Name to the sentence the consent page shows                                                                     |
@@ -120,6 +120,25 @@ if (oauthServer.isToken(token)) {
 }
 // No credential at all: 401 with WWW-Authenticate: oauthServer.challenge(url.origin). That starts the client's sign-in.
 ```
+
+## A new password
+
+```typescript
+await oauthServer.revokeAllForUser(env, userId, 'password-reset'); // or 'password-change'
+```
+
+Call it wherever your app sets a new password for someone. Whoever knew the old one may have connected an app, and that
+app's access outlives the session it was connected from. Every token the person granted stops working, their unused
+codes no longer exchange, and `onEvent` gets one `token.revoked` per app that held tokens. It throws when the database
+does, so say so to the person instead of reporting success.
+
+A consent under way at that moment gets no code, if `resolveSession` already answers null for the old session. A
+sign-out that takes time to reach every location is not enough for that: record the moment in the database too, before
+you revoke, and compare the session with it (`markAccessEnded` and `sessionPredatesAccessEnd` in
+`@ottabase/auth/backend`).
+
+A registered client whose row is deleted can no longer exchange a code or refresh a token (`invalid_client`). Access
+tokens it already holds work until they expire (`accessTokenTtl`, an hour by default).
 
 ## Read-only mode
 

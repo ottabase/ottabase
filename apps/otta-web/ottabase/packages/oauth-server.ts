@@ -22,13 +22,15 @@ export const oauthServer = createOAuthServer<CloudflareEnv>({
     // The signed-in person and their ACTIVE memberships, read fresh: consent is rare, and a
     // removed member must not pick an organization from a cached list.
     resolveSession: async (request, env) => {
-        const [{ getSession }, { getAuthOptions }] = await Promise.all([
+        const [{ getSession, sessionPredatesAccessEnd }, { getAuthOptions }] = await Promise.all([
             import('@ottabase/auth/backend'),
             import('../../worker/lib/auth-utils'),
         ]);
         const session = await getSession(request, env as never, getAuthOptions(env));
         const userId = session?.user?.id;
         if (!userId) return null;
+        // A connected app outlives the session, so a session from before a new password may not connect one
+        if (await sessionPredatesAccessEnd(request, env as never)) return null;
         const ids = await OrganizationMember.organizationIdsForUser(userId);
         const rows = ids.length ? await Organization.whereIn('id', ids) : [];
         return {

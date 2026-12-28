@@ -64,6 +64,13 @@ vi.mock('../../../ottabase/config.loader', () => ({
 // otta:begin referrals
 vi.mock('../../../ottabase/helpers/referral-attribution', () => ({ processReferralAttribution: vi.fn() }));
 // otta:end referrals
+// otta:begin apikeys
+vi.mock('../../../ottabase/packages/apikeys', () => ({ apiKeys: { revokeAllForUser: vi.fn() } }));
+// otta:end apikeys
+// otta:begin oauth-server
+vi.mock('../../../ottabase/packages/oauth-server', () => ({ oauthServer: { revokeAllForUser: vi.fn() } }));
+// otta:end oauth-server
+
 vi.mock('../../../src/email/templates', () => ({ registerAppEmailTemplates: vi.fn() }));
 vi.mock('../../lib/auth-utils', () => ({
     bumpProfileVersion: vi.fn(),

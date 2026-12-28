@@ -48,6 +48,10 @@ shows), and every OAuth grant carries at least `read`.
 The profile's **Connected apps** card lists OAuth clients and disconnects them (every token of that app and any code it
 has not used yet, at once). A key is revoked from **Agent access**.
 
+A password reset disconnects every app and revokes the person's own keys, in every organization. A password change
+disconnects the apps and keeps the keys. "Sign out all other sessions" ends sessions only. An organization's keys belong
+to the organization and are never touched by one person's password.
+
 ## Before you deploy
 
 - Bind `OBCF_RATE_LIMITER_API_KEYS` (120 requests a minute per key or token) and `OBCF_RATE_LIMITER_ASSISTANT` (3

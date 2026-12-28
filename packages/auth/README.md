@@ -103,6 +103,10 @@ These routes live in the app and call `hashPassword` / `verifyPassword` / `getSe
 | `/api/auth/config`                 | GET       |
 | `/api/users/me`                    | GET/PATCH |
 
+A new password ends more than sessions in otta-web: a reset also disconnects every connected app
+(`@ottabase/oauth-server`) and revokes the person's own API keys (`@ottabase/apikeys`); a change disconnects the apps
+and keeps the keys. When any of it fails, the route answers 500 `REVOCATION_FAILED` and says what is still open.
+
 Register signs the new account in itself when no email verification is required: it checks the CSRF token with
 `requireCsrf(request, env, body.csrfToken)` and finishes with `completeSignIn(user, env, request, options)`, the same
 tail the credentials callback runs (first-user bootstrap, `onSignIn`, the session cookie stamped with `authAt` = now).
@@ -430,14 +434,21 @@ a _missing_ registry record is tolerated and self-healed from D1, so a just-sign
 deny-list checks still apply inside the window, so this never weakens revocation.
 
 ```typescript
-import { revokeSession, revokeAllUserSessions } from '@ottabase/auth/backend';
+import { markAccessEnded, revokeSession, revokeAllUserSessions } from '@ottabase/auth/backend';
 
 // Sign-out: revoke just this session (handleAuthRequest does this automatically on POST /api/auth/signout)
 await revokeSession(userId, jti, env);
 
 // Password change/reset: invalidate every session for the user
+await markAccessEnded(userId, env); // first: see below
 await revokeAllUserSessions(userId, env);
 ```
+
+**Call `markAccessEnded` before `revokeAllUserSessions` on a new password.** The revocation can take about a minute to
+reach every location, and anything handed out on an old session meanwhile (an API key, a connected app) would outlive
+it. The mark is a row in `verification_tokens`, which every location sees at once. A route that hands out lasting access
+asks `sessionPredatesAccessEnd(request, env)` twice, before its write and after it: refuse on true, and undo the write
+if it has become true. `revokeAllUserSessions` alone ("sign out everywhere") sets no mark.
 
 Pure, I/O-free helpers for reading a `Session` are in `@ottabase/auth/session`:
 

@@ -170,7 +170,8 @@
         "paths": [
             "src/pages/oauth/OAuthConsentPage.tsx",
             "src/pages/user/ConnectedAppsCard.tsx",
-            "ottabase/__tests__/oauth-wiring.test.ts"
+            "ottabase/__tests__/oauth-wiring.test.ts",
+            "worker/routes/__tests__/password-reset-revokes-grants.test.ts"
         ]
     }
 }

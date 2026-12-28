@@ -104,6 +104,11 @@ export interface OAuthServer<Env> {
     protectedResourceMetadata(origin: string): Record<string, unknown>;
     /** The two mounts: `/.well-known` (no database) and `basePath`. */
     routes(): RouteContribution<Env>[];
+    /**
+     * Disconnect everything one person connected: their access and refresh tokens stop working and their unused
+     * codes no longer exchange. Call it when the password is reset or changed. Returns how many token pairs it revoked.
+     */
+    revokeAllForUser(env: Env, userId: string, via: 'password-reset' | 'password-change'): Promise<number>;
     /** Delete expired codes and token pairs whose refresh period ended more than a day ago. */
     prune(env: Env): Promise<{ codes: number; tokens: number }>;
 }
@@ -747,7 +752,7 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
                 granted = unique([...requiredScopes, ...(narrowed as string[])]);
             }
             const code = randomToken(TOKEN_LENGTH, random);
-            await OAuthCode.issue(
+            const issued = await OAuthCode.issue(
                 {
                     appId,
                     clientId: request.client.clientId,
@@ -762,6 +767,18 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
                 await sha256Hex(code),
                 now() + codeTtl * 1000,
             );
+            // Reading the body and the client's metadata document take as long as somebody else likes. Whoever was
+            // signed out or left the organization meanwhile gives no consent: a revocation of everything they granted
+            // has either seen this row or happened before the question is asked again.
+            const still = await sessionFor(c);
+            if (
+                still instanceof Response ||
+                still.userId !== session.userId ||
+                !organizationsOf(still).some((org) => org.id === organizationId)
+            ) {
+                await OAuthCode.delete(String(issued.get('id')));
+                return errorResponse('Unauthorized', 401, { code: 'UNAUTHORIZED' });
+            }
             return redirectTo(request.redirectUri, c.url.origin, { code, state: request.state });
         });
 
@@ -878,6 +895,20 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
                 { basePath: '/.well-known', build: wellKnownRouter },
                 { basePath, build: apiRouter },
             ];
+        },
+
+        async revokeAllForUser(env, userId, via) {
+            if (!userId) return 0;
+            const appId = options.appId(env);
+            // Codes first, as when one app is disconnected.
+            await OAuthCode.withdraw(appId, userId);
+            const byClient = await OAuthToken.revokeForUser(appId, userId, now());
+            let total = 0;
+            for (const [clientId, revoked] of byClient) {
+                total += revoked;
+                await emit(env, { type: 'token.revoked', appId, clientId, userId, via, revoked });
+            }
+            return total;
         },
 
         async prune(env) {

@@ -58,6 +58,9 @@ once a minute.
 `POST` with `scope: 'organization'` issues an organization-wide key (managers only), whose requests resolve to the
 organization with no user.
 
+`keys.revokeAllForUser(env, { appId, userId })` revokes every personal key of one person, in every organization. Call it
+on a password reset: whoever knew the old password may have made a key. Organization keys have no user and stay.
+
 ## Design notes
 
 - **Only the SHA-256 is stored.** The visible head (`ok_live_ab12cd34`) is kept for display; the plaintext exists in the

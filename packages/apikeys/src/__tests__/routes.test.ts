@@ -80,6 +80,34 @@ describe('api keys routes', () => {
         expect((await router.handle(request('/'), env))?.status).toBe(401);
     });
 
+    it.each([
+        ['the person was signed out', null],
+        ['someone else is signed in', { appId: 'app', organizationId: 'org-1', userId: 'u-2' }],
+    ])('hands out no key when %s while it was made, and revokes it', async (_what, after) => {
+        const keys = createApiKeys<Env>();
+        let asked = 0;
+        const router = createApiKeysRouter<Env>({
+            keys,
+            resolveCaller: async () => (++asked === 1 ? caller : after),
+        });
+        const response = await router.handle(request('/', post({ name: 'late', scopes: ['read'] })), env);
+        expect(response?.status).toBe(401);
+        expect(await response?.text()).not.toContain('ok_live_');
+        expect(rows).toHaveLength(1);
+        expect(rows[0].revokedAt).not.toBeNull();
+    });
+
+    it('hands out no organization key when the person stopped being a manager meanwhile', async () => {
+        let asked = 0;
+        const router = createApiKeysRouter<Env>({
+            keys: createApiKeys<Env>(),
+            resolveCaller: async () => ({ ...caller!, canManage: ++asked === 1 }),
+        });
+        const response = await router.handle(request('/', post({ name: 'late', scope: 'organization' })), env);
+        expect(response?.status).toBe(401);
+        expect(rows[0].revokedAt).not.toBeNull();
+    });
+
     it('organization keys need a manager, and are verified back to the organization', async () => {
         const keys = createApiKeys<Env>();
         const router = createApiKeysRouter<Env>({ keys, resolveCaller: async () => caller });

@@ -10,7 +10,10 @@ export interface ApiKeysCaller extends Subject {
 
 export interface ApiKeysRouterOptions<Env> {
     keys: ApiKeys<Env>;
-    /** The host's session → subject. Null means anonymous. Never read from request headers. */
+    /**
+     * The host's session → subject. Null means anonymous. Never read from request headers. Issuing a key asks twice,
+     * before and after the key is stored: answer from a store that already knows about a sign-out.
+     */
     resolveCaller: (request: Request, env: Env) => Awaitable<ApiKeysCaller | null>;
     /** Scopes a customer may ask for. Omit to accept any well-formed scope. */
     allowedScopes?: string[];
@@ -36,6 +39,9 @@ function subjectFor(who: ApiKeysCaller, organizationWide: boolean): Subject | Re
     if (!who.userId) return errorResponse('Forbidden', 403, { code: 'FORBIDDEN' });
     return { appId: who.appId, organizationId: who.organizationId, userId: who.userId };
 }
+
+const sameSubject = (a: Subject, b: Subject): boolean =>
+    a.appId === b.appId && a.organizationId === b.organizationId && a.userId === b.userId;
 
 /**
  * `GET /` lists the caller's keys (personal, plus the organization's with `?scope=organization`);
@@ -87,6 +93,14 @@ export function createApiKeysRouter<Env>(options: ApiKeysRouterOptions<Env>): Ro
                 scopes,
                 expiresAt: body.expiresAt ?? null,
             });
+            // The body may have taken its time. Whoever was signed out meanwhile gets no key: a revocation of all
+            // their keys has either seen this row or happened before the question is asked again.
+            const still = await options.resolveCaller(c.req, c.env);
+            const now = still && still.userId === who.userId ? subjectFor(still, body.scope === 'organization') : null;
+            if (!now || now instanceof Response || !sameSubject(now, subject)) {
+                await options.keys.revoke(c.env, subject, issued.record.id);
+                return errorResponse('Unauthorized', 401, { code: 'UNAUTHORIZED' });
+            }
             return jsonResponse({ data: issued }, 201);
         } catch (error) {
             if (error instanceof Error && error.message.startsWith('[apikeys]')) {
