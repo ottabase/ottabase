@@ -178,7 +178,7 @@ export function createModelClient<T extends { id: string | number }>(
             appendListOptions(params, options);
             const queryString = params.toString();
             const url = queryString ? `${apiPath}?${queryString}` : apiPath;
-            const result = await apiClient<unknown>(url, { method: 'GET', signal });
+            const result = await apiClient<unknown>(url, { method: 'GET', signal, headers: options?.headers });
             return normalizeListResponse<T>(result, entityName);
         },
 
@@ -224,6 +224,7 @@ export function createModelClient<T extends { id: string | number }>(
             const result = await apiClient<unknown>(`${apiPath}?${params.toString()}`, {
                 method: 'GET',
                 signal,
+                headers: options?.headers,
             });
             return normalizePaginatedResponse<T>(result, entityName);
         },

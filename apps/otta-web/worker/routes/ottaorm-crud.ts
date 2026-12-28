@@ -97,8 +97,11 @@ async function resolveCommentSecurityContext(
           securityContext: Awaited<ReturnType<typeof getSecurityContext>>;
           /** False when the target has comments turned off (a post's `allowComments`). */
           acceptsComments: boolean;
-          /** Set when the target is a password-protected post: its body is withheld until unlocked. */
-          lockedPost?: { authorId: string | null };
+          /**
+           * Set when the target is a post that is not open to everyone: `unpublished` (a draft, scheduled or archived)
+           * or `locked` (its body is withheld until unlocked). See `refuseRestrictedPost`.
+           */
+          restrictedPost?: { why: 'unpublished' | 'locked'; id: string; authorId: string | null };
       }
     | { ok: false; response: Response }
 > {
@@ -121,15 +124,21 @@ async function resolveCommentSecurityContext(
         const memberOrganizationIds = [
             ...new Set([...(ambient.memberOrganizationIds ?? []), ...(targetOrgId ? [targetOrgId] : [])]),
         ];
+        const why =
+            post.get('status') !== 'published'
+                ? 'unpublished'
+                : // The same test the unlock route applies: protected and carrying a password.
+                  post.get('isProtected') === true && post.get('passwordHash')
+                  ? 'locked'
+                  : null;
         return {
             ok: true,
             organizationId: targetOrgId,
             securityContext: { ...ambient, organizationId: targetOrgId, memberOrganizationIds },
             acceptsComments: post.get('allowComments') !== false,
-            // The same test the unlock route applies: protected and carrying a password.
-            ...(post.get('isProtected') === true && post.get('passwordHash')
-                ? { lockedPost: { authorId: (post.get('authorId') as string | null) ?? null } }
-                : {}),
+            ...(why && {
+                restrictedPost: { why, id: targetId, authorId: (post.get('authorId') as string | null) ?? null },
+            }),
         };
     }
 
@@ -190,17 +199,17 @@ function canModerateComments(
 }
 
 /**
- * A password-protected post takes comments only from a reader who unlocked it: an unlock token for
- * this post in `X-Post-Unlock`, minted by POST /api/blog/posts/unlock. Someone who reads it without
- * the password may comment too: its author, a comment moderator, or a post manager in its org (the
- * grants canManagePostInOrg in content-guard.ts checks, read here from the ambient context).
+ * Who reaches the comments of a post that is not open to everyone, to read them or to write one. An unpublished post:
+ * its author, a comment moderator, or a post manager in its org (the grants canManagePostInOrg in content-guard.ts
+ * checks, read here from the ambient context). A password-protected post: the same people, and a reader who unlocked it
+ * and sends the token of POST /api/blog/posts/unlock in `X-Post-Unlock`.
  */
-async function canCommentOnLockedPost(
+async function reachesRestrictedPost(
     request: Request,
     env: CloudflareEnv,
     userId: string | null,
     ambient: Awaited<ReturnType<typeof getSecurityContext>>,
-    post: { id: string; organizationId: string | null; authorId: string | null },
+    post: { why: 'unpublished' | 'locked'; id: string; organizationId: string | null; authorId: string | null },
 ): Promise<boolean> {
     if (userId && post.authorId === userId) return true;
     if (canModerateComments(ambient, post.organizationId)) return true;
@@ -212,6 +221,7 @@ async function canCommentOnLockedPost(
     ) {
         return true;
     }
+    if (post.why === 'unpublished') return false;
     const token = request.headers.get('x-post-unlock');
     const secret = blogTokenSecret(env);
     if (!token || !secret) return false;
@@ -220,6 +230,29 @@ async function canCommentOnLockedPost(
         appId: String(ambient.appId),
         organizationId: post.organizationId,
     });
+}
+
+/** The refusal for a caller who may not reach this post's comments, or `null`. An unpublished post is "not found". */
+async function refuseRestrictedPost(
+    request: Request,
+    env: CloudflareEnv,
+    userId: string | null,
+    ambient: Awaited<ReturnType<typeof getSecurityContext>>,
+    target: {
+        organizationId: string | null;
+        restrictedPost?: { why: 'unpublished' | 'locked'; id: string; authorId: string | null };
+    },
+): Promise<Response | null> {
+    const post = target.restrictedPost;
+    if (!post) return null;
+    const reaches = await reachesRestrictedPost(request, env, userId, ambient, {
+        ...post,
+        organizationId: target.organizationId,
+    });
+    if (reaches) return null;
+    return post.why === 'unpublished'
+        ? errorResponse('Target post not found', 404, { code: 'NOT_FOUND' })
+        : errorResponse('Unlock this post with its password to see its comments', 403, { code: 'POST_LOCKED' });
 }
 
 /** True when a where clause, at any depth of its `$and`/`$or` groups, names `field`. */
@@ -836,20 +869,10 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
                 securityContext,
             );
             if (!orgResolution.ok) return orgResolution.response;
+            const refused = await refuseRestrictedPost(request, env, userId, securityContext, orgResolution);
+            if (refused) return refused;
             if (!orgResolution.acceptsComments) {
                 return errorResponse('Comments are closed for this post', 403, { code: 'COMMENTS_CLOSED' });
-            }
-            if (
-                orgResolution.lockedPost &&
-                !(await canCommentOnLockedPost(request, env, userId, securityContext, {
-                    id: body.targetId as string,
-                    organizationId: orgResolution.organizationId,
-                    authorId: orgResolution.lockedPost.authorId,
-                }))
-            ) {
-                return errorResponse('Unlock this post with its password to comment on it', 403, {
-                    code: 'POST_LOCKED',
-                });
             }
 
             // parentId must be a string. Anything else is refused, so it cannot skip the check below.
@@ -913,6 +936,13 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
             if ((comment.get('organizationId') ?? null) !== orgResolution.organizationId) {
                 // The row's org doesn't match its own target's real org (or the caller can't
                 // establish that org) — fail closed as not-found rather than leaking existence.
+                return errorResponse('Comment not found', 404, { code: 'NOT_FOUND' });
+            }
+            // On a post this caller may not read, only their own comment is theirs to reach.
+            if (
+                !(userId && comment.get('userId') === userId) &&
+                (await refuseRestrictedPost(request, env, userId, securityContext, orgResolution))
+            ) {
                 return errorResponse('Comment not found', 404, { code: 'NOT_FOUND' });
             }
             effectiveSecurityContext = orgResolution.securityContext;
@@ -1029,6 +1059,8 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
                     securityContext,
                 );
                 if (!orgResolution.ok) return orgResolution.response;
+                const refused = await refuseRestrictedPost(request, env, userId, securityContext, orgResolution);
+                if (refused) return refused;
                 effectiveSecurityContext = orgResolution.securityContext;
 
                 // Pending and hidden comments are listed to moderators only, whatever the caller asked for.

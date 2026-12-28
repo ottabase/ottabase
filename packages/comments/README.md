@@ -229,10 +229,14 @@ GET /api/ottaorm/comments?where={"status":"pending"}&orderBy=createdAt&orderDire
 >    caller's own scope may list without a target and gets every comment in that scope, in the app. The scope is the
 >    ambient one, from the org switcher: the active org (where they hold `comments:moderate`), or for a platform admin
 >    in Platform scope the null org, which is the platform blog's.
-> 7. **A password-protected post** takes comments only from a reader who unlocked it: send the unlock route's
->    `unlockToken` (see `@ottabase/ottablog`, valid 2 hours) as `X-Post-Unlock`, on top-level comments and replies
->    alike. Without a valid token for that post the answer is 403 `POST_LOCKED`. The post's author, a comment moderator
->    and a post manager in its org (`posts:manage` or `org:admin`) read it without the password, so they need no token.
+> 7. **A password-protected post** shows and takes comments only for a reader who unlocked it: send the unlock route's
+>    `unlockToken` (see `@ottabase/ottablog`, valid 2 hours) as `X-Post-Unlock`, on the list, on new comments and
+>    replies, and when reading, editing or reacting to one comment by its id. Without a valid token for that post the
+>    answer is 403 `POST_LOCKED`, and by id 404, the same as for a comment that does not exist. `useUpdate` cannot send
+>    the header, so a page with reactions on such posts sends that request itself. The post's author, a comment
+>    moderator and a post manager in its org (`posts:manage` or `org:admin`) read it without the password, so they need
+>    no token. The comments of an **unpublished post** (draft, scheduled, archived) are for those people only: anyone
+>    else gets 404, except for a comment of their own by its id.
 >
 > RLS: the package registers `TenantScoped(true)` for `comments` (`commentsPolicies()`): comments carry their target's
 > organization, which is null for a platform blog post, and the route derives the context's organization from the target

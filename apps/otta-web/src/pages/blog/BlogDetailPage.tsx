@@ -415,7 +415,7 @@ export function BlogDetailPage() {
 
     const [isPostingReply, setIsPostingReply] = useState(false);
     // A protected post's unlock token lives in memory with the unlocked post (never in storage), and
-    // goes with every comment on that post; the server refuses a comment on a locked post without it.
+    // goes with the request for its comments and with every comment on it; the server refuses both without it.
     const unlockToken = unlockedPost?.id === commentsTargetId ? unlockedPost?.unlockToken : undefined;
     const unlockHeaders = useMemo<Record<string, string>>(
         () => (unlockToken ? { 'X-Post-Unlock': unlockToken } : ({} as Record<string, string>)),
@@ -437,6 +437,7 @@ export function BlogDetailPage() {
             where: { targetType: COMMENTS_TARGET_TYPE, targetId: commentsTargetId, status: 'active' },
             orderBy: 'createdAt',
             orderDirection: 'asc',
+            headers: unlockHeaders,
         },
         COMMENTS_PAGE_SIZE,
         { enabled: Boolean(commentsTargetId) && !isLocked && allowComments },

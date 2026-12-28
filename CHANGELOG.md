@@ -564,6 +564,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   which answered with more rows than were asked for; it now answers 400 `INVALID_QUERY`. So do a misspelled operator, a
   `where` that is not an object and a `field` without a `value`. In code, `where` throws `UnknownFieldError` or
   `InvalidFilterError`. Check your own filters for misspelled fields.
+- **Comments follow the post they are on.** The comments of a draft, scheduled or archived post answer 404, and those of
+  a password-protected post 403 `POST_LOCKED` (404 for one comment by its id) until `X-Post-Unlock` proves it was
+  opened. The author, a comment moderator and a post manager of the organization still reach them, and everyone reaches
+  a comment of their own by its id. The blog page sends the proof; `QueryOptions` of the OttaORM client takes `headers`
+  for it.
 - **The audit log shows a member only their own rows in an organization they do not run.** `GET /api/audit/logs` gave a
   caller who passed the admin guard every row of every organization they were an active member of, whatever their role
   there, and everyone passes that guard as the owner of their own workspace. So a plain member of an organization could

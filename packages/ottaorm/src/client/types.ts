@@ -78,6 +78,8 @@ export interface QueryOptions {
     orderDirection?: 'asc' | 'desc';
     limit?: number;
     offset?: number;
+    /** Request headers that decide what the answer holds, such as proof that a protected post was unlocked. */
+    headers?: Record<string, string>;
 }
 
 /**

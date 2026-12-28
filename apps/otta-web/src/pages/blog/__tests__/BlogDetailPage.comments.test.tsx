@@ -100,12 +100,17 @@ async function seedComments(count: number) {
 let commentsGate: Promise<void> | null = null;
 /** Every comments list request the page made, as sent. */
 const commentRequests: string[] = [];
+/** The headers of each of them. */
+const commentHeaders: (Record<string, string> | undefined)[] = [];
+/** What the public blog route answers with; a test may lock it. */
+let post: Record<string, unknown> = POST;
 
 /** The framework API client: the post from the public blog route, comments from the real CRUD handler. */
-async function apiClient(url: string, init?: { method?: string }) {
-    if (url.startsWith('/api/blog/posts/by-slug/')) return POST;
+async function apiClient(url: string, init?: { method?: string; headers?: Record<string, string> }) {
+    if (url.startsWith('/api/blog/posts/by-slug/')) return post;
     if (url.startsWith('/api/ottaorm/comments') && (init?.method ?? 'GET') === 'GET') {
         commentRequests.push(url);
+        commentHeaders.push(init?.headers);
         if (commentsGate) await commentsGate;
         const full = new URL(url, 'https://app.test');
         const crudRequest = await parseCrudRequest(new Request(full), full);
@@ -149,6 +154,8 @@ beforeEach(async () => {
     api.mockReset();
     session.user = null;
     commentRequests.length = 0;
+    commentHeaders.length = 0;
+    post = POST;
 });
 
 afterEach(() => {
@@ -157,6 +164,21 @@ afterEach(() => {
 });
 
 describe('BlogDetailPage comment thread', () => {
+    it('asks for the comments of an unlocked post with the proof that it was unlocked', async () => {
+        await seedComments(2);
+        post = { ...POST, isProtected: true, content: null };
+        api.mockResolvedValue({ ...POST, isProtected: true, unlockToken: 'proof' });
+        renderPage();
+
+        fireEvent.change(await screen.findByLabelText('Post password'), { target: { value: 'open sesame' } });
+        expect(commentRequests).toHaveLength(0);
+        fireEvent.click(screen.getByRole('button', { name: 'Unlock with password' }));
+
+        expect(await screen.findByText('Comment 1')).toBeInTheDocument();
+        expect(commentHeaders.length).toBeGreaterThan(0);
+        for (const headers of commentHeaders) expect(headers).toEqual({ 'X-Post-Unlock': 'proof' });
+    });
+
     it('shows all comments and their count for a thread of 15', async () => {
         await seedComments(15);
         renderPage();
