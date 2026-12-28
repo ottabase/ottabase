@@ -20,6 +20,7 @@
 // ============================================================
 
 import { Authenticator, User, VerificationToken } from '@ottabase/ottaorm/models';
+import { createdBeforeAccessEnd } from './access-ended';
 import { hashToken } from './crypto';
 import {
     acceptTotpCode,
@@ -180,6 +181,12 @@ async function handleChallenge(request: Request, env: AuthEnv, options: CreateAu
         completed = await completeSignIn(authorizedUserFrom(user), env, request, options, {
             signInMethod: pending.signInMethod,
         });
+        // A new password while this ran ended the sign-in it finishes, and this session is newer than the sign-out:
+        // it is not handed out.
+        if (await createdBeforeAccessEnd(pending.userId, pending.createdMs, env)) {
+            await restore();
+            return secondFactorExpired();
+        }
     } catch (error) {
         await restore();
         if (error instanceof SignInUnavailableError) return jsonForOutcome({ kind: 'unavailable' });

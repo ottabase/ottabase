@@ -106,6 +106,9 @@ These routes live in the app and call `hashPassword` / `verifyPassword` / `getSe
 A new password ends more than sessions in otta-web: a reset also disconnects every connected app
 (`@ottabase/oauth-server`) and revokes the person's own API keys (`@ottabase/apikeys`); a change disconnects the apps
 and keeps the keys. When any of it fails, the route answers 500 `REVOCATION_FAILED` and says what is still open.
+Passkeys and the authenticator app stay, else whoever reads the mailbox could get past two-factor with a reset; otta-web
+mails the owner a list of them after a reset. If the only factor is a stranger's, the owner cannot sign in to remove it:
+an administrator has to, with `resetTwoFactor` (below), for which otta-web has no page.
 
 Register signs the new account in itself when no email verification is required: it checks the CSRF token with
 `requireCsrf(request, env, body.csrfToken)` and finishes with `completeSignIn(user, env, request, options)`, the same
@@ -285,11 +288,11 @@ it.
 
 **Changing factors needs a recent sign-in.** Every write under `/factors` requires `authAt` under 15 minutes old
 (`RECENT_SIGN_IN_MS`), else `403 REAUTH_REQUIRED`: a stolen cookie cannot add its own passkey or remove the app, and a
-password change does not reopen the window. `requireRecentSignIn(request, env, options)` gives a host route the same
-check (null, or the 401/403 to send). Removing the last factor while the active organization's policy applies is 409
-`TWO_FACTOR_REQUIRED`. The factor that turns two-factor on (the app's confirm, or a first passkey) is written in one
-batch with the first recovery codes: when that write fails, two-factor stays off and the next code (or passkey) finishes
-the setup.
+password change does not reopen the window. A session from before a new password is refused as well (`markAccessEnded`,
+below). `requireRecentSignIn(request, env, options)` gives a host route the same check (null, or the 401/403 to send).
+Removing the last factor while the active organization's policy applies is 409 `TWO_FACTOR_REQUIRED`. The factor that
+turns two-factor on (the app's confirm, or a first passkey) is written in one batch with the first recovery codes: when
+that write fails, two-factor stays off and the next code (or passkey) finishes the setup.
 
 | Route                                | Method        | Body / answer                                                                                                                                                   |
 | ------------------------------------ | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -445,10 +448,12 @@ await revokeAllUserSessions(userId, env);
 ```
 
 **Call `markAccessEnded` before `revokeAllUserSessions` on a new password.** The revocation can take about a minute to
-reach every location, and anything handed out on an old session meanwhile (an API key, a connected app) would outlive
-it. The mark is a row in `verification_tokens`, which every location sees at once. A route that hands out lasting access
-asks `sessionPredatesAccessEnd(request, env)` twice, before its write and after it: refuse on true, and undo the write
-if it has become true. `revokeAllUserSessions` alone ("sign out everywhere") sets no mark.
+reach every location, and anything handed out on an old session meanwhile (a passkey, an API key) would outlive it. The
+mark is a row in `verification_tokens`, which every location sees at once. The factor routes and the second-factor
+challenge ask for it themselves, before every change, and again after a factor is added or codes are made. The password
+sign-in asks too: one that read the old password just before the new one gets no session. A route of your own that hands
+out lasting access asks `sessionPredatesAccessEnd(request, env)`, also twice: refuse on true, and undo your write if it
+has become true. `revokeAllUserSessions` alone ("sign out everywhere") sets no mark.
 
 Pure, I/O-free helpers for reading a `Session` are in `@ottabase/auth/session`:
 

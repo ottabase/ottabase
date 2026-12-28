@@ -582,6 +582,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   reaching every location, and a request that was under way during a reset can no longer put an old password back. When
   any of it fails, the answer says what is still open (`REVOCATION_FAILED`). New: `revokeAllForUser` on the OAuth server
   and on `createApiKeys`.
+- **A new password stops an old session from adding a way to sign in.** A passkey, an authenticator app or new recovery
+  codes asked for on a session from before a password reset or change are refused, and a sign-in waiting for its second
+  factor cannot be finished, also while the sign-out is still reaching every location. A sign-in with the old password
+  that was being checked at that moment gets no session. Passkeys and authenticator apps from before a reset keep
+  working, and the owner now gets an email that lists them. An app with its own password routes calls the new
+  `markAccessEnded(userId, env)` before `revokeAllUserSessions`.
 - **The storage quota counts image variants**, not only originals, and a variant that is no smaller than its original or
   no longer fits the quota is not kept. Owners close to their quota may find they are over it: existing files stay, new
   uploads are refused.

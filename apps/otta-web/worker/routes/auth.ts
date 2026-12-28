@@ -22,7 +22,7 @@ import { getLoginConfig } from '@ottabase/auth/config';
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
 import { sendTemplatedEmail } from '@ottabase/email';
 import { ConcurrentMutationError, registerConnection } from '@ottabase/ottaorm';
-import { OrganizationMember, User, VerificationToken } from '@ottabase/ottaorm/models';
+import { Authenticator, OrganizationMember, User, VerificationToken } from '@ottabase/ottaorm/models';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { isEmail } from '@ottabase/utils/string';
@@ -98,6 +98,53 @@ async function endOldAccess(userId: string, env: CloudflareEnv, via: 'reset' | '
     }
     // otta:end apikeys
     return failed.size ? [...failed].join(', and ') : null;
+}
+
+/** A passkey's name is the person's own words, or those of whoever added it. */
+const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
+
+/**
+ * After a password reset: mail the owner the passkeys and the authenticator app that still work. A reset keeps them (else
+ * whoever reads the mailbox could get past two-factor), so one a stranger added has to be seen to be removed. Nothing to
+ * mail without any. Best-effort: the reset is done, and a mail that fails is logged.
+ */
+async function mailRemainingFactors(user: User, email: string, request: Request, env: CloudflareEnv): Promise<void> {
+    try {
+        const factors = (await Authenticator.listForUser(String(user.get('id')))).filter(
+            (row) => row.confirmedAt != null,
+        );
+        if (factors.length === 0) return;
+        const { mailer, from } = await resolveMailer(env);
+        if (!mailer) return;
+        const rows = factors.map((row) => {
+            const what =
+                row.kind === 'passkey' ? `Passkey "${escapeHtml(row.name ?? 'Passkey')}"` : 'Authenticator app';
+            const added = new Date(row.confirmedAt!).toLocaleDateString('en-GB', {
+                dateStyle: 'long',
+                timeZone: 'UTC',
+            });
+            return `<li>${what}, added ${added}</li>`;
+        });
+        const securityUrl = new URL('/security', env.AUTH_URL || request.url);
+        registerAppEmailTemplates();
+        const sent = await sendTemplatedEmail(mailer, {
+            from,
+            to: email,
+            template: 'minimalist',
+            subject: 'Your password was reset',
+            variables: {
+                subject: 'Your password was reset',
+                header: 'Your password was reset',
+                body: `<p>Your account has a new password. These were added before it, and still work:</p>
+<ul>${rows.join('')}</ul>
+<p>If you do not recognize one, remove it on your <a href="${securityUrl.toString()}">security page</a>. If it keeps you from signing in, contact the people who run this app.</p>`,
+                footer: `<p>If you did not reset your password, someone else can read your email.</p>`,
+            },
+        });
+        if (!sent.success) logMailRefused('remaining-factors', sent);
+    } catch (error) {
+        logAuthFailure('auth_remaining_factors_mail_failed', error);
+    }
 }
 
 /** 503 for a session that could not be stored after the work before it went through; the message says so. */
@@ -495,6 +542,7 @@ export async function handlePasswordResetConfirm(context: AuthRouteContext): Pro
     // Wrong guesses may have locked sign-in: the new password must work now, also when a step above
     // failed. The clear never throws; a failure is logged inside it and only means waiting out the window.
     await clearPasswordAttempts(email);
+    await mailRemainingFactors(user, email, request, env);
 
     if (stillOpen) {
         return withAuthCors(

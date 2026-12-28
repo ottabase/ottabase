@@ -12,6 +12,7 @@
 import { Account, User, VerificationToken } from '@ottabase/ottaorm/models';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import { withNotice } from '@ottabase/utils/url';
+import { createdBeforeAccessEnd } from './access-ended';
 import { requestLocaleDefaults } from './request-locale';
 import { serializeCookie, parseCookies, clearCookie } from './cookies';
 import { verifyPassword, randomToken, getDummyPasswordHash, hashToken } from './crypto';
@@ -290,13 +291,14 @@ async function handleCredentialsCallback(
         }
     }
 
+    // Before the password is read: see below
+    const startedAt = Date.now();
+    const invalid = () => errorResponse('Invalid email or password', 401, { code: 'INVALID_CREDENTIALS' });
     const user = options.authorize
         ? await options.authorize({ email, password })
         : await defaultCredentialsAuthorize({ email, password }, env, options);
 
-    if (!user) {
-        return errorResponse('Invalid email or password', 401, { code: 'INVALID_CREDENTIALS' });
-    }
+    if (!user) return invalid();
     // The password was right. The clear never throws: a failure is logged inside it.
     if (email) await clearPasswordAttempts(email);
 
@@ -304,7 +306,11 @@ async function handleCredentialsCallback(
         return errorResponse('Please verify your email before signing in', 401, { code: 'EMAIL_UNVERIFIED' });
     }
 
-    return jsonForOutcome(await signInOrChallenge(user, env, request, options, 'password'));
+    const outcome = await signInOrChallenge(user, env, request, options, 'password', startedAt);
+    // A new password came while the old one was checked. This session is newer than the sign-out that ended the old
+    // password's sessions, so it is not handed out (`markAccessEnded`). A pending sign-in carries `startedAt` for the same.
+    if (outcome.kind === 'session' && (await createdBeforeAccessEnd(user.id, startedAt, env))) return invalid();
+    return jsonForOutcome(outcome);
 }
 
 async function handleOAuthSignIn(

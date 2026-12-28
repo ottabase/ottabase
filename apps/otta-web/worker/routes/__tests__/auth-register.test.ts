@@ -55,6 +55,7 @@ vi.mock('@ottabase/ottaorm', () => ({
 }));
 
 vi.mock('@ottabase/ottaorm/models', () => ({
+    Authenticator: { listForUser: vi.fn(async () => []) },
     OrganizationMember: {},
     User: {
         first: mocks.userFirst,
