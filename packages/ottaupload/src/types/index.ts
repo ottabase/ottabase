@@ -228,7 +228,10 @@ export interface FileStore {
     get(id: string): Promise<FileRecord | null>;
     update(id: string, fields: FileUpdate): Promise<FileRecord | null>;
     delete(id: string): Promise<void>;
-    /** SUM(fileSize) of the owner's files: the organization's, or the user's when there is none. */
+    /**
+     * The bytes the owner's files take: every original (`fileSize`) and every variant (`variants[*].size`). The
+     * organization's files, or the user's when there is none.
+     */
     usedBytes(owner: FileOwner): Promise<number>;
     /** Every file one user uploaded in the app, a page at a time (`removeOwned` deletes as it goes). */
     uploadedBy(appId: string, userId: string, limit: number): Promise<FileRecord[]>;

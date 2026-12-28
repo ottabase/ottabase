@@ -2,6 +2,7 @@
 // @ottabase/ottaorm - Media Model
 // ============================================================
 
+import { and, sql } from 'drizzle-orm';
 import { BaseModel, ModelFields, type PackageType } from '../base/BaseModel';
 import { mediaTable, type MediaType } from './Media.schema';
 
@@ -245,6 +246,18 @@ export class Media extends BaseModel {
     isPreviewable(): boolean {
         return ['image', 'video', 'audio', 'document'].includes((this.get('mediaKind') as string) || '');
     }
+
+    /** The bytes the matching files take in the bucket: every original and every variant made from it. */
+    static async storedBytes(where: Record<string, unknown>): Promise<number> {
+        const { fileSize, variants } = mediaTable;
+        const variantBytes = sql`(select sum(json_extract(value, '$.size')) from json_each(${variants}))`;
+        const [row] = await this.getDriver()
+            .getDb()
+            .select({ bytes: sql<number>`coalesce(sum(${fileSize} + coalesce(${variantBytes}, 0)), 0)` })
+            .from(mediaTable)
+            .where(and(...this.buildWhereConditions(where)));
+        return Number(row?.bytes ?? 0);
+    }
 }
 
 /** A row as the files service reads it: the shape `FileRecord` in `@ottabase/ottaupload` describes. */
@@ -276,12 +289,12 @@ export const mediaFileStore = {
     async delete(id: string): Promise<void> {
         await Media.delete(id);
     },
-    /** One SUM: the organization's files, or the user's own when there is no organization. */
+    /** One SUM, variants included: the organization's files, or the user's own when there is no organization. */
     async usedBytes(owner: { appId: string; userId: string | null; organizationId: string | null }): Promise<number> {
         const where = owner.organizationId
             ? { appId: owner.appId, organizationId: owner.organizationId }
             : { appId: owner.appId, organizationId: null, userId: owner.userId };
-        return (await Media.sums(['fileSize'], where)).fileSize ?? 0;
+        return Media.storedBytes(where);
     },
     async uploadedBy(appId: string, userId: string, limit: number): Promise<MediaRecord[]> {
         const rows = await Media.where({ appId, userId }, { limit, orderBy: 'createdAt', orderDirection: 'asc' });

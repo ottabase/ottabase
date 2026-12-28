@@ -67,7 +67,7 @@ const png = (width = 64, height = 48) =>
         pngChunk('tEXt', bytes(`Author${NUL}Jane`)),
         pngChunk('eXIf', bytes('MM', [0, 0x2a])),
         pngChunk('iTXt', bytes(`XML:com.adobe.xmp${NUL}`)),
-        pngChunk('IDAT', bytes([1, 2, 3])),
+        pngChunk('IDAT', new Uint8Array(200)), // larger than webp(), so its variants are kept
         pngChunk('IEND', new Uint8Array()),
     );
 
@@ -469,6 +469,16 @@ describe('createFiles().put', () => {
         expect(small.variants).toBeNull();
         expect(small.thumbnailUrl).toBe(small.url);
         expect(small.srcSet).toBeNull();
+    });
+
+    it('counts what a re-encoded image became, not what was sent', async () => {
+        const avif = bytes(u32be(24), 'ftypavif', u32be(0), 'mif1avif');
+        const { files, pub } = setup({ images: true, quota: avif.byteLength + 1 });
+        await expect(files.put({}, { purpose: 'media', owner: alice, file: avif })).rejects.toMatchObject({
+            status: 413,
+            code: 'QUOTA_EXCEEDED',
+        });
+        expect(pub.objects.size).toBe(0);
     });
 
     it('re-encodes AVIF (whose metadata code cannot strip) to WebP through the binding, and stores only that', async () => {

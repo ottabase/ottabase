@@ -576,6 +576,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Disconnecting an app takes back its unused codes too.** A sign-in the app had not finished yet can no longer be
   completed afterwards, also when both happen at the same moment. A registered client whose row is deleted can no longer
   exchange a code or refresh a token.
+- **The storage quota counts image variants**, not only originals, and a variant that is no smaller than its original or
+  no longer fits the quota is not kept. Owners close to their quota may find they are over it: existing files stay, new
+  uploads are refused.
 - **The audit log shows a member only their own rows in an organization they do not run.** `GET /api/audit/logs` gave a
   caller who passed the admin guard every row of every organization they were an active member of, whatever their role
   there, and everyone passes that guard as the owner of their own workspace. So a plain member of an organization could

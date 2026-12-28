@@ -34,8 +34,9 @@ own.
 ### The pipeline (`put`)
 
 1. **Purpose**: unknown purposes are refused (400 `UNKNOWN_PURPOSE`).
-2. **Quota**: one `SUM(fileSize)` over the owner's rows (the organization's, or the user's outside one). An owner at the
-   limit is refused before a byte is read; one the file would push over is refused after (413 `QUOTA_EXCEEDED`).
+2. **Quota**: one `SUM` over the owner's rows (the organization's, or the user's outside one) of what the bucket holds:
+   every original and every variant. An owner at the limit is refused before a byte is read; one the file would push
+   over is refused after (413 `QUOTA_EXCEEDED`).
 3. **Byte cap while reading**: a stream is read with a counter and cancelled the moment it passes `maxBytes` (413
    `PAYLOAD_TOO_LARGE`).
 4. **Sniff the real type** from magic bytes: JPEG, PNG, GIF, WebP, AVIF, MP4, WebM, PDF, ICO; text must be valid UTF-8
@@ -54,8 +55,9 @@ own.
    `private, no-store` otherwise.
 8. **Variants** through the `OBCF_IMAGES` binding when it is bound: fixed widths thumb 160, card 640, full 1600, WebP,
    each made only when it is narrower than the original (a 500px image gets a thumb and nothing else; one whose width
-   could not be read gets none). Without the binding there are no variants and every variant URL is the original's.
-   There are no on-the-fly `/cdn-cgi/image` URLs: nobody can mint new sizes on your bill.
+   could not be read gets none). One that comes out no smaller than the original, or that no longer fits the quota, is
+   not kept, and its URL is the original's. Without the binding there are no variants and every variant URL is the
+   original's. There are no on-the-fly `/cdn-cgi/image` URLs: nobody can mint new sizes on your bill.
 9. **Row**: the media record. A failed put deletes what it wrote, so nothing counts against the quota.
 
 ### Views
