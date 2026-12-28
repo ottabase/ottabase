@@ -3906,8 +3906,12 @@ shows), and every OAuth grant carries at least `read`.
 | The assistant   | Your own UI              | `POST /api/ai/assistant`: one question, read only, as the signed-in person           |
 | REST            | Any HTTP client          | The same key or token on `/api/ottaorm/<model>`, described by `/api/openapi.json`    |
 
-The profile's **Connected apps** card lists OAuth clients and disconnects them (every token of that app, at once). A key
-is revoked from **Agent access**.
+The profile's **Connected apps** card lists OAuth clients and disconnects them (every token of that app and any code it
+has not used yet, at once). A key is revoked from **Agent access**.
+
+A password reset disconnects every app and revokes the person's own keys, in every organization. A password change
+disconnects the apps and keeps the keys. "Sign out all other sessions" ends sessions only. An organization's keys belong
+to the organization and are never touched by one person's password.
 
 ## Before you deploy
 
@@ -11116,6 +11120,9 @@ once a minute.
 `POST` with `scope: 'organization'` issues an organization-wide key (managers only), whose requests resolve to the
 organization with no user.
 
+`keys.revokeAllForUser(env, { appId, userId })` revokes every personal key of one person, in every organization. Call it
+on a password reset: whoever knew the old password may have made a key. Organization keys have no user and stay.
+
 ## Design notes
 
 - **Only the SHA-256 is stored.** The visible head (`ok_live_ab12cd34`) is kept for display; the plaintext exists in the
@@ -11729,6 +11736,13 @@ These routes live in the app and call `hashPassword` / `verifyPassword` / `getSe
 | `/api/auth/config`                 | GET       |
 | `/api/users/me`                    | GET/PATCH |
 
+A new password ends more than sessions in otta-web: a reset also disconnects every connected app
+(`@ottabase/oauth-server`) and revokes the person's own API keys (`@ottabase/apikeys`); a change disconnects the apps
+and keeps the keys. When any of it fails, the route answers 500 `REVOCATION_FAILED` and says what is still open.
+Passkeys and the authenticator app stay, else whoever reads the mailbox could get past two-factor with a reset; otta-web
+mails the owner a list of them after a reset. If the only factor is a stranger's, the owner cannot sign in to remove it:
+an administrator has to, with `resetTwoFactor` (below), for which otta-web has no page.
+
 Register signs the new account in itself when no email verification is required: it checks the CSRF token with
 `requireCsrf(request, env, body.csrfToken)` and finishes with `completeSignIn(user, env, request, options)`, the same
 tail the credentials callback runs (first-user bootstrap, `onSignIn`, the session cookie stamped with `authAt` = now).
@@ -11907,11 +11921,11 @@ it.
 
 **Changing factors needs a recent sign-in.** Every write under `/factors` requires `authAt` under 15 minutes old
 (`RECENT_SIGN_IN_MS`), else `403 REAUTH_REQUIRED`: a stolen cookie cannot add its own passkey or remove the app, and a
-password change does not reopen the window. `requireRecentSignIn(request, env, options)` gives a host route the same
-check (null, or the 401/403 to send). Removing the last factor while the active organization's policy applies is 409
-`TWO_FACTOR_REQUIRED`. The factor that turns two-factor on (the app's confirm, or a first passkey) is written in one
-batch with the first recovery codes: when that write fails, two-factor stays off and the next code (or passkey) finishes
-the setup.
+password change does not reopen the window. A session from before a new password is refused as well (`markAccessEnded`,
+below). `requireRecentSignIn(request, env, options)` gives a host route the same check (null, or the 401/403 to send).
+Removing the last factor while the active organization's policy applies is 409 `TWO_FACTOR_REQUIRED`. The factor that
+turns two-factor on (the app's confirm, or a first passkey) is written in one batch with the first recovery codes: when
+that write fails, two-factor stays off and the next code (or passkey) finishes the setup.
 
 | Route                                | Method        | Body / answer                                                                                                                                                   |
 | ------------------------------------ | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -12056,14 +12070,23 @@ a _missing_ registry record is tolerated and self-healed from D1, so a just-sign
 deny-list checks still apply inside the window, so this never weakens revocation.
 
 ```typescript
-import { revokeSession, revokeAllUserSessions } from '@ottabase/auth/backend';
+import { markAccessEnded, revokeSession, revokeAllUserSessions } from '@ottabase/auth/backend';
 
 // Sign-out: revoke just this session (handleAuthRequest does this automatically on POST /api/auth/signout)
 await revokeSession(userId, jti, env);
 
 // Password change/reset: invalidate every session for the user
+await markAccessEnded(userId, env); // first: see below
 await revokeAllUserSessions(userId, env);
 ```
+
+**Call `markAccessEnded` before `revokeAllUserSessions` on a new password.** The revocation can take about a minute to
+reach every location, and anything handed out on an old session meanwhile (a passkey, an API key) would outlive it. The
+mark is a row in `verification_tokens`, which every location sees at once. The factor routes and the second-factor
+challenge ask for it themselves, before every change, and again after a factor is added or codes are made. The password
+sign-in asks too: one that read the old password just before the new one gets no session. A route of your own that hands
+out lasting access asks `sessionPredatesAccessEnd(request, env)`, also twice: refuse on true, and undo your write if it
+has become true. `revokeAllUserSessions` alone ("sign out everywhere") sets no mark.
 
 Pure, I/O-free helpers for reading a `Session` are in `@ottabase/auth/session`:
 
@@ -15261,10 +15284,14 @@ GET /api/ottaorm/comments?where={"status":"pending"}&orderBy=createdAt&orderDire
 >    caller's own scope may list without a target and gets every comment in that scope, in the app. The scope is the
 >    ambient one, from the org switcher: the active org (where they hold `comments:moderate`), or for a platform admin
 >    in Platform scope the null org, which is the platform blog's.
-> 7. **A password-protected post** takes comments only from a reader who unlocked it: send the unlock route's
->    `unlockToken` (see `@ottabase/ottablog`, valid 2 hours) as `X-Post-Unlock`, on top-level comments and replies
->    alike. Without a valid token for that post the answer is 403 `POST_LOCKED`. The post's author, a comment moderator
->    and a post manager in its org (`posts:manage` or `org:admin`) read it without the password, so they need no token.
+> 7. **A password-protected post** shows and takes comments only for a reader who unlocked it: send the unlock route's
+>    `unlockToken` (see `@ottabase/ottablog`, valid 2 hours) as `X-Post-Unlock`, on the list, on new comments and
+>    replies, and when reading, editing or reacting to one comment by its id. Without a valid token for that post the
+>    answer is 403 `POST_LOCKED`, and by id 404, the same as for a comment that does not exist. `useUpdate` cannot send
+>    the header, so a page with reactions on such posts sends that request itself. The post's author, a comment
+>    moderator and a post manager in its org (`posts:manage` or `org:admin`) read it without the password, so they need
+>    no token. The comments of an **unpublished post** (draft, scheduled, archived) are for those people only: anyone
+>    else gets 404, except for a comment of their own by its id.
 >
 > RLS: the package registers `TenantScoped(true)` for `comments` (`commentsPolicies()`): comments carry their target's
 > organization, which is null for a platform blog post, and the route derives the context's organization from the target
@@ -19634,18 +19661,18 @@ that person could with a key.
 
 ## Endpoints
 
-| Method   | Path                                              | Who               | Does                                                         |
-| -------- | ------------------------------------------------- | ----------------- | ------------------------------------------------------------ |
-| `GET`    | `/.well-known/oauth-authorization-server`         | anyone, CORS open | RFC 8414 metadata                                            |
-| `GET`    | `/.well-known/oauth-protected-resource`           | anyone, CORS open | RFC 9728 metadata                                            |
-| `GET`    | `/.well-known/oauth-protected-resource/api/mcp`   | anyone, CORS open | The same, at the path-suffixed URL clients try first         |
-| `POST`   | `/api/oauth/register`                             | anyone, CORS open | RFC 7591 registration (JSON), rate limited                   |
-| `GET`    | `/api/oauth/authorize/request?<authorize params>` | session           | Validates the request; returns what the consent page shows   |
-| `POST`   | `/api/oauth/authorize`                            | session + CSRF    | The decision; returns where to send the browser              |
-| `POST`   | `/api/oauth/token`                                | client, CORS open | `authorization_code` (PKCE S256) and `refresh_token` (form)  |
-| `POST`   | `/api/oauth/revoke`                               | client, CORS open | RFC 7009; revokes the whole grant the token belongs to       |
-| `GET`    | `/api/oauth/connections`                          | session           | The person's connected apps                                  |
-| `DELETE` | `/api/oauth/connections/:clientId`                | session           | Disconnects one app (revokes all its tokens for this person) |
+| Method   | Path                                              | Who               | Does                                                             |
+| -------- | ------------------------------------------------- | ----------------- | ---------------------------------------------------------------- |
+| `GET`    | `/.well-known/oauth-authorization-server`         | anyone, CORS open | RFC 8414 metadata                                                |
+| `GET`    | `/.well-known/oauth-protected-resource`           | anyone, CORS open | RFC 9728 metadata                                                |
+| `GET`    | `/.well-known/oauth-protected-resource/api/mcp`   | anyone, CORS open | The same, at the path-suffixed URL clients try first             |
+| `POST`   | `/api/oauth/register`                             | anyone, CORS open | RFC 7591 registration (JSON), rate limited                       |
+| `GET`    | `/api/oauth/authorize/request?<authorize params>` | session           | Validates the request; returns what the consent page shows       |
+| `POST`   | `/api/oauth/authorize`                            | session + CSRF    | The decision; returns where to send the browser                  |
+| `POST`   | `/api/oauth/token`                                | client, CORS open | `authorization_code` (PKCE S256) and `refresh_token` (form)      |
+| `POST`   | `/api/oauth/revoke`                               | client, CORS open | RFC 7009; revokes the whole grant the token belongs to           |
+| `GET`    | `/api/oauth/connections`                          | session           | The person's connected apps                                      |
+| `DELETE` | `/api/oauth/connections/:clientId`                | session           | Disconnects one app: its tokens and unused codes for this person |
 
 The session endpoints refuse any request that carries an `Authorization` header, so no API key or access token ever acts
 on them, and they are never CORS open. The wire endpoints never read a cookie.
@@ -19681,7 +19708,7 @@ are not reachable through generic CRUD or the admin hub), both mounts, and the `
 | Option                                         | Default                | Notes                                                                                                           |
 | ---------------------------------------------- | ---------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `appId(env)`                                   | required               | Every row is stamped with it; tokens from another app fail                                                      |
-| `resolveSession(request, env)`                 | required               | `{ userId, organizations: [{ id, name }] }` or null                                                             |
+| `resolveSession(request, env)`                 | required               | `{ userId, organizations: [{ id, name }] }` or null. Consent asks twice, before and after the code is stored    |
 | `verifyConsent(request, env, body)`            | required               | CSRF and Origin check on the decision                                                                           |
 | `rateLimit?(env, key, request)`                | none                   | `key` is `register`, `authorize`, `token` or `revoke`                                                           |
 | `scopes`                                       | `read`, `write`        | Name to the sentence the consent page shows                                                                     |
@@ -19732,6 +19759,25 @@ if (oauthServer.isToken(token)) {
 }
 // No credential at all: 401 with WWW-Authenticate: oauthServer.challenge(url.origin). That starts the client's sign-in.
 ```
+
+## A new password
+
+```typescript
+await oauthServer.revokeAllForUser(env, userId, 'password-reset'); // or 'password-change'
+```
+
+Call it wherever your app sets a new password for someone. Whoever knew the old one may have connected an app, and that
+app's access outlives the session it was connected from. Every token the person granted stops working, their unused
+codes no longer exchange, and `onEvent` gets one `token.revoked` per app that held tokens. It throws when the database
+does, so say so to the person instead of reporting success.
+
+A consent under way at that moment gets no code, if `resolveSession` already answers null for the old session. A
+sign-out that takes time to reach every location is not enough for that: record the moment in the database too, before
+you revoke, and compare the session with it (`markAccessEnded` and `sessionPredatesAccessEnd` in
+`@ottabase/auth/backend`).
+
+A registered client whose row is deleted can no longer exchange a code or refresh a token (`invalid_client`). Access
+tokens it already holds work until they expire (`accessTokenTtl`, an hour by default).
 
 ## Read-only mode
 
@@ -24675,10 +24721,13 @@ app** scope (aligned with composite unique indexes on posts).
 `CrudRequest`. Both `handleCrud` and `executeSecureCrudRequest` short-circuit with **HTTP 400** when `parseError` is
 present, so malformed input never silently degrades into an empty-body no-op or an unfiltered query:
 
-| Scenario                        | Code            | Status |
-| ------------------------------- | --------------- | ------ |
-| Invalid JSON in `?where=` param | `INVALID_QUERY` | 400    |
-| Invalid JSON body on POST/PATCH | `INVALID_BODY`  | 400    |
+| Scenario                                                                    | Code            | Status |
+| --------------------------------------------------------------------------- | --------------- | ------ |
+| Invalid JSON in `?where=` param                                             | `INVALID_QUERY` | 400    |
+| `where` names a field the table does not have (`UnknownFieldError` in code) | `INVALID_QUERY` | 400    |
+| `where` has an unknown operator, or is not an object (`InvalidFilterError`) | `INVALID_QUERY` | 400    |
+| `?field=` without `?value=`                                                 | `INVALID_QUERY` | 400    |
+| Invalid JSON body on POST/PATCH                                             | `INVALID_BODY`  | 400    |
 
 ### SecurityContext
 
@@ -26315,8 +26364,9 @@ own.
 ### The pipeline (`put`)
 
 1. **Purpose**: unknown purposes are refused (400 `UNKNOWN_PURPOSE`).
-2. **Quota**: one `SUM(fileSize)` over the owner's rows (the organization's, or the user's outside one). An owner at the
-   limit is refused before a byte is read; one the file would push over is refused after (413 `QUOTA_EXCEEDED`).
+2. **Quota**: one `SUM` over the owner's rows (the organization's, or the user's outside one) of what the bucket holds:
+   every original and every variant. An owner at the limit is refused before a byte is read; one the file would push
+   over is refused after (413 `QUOTA_EXCEEDED`).
 3. **Byte cap while reading**: a stream is read with a counter and cancelled the moment it passes `maxBytes` (413
    `PAYLOAD_TOO_LARGE`).
 4. **Sniff the real type** from magic bytes: JPEG, PNG, GIF, WebP, AVIF, MP4, WebM, PDF, ICO; text must be valid UTF-8
@@ -26335,8 +26385,9 @@ own.
    `private, no-store` otherwise.
 8. **Variants** through the `OBCF_IMAGES` binding when it is bound: fixed widths thumb 160, card 640, full 1600, WebP,
    each made only when it is narrower than the original (a 500px image gets a thumb and nothing else; one whose width
-   could not be read gets none). Without the binding there are no variants and every variant URL is the original's.
-   There are no on-the-fly `/cdn-cgi/image` URLs: nobody can mint new sizes on your bill.
+   could not be read gets none). One that comes out no smaller than the original, or that no longer fits the quota, is
+   not kept, and its URL is the original's. Without the binding there are no variants and every variant URL is the
+   original's. There are no on-the-fly `/cdn-cgi/image` URLs: nobody can mint new sizes on your bill.
 9. **Row**: the media record. A failed put deletes what it wrote, so nothing counts against the quota.
 
 ### Views
@@ -26687,10 +26738,10 @@ accepts `GET` (a person clicking) and `POST` (a mail client's one-click button).
 
 ## Webhooks
 
-| Route               | Provider | Verification                                                                                                                   |
-| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `POST /resend`      | Resend   | Svix signature (`svix-id`, `svix-timestamp`, `svix-signature`) with the `whsec_` secret, five-minute window                    |
-| `POST /ses/:secret` | SES/SNS  | A path secret you choose, plus an optional `verify` hook for the SNS signature; subscription confirmations are visited for you |
+| Route               | Provider | Verification                                                                                                                                                                          |
+| ------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /resend`      | Resend   | Svix signature (`svix-id`, `svix-timestamp`, `svix-signature`) with the `whsec_` secret, five-minute window                                                                           |
+| `POST /ses/:secret` | SES/SNS  | A path secret you choose; without one it answers 503. A `verify` hook can check the SNS signature as well. Subscription confirmations are visited for you, on Amazon's SNS hosts only |
 
 Every event reaches `onProviderEvent` after suppression is recorded, so a lifecycle-email package can react to a
 delivery and a dashboard can count bounces.
@@ -26743,8 +26794,8 @@ mailing the same dead address.
   list checks both.
 - **Soft bounces are reported, not suppressed.** A full mailbox is not a dead address.
 - **Verification is where it can be done.** Resend's signature is checked here; SNS needs its certificate fetched, which
-  is the host's call, so that route takes a path secret and a `verify` hook. A Cloudflare event needs none: it comes off
-  your own queue, which only your account can write to.
+  is the host's call, so that route needs a path secret and takes a `verify` hook. A Cloudflare event needs none: it
+  comes off your own queue, which only your account can write to.
 
 
 ---
