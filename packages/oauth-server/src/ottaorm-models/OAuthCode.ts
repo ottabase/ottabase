@@ -65,10 +65,31 @@ export class OAuthCode extends BaseModel {
             .where(and(eq(table.appId, appId), eq(table.id, id)));
     }
 
-    /** Whether the code was presented again after use. */
-    static async wasReused(id: string, appId: string): Promise<boolean> {
+    /** What happened to a code meanwhile: null, `reused` (presented again after use) or `withdrawn` (its row is gone). */
+    static async fateOf(id: string, appId: string): Promise<'reused' | 'withdrawn' | null> {
         const row = (await this.first({ id, appId })) as OAuthCode | null;
-        return row?.get('reusedAt') != null;
+        if (!row) return 'withdrawn';
+        return row.get('reusedAt') != null ? 'reused' : null;
+    }
+
+    /**
+     * Take back every code one person's consent produced, for one client or for all of them. The rows go, used ones
+     * included: an exchange under way finds its code gone and gives up what it issued. Returns how many there were.
+     */
+    static async withdraw(appId: string, userId: string, clientId?: string): Promise<number> {
+        const table = oauthCodesTable;
+        const deleted = await this.getDriver()
+            .getDb()
+            .delete(table)
+            .where(
+                and(
+                    eq(table.appId, appId),
+                    eq(table.userId, userId),
+                    clientId === undefined ? undefined : eq(table.clientId, clientId),
+                ),
+            )
+            .returning({ id: table.id });
+        return deleted.length;
     }
 
     /** Delete codes that expired before `before`. A used code past its expiry is no longer reuse evidence worth keeping. */

@@ -45,8 +45,8 @@ shows), and every OAuth grant carries at least `read`.
 | The assistant   | Your own UI              | `POST /api/ai/assistant`: one question, read only, as the signed-in person           |
 | REST            | Any HTTP client          | The same key or token on `/api/ottaorm/<model>`, described by `/api/openapi.json`    |
 
-The profile's **Connected apps** card lists OAuth clients and disconnects them (every token of that app, at once). A key
-is revoked from **Agent access**.
+The profile's **Connected apps** card lists OAuth clients and disconnects them (every token of that app and any code it
+has not used yet, at once). A key is revoked from **Agent access**.
 
 ## Before you deploy
 

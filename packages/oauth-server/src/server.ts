@@ -270,6 +270,11 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
             : null;
     }
 
+    /** A registered client whose row was deleted. A metadata document has no row, so nothing here can remove it. */
+    async function clientIsGone(appId: string, clientId: string): Promise<boolean> {
+        return !clientId.startsWith('https://') && !(await OAuthClient.findForApp(appId, clientId));
+    }
+
     /** The redirect back to the client (RFC 6749 4.1.2), with `iss` (RFC 9207) on success and error alike. */
     function redirectUrl(
         redirectUri: string,
@@ -433,6 +438,7 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
         if (!CODE_VERIFIER_RE.test(verifier) || (await pkceS256(verifier)) !== grant.codeChallenge) {
             return oauthError('invalid_grant', 'PKCE verification failed');
         }
+        if (await clientIsGone(appId, clientId)) return oauthError('invalid_client', 'The client is not registered');
         if (grant.usedAt !== null) return reuse();
         if (grant.expiresAt <= now()) return oauthError('invalid_grant', 'The code has expired');
         const resource = form.get('resource');
@@ -440,7 +446,10 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
             return oauthError('invalid_target', 'resource does not match the authorization request');
         }
         // The guarded write: only one exchange of this code changes the row.
-        if (!(await OAuthCode.markUsed(grant.id, appId, now()))) return reuse();
+        const withdrawn = () => oauthError('invalid_grant', 'The code was withdrawn');
+        if (!(await OAuthCode.markUsed(grant.id, appId, now()))) {
+            return (await OAuthCode.fateOf(grant.id, appId)) === 'withdrawn' ? withdrawn() : reuse();
+        }
         const response = await issuePair({
             appId,
             familyId: grant.id,
@@ -451,10 +460,12 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
             scopes: grant.scopes,
             resource: grant.resource,
         });
-        // A reuse that landed between our guarded write and the insert could not revoke this pair.
-        if (await OAuthCode.wasReused(grant.id, appId)) {
+        // A reuse, a disconnect or a password reset that landed between our guarded write and the insert could not
+        // revoke this pair.
+        const fate = await OAuthCode.fateOf(grant.id, appId);
+        if (fate) {
             await OAuthToken.revokeFamily(appId, grant.id, now());
-            return oauthError('invalid_grant', 'The code was already used');
+            return fate === 'withdrawn' ? withdrawn() : oauthError('invalid_grant', 'The code was already used');
         }
         await emit(env, {
             type: 'token.issued',
@@ -478,6 +489,7 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
         const token = row.toView();
         if (token.clientId !== clientId)
             return oauthError('invalid_grant', 'The refresh token was issued to another client');
+        if (await clientIsGone(appId, clientId)) return oauthError('invalid_client', 'The client is not registered');
         const reuse = async () => {
             // A rotated refresh token came back: someone holds a copy. Revoke the whole family.
             const revoked = await OAuthToken.revokeFamily(appId, token.familyId, now());
@@ -780,8 +792,10 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
             const session = await sessionFor(c);
             if (session instanceof Response) return session;
             const appId = options.appId(c.env);
+            // Codes first: an exchange that inserts its tokens after the revocation then finds its code gone.
+            const codes = await OAuthCode.withdraw(appId, session.userId, c.params.clientId);
             const revoked = await OAuthToken.revokeForClient(appId, session.userId, c.params.clientId, now());
-            if (!revoked) return errorResponse('Not found', 404, { code: 'NOT_FOUND' });
+            if (!codes && !revoked) return errorResponse('Not found', 404, { code: 'NOT_FOUND' });
             await emit(c.env, {
                 type: 'token.revoked',
                 appId,

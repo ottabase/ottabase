@@ -22,18 +22,18 @@ that person could with a key.
 
 ## Endpoints
 
-| Method   | Path                                              | Who               | Does                                                         |
-| -------- | ------------------------------------------------- | ----------------- | ------------------------------------------------------------ |
-| `GET`    | `/.well-known/oauth-authorization-server`         | anyone, CORS open | RFC 8414 metadata                                            |
-| `GET`    | `/.well-known/oauth-protected-resource`           | anyone, CORS open | RFC 9728 metadata                                            |
-| `GET`    | `/.well-known/oauth-protected-resource/api/mcp`   | anyone, CORS open | The same, at the path-suffixed URL clients try first         |
-| `POST`   | `/api/oauth/register`                             | anyone, CORS open | RFC 7591 registration (JSON), rate limited                   |
-| `GET`    | `/api/oauth/authorize/request?<authorize params>` | session           | Validates the request; returns what the consent page shows   |
-| `POST`   | `/api/oauth/authorize`                            | session + CSRF    | The decision; returns where to send the browser              |
-| `POST`   | `/api/oauth/token`                                | client, CORS open | `authorization_code` (PKCE S256) and `refresh_token` (form)  |
-| `POST`   | `/api/oauth/revoke`                               | client, CORS open | RFC 7009; revokes the whole grant the token belongs to       |
-| `GET`    | `/api/oauth/connections`                          | session           | The person's connected apps                                  |
-| `DELETE` | `/api/oauth/connections/:clientId`                | session           | Disconnects one app (revokes all its tokens for this person) |
+| Method   | Path                                              | Who               | Does                                                             |
+| -------- | ------------------------------------------------- | ----------------- | ---------------------------------------------------------------- |
+| `GET`    | `/.well-known/oauth-authorization-server`         | anyone, CORS open | RFC 8414 metadata                                                |
+| `GET`    | `/.well-known/oauth-protected-resource`           | anyone, CORS open | RFC 9728 metadata                                                |
+| `GET`    | `/.well-known/oauth-protected-resource/api/mcp`   | anyone, CORS open | The same, at the path-suffixed URL clients try first             |
+| `POST`   | `/api/oauth/register`                             | anyone, CORS open | RFC 7591 registration (JSON), rate limited                       |
+| `GET`    | `/api/oauth/authorize/request?<authorize params>` | session           | Validates the request; returns what the consent page shows       |
+| `POST`   | `/api/oauth/authorize`                            | session + CSRF    | The decision; returns where to send the browser                  |
+| `POST`   | `/api/oauth/token`                                | client, CORS open | `authorization_code` (PKCE S256) and `refresh_token` (form)      |
+| `POST`   | `/api/oauth/revoke`                               | client, CORS open | RFC 7009; revokes the whole grant the token belongs to           |
+| `GET`    | `/api/oauth/connections`                          | session           | The person's connected apps                                      |
+| `DELETE` | `/api/oauth/connections/:clientId`                | session           | Disconnects one app: its tokens and unused codes for this person |
 
 The session endpoints refuse any request that carries an `Authorization` header, so no API key or access token ever acts
 on them, and they are never CORS open. The wire endpoints never read a cookie.

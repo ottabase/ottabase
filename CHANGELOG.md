@@ -573,6 +573,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   events from anyone, a `verify` hook no longer replaces the secret, and a subscription is confirmed only at Amazon's
   own SNS addresses. **If you use SES, set the secret before you deploy, and point the SNS subscription at
   `/api/email/hooks/ses/<secret>`:** events sent to the address without it are refused, and bounces with them.
+- **Disconnecting an app takes back its unused codes too.** A sign-in the app had not finished yet can no longer be
+  completed afterwards, also when both happen at the same moment. A registered client whose row is deleted can no longer
+  exchange a code or refresh a token.
 - **The audit log shows a member only their own rows in an organization they do not run.** `GET /api/audit/logs` gave a
   caller who passed the admin guard every row of every organization they were an active member of, whatever their role
   there, and everyone passes that guard as the owner of their own workspace. So a plain member of an organization could
