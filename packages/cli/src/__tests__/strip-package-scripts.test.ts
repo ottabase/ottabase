@@ -26,9 +26,13 @@ function realTemplateRoot(): string {
             return !(name.startsWith('.env') && name !== '.env.example');
         },
     });
-    for (const name of fs.readdirSync(path.join(REPO, 'packages'))) {
-        const pkg = path.join(REPO, 'packages', name, 'package.json');
-        if (fs.existsSync(pkg)) fs.copySync(pkg, path.join(root, 'packages', name, 'package.json'));
+    // Pro packages too, where the repo has them: the template may be wired to them.
+    for (const base of ['packages', 'packages/pro']) {
+        if (!fs.existsSync(path.join(REPO, base))) continue;
+        for (const name of fs.readdirSync(path.join(REPO, base))) {
+            const pkg = path.join(REPO, base, name, 'package.json');
+            if (fs.existsSync(pkg)) fs.copySync(pkg, path.join(root, base, name, 'package.json'));
+        }
     }
     return root;
 }
