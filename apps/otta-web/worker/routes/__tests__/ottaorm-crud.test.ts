@@ -137,11 +137,6 @@ function installAuthorizedPostExecution(
 }
 // otta:end ottablog
 
-/** A post anyone may read, as `Post.first` gives it. */
-const publishedPost = (fields: Record<string, unknown>) => ({
-    get: (key: string) => ({ status: 'published', ...fields })[key as 'status'] ?? null,
-});
-
 describe('handleOttaormCrud (posts concurrency)', () => {
     beforeEach(() => {
         vi.clearAllMocks();
@@ -782,6 +777,11 @@ describe('handleOttaormCrud (organization mutation authorization)', () => {
 });
 
 // otta:begin comments
+/** A post anyone may read, as `Post.first` gives it. */
+const publishedPost = (fields: Record<string, unknown>) => ({
+    get: (key: string) => ({ status: 'published', ...fields })[key as 'status'] ?? null,
+});
+
 describe('handleOttaormCrud (comments)', () => {
     function makeCommentStub(data: Record<string, unknown>) {
         return {
@@ -979,6 +979,23 @@ describe('handleOttaormCrud (comments)', () => {
 
             expect((await handleOttaormCrud(lockedContext())).status).toBe(201);
             expect(execute).toHaveBeenCalledOnce();
+        });
+
+        it.each([
+            ['posts:manage', 'org-1', 201],
+            ['org:admin', 'org-1', 201],
+            ['posts:manage', 'org-2', 403],
+            ['org:admin', 'org-2', 403],
+        ])('someone with %s, acting in %s, gets %i on a post of org-1', async (permission, organizationId, status) => {
+            const execute = await setUpLockedCreate(
+                signedInContext({
+                    organizationId,
+                    memberOrganizationIds: ['org-1', 'org-2'],
+                    permissions: [permission],
+                }),
+            );
+            expect((await handleOttaormCrud(lockedContext())).status).toBe(status);
+            expect(execute).toHaveBeenCalledTimes(status === 201 ? 1 : 0);
         });
 
         it("lets the post's author comment without unlocking", async () => {

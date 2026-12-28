@@ -70,6 +70,11 @@ export interface ApiKeys<Env = unknown> {
     issue(env: Env, subject: Subject, input: IssueInput): Promise<IssuedKey>;
     list(env: Env, subject: Subject): Promise<ApiKeyView[]>;
     revoke(env: Env, subject: Subject, id: string): Promise<ApiKeyView | null>;
+    /**
+     * Revoke every live key of one person, in every organization (a password reset). Keys of an organization, which have
+     * no user, stay. Returns how many it revoked.
+     */
+    revokeAllForUser(env: Env, subject: { appId: string; userId: string }): Promise<number>;
     /** Verify a plaintext key. Touches `lastUsedAt` (throttled). Does not check scopes. */
     verify(env: Env, token: string | null | undefined, options?: { scopes?: Scope[] }): Promise<VerifyResult>;
     /** Read the key from `Authorization: Bearer` or `X-Api-Key`, verify it, check scopes. Returns the auth or the 401/403. */

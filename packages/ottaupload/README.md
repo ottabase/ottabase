@@ -63,7 +63,8 @@ export const helpdesk = definePackage<CloudflareEnv>({
 | `members`  | The uploader, everyone in the organization the file belongs to, and platform admins |
 | `owner`    | The uploader, the admins of that organization, and platform admins                  |
 
-- `variants: ['thumb', 'card', 'full']` makes smaller WebP copies, 160, 640 and 1600 pixels wide.
+- `variants: ['thumb', 'card', 'full']` makes smaller WebP copies, 160, 640 and 1600 pixels wide. A copy that comes out
+  no smaller than the original, or that no longer fits the storage limit, is not kept: its address gives the original.
 - `server: true` means only your own code may store it. `POST /api/files` then refuses the purpose.
 - `svg: true` allows SVG, which can carry scripts. Set it only where trusted admins upload.
 
@@ -113,7 +114,7 @@ let the app pass it in.
 ## What happens to an upload
 
 1. **The size and the storage limit are checked first.** A file is not read past its limit. Each organization, or each
-   person outside one, has 1,024 MB. Change that with `FILES_QUOTA_MB`.
+   person outside one, has 1,024 MB. Change that with `FILES_QUOTA_MB`. The copies made from an image count too.
 2. **The real type is read from the bytes.** The name and the browser's label do not count.
 3. **Metadata such as the place a photo was taken is removed.** The picture itself is not touched, and stays the right
    way up. An AVIF is stored as WebP, because its metadata cannot be cut out.

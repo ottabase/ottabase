@@ -259,6 +259,9 @@ export function quotaBytes(mb: unknown, fallbackMb = DEFAULT_QUOTA_MB): number {
 
 type Awaitable<T> = T | Promise<T>;
 
+/** How often a quarantine starts again because a restore finished in the middle of it. */
+const MAX_HIDE_ATTEMPTS = 5;
+
 export interface FilesOptions<Env> {
     /** The app id rows and keys belong to (server configuration, never the request). */
     appId: (env: Env) => string;
@@ -512,6 +515,8 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
             bytes: Uint8Array;
             width: number | null;
             height: number | null;
+            /** Bytes the owner has left once the original is stored; null for no limit. */
+            room: number | null;
         },
         written: string[],
     ): Promise<FileRecord['variants']> {
@@ -519,6 +524,7 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
         // Without a known width there is no telling which variants would be smaller.
         if (!images || !input.purpose.variants?.length || !input.width) return null;
         const out: Partial<Record<FileVariant, FileVariantInfo>> = {};
+        let room = input.room ?? Number.POSITIVE_INFINITY;
         for (const variant of input.purpose.variants) {
             const target = FILE_VARIANT_WIDTHS[variant];
             // A variant as wide as the original or wider would be the original again, re-encoded.
@@ -532,6 +538,9 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                     .transform({ width: target, fit: 'scale-down' })
                     .output({ format: 'image/webp', quality: VARIANT_QUALITY });
                 const bytes = new Uint8Array(await result.response().arrayBuffer());
+                // Not smaller than the original, or more than the owner may still store: the URL falls back to
+                // the original.
+                if (bytes.byteLength >= input.bytes.byteLength || bytes.byteLength > room) continue;
                 // Noted before the put: one that fails may still have stored the object.
                 written.push(key);
                 await bucket.put(key, bytes, {
@@ -544,6 +553,7 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                 });
                 const height = input.height ? Math.round((input.height * target) / input.width) : 0;
                 out[variant] = { key, width: target, height, size: bytes.byteLength };
+                room -= bytes.byteLength;
             } catch (error) {
                 // A variant is an optimisation: without it the URL falls back to the original. The row
                 // will not name it, so whatever its put stored has to go now.
@@ -635,7 +645,8 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
     /**
      * Take a file out of circulation: move its public objects to the private bucket, note the
      * status, purge the URLs. Works from any halfway state, and never deletes a public object
-     * before its private copy is there. Null when the file was deleted meanwhile.
+     * before its private copy is there. Null when the file was deleted meanwhile, 409 when restores keep
+     * coming in between.
      */
     async function hide(env: Env, record: FileRecord, origin?: string): Promise<QuarantineResult | null> {
         if (record.audience !== 'public') {
@@ -654,14 +665,23 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
         let purged: Pick<QuarantineResult, 'purge' | 'urls'>;
         try {
             await clearPublic();
-            updated = await setStatus(env, record, 'quarantined');
-            if (updated) {
+            for (let attempt = 1; ; attempt += 1) {
+                updated = await setStatus(env, record, 'quarantined');
+                if (!updated) break;
                 // Once more: a restore at the same moment may have copied the file out before it saw this.
                 await clearPublic();
-                // Deleted while it was cleared: the private copies belong to no file.
-                if (!(await options.store.get(record.id))) {
+                const current = await options.store.get(record.id);
+                if (!current) {
+                    // Deleted while it was cleared: the private copies belong to no file.
                     updated = null;
                     await deleteObjects(env, { ...record, status: 'quarantined' });
+                    break;
+                }
+                if (current.status === 'quarantined') break;
+                // A whole restore fitted in between, and its public copies went with the clear: the row must
+                // not say `ready`. Both steps again, because another restore can do the same.
+                if (attempt === MAX_HIDE_ATTEMPTS) {
+                    throw new FilesError(409, 'RESTORED', 'The file was restored while it was being quarantined');
                 }
             }
         } finally {
@@ -714,6 +734,8 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
 
             if (REENCODED_TYPES.has(mime)) {
                 bytes = await reencode(env, bytes, purpose);
+                // What is stored counts, and a re-encoded image can be larger than the one that was sent.
+                if (limit !== null && used + bytes.byteLength > limit) throw overQuota();
                 mime = 'image/webp';
                 ext = 'webp';
             }
@@ -743,7 +765,19 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                     },
                 });
                 const variants = RASTER_IMAGE_TYPES.has(mime)
-                    ? await renderVariants(env, bucket, { key, purpose, bytes, width, height }, written)
+                    ? await renderVariants(
+                          env,
+                          bucket,
+                          {
+                              key,
+                              purpose,
+                              bytes,
+                              width,
+                              height,
+                              room: limit === null ? null : limit - used - bytes.byteLength,
+                          },
+                          written,
+                      )
                     : null;
                 const now = Date.now();
                 const record: FileRecord = {

@@ -67,7 +67,7 @@ const png = (width = 64, height = 48) =>
         pngChunk('tEXt', bytes(`Author${NUL}Jane`)),
         pngChunk('eXIf', bytes('MM', [0, 0x2a])),
         pngChunk('iTXt', bytes(`XML:com.adobe.xmp${NUL}`)),
-        pngChunk('IDAT', bytes([1, 2, 3])),
+        pngChunk('IDAT', new Uint8Array(200)), // larger than webp(), so its variants are kept
         pngChunk('IEND', new Uint8Array()),
     );
 
@@ -469,6 +469,16 @@ describe('createFiles().put', () => {
         expect(small.variants).toBeNull();
         expect(small.thumbnailUrl).toBe(small.url);
         expect(small.srcSet).toBeNull();
+    });
+
+    it('counts what a re-encoded image became, not what was sent', async () => {
+        const avif = bytes(u32be(24), 'ftypavif', u32be(0), 'mif1avif');
+        const { files, pub } = setup({ images: true, quota: avif.byteLength + 1 });
+        await expect(files.put({}, { purpose: 'media', owner: alice, file: avif })).rejects.toMatchObject({
+            status: 413,
+            code: 'QUOTA_EXCEEDED',
+        });
+        expect(pub.objects.size).toBe(0);
     });
 
     it('re-encodes AVIF (whose metadata code cannot strip) to WebP through the binding, and stores only that', async () => {
@@ -1194,6 +1204,63 @@ describe('a restore that fails', () => {
         };
         expect(await files.quarantine({}, view.id)).toBeNull();
         expect([...pub.objects.keys(), ...priv.objects.keys()]).toEqual([]);
+    });
+
+    it('stays quarantined when a restore finishes between its status and its second clear', async () => {
+        const world = await quarantined();
+        const { files, store, view } = world;
+        await files.restore({}, view.id);
+        const update = store.update;
+        store.update = async (id, fields) => {
+            const saved = await update(id, fields);
+            if (fields.status === 'quarantined') {
+                store.update = update;
+                await files.restore({}, id);
+            }
+            return saved;
+        };
+        expect((await files.quarantine({}, view.id))!.file.status).toBe('quarantined');
+        expectHidden(world);
+    });
+
+    it('stays quarantined when a second restore finishes just before the status is written again', async () => {
+        const world = await quarantined();
+        const { files, store, view } = world;
+        await files.restore({}, view.id);
+        const update = store.update;
+        let restores = 0;
+        store.update = async (id, fields) => {
+            // The first right after the status, the second right before it is written again.
+            if (fields.status === 'quarantined' && restores === 1) {
+                restores = 2;
+                await files.restore({}, id);
+            }
+            const saved = await update(id, fields);
+            if (fields.status === 'quarantined' && restores === 0) {
+                restores = 1;
+                await files.restore({}, id);
+            }
+            return saved;
+        };
+        expect((await files.quarantine({}, view.id))!.file.status).toBe('quarantined');
+        expect(restores).toBe(2);
+        expectHidden(world);
+    });
+
+    it('gives up with 409 when a restore lands every time', async () => {
+        const world = await quarantined();
+        const { files, store, view } = world;
+        await files.restore({}, view.id);
+        const update = store.update;
+        store.update = async (id, fields) => {
+            const saved = await update(id, fields);
+            if (fields.status === 'quarantined') await files.restore({}, id);
+            return saved;
+        };
+        await expect(files.quarantine({}, view.id)).rejects.toMatchObject({ status: 409, code: 'RESTORED' });
+        store.update = update;
+        expect((await files.quarantine({}, view.id))!.file.status).toBe('quarantined');
+        expectHidden(world);
     });
 
     it('purges what an overlapping restore made public for a moment', async () => {

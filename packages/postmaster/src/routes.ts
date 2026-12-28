@@ -26,12 +26,12 @@ export interface PostmasterRouterOptions<Env> extends PostmasterHooks<Env> {
     /** Resend webhook signing secret (`whsec_…`). Without it the Resend route is not mounted. */
     resend?: { webhookSecret: (env: Env) => string | undefined };
     /**
-     * SES via SNS. `pathSecret` is the last part of the address SNS is told, `verify` checks the SNS signature (the
-     * host fetches SNS's certificate). One of them has to answer: with neither, the route says 503, because anybody
-     * could report any address as dead.
+     * SES via SNS. `pathSecret` is the last part of the address SNS is told; without it the route says 503, because
+     * anybody could report any address as dead. `verify` checks the SNS signature as well (the host fetches SNS's
+     * certificate). It does not replace the secret: a good signature says Amazon sent it, not that the topic is yours.
      */
     ses?: {
-        pathSecret?: (env: Env) => string | undefined;
+        pathSecret: (env: Env) => string | undefined;
         verify?: (body: unknown, request: Request) => Awaitable<boolean>;
     };
     /** Confirm an SNS subscription by visiting its URL. Default `fetch`. */
@@ -75,7 +75,13 @@ export function createProviderEventRecorder<Env>(
 function isSnsAddress(address: string): boolean {
     try {
         const url = new URL(address);
-        return url.protocol === 'https:' && /^sns\.[a-z0-9-]+\.amazonaws\.com(\.cn)?$/.test(url.host);
+        return (
+            url.protocol === 'https:' &&
+            !url.username &&
+            !url.password &&
+            // A region, so that a storage bucket named `sns` does not pass
+            /^sns\.[a-z]{2}(-[a-z]+)+-\d+\.amazonaws\.com(\.cn)?$/.test(url.host)
+        );
     } catch {
         return false;
     }
@@ -118,11 +124,11 @@ export function createPostmasterRouter<Env>(options: PostmasterRouterOptions<Env
 
     if (options.ses) {
         const handleSes = async (c: { req: Request; env: Env; params: Record<string, string> }) => {
-            const expected = options.ses!.pathSecret?.(c.env);
-            if (!expected && !options.ses!.verify) {
+            const expected = options.ses!.pathSecret(c.env);
+            if (!expected) {
                 return errorResponse('SES webhooks are not configured', 503, { code: 'NOT_CONFIGURED' });
             }
-            if (expected && !timingSafeEqual(c.params.secret ?? '', expected)) {
+            if (!timingSafeEqual(c.params.secret ?? '', expected)) {
                 return errorResponse('Not found', 404, { code: 'NOT_FOUND' });
             }
             let payload: unknown;
@@ -139,7 +145,7 @@ export function createPostmasterRouter<Env>(options: PostmasterRouterOptions<Env
                 if (!isSnsAddress(parsed.subscribeUrl)) {
                     return errorResponse('Not an SNS confirmation address', 400, { code: 'VALIDATION_ERROR' });
                 }
-                await doFetch(parsed.subscribeUrl);
+                await doFetch(parsed.subscribeUrl, { redirect: 'manual' });
                 return jsonResponse({ data: { subscribed: parsed.topicArn } });
             }
             if (parsed.kind === 'ignore') return jsonResponse({ data: { ignored: parsed.reason } });

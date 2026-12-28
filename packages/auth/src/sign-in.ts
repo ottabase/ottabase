@@ -22,6 +22,7 @@
 
 import { Authenticator, type User } from '@ottabase/ottaorm/models';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
+import { createdBeforeAccessEnd } from './access-ended';
 import { bootstrapFirstUser } from './bootstrap';
 import { clearCookie, parseCookies, serializeCookie } from './cookies';
 import { ensureOrmConnection, jsonResponse, resolveFrontendUrl } from './http';
@@ -161,6 +162,8 @@ export interface PendingSecondFactor {
     jti: string;
     /** How the first factor was given; the session the challenge issues keeps it. */
     signInMethod: SignInMethod;
+    /** When the first factor was given, epoch ms. */
+    createdMs: number;
     /** When the pending cookie expires, epoch ms. */
     expiresAt: number;
 }
@@ -170,11 +173,12 @@ export async function pendingSecondFactorCookie(
     signInMethod: SignInMethod,
     env: AuthEnv,
     request: Request,
+    since = Date.now(),
 ): Promise<string> {
     const token = await signJwt(
-        // `cms`: when the password step passed, in milliseconds like a session's, so a revoke-all that
+        // `cms`: when the first step began, in milliseconds like a session's, so a revoke-all that
         // follows (a password reset or change) ends this pending sign-in too. `iat` is whole seconds.
-        { sub: userId, jti: crypto.randomUUID(), purpose: PENDING_PURPOSE, method: signInMethod, cms: Date.now() },
+        { sub: userId, jti: crypto.randomUUID(), purpose: PENDING_PURPOSE, method: signInMethod, cms: since },
         resolveAuthSecret(env),
         { expiresInSeconds: PENDING_MAX_AGE_SECONDS },
     );
@@ -209,11 +213,15 @@ export async function readPendingSecondFactor(request: Request, env: AuthEnv): P
         }
         // A password reset or change revokes everything the old password had earned, and this is
         // part of it. Checked here, before any code is tried, so a refused recovery code is not spent.
-        if (await createdBeforeRevocation(payload.sub, Number(payload.cms), env)) return null;
+        const createdMs = Number(payload.cms);
+        if (await createdBeforeRevocation(payload.sub, createdMs, env)) return null;
+        // The same moment in D1: KV can take a minute to bring the revocation here (access-ended.ts).
+        if (await createdBeforeAccessEnd(payload.sub, createdMs, env)) return null;
         return {
             userId: payload.sub,
             jti: payload.jti,
             signInMethod: typeof payload.method === 'string' ? payload.method : 'password',
+            createdMs,
             expiresAt: (Number(payload.exp) || 0) * 1000,
         };
     } catch {
@@ -275,7 +283,8 @@ export function jsonForOutcome(outcome: SignInOutcome, extraCookies: string[] = 
 /**
  * The tail of every interactive sign-in. A passkey signs straight in; any other method signs in
  * when the account has no second factor, and otherwise gets the pending cookie. The session reads
- * the flag again when it is created, so a factor reset in between shows on it.
+ * the flag again when it is created, so a factor reset in between shows on it. `since` is when the
+ * first step began, for a pending sign-in to carry (default: now).
  */
 export async function signInOrChallenge(
     user: AuthorizedUser,
@@ -283,11 +292,15 @@ export async function signInOrChallenge(
     request: Request,
     options: CreateAuthConfigOptions,
     method: SignInMethod,
+    since?: number,
 ): Promise<SignInOutcome> {
     ensureOrmConnection(env);
     // A passkey is a second factor itself, so a passkey sign-in is never challenged.
     if (method !== 'passkey' && (await Authenticator.hasTwoFactor(user.id))) {
-        return { kind: 'second-factor', cookie: await pendingSecondFactorCookie(user.id, method, env, request) };
+        return {
+            kind: 'second-factor',
+            cookie: await pendingSecondFactorCookie(user.id, method, env, request, since),
+        };
     }
     try {
         const completed = await completeSignIn(user, env, request, options, { signInMethod: method });

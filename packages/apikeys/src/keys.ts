@@ -124,6 +124,12 @@ export function createApiKeys<Env = unknown>(options: ApiKeysOptions<Env> = {}):
             return ((await ApiKey.first({ id })) as ApiKey).toView();
         },
 
+        async revokeAllForUser(_env, { appId, userId }) {
+            // '' is how an organization's own key is stored
+            if (!appId || !userId) return 0;
+            return ApiKey.revokeForUser(appId, userId, now());
+        },
+
         async verify(_env, token, verifyOptions = {}) {
             if (!token) return { ok: false, reason: 'MISSING' };
             if (!tokenShape.test(token)) return { ok: false, reason: 'MALFORMED' };

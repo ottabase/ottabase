@@ -112,11 +112,33 @@ export class QueryBindingLimitError extends Error {
     }
 }
 
-/** A filter names a field the table does not have: refused, because leaving it out would widen the answer. */
-export class UnknownFieldError extends Error {
+/** A filter that cannot be read as written: refused, because leaving a part of it out would widen the answer. */
+export class InvalidFilterError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'InvalidFilterError';
+    }
+}
+
+/** A filter names a field the table does not have. */
+export class UnknownFieldError extends InvalidFilterError {
     constructor(field: string, entity: string) {
         super(`Cannot filter ${entity} by "${field.slice(0, 64)}": it has no such field`);
         this.name = 'UnknownFieldError';
+    }
+}
+
+const unknownOperator = (operator: string, field: string) =>
+    new InvalidFilterError(`Unknown operator "${operator.slice(0, 64)}" in the filter on "${field}"`);
+
+/** A `where` is a plain object: a list, a text or a number would filter nothing. */
+export function isWhereObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function assertWhereList(key: string, value: unknown): asserts value is Record<string, unknown>[] {
+    if (!Array.isArray(value) || !value.every(isWhereObject)) {
+        throw new InvalidFilterError(`${key} must be an array of where objects`);
     }
 }
 
@@ -237,9 +259,9 @@ export class BaseModel extends AbstractBaseModel {
      * Whether a column exists on this model's table, addressed by its model
      * property name (e.g. "organizationId", not the DB column "organization_id").
      *
-     * The RLS layer uses this to FAIL CLOSED: `buildWhereConditions` silently
-     * drops `where` keys that aren't real columns, so an RLS filter referencing a
-     * mistyped/missing column would otherwise evaporate and run an unfiltered query.
+     * `buildWhereConditions` refuses a `where` key this says no to. The RLS layer asks
+     * it first, so that a policy with a mistyped column fails with its own error.
+     * Own columns only: a table also inherits names such as `constructor`.
      */
     static hasColumn(field: string): boolean {
         const table = this.table as any;
@@ -449,7 +471,7 @@ export class BaseModel extends AbstractBaseModel {
         let count = 0;
         for (const [key, rawValue] of Object.entries(value as Record<string, unknown>)) {
             if (key === '$and' || key === '$or') {
-                if (!Array.isArray(rawValue)) throw new TypeError(`${key} must be an array of where objects`);
+                assertWhereList(key, rawValue);
                 count += rawValue.reduce<number>((total, child) => total + this.countFilterBindings(child), 0);
                 continue;
             }
@@ -464,7 +486,7 @@ export class BaseModel extends AbstractBaseModel {
                 let recognized = false;
                 for (const [operator, operand] of Object.entries(rawValue as Record<string, unknown>)) {
                     if (operator === '$in' || operator === '$nin') {
-                        if (!Array.isArray(operand)) throw new TypeError(`${operator} must be an array`);
+                        if (!Array.isArray(operand)) throw new InvalidFilterError(`${operator} must be an array`);
                         count += new Set(operand).size;
                         recognized = true;
                     } else if (['$eq', '$ne', '$gt', '$gte', '$lt', '$lte'].includes(operator)) {
@@ -496,7 +518,7 @@ export class BaseModel extends AbstractBaseModel {
 
         for (const [key, rawValue] of Object.entries(value as Record<string, unknown>)) {
             if (key === '$and' || key === '$or') {
-                if (!Array.isArray(rawValue)) throw new TypeError(`${key} must be an array of where objects`);
+                assertWhereList(key, rawValue);
                 rawValue.forEach((child, index) => this.collectFilterLists(child, [...path, key, index], locations));
                 continue;
             }
@@ -510,7 +532,7 @@ export class BaseModel extends AbstractBaseModel {
 
             if (rawValue && typeof rawValue === 'object' && '$in' in rawValue) {
                 const operand = (rawValue as Record<string, unknown>).$in;
-                if (!Array.isArray(operand)) throw new TypeError('$in must be an array');
+                if (!Array.isArray(operand)) throw new InvalidFilterError('$in must be an array');
                 if (operand.length > 0) {
                     locations.push({ path: [...path, key, '$in'], values: [...new Set(operand)] });
                 }
@@ -991,11 +1013,8 @@ export class BaseModel extends AbstractBaseModel {
     ): Promise<boolean> {
         const db = this.getDriver(options?.driver).getDb();
         const table = this.getTable();
+        if (!this.hasColumn(field)) throw new UnknownFieldError(field, this.entity);
         const column = (table as any)[field];
-
-        if (!column) {
-            throw new Error(`Field '${field}' not found on model ${this.entity}`);
-        }
 
         const conditions: any[] = [eq(column, value)];
 
@@ -1040,7 +1059,7 @@ export class BaseModel extends AbstractBaseModel {
 
         for (const [key, rawValue] of Object.entries(value as Record<string, unknown>)) {
             if (key === '$and' || key === '$or') {
-                if (!Array.isArray(rawValue)) throw new TypeError(`${key} must be an array of where objects`);
+                assertWhereList(key, rawValue);
                 const children = rawValue
                     .map((child) => this.buildWhereExpression(child))
                     .filter((child): child is any => Boolean(child));
@@ -1054,7 +1073,8 @@ export class BaseModel extends AbstractBaseModel {
                     conditions.push(sql`0 = 1`);
                 }
                 continue;
-            } // Own columns only: a table also inherits names such as `constructor`
+            }
+
             const column = this.hasColumn(key) ? (table as any)[key] : undefined;
             // Skipping it would drop the filter and answer with every row
             if (!column) throw new UnknownFieldError(key, this.entity);
@@ -1076,6 +1096,7 @@ export class BaseModel extends AbstractBaseModel {
             if (rawValue && typeof rawValue === 'object') {
                 const operators = rawValue as Record<string, unknown>;
                 let recognizedOperator = false;
+                let plainKey: string | undefined;
                 for (const [operator, operand] of Object.entries(operators)) {
                     switch (operator) {
                         case '$eq':
@@ -1104,7 +1125,7 @@ export class BaseModel extends AbstractBaseModel {
                             break;
                         case '$in':
                             recognizedOperator = true;
-                            if (!Array.isArray(operand)) throw new TypeError('$in must be an array');
+                            if (!Array.isArray(operand)) throw new InvalidFilterError('$in must be an array');
                             conditions.push(operand.length > 0 ? inArray(column, operand) : sql`0 = 1`);
                             break;
                         case '$nin':
@@ -1112,7 +1133,7 @@ export class BaseModel extends AbstractBaseModel {
                             // Large lists are never split across statements (the chunks could not be
                             // recombined), so the binding planner refuses them instead.
                             recognizedOperator = true;
-                            if (!Array.isArray(operand)) throw new TypeError('$nin must be an array');
+                            if (!Array.isArray(operand)) throw new InvalidFilterError('$nin must be an array');
                             if (operand.length > 0) conditions.push(notInArray(column, operand));
                             break;
                         case '$null':
@@ -1126,13 +1147,18 @@ export class BaseModel extends AbstractBaseModel {
                             conditions.push(likeCondition(column, operator, operand));
                             break;
                         default:
-                            // Unknown object keys are not operators; retain
-                            // the old equality fallback below.
+                            // A plain object is a value to compare with (below). A `$` name is an
+                            // operator: a misspelled one must not quietly loosen the filter.
+                            if (operator.startsWith('$')) throw unknownOperator(operator, key);
+                            plainKey ??= operator;
                             break;
                     }
                 }
 
-                if (recognizedOperator) continue;
+                if (recognizedOperator) {
+                    if (plainKey !== undefined) throw unknownOperator(plainKey, key);
+                    continue;
+                }
             }
 
             conditions.push(eq(column, rawValue));

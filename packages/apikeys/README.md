@@ -73,6 +73,9 @@ and such a key has no `userId`.
 
 From code, `apiKeys` has `issue`, `list`, `revoke` and `verify` as well.
 
+`apiKeys.revokeAllForUser(env, { appId, userId })` revokes every key of one person, in every organization. Call it on a
+password reset: whoever knew the old password may have made a key. An organization's keys have no user and stay.
+
 ## Reference
 
 ### Entry points

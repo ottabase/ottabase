@@ -28,11 +28,11 @@ describe('mediaFileStore.usedBytes', () => {
     afterEach(() => vi.restoreAllMocks());
 
     it('sums the organization, or the user outside any organization', async () => {
-        const sums = vi.spyOn(Media, 'sums').mockResolvedValue({ fileSize: 42 });
+        const stored = vi.spyOn(Media, 'storedBytes').mockResolvedValue(42);
         expect(await mediaFileStore.usedBytes({ appId: 'app', userId: 'u1', organizationId: 'o1' })).toBe(42);
-        expect(sums).toHaveBeenLastCalledWith(['fileSize'], { appId: 'app', organizationId: 'o1' });
+        expect(stored).toHaveBeenLastCalledWith({ appId: 'app', organizationId: 'o1' });
         await mediaFileStore.usedBytes({ appId: 'app', userId: 'u1', organizationId: null });
-        expect(sums).toHaveBeenLastCalledWith(['fileSize'], { appId: 'app', organizationId: null, userId: 'u1' });
+        expect(stored).toHaveBeenLastCalledWith({ appId: 'app', organizationId: null, userId: 'u1' });
     });
 });
 

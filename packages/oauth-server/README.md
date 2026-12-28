@@ -89,7 +89,8 @@ Follow `data.redirectTo`.
 
 ### Options of `createOAuthServer`
 
-`appId`, `resolveSession` and `verifyConsent` are required. The composition has all three. The rest:
+`appId`, `resolveSession` and `verifyConsent` are required. The composition has all three. Consent asks `resolveSession`
+twice, before and after the code is stored. The rest:
 
 | Option                                         | Meaning                                                              | Default                    |
 | ---------------------------------------------- | -------------------------------------------------------------------- | -------------------------- |
@@ -126,20 +127,36 @@ For clients. Open to every origin, and they never read a cookie:
 
 For the signed-in person. A request with an `Authorization` header is refused, so an agent cannot act here:
 
-| Route                                     | Does                        |
-| ----------------------------------------- | --------------------------- |
-| `GET /api/oauth/authorize/request`        | What the consent page shows |
-| `POST /api/oauth/authorize`               | The decision                |
-| `GET /api/oauth/connections`              | Their connected apps        |
-| `DELETE /api/oauth/connections/:clientId` | Disconnects one             |
+| Route                                     | Does                                             |
+| ----------------------------------------- | ------------------------------------------------ |
+| `GET /api/oauth/authorize/request`        | What the consent page shows                      |
+| `POST /api/oauth/authorize`               | The decision                                     |
+| `GET /api/oauth/connections`              | Their connected apps                             |
+| `DELETE /api/oauth/connections/:clientId` | Disconnects one: its tokens and its unused codes |
 
 ### Scheduled tasks
 
 `oauth-server:prune`, daily at 03:23, deletes codes and tokens that ended more than a day ago.
 
+### A new password
+
+```typescript
+await oauthServer.revokeAllForUser(env, userId, 'password-reset'); // or 'password-change'
+```
+
+Call it wherever your app sets a new password for someone. Whoever knew the old one may have connected an app. Every
+token the person granted stops working, their unused codes no longer exchange, and `onEvent` hears of each app once. It
+throws when the database does, so say so to the person instead of reporting success.
+
+A consent under way at that moment gets no code if `resolveSession` already answers null for the old session. A sign-out
+that takes time to reach every location is not enough for that: use `markAccessEnded` and `sessionPredatesAccessEnd` of
+`@ottabase/auth/backend`.
+
 ## Limits
 
 - Using a refresh token or a code twice ends the whole connection. Somebody may have a copy.
+- A registered client whose row is deleted can no longer exchange a code or refresh a token. Access tokens it holds work
+  until they end.
 - While the app is in read-only mode, nobody can connect, refresh, revoke or disconnect. Tokens that exist work until
   they end.
 - Every client is public. There are no client secrets, no OpenID Connect, no JWT access tokens, no device flow and no

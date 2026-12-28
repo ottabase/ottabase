@@ -507,6 +507,22 @@ describe('RLS fails closed on misconfigured policy columns', () => {
         expect(prev).toBe('/api/ottaorm/scoped?where=%7B%22id%22%3A%22a%22%7D&page=1&per_page=15');
     });
 
+    it.each([
+        ['a number', { where: 5 }],
+        ['true', { where: true }],
+        ['a list', { where: [{ name: 'a' }] }],
+        ['a text', { where: 'name' }],
+        ['a field without a value', { field: 'name' }],
+    ])('GET refuses %s as a filter before the policy is merged over it', async (_what, query) => {
+        const handleCrudSpy = vi.spyOn(crud, 'handleCrud');
+        const result = await executeSecureCrudRequest(
+            { method: 'GET', model: 'posts', query: query as never },
+            { organizationId: 'org-1', memberOrganizationIds: ['org-1'] },
+        );
+        expect(result).toMatchObject({ success: false, status: 400, code: 'INVALID_QUERY' });
+        expect(handleCrudSpy).not.toHaveBeenCalled();
+    });
+
     it('GET refuses a filter on a field that is not there', async () => {
         registerModel(ScopedModel);
         globalRLS.register({ model: 'scoped', policy: RLSPolicies.TenantScoped(false) });

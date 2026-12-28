@@ -1,4 +1,5 @@
 import { BaseModel, type ModelFields, type PackageType } from '@ottabase/ottaorm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { apiKeysTable } from '../schema';
 import type { ApiKeyView } from '../types';
 
@@ -46,6 +47,18 @@ export class ApiKey extends BaseModel {
         revokedAt: { type: 'date', editable: false, uiConfig: { label: 'Revoked' } },
         createdAt: { type: 'date', editable: false, uiConfig: { label: 'Created' } },
     };
+
+    /** Revoke every live key of one person in one statement. Returns how many rows it changed. */
+    static async revokeForUser(appId: string, userId: string, at: number): Promise<number> {
+        const table = apiKeysTable;
+        const changed = await this.getDriver()
+            .getDb()
+            .update(table)
+            .set({ revokedAt: at })
+            .where(and(eq(table.appId, appId), eq(table.userId, userId), isNull(table.revokedAt)))
+            .returning({ id: table.id });
+        return changed.length;
+    }
 
     private static ms(value: unknown): number | null {
         if (value === null || value === undefined) return null;

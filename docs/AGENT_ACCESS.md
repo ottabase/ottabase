@@ -80,6 +80,10 @@ something else and is refused. So is a key that belongs to an organization inste
 ## Take access away
 
 - The person removes a key under **Agent access**, or an app under **Connected apps**. It counts from the next call.
+  Removing an app also takes back any code it has not used yet.
+- A password reset disconnects every app and revokes the person's own keys, in every organization. A password change
+  disconnects the apps and keeps the keys. Signing out the other sessions ends sessions only. An organization's keys are
+  never touched by one person's password.
 - When you remove someone from the organization, their agent stops too.
 - If the organization requires a second factor, an agent is refused until its person has one.
 - Read-only mode lets agents read and refuses changes. Nobody can connect a new app while it is on, and apps that are

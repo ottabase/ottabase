@@ -625,6 +625,8 @@ describe('what must keep working', () => {
 
 describe('comments on a post that is not open to everyone', () => {
     const posts: Record<string, { id: string; comment: string }> = {};
+    const unlock = (id: string) =>
+        signUnlockToken(String(env.AUTH_SECRET), { postId: id, appId, organizationId: null });
     const list = (reader: Reader, id: string, headers: Record<string, string> = {}) =>
         call(
             reader,
@@ -638,6 +640,7 @@ describe('comments on a post that is not open to everyone', () => {
             archived: { status: 'archived' },
             scheduled: { status: 'scheduled', publishAt: Date.now() + 86_400_000 },
             locked: { status: 'published', isProtected: true, passwordHash: 'x'.repeat(32) },
+            lockedToo: { status: 'published', isProtected: true, passwordHash: 'y'.repeat(32) },
         };
         for (const [name, fields] of Object.entries(cases)) {
             const post = await Post.create({
@@ -680,14 +683,70 @@ describe('comments on a post that is not open to everyone', () => {
         expect(refused.body.code).toBe('POST_LOCKED');
         expect(refused.text).not.toContain('SECRET');
 
-        const { token } = await signUnlockToken(String(env.AUTH_SECRET), {
-            postId: posts.locked.id,
-            appId,
-            organizationId: null,
-        });
+        const { token } = await unlock(posts.locked.id);
         expect((await list('kim', posts.locked.id, { 'x-post-unlock': token })).text).toContain('SECRET');
         // The proof is for this post only
+        expect((await list('kim', posts.lockedToo.id, { 'x-post-unlock': token })).status).toBe(403);
+    });
+
+    it('locked: one comment by its id is not found until the post is unlocked, to read, edit or react', async () => {
+        const path = `/api/ottaorm/comments/${posts.locked.comment}`;
+        const { token } = await unlock(posts.locked.id);
+        for (const init of [
+            {},
+            { method: 'PATCH', body: { _reaction: '👍' } },
+            { method: 'PUT', body: { body: 'x' } },
+        ]) {
+            const refused = await call('kim', path, init);
+            expect(refused.status).toBe(404);
+            expect(refused.text).not.toContain('SECRET');
+        }
+        expect(await reactedBy(posts.locked.comment, 'kim')).toBe(false);
+        expect((await call('kim', path, { headers: { 'x-post-unlock': token } })).text).toContain('SECRET');
+    });
+
+    it('locked: a server without a signing secret lets nobody in by token', async () => {
+        const { token } = await unlock(posts.locked.id);
+        const secret = env.AUTH_SECRET;
+        env.AUTH_SECRET = '' as never;
+        try {
+            expect((await list('anon', posts.locked.id, { 'x-post-unlock': token })).status).toBe(403);
+        } finally {
+            env.AUTH_SECRET = secret;
+        }
+    });
+
+    it('draft: a password token opens nothing, not even one made for the draft itself', async () => {
+        const { token } = await unlock(posts.draft.id);
         expect((await list('kim', posts.draft.id, { 'x-post-unlock': token })).status).toBe(404);
+    });
+
+    it('draft: strangers cannot comment on it, or react to or edit a comment there', async () => {
+        const target = { targetType: 'post', targetId: posts.draft.id };
+        const added = await call('kim', '/api/ottaorm/comments', { method: 'POST', body: { ...target, body: 'hi' } });
+        expect(added.status).toBe(404);
+        const path = `/api/ottaorm/comments/${posts.draft.comment}`;
+        for (const body of [{ _reaction: '👍' }, { body: 'kim was here' }]) {
+            expect((await call('kim', path, { method: 'PATCH', body })).status).toBe(404);
+        }
+        expect(await reactedBy(posts.draft.comment, 'kim')).toBe(false);
+        expect(await storedBody(posts.draft.comment)).toBe('SECRET on draft');
+    });
+
+    it("draft: a guest's comment does not count as the comment of whoever is signed out", async () => {
+        const guest = await Comment.create({
+            targetType: 'post',
+            targetId: posts.draft.id,
+            organizationId: null,
+            appId,
+            body: 'SECRET from a guest',
+            authorName: 'Gail',
+        } as never);
+        guest.set('status', 'active');
+        await guest.save();
+        const read = await call('anon', `/api/ottaorm/comments/${String(guest.get('id'))}`);
+        expect(read.status).toBe(404);
+        expect(read.text).not.toContain('SECRET');
     });
 
     it('leaves people their own comment, wherever it is', async () => {

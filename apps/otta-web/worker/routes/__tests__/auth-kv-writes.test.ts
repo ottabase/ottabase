@@ -435,7 +435,7 @@ describe('when KV refuses writes', { timeout: 30_000 }, () => {
         expect(res.status).toBe(500);
         expect(res.body).toMatchObject({
             code: 'REVOCATION_FAILED',
-            error: 'Your password was changed, but devices that were already signed in could not be signed out. Please change it again later to sign them out.',
+            error: 'Your password was changed, but devices that were already signed in could not be signed out. Please change your password again later to finish this.',
         });
         kv.writesLeft = Number.POSITIVE_INFINITY;
         expect((await signIn(email, 'N3w!Passw0rd')).status).toBe(200);
@@ -459,10 +459,35 @@ describe('when KV refuses writes', { timeout: 30_000 }, () => {
         expect(res.status).toBe(500);
         expect(res.body).toMatchObject({
             code: 'REVOCATION_FAILED',
-            error: 'Your password was reset, but devices that were already signed in could not be signed out. Please ask for a new reset link later to sign them out.',
+            error: 'Your password was reset, but devices that were already signed in could not be signed out. Please ask for a new reset link later to finish this.',
         });
         kv.writesLeft = Number.POSITIVE_INFINITY;
         expect((await signIn(email, 'N3w!Passw0rd')).status).toBe(200);
+    });
+});
+
+describe('the verify link', { timeout: 30_000 }, () => {
+    it('stores the time of the first verification, and the password still signs in', async () => {
+        const email = 'verify@acme.test';
+        await register(email);
+        const link = async (token: string) => {
+            await VerificationToken.create({
+                identifier: `verify:${email}`,
+                token: await hashToken(token),
+                expires: Date.now() + 60_000,
+            });
+            return call(`/api/auth/verify-email?token=${token}&email=${encodeURIComponent(email)}`);
+        };
+        const time = async () => new Date((await User.first({ email }))!.get('emailVerified') as never).getTime();
+
+        expect((await User.first({ email }))!.get('emailVerified')).toBeFalsy();
+        const started = Date.now();
+        expect((await link('first')).status).toBe(200);
+        const first = await time();
+        expect(first).toBeGreaterThanOrEqual(started);
+        expect((await link('second')).status).toBe(200);
+        expect(await time()).toBe(first);
+        expect((await signIn(email, PASSWORD)).status).toBe(200);
     });
 });
 

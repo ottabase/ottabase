@@ -251,7 +251,9 @@ await Project.where({
 | `$contains`, `$startsWith`, `$endsWith`    | Text match. `%` and `_` are taken literally |
 | `$and`, `$or`                              | Groups of where objects                     |
 
-A key that is not a column of the table throws an `UnknownFieldError`, and the API answers it with 400 `INVALID_QUERY`.
+A key that is not a column of the table throws an `UnknownFieldError`. A misspelled operator, or a `where` that is not
+an object, throws an `InvalidFilterError`. The API answers both with 400 `INVALID_QUERY`, and a `field` without a
+`value` too.
 
 ### Build a query step by step
 

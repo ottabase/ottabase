@@ -100,9 +100,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   route; it now reads `packages.jobs()`, so events, scheduled tasks and jobs of installed packages are there too. A
   package says it beside the handler: `queue: { 'shop:send-receipt': { description, handler } }`. A handler alone still
   works. An older `@ottabase/kernel` cannot run a job that is described like this.
-- **Security: the Amazon SES webhook needs its secret.** Without `EMAIL_SES_WEBHOOK_SECRET`, `POST /api/email/hooks/ses`
-  accepted anybody: it could mark any address as dead and make the Worker open any address. It now answers 503, and a
-  subscription is confirmed on Amazon's own hosts only.
 - **An unsubscribe link asks first.** Opening it unsubscribed at once, so a mail filter did too. It now shows a page
   with a button; one-click unsubscribe in mail apps works as before. Whoever left by a link can take it back on the same
   page (`onResubscribe`, event `email.resubscribed`); an address that bounced, complained or was taken off by somebody
@@ -110,15 +107,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Privacy: a referrer no longer sees who signed up.** `GET /api/referrals/tracking` and `GET /api/referrals/user`
   answered with the other person's IP address, browser, country and account id. The first now holds the name in the
   link, the state and the two dates, the second only totals.
-- **Comments follow the post they are on.** Anyone with a post's id could read the comments of a draft, scheduled,
-  archived or password-protected post. An unpublished post now answers 404, a locked one 403 `POST_LOCKED` until
-  `X-Post-Unlock` proves it was opened. Model list hooks take `headers` for this.
 - **Layouts**: `sidebarCollapsible` and `sidebarPosition` are gone from `LayoutConfig` (nothing read them), and the
   small header follows `headerSticky` like the large one.
 - **Scheduled posts publish themselves.** `createOttablogPackage` brings the task `ottablog:publish-scheduled` (every
   minute); nothing ran it before. An app that is already set up needs `POST /api/ottaorm/init` once.
-- **A filter on a field that does not exist is refused** (400 `INVALID_QUERY`, `UnknownFieldError` in code). It was
-  skipped, so a typing mistake returned every row.
 - **A brand kit now reaches the app**: its name, tagline, logos and icon in the header, footer, sign-in pages, browser
   tab, link previews and mails, "visitors can switch" and "hide the Ottabase line". They were saved and never read.
   `applyBrandToEmail` is replaced by `brandForEmail`. A kit without tokens gets the theme's 12px corners, not 8px.
@@ -808,6 +800,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security (Unreleased)
 
+- **A filter on a field the table does not have is refused.** The generic CRUD route used to leave such a filter out,
+  which answered with more rows than were asked for; it now answers 400 `INVALID_QUERY`. So do a misspelled operator, a
+  `where` that is not an object and a `field` without a `value`. In code, `where` throws `UnknownFieldError` or
+  `InvalidFilterError`. Check your own filters for misspelled fields.
+- **Comments follow the post they are on.** The comments of a draft, scheduled or archived post answer 404, and those of
+  a password-protected post 403 `POST_LOCKED` (404 for one comment by its id) until `X-Post-Unlock` proves it was
+  opened. The author, a comment moderator and a post manager of the organization still reach them, and everyone reaches
+  a comment of their own by its id. The blog page sends the proof; `QueryOptions` of the OttaORM client takes `headers`
+  for it.
+- **The Amazon SES webhook needs its secret.** Without `EMAIL_SES_WEBHOOK_SECRET` it answers 503 instead of accepting
+  events from anyone, a `verify` hook no longer replaces the secret, and a subscription is confirmed only at Amazon's
+  own SNS addresses. **If you use SES, set the secret before you deploy, and point the SNS subscription at
+  `/api/email/hooks/ses/<secret>`:** events sent to the address without it are refused, and bounces with them.
+- **Disconnecting an app takes back its unused codes too.** A sign-in the app had not finished yet can no longer be
+  completed afterwards, also when both happen at the same moment. A registered client whose row is deleted can no longer
+  exchange a code or refresh a token.
+- **A new password disconnects apps.** A password reset now also disconnects every connected app and revokes the
+  person's own API keys; a password change disconnects the apps and keeps the keys. An organization's keys stay. A
+  session from before the new password can no longer create a key or connect an app, also while the sign-out is still
+  reaching every location, and a request that was under way during a reset can no longer put an old password back. When
+  any of it fails, the answer says what is still open (`REVOCATION_FAILED`). New: `revokeAllForUser` on the OAuth server
+  and on `createApiKeys`.
+- **A new password stops an old session from adding a way to sign in.** A passkey, an authenticator app or new recovery
+  codes asked for on a session from before a password reset or change are refused, and a sign-in waiting for its second
+  factor cannot be finished, also while the sign-out is still reaching every location. A sign-in with the old password
+  that was being checked at that moment gets no session. Passkeys and authenticator apps from before a reset keep
+  working, and the owner now gets an email that lists them. An app with its own password routes calls the new
+  `markAccessEnded(userId, env)` before `revokeAllUserSessions`.
+- **The storage quota counts image variants**, not only originals, and a variant that is no smaller than its original or
+  no longer fits the quota is not kept. Owners close to their quota may find they are over it: existing files stay, new
+  uploads are refused.
 - **The audit log shows a member only their own rows in an organization they do not run.** `GET /api/audit/logs` gave a
   caller who passed the admin guard every row of every organization they were an active member of, whatever their role
   there, and everyone passes that guard as the owner of their own workspace. So a plain member of an organization could
@@ -1419,6 +1442,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`@ottabase/ottablog`**: a plugin with two callbacks on one hook left the first one running after it was switched
   off, and a priority of 0 counted as 10. The guides to hooks, themes, plugins and Blog Studio are rewritten from the
   code; the old one taught a plugin that does not exist.
+- **The photo journal editor stays open while you type a title.** The first letter used to replace the page with an
+  error, because a title of one or two letters is too short to save. It is now refused when the journal is saved (#277).
+- **`otta strip` leaves the text of copied templates alone.** It read `.ottabase-templates.json` as source code, so a
+  marker inside a template stopped it or broke the file (#278).
+- **A quarantined file stays quarantined when a restore finishes in the middle.** Both used to succeed and leave a file
+  marked ready whose public copies were gone (#279).
 - **A restore that fails leaves nothing public.** When restoring a quarantined file stopped halfway, some of its copies
   were already public again while the file still counted as quarantined, and quarantining it again did nothing. A failed
   restore now hides the file again and purges its URLs, or logs them when they have to be purged by hand. The purge

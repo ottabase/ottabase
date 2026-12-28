@@ -23,7 +23,9 @@
 //
 // Every change to a factor needs a RECENT sign-in (`authAt` on the session under 15 minutes old):
 // a stolen session cookie must not be able to add its own passkey or remove the app. The answer
-// otherwise is 403 `REAUTH_REQUIRED`, and the app sends the person to sign in again. Removing the
+// otherwise is 403 `REAUTH_REQUIRED`, and the app sends the person to sign in again. A session from
+// before the person's last new password gets the same answer, however recent it is (access-ended.ts):
+// a passkey added on it would outlive the sign-out. Removing the
 // last factor while the active organization's policy requires two-factor is 409
 // `TWO_FACTOR_REQUIRED`.
 //
@@ -31,6 +33,7 @@
 
 import { Authenticator, VerificationToken, type AuthenticatorType } from '@ottabase/ottaorm/models';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
+import { sessionPredatesAccessEnd } from './access-ended';
 import { base64UrlEncode, hashToken, randomBytes } from './crypto';
 import { ensureOrmConnection, jsonResponse, requireCsrf, resolveFrontendUrl } from './http';
 import { bumpProfileVersion, getSession, readSessionIdentity, resolveAuthSecret } from './session-store';
@@ -475,7 +478,8 @@ async function resolveCaller(request: Request, env: AuthEnv, options: CreateAuth
 
 /**
  * Null when this request's session signed in within the last 15 minutes, else the answer to send:
- * 401 `UNAUTHORIZED` without a session, 403 `REAUTH_REQUIRED` with an older one. For a host route
+ * 401 `UNAUTHORIZED` without a session, 403 `REAUTH_REQUIRED` with an older one or one from before
+ * the person's last new password. For a host route
  * as sensitive as a factor change (an administrator resetting someone's two-factor).
  */
 export async function requireRecentSignIn(
@@ -485,7 +489,7 @@ export async function requireRecentSignIn(
 ): Promise<Response | null> {
     const caller = await resolveCaller(request, env, options);
     if (!caller) return fail('Unauthorized', 401, 'UNAUTHORIZED');
-    return caller.recentSignIn ? null : reauthRequired();
+    return caller.recentSignIn && !(await sessionPredatesAccessEnd(request, env)) ? null : reauthRequired();
 }
 
 // ---------- the person's factors ----------
@@ -612,7 +616,10 @@ async function handleFactors(
     const body = await readBody(request);
     const rejected = await requireCsrf(request, env, body.csrfToken);
     if (rejected) return rejected;
-    if (!caller.recentSignIn) return reauthRequired();
+    // Asked after the body arrived, which a slow client can hold back across a new password.
+    if (!caller.recentSignIn || (await sessionPredatesAccessEnd(request, env))) return reauthRequired();
+    // Asked again after a factor is stored, for a new password that came in between. Not knowing counts as yes.
+    const overtaken = () => sessionPredatesAccessEnd(request, env).catch(() => true);
 
     const state = factorState(await Authenticator.listForUser(caller.userId));
 
@@ -650,6 +657,11 @@ async function handleFactors(
             first?.statements,
         );
         if (!confirmed) return fail('Start the setup again.', 409, 'NO_PENDING_SETUP');
+        if (await overtaken()) {
+            await Authenticator.removeTotp(caller.userId);
+            if (codesWritten) await removeRecoveryCodes(caller.userId);
+            return reauthRequired();
+        }
         await factorChanged(caller.userId, env, options, 'totp', 'added');
         return jsonResponse({ success: true, ...(first && codesWritten ? { recoveryCodes: first.codes } : {}) });
     }
@@ -667,6 +679,11 @@ async function handleFactors(
     if (what === 'recovery-codes') {
         if (!state.enabled) return fail('Turn on two-factor sign-in first.', 409, 'NOT_ENABLED');
         const recoveryCodes = await issueRecoveryCodes(caller.userId);
+        if (await overtaken()) {
+            // The old codes are gone already; nobody keeps the new ones. The person makes a set of their own.
+            await removeRecoveryCodes(caller.userId);
+            return reauthRequired();
+        }
         await factorChanged(caller.userId, env, options, 'recovery-codes', 'regenerated');
         return jsonResponse({ success: true, recoveryCodes });
     }
@@ -729,6 +746,11 @@ async function handleFactors(
             },
             first?.statements,
         );
+        if (await overtaken()) {
+            await Authenticator.removePasskey(caller.userId, passkey.id);
+            if (codesWritten) await removeRecoveryCodes(caller.userId);
+            return reauthRequired();
+        }
         await factorChanged(caller.userId, env, options, 'passkey', 'added');
         return jsonResponse({
             success: true,

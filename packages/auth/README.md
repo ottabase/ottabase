@@ -317,9 +317,9 @@ if (result.success) window.location.assign('/dashboard');
 None of these throws. A failure is `{ success: false, error, code }`, and no answer at all has the code `NETWORK_ERROR`.
 When the person closes the browser's passkey window you get `cancelled: true`: show nothing.
 
-Changing a factor needs a sign-in from the last 15 minutes, else the answer is 403 `REAUTH_REQUIRED`. Your own sensitive
-routes can ask for the same with `requireRecentSignIn(request, env, options)`, which returns `null` or the response to
-send.
+Changing a factor needs a sign-in from the last 15 minutes, else the answer is 403 `REAUTH_REQUIRED`. A session from
+before a new password gets the same answer (`markAccessEnded`, below). Your own sensitive routes can ask for the same
+with `requireRecentSignIn(request, env, options)`, which returns `null` or the response to send.
 
 ### Require it
 
@@ -385,6 +385,19 @@ Do this after changing a name, a picture, a role or a membership. For a change t
 | `revokeOtherUserSessions(userId, jti, env)` | Every session but this one                                                            |
 | `revokeAllUserSessions(userId, env)`        | All of them, and sign-ins waiting for a second factor. Use it after a password change |
 | `purgeUserSessions(userId, env)`            | All of them, and deletes the records. Use it when you erase an account                |
+
+**On a new password, call `markAccessEnded(userId, env)` first, then `revokeAllUserSessions`.** The sign-out takes about
+a minute to reach every location, and anything handed out on an old session meanwhile (a passkey, an API key) would
+outlive it. The mark is a row in `verification_tokens`, which every location sees at once. The factor routes, the
+second-factor challenge and the password sign-in ask for it themselves. A route of your own that hands out lasting
+access asks `sessionPredatesAccessEnd(request, env)` twice, before its write and after it: refuse on true, and undo the
+write if it has become true. `revokeAllUserSessions` alone sets no mark.
+
+otta-web does more on a new password. A reset also disconnects every connected app and revokes the person's own API
+keys; a change disconnects the apps and keeps the keys. When a step fails, the route answers 500 `REVOCATION_FAILED` and
+says what is still open. Passkeys and the authenticator app stay, else whoever reads the mailbox could get past
+two-factor with a reset, and the owner gets an email that lists them. If the only factor is a stranger's, the owner
+cannot sign in to remove it: an administrator has to, with `resetTwoFactor`.
 
 ### When KV refuses a write
 

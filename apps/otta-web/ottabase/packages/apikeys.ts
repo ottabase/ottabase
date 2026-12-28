@@ -6,7 +6,7 @@
 // ============================================================
 
 import { createApiKeys, createApiKeysPackage } from '@ottabase/apikeys';
-import { resolvePackageCaller } from './caller';
+import { resolvePackageCaller, type PackageCaller } from './caller';
 
 /** Every key of this app starts with it; a route tells a key from another bearer token by it. */
 export const API_KEY_PREFIX = 'ok_live_';
@@ -21,9 +21,17 @@ export const apiKeys = createApiKeys<CloudflareEnv>({
         ),
 });
 
+/** A key outlives the session that makes it, so a session from before a new password may not (@ottabase/auth). */
+async function resolveKeyOwner(request: Request, env: CloudflareEnv): Promise<PackageCaller | null> {
+    const caller = await resolvePackageCaller(request, env);
+    if (!caller) return null;
+    const { sessionPredatesAccessEnd } = await import('@ottabase/auth/backend');
+    return (await sessionPredatesAccessEnd(request, env as never)) ? null : caller;
+}
+
 export const apiKeysPackage = createApiKeysPackage<CloudflareEnv>({
     keys: apiKeys,
-    resolveCaller: resolvePackageCaller,
+    resolveCaller: resolveKeyOwner,
     allowedScopes: [
         'read',
         'write',

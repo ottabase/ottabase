@@ -110,6 +110,20 @@ export class OAuthToken extends BaseModel {
         return changed.length;
     }
 
+    /** Revoke every live pair one person granted, whatever the client. Returns how many rows changed, per client. */
+    static async revokeForUser(appId: string, userId: string, at: number): Promise<Map<string, number>> {
+        const table = oauthTokensTable;
+        const changed: Array<{ clientId: string }> = await this.getDriver()
+            .getDb()
+            .update(table)
+            .set({ revokedAt: at })
+            .where(and(eq(table.appId, appId), eq(table.userId, userId), isNull(table.revokedAt)))
+            .returning({ clientId: table.clientId });
+        const byClient = new Map<string, number>();
+        for (const { clientId } of changed) byClient.set(clientId, (byClient.get(clientId) ?? 0) + 1);
+        return byClient;
+    }
+
     /** The person's pairs that can still be used or refreshed, newest first. */
     static async liveForUser(appId: string, userId: string, now: number) {
         const rows = (await this.where(

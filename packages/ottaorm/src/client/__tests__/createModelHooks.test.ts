@@ -55,6 +55,19 @@ describe('createModelClient', () => {
         vi.clearAllMocks();
     });
 
+    it('sends the headers of a list and of a page', async () => {
+        const { api, fn } = mockApi({ data: [record], pagination: { page: 1, perPage: 5, total: 1, totalPages: 1 } });
+        const client = createModelClient<TestModel>({ entityName: 'comments' }, api);
+        const headers = { 'X-Post-Unlock': 'proof' };
+        await client.fetchList({ headers });
+        await client.fetchPaginated(1, 5, { headers });
+        expect(fn).toHaveBeenCalledTimes(2);
+        for (const [url, init] of fn.mock.calls) {
+            expect(init.headers).toEqual(headers);
+            expect(url).not.toContain('proof');
+        }
+    });
+
     it('uses the mandatory client and forwards the query AbortSignal', async () => {
         const { api, fn } = mockApi({ data: [record] });
         const client = createModelClient<TestModel>({ entityName: 'posts' }, api);

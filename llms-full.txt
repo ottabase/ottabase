@@ -2719,6 +2719,10 @@ something else and is refused. So is a key that belongs to an organization inste
 ## Take access away
 
 - The person removes a key under **Agent access**, or an app under **Connected apps**. It counts from the next call.
+  Removing an app also takes back any code it has not used yet.
+- A password reset disconnects every app and revokes the person's own keys, in every organization. A password change
+  disconnects the apps and keeps the keys. Signing out the other sessions ends sessions only. An organization's keys are
+  never touched by one person's password.
 - When you remove someone from the organization, their agent stops too.
 - If the organization requires a second factor, an agent is refused until its person has one.
 - Read-only mode lets agents read and refuses changes. Nobody can connect a new app while it is on, and apps that are
@@ -6739,6 +6743,9 @@ and such a key has no `userId`.
 
 From code, `apiKeys` has `issue`, `list`, `revoke` and `verify` as well.
 
+`apiKeys.revokeAllForUser(env, { appId, userId })` revokes every key of one person, in every organization. Call it on a
+password reset: whoever knew the old password may have made a key. An organization's keys have no user and stay.
+
 ## Reference
 
 ### Entry points
@@ -7225,9 +7232,9 @@ if (result.success) window.location.assign('/dashboard');
 None of these throws. A failure is `{ success: false, error, code }`, and no answer at all has the code `NETWORK_ERROR`.
 When the person closes the browser's passkey window you get `cancelled: true`: show nothing.
 
-Changing a factor needs a sign-in from the last 15 minutes, else the answer is 403 `REAUTH_REQUIRED`. Your own sensitive
-routes can ask for the same with `requireRecentSignIn(request, env, options)`, which returns `null` or the response to
-send.
+Changing a factor needs a sign-in from the last 15 minutes, else the answer is 403 `REAUTH_REQUIRED`. A session from
+before a new password gets the same answer (`markAccessEnded`, below). Your own sensitive routes can ask for the same
+with `requireRecentSignIn(request, env, options)`, which returns `null` or the response to send.
 
 ### Require it
 
@@ -7293,6 +7300,19 @@ Do this after changing a name, a picture, a role or a membership. For a change t
 | `revokeOtherUserSessions(userId, jti, env)` | Every session but this one                                                            |
 | `revokeAllUserSessions(userId, env)`        | All of them, and sign-ins waiting for a second factor. Use it after a password change |
 | `purgeUserSessions(userId, env)`            | All of them, and deletes the records. Use it when you erase an account                |
+
+**On a new password, call `markAccessEnded(userId, env)` first, then `revokeAllUserSessions`.** The sign-out takes about
+a minute to reach every location, and anything handed out on an old session meanwhile (a passkey, an API key) would
+outlive it. The mark is a row in `verification_tokens`, which every location sees at once. The factor routes, the
+second-factor challenge and the password sign-in ask for it themselves. A route of your own that hands out lasting
+access asks `sessionPredatesAccessEnd(request, env)` twice, before its write and after it: refuse on true, and undo the
+write if it has become true. `revokeAllUserSessions` alone sets no mark.
+
+otta-web does more on a new password. A reset also disconnects every connected app and revokes the person's own API
+keys; a change disconnects the apps and keeps the keys. When a step fails, the route answers 500 `REVOCATION_FAILED` and
+says what is still open. Passkeys and the authenticator app stay, else whoever reads the mailbox could get past
+two-factor with a reset, and the owner gets an email that lists them. If the only factor is a stranger's, the owner
+cannot sign in to remove it: an administrator has to, with `resetTwoFactor`.
 
 ### When KV refuses a write
 
@@ -9498,8 +9518,15 @@ create.mutate({ body: 'Lovely', targetType: 'post', targetId: post.id });
 For other types the API does not check that the thing exists or that the person may see it. If that matters, add your
 type to `resolveCommentSecurityContext` in `apps/otta-web/worker/routes/ottaorm-crud.ts`.
 
-A post with a password takes comments only from readers who unlocked it. Send the token from the unlock route as
-`X-Post-Unlock`. [`@ottabase/ottablog`](../ottablog/README.md) explains where it comes from.
+A post with a password shows and takes comments only for readers who unlocked it. Send the token from the unlock route
+as `X-Post-Unlock`: on the list, on new comments and replies, and when reading, editing or reacting to one comment by
+its id. Without it the answer is 403 `POST_LOCKED`, and 404 for one comment by its id. `useUpdate` cannot send the
+header, so a page with reactions on such posts sends that request itself. [`@ottabase/ottablog`](../ottablog/README.md)
+explains where the token comes from.
+
+The comments of a post that is not published (a draft, scheduled or archived) answer 404. The post's author, a comment
+moderator and a post manager of its organization reach both kinds without a token, and everyone reaches a comment of
+their own by its id.
 
 ## Let guests comment
 
@@ -13013,7 +13040,8 @@ Follow `data.redirectTo`.
 
 ### Options of `createOAuthServer`
 
-`appId`, `resolveSession` and `verifyConsent` are required. The composition has all three. The rest:
+`appId`, `resolveSession` and `verifyConsent` are required. The composition has all three. Consent asks `resolveSession`
+twice, before and after the code is stored. The rest:
 
 | Option                                         | Meaning                                                              | Default                    |
 | ---------------------------------------------- | -------------------------------------------------------------------- | -------------------------- |
@@ -13050,20 +13078,36 @@ For clients. Open to every origin, and they never read a cookie:
 
 For the signed-in person. A request with an `Authorization` header is refused, so an agent cannot act here:
 
-| Route                                     | Does                        |
-| ----------------------------------------- | --------------------------- |
-| `GET /api/oauth/authorize/request`        | What the consent page shows |
-| `POST /api/oauth/authorize`               | The decision                |
-| `GET /api/oauth/connections`              | Their connected apps        |
-| `DELETE /api/oauth/connections/:clientId` | Disconnects one             |
+| Route                                     | Does                                             |
+| ----------------------------------------- | ------------------------------------------------ |
+| `GET /api/oauth/authorize/request`        | What the consent page shows                      |
+| `POST /api/oauth/authorize`               | The decision                                     |
+| `GET /api/oauth/connections`              | Their connected apps                             |
+| `DELETE /api/oauth/connections/:clientId` | Disconnects one: its tokens and its unused codes |
 
 ### Scheduled tasks
 
 `oauth-server:prune`, daily at 03:23, deletes codes and tokens that ended more than a day ago.
 
+### A new password
+
+```typescript
+await oauthServer.revokeAllForUser(env, userId, 'password-reset'); // or 'password-change'
+```
+
+Call it wherever your app sets a new password for someone. Whoever knew the old one may have connected an app. Every
+token the person granted stops working, their unused codes no longer exchange, and `onEvent` hears of each app once. It
+throws when the database does, so say so to the person instead of reporting success.
+
+A consent under way at that moment gets no code if `resolveSession` already answers null for the old session. A sign-out
+that takes time to reach every location is not enough for that: use `markAccessEnded` and `sessionPredatesAccessEnd` of
+`@ottabase/auth/backend`.
+
 ## Limits
 
 - Using a refresh token or a code twice ends the whole connection. Somebody may have a copy.
+- A registered client whose row is deleted can no longer exchange a code or refresh a token. Access tokens it holds work
+  until they end.
 - While the app is in read-only mode, nobody can connect, refresh, revoke or disconnect. Tokens that exist work until
   they end.
 - Every client is public. There are no client secrets, no OpenID Connect, no JWT access tokens, no device flow and no
@@ -15398,7 +15442,9 @@ await Project.where({
 | `$contains`, `$startsWith`, `$endsWith`    | Text match. `%` and `_` are taken literally |
 | `$and`, `$or`                              | Groups of where objects                     |
 
-A key that is not a column of the table throws an `UnknownFieldError`, and the API answers it with 400 `INVALID_QUERY`.
+A key that is not a column of the table throws an `UnknownFieldError`. A misspelled operator, or a `where` that is not
+an object, throws an `InvalidFilterError`. The API answers both with 400 `INVALID_QUERY`, and a `field` without a
+`value` too.
 
 ### Build a query step by step
 
@@ -16804,7 +16850,8 @@ export const helpdesk = definePackage<CloudflareEnv>({
 | `members`  | The uploader, everyone in the organization the file belongs to, and platform admins |
 | `owner`    | The uploader, the admins of that organization, and platform admins                  |
 
-- `variants: ['thumb', 'card', 'full']` makes smaller WebP copies, 160, 640 and 1600 pixels wide.
+- `variants: ['thumb', 'card', 'full']` makes smaller WebP copies, 160, 640 and 1600 pixels wide. A copy that comes out
+  no smaller than the original, or that no longer fits the storage limit, is not kept: its address gives the original.
 - `server: true` means only your own code may store it. `POST /api/files` then refuses the purpose.
 - `svg: true` allows SVG, which can carry scripts. Set it only where trusted admins upload.
 
@@ -16854,7 +16901,7 @@ let the app pass it in.
 ## What happens to an upload
 
 1. **The size and the storage limit are checked first.** A file is not read past its limit. Each organization, or each
-   person outside one, has 1,024 MB. Change that with `FILES_QUOTA_MB`.
+   person outside one, has 1,024 MB. Change that with `FILES_QUOTA_MB`. The copies made from an image count too.
 2. **The real type is read from the bytes.** The name and the browser's label do not count.
 3. **Metadata such as the place a photo was taken is removed.** The picture itself is not touched, and stays the right
    way up. An AVIF is stored as WebP, because its metadata cannot be cut out.
@@ -17035,7 +17082,7 @@ Set these as secrets for what you use:
 | ----------------------------- | --------------------------------------------------------------------------------------- |
 | `EMAIL_UNSUBSCRIBE_SECRET`    | Links to unsubscribe. 16 characters or more. Never change it, or old links stop working |
 | `EMAIL_RESEND_WEBHOOK_SECRET` | Bounces from Resend. Resend shows it: `whsec_…`                                         |
-| `EMAIL_SES_WEBHOOK_SECRET`    | Bounces from Amazon SES. You make it up                                                 |
+| `EMAIL_SES_WEBHOOK_SECRET`    | Bounces from Amazon SES. You make it up. Without it the route answers 503               |
 
 A route whose secret is missing answers 503, so nobody can report an address as dead in your name.
 
@@ -17168,17 +17215,17 @@ otta-web takes every address that is routed to it. To refuse some, pass `accept:
 
 ### Options of `createPostmasterPackage`
 
-| Option            | Meaning                                                                   | Default            |
-| ----------------- | ------------------------------------------------------------------------- | ------------------ |
-| `appId`           | Whose list it is                                                          | Required           |
-| `suppressions`    | From `createSuppressions()`                                               | Required           |
-| `unsubscribe`     | From `createUnsubscribe({ secret, url, mailto })`, or a function of `env` | No such route      |
-| `resend`          | `webhookSecret`                                                           | No such route      |
-| `ses`             | `pathSecret`, and `verify` to check the signature of SNS                  | No such route      |
-| `onProviderEvent` | A report came in, and the address is already on the list                  | None               |
-| `onUnsubscribe`   | Somebody used a link                                                      | None               |
-| `onResubscribe`   | They took it back on the page the link opens                              | None               |
-| `basePath`        | Where the routes are                                                      | `/api/email/hooks` |
+| Option            | Meaning                                                                     | Default            |
+| ----------------- | --------------------------------------------------------------------------- | ------------------ |
+| `appId`           | Whose list it is                                                            | Required           |
+| `suppressions`    | From `createSuppressions()`                                                 | Required           |
+| `unsubscribe`     | From `createUnsubscribe({ secret, url, mailto })`, or a function of `env`   | No such route      |
+| `resend`          | `webhookSecret`                                                             | No such route      |
+| `ses`             | `pathSecret` (required), and `verify` to check the signature of SNS as well | No such route      |
+| `onProviderEvent` | A report came in, and the address is already on the list                    | None               |
+| `onUnsubscribe`   | Somebody used a link                                                        | None               |
+| `onResubscribe`   | They took it back on the page the link opens                                | None               |
+| `basePath`        | Where the routes are                                                        | `/api/email/hooks` |
 
 ### Tables
 
@@ -17191,7 +17238,7 @@ Under `/api/email/hooks`:
 | Route               | Checked by                                             |
 | ------------------- | ------------------------------------------------------ |
 | `POST /resend`      | The signature, at most five minutes old                |
-| `POST /ses/:secret` | The secret in the address                              |
+| `POST /ses/:secret` | The secret in the address. 503 when none is set        |
 | `GET /unsubscribe`  | The signature in the link. It asks and changes nothing |
 | `POST /unsubscribe` | The signature in the link. `undo=1` takes it back      |
 

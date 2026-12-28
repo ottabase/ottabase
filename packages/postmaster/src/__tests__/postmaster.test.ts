@@ -540,7 +540,9 @@ describe('routes and package', () => {
                 )
             )?.status,
         ).toBe(200);
-        expect(fetchImpl).toHaveBeenCalledWith('https://sns.eu-west-1.amazonaws.com/?Action=ConfirmSubscription');
+        expect(fetchImpl).toHaveBeenCalledWith('https://sns.eu-west-1.amazonaws.com/?Action=ConfirmSubscription', {
+            redirect: 'manual',
+        });
         await router.handle(
             post('/ses/sesSecret', {
                 Type: 'Notification',
@@ -577,10 +579,71 @@ describe('routes and package', () => {
         expect(await suppressions.isSuppressed('app', 'victim@x.test')).toBe(false);
     });
 
+    it('checks the signature as well as the secret, never instead of it', async () => {
+        const suppressions = createSuppressions(createMemorySuppressionStore());
+        const answer = vi.fn<() => Promise<boolean>>();
+        const build = (secret: string | undefined) => {
+            const router = createPostmasterRouter({
+                appId: () => 'app',
+                suppressions,
+                ses: { pathSecret: () => secret, verify: answer },
+            });
+            return (path: string) =>
+                router.handle(
+                    new Request(`https://app.test${path}`, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                            Type: 'Notification',
+                            Message: JSON.stringify({
+                                notificationType: 'Bounce',
+                                bounce: {
+                                    bounceType: 'Permanent',
+                                    bouncedRecipients: [{ emailAddress: 'gone@x.test' }],
+                                },
+                            }),
+                        }),
+                    }),
+                    {},
+                );
+        };
+        answer.mockResolvedValue(true);
+        expect((await build(undefined)('/ses'))?.status).toBe(503);
+        expect((await build('sesSecret')('/ses'))?.status).toBe(404);
+        answer.mockResolvedValue(false);
+        expect((await build('sesSecret')('/ses/sesSecret'))?.status).toBe(401);
+        answer.mockRejectedValue(new Error('certificate unreachable'));
+        await expect(build('sesSecret')('/ses/sesSecret')).rejects.toThrow('certificate unreachable');
+        expect(await suppressions.isSuppressed('app', 'gone@x.test')).toBe(false);
+        answer.mockResolvedValue(true);
+        expect((await build('sesSecret')('/ses/sesSecret'))?.status).toBe(200);
+        expect(await suppressions.isSuppressed('app', 'gone@x.test')).toBe(true);
+    });
+
+    it.each(['https://sns.us-gov-west-1.amazonaws.com/x', 'https://sns.cn-north-1.amazonaws.com.cn/x'])(
+        'confirms a subscription at %s, without following a redirect',
+        async (address) => {
+            const { router, fetchImpl } = build();
+            const response = await router.handle(
+                new Request('https://app.test/api/email/hooks/ses/sesSecret', {
+                    method: 'POST',
+                    body: JSON.stringify({ Type: 'SubscriptionConfirmation', SubscribeURL: address }),
+                }),
+                {},
+            );
+            expect(response?.status).toBe(200);
+            expect(fetchImpl).toHaveBeenCalledWith(address, { redirect: 'manual' });
+        },
+    );
+
     it.each([
         'https://evil.test/x',
         'http://sns.eu-west-1.amazonaws.com/',
         'https://sns.eu-west-1.amazonaws.com.evil.test/',
+        'https://sns.s3.amazonaws.com/x',
+        'https://sns.s3-us-west-2.amazonaws.com/x',
+        'https://sns.amazonaws.com/x',
+        'https://user:pass@sns.eu-west-1.amazonaws.com/',
+        'https://sns.eu-west-1.amazonaws.com:8443/',
         'nonsense',
     ])('never visits %s to confirm a subscription', async (address) => {
         const { router, fetchImpl } = build();

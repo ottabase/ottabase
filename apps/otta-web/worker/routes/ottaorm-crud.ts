@@ -940,7 +940,7 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
             }
             // On a post this caller may not read, only their own comment is theirs to reach.
             if (
-                comment.get('userId') !== (userId ?? undefined) &&
+                !(userId && comment.get('userId') === userId) &&
                 (await refuseRestrictedPost(request, env, userId, securityContext, orgResolution))
             ) {
                 return errorResponse('Comment not found', 404, { code: 'NOT_FOUND' });

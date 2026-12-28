@@ -4,7 +4,7 @@
  * Replaces manual tenant filtering with automatic RLS enforcement
  */
 
-import { handleCrud, parseStrictQueryInteger, type CrudRequest, type CrudResponse } from '../crud';
+import { handleCrud, parseStrictQueryInteger, validateCrudQuery, type CrudRequest, type CrudResponse } from '../crud';
 import { getModel } from '../registry';
 import { normalizeValidationFailure } from '../validation';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
@@ -361,8 +361,8 @@ export async function executeSecureCrudRequest(
 
 /**
  * Fail closed if any RLS-managed field is not a real column on the registered model.
- * `buildWhereConditions` silently drops unknown columns, so an RLS filter referencing a
- * mistyped/missing column would otherwise evaporate and return UNSCOPED rows. When the model
+ * `buildWhereConditions` refuses an unknown column too, but as the caller's mistake (400); here it is the app's
+ * own configuration, found before anything is read or written. When the model
  * isn't registered we skip (handleCrud returns MODEL_NOT_FOUND) — so this is also a no-op in
  * tests that register only a policy without a model.
  */
@@ -440,6 +440,18 @@ async function executeSecureCrud(params: {
 
     // READ operations
     if (method === 'GET') {
+        // Before the merge below, which would turn a `where` that is not an object into an empty one
+        const invalidQuery = validateCrudQuery(query);
+        if (invalidQuery) {
+            return {
+                success: false,
+                error: invalidQuery.message,
+                code: 'INVALID_QUERY',
+                details: invalidQuery.details,
+                status: 400,
+            };
+        }
+
         // Pure RLS filter (also runs role/permission checks). Validate its columns before
         // merging so a misconfigured policy fails closed instead of returning unscoped rows.
         const rlsFilter = globalRLS.getReadFilter(model, context);

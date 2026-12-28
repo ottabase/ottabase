@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     recordSignUp: vi.fn(),
     consumeToken: vi.fn(),
     userFind: vi.fn(),
+    userUpdate: vi.fn(),
     getSession: vi.fn(),
     readSessionIdentity: vi.fn(),
     verifyPassword: vi.fn(),
@@ -27,6 +28,7 @@ vi.mock('@ottabase/auth/backend', () => ({
     handleAuthRequest: vi.fn(),
     hashPassword: vi.fn(async () => 'hashed-password'),
     hashToken: vi.fn(),
+    markAccessEnded: vi.fn(),
     requestLocaleDefaults: vi.fn(() => ({ timezone: null, locale: null })),
     requireCsrf: vi.fn(async () => null),
     revokeAllUserSessions: vi.fn(),
@@ -49,18 +51,22 @@ vi.mock('@ottabase/email', () => ({
 }));
 
 vi.mock('@ottabase/ottaorm', () => ({
+    ConcurrentMutationError: class extends Error {},
     registerConnection: vi.fn(),
 }));
 
 vi.mock('../../lib/email-brand', () => ({ applyEmailBrand: vi.fn() }));
 
 vi.mock('@ottabase/ottaorm/models', () => ({
+    Authenticator: { listForUser: vi.fn(async () => []) },
     OrganizationMember: {},
     User: {
         first: mocks.userFirst,
         create: mocks.userCreate,
         delete: mocks.userDelete,
         find: mocks.userFind,
+        update: mocks.userUpdate,
+        updateConstrained: mocks.userUpdate,
         imageUrl: () => null,
     },
     VerificationToken: { consumeByIdentifierAndToken: mocks.consumeToken },
@@ -75,6 +81,13 @@ vi.mock('../../../ottabase/helpers/referral-attribution', () => ({
     processReferralAttribution: vi.fn(),
 }));
 // otta:end referrals
+
+// otta:begin apikeys
+vi.mock('../../../ottabase/packages/apikeys', () => ({ apiKeys: { revokeAllForUser: vi.fn() } }));
+// otta:end apikeys
+// otta:begin oauth-server
+vi.mock('../../../ottabase/packages/oauth-server', () => ({ oauthServer: { revokeAllForUser: vi.fn() } }));
+// otta:end oauth-server
 
 vi.mock('../../../src/email/templates', () => ({
     registerAppEmailTemplates: vi.fn(),
@@ -246,10 +259,9 @@ describe('account events from the app’s own auth routes', () => {
         const values: Record<string, unknown> = { id: 'user-1', emailVerified: null };
         const user = {
             get: (key: string) => values[key],
-            set: (key: string, value: unknown) => (values[key] = value),
-            save: vi.fn(async () => undefined),
         };
         mocks.userFirst.mockResolvedValue(user);
+        mocks.userUpdate.mockReset().mockImplementation(async (_id, fields) => Object.assign(values, fields));
 
         expect((await verify()).status).toBe(200);
         expect(mocks.emitAccountEvent).toHaveBeenCalledWith(expect.anything(), 'user.verified', {
@@ -262,7 +274,7 @@ describe('account events from the app’s own auth routes', () => {
         const first = values.emailVerified;
         expect((await verify()).status).toBe(200);
         expect(mocks.emitAccountEvent).toHaveBeenCalledTimes(1);
-        expect(user.save).toHaveBeenCalledTimes(1);
+        expect(mocks.userUpdate).toHaveBeenCalledTimes(1);
         expect(values.emailVerified).toBe(first);
     });
 });
@@ -282,12 +294,9 @@ describe('handlePasswordChange', () => {
         const values: Record<string, unknown> = { id: 'user-1', email: 'a@example.com', passwordHash: 'old-hash' };
         mocks.userFind.mockResolvedValue({
             get: (key: string) => values[key],
-            set: (key: string, value: unknown) => {
-                values[key] = value;
-            },
-            save: vi.fn(),
             toJson: () => ({ ...values }),
         });
+        mocks.userUpdate.mockImplementation(async (_id, fields) => Object.assign(values, fields));
         // The current password matches; the new one differs from it.
         mocks.verifyPassword.mockResolvedValueOnce(true).mockResolvedValueOnce(false);
         mocks.createSessionCookieForUser.mockResolvedValue({ cookie: 'session=new', session: {} });
@@ -312,6 +321,11 @@ describe('handlePasswordChange', () => {
             expect.anything(),
         );
         expect(mocks.clearPasswordAttempts).toHaveBeenCalledWith('user-1', 'change');
+        // Written only over the password that was checked
+        expect(mocks.userUpdate).toHaveBeenCalledWith('user-1', expect.anything(), {
+            where: {},
+            expected: { passwordHash: 'old-hash' },
+        });
     });
 
     it('refuses a capped account before looking at the password', async () => {
@@ -344,7 +358,7 @@ describe('handlePasswordResetConfirm', () => {
         vi.clearAllMocks();
         mocks.enforceRateLimit.mockResolvedValue(null);
         mocks.consumeToken.mockResolvedValue({ get: () => Date.now() + 60_000 });
-        mocks.userFirst.mockResolvedValue({ get: () => 'user-1', set: vi.fn(), save: vi.fn() });
+        mocks.userFirst.mockResolvedValue({ get: () => 'user-1' });
         mocks.clearPasswordAttempts.mockResolvedValue(undefined);
 
         const request = new Request('https://app.example.com/api/auth/password-reset/confirm', {
@@ -361,5 +375,7 @@ describe('handlePasswordResetConfirm', () => {
 
         expect(response.status).toBe(200);
         expect(mocks.clearPasswordAttempts).toHaveBeenCalledWith('a@example.com');
+        // The password and nothing else of the row
+        expect(mocks.userUpdate).toHaveBeenCalledWith('user-1', { passwordHash: 'hashed-password' });
     });
 });

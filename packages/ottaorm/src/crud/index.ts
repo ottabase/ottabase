@@ -8,8 +8,9 @@ import { redactErrorForLog } from '@ottabase/utils/http-errors';
 import { pageLinks } from '@ottabase/utils/pagination';
 import {
     ConcurrentMutationError,
+    InvalidFilterError,
+    isWhereObject,
     QueryBindingLimitError,
-    UnknownFieldError,
     type AtomicMutationGuard,
 } from '../base/BaseModel';
 import { getModel, hasModel } from '../registry';
@@ -87,6 +88,13 @@ function validateInteger(
 
 export function validateCrudQuery(query?: CrudRequest['query']): QueryValidationFailure | null {
     if (!query) return null;
+    // Either would filter nothing and answer with every row
+    if (query.where !== undefined && query.where !== null && !isWhereObject(query.where)) {
+        return { message: 'Invalid query parameter', details: 'where must be an object' };
+    }
+    if (query.field && query.value === undefined) {
+        return { message: 'Invalid query parameter', details: 'field needs a value' };
+    }
     const failure =
         validateInteger(query.limit, 'limit', 1, MAX_LIST_LIMIT) ??
         validateInteger(query.offset, 'offset', 0, MAX_LIST_OFFSET) ??
@@ -462,7 +470,7 @@ export async function handleCrud(request: CrudRequest): Promise<CrudResponse> {
             };
         }
 
-        if (error instanceof UnknownFieldError) {
+        if (error instanceof InvalidFilterError) {
             return { success: false, error: error.message, code: 'INVALID_QUERY', status: 400 };
         }
 

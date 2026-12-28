@@ -81,8 +81,15 @@ create.mutate({ body: 'Lovely', targetType: 'post', targetId: post.id });
 For other types the API does not check that the thing exists or that the person may see it. If that matters, add your
 type to `resolveCommentSecurityContext` in `apps/otta-web/worker/routes/ottaorm-crud.ts`.
 
-A post with a password takes comments only from readers who unlocked it. Send the token from the unlock route as
-`X-Post-Unlock`. [`@ottabase/ottablog`](../ottablog/README.md) explains where it comes from.
+A post with a password shows and takes comments only for readers who unlocked it. Send the token from the unlock route
+as `X-Post-Unlock`: on the list, on new comments and replies, and when reading, editing or reacting to one comment by
+its id. Without it the answer is 403 `POST_LOCKED`, and 404 for one comment by its id. `useUpdate` cannot send the
+header, so a page with reactions on such posts sends that request itself. [`@ottabase/ottablog`](../ottablog/README.md)
+explains where the token comes from.
+
+The comments of a post that is not published (a draft, scheduled or archived) answer 404. The post's author, a comment
+moderator and a post manager of its organization reach both kinds without a token, and everyone reaches a comment of
+their own by its id.
 
 ## Let guests comment
 

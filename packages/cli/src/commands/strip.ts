@@ -144,10 +144,13 @@ export function stripMarkers(source: string, stripped: Set<string>): { content: 
     return { content: out.join(eol), errors };
 }
 
-/** Every text file under `dir`, skipping what is never a source file. */
+/**
+ * Every text file under `dir`, skipping what is never a source file. The template record holds whole source files as
+ * JSON strings: a marker or an import in there is text, not code of the app.
+ */
 export function* walkText(dir: string): Generator<string> {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-        if (SKIP_DIRS.has(entry.name)) continue;
+        if (SKIP_DIRS.has(entry.name) || entry.name === TEMPLATE_RECORD) continue;
         const file = path.join(dir, entry.name);
         if (entry.isDirectory()) yield* walkText(file);
         else if (TEXT.test(entry.name)) yield file;

@@ -104,6 +104,11 @@ export interface OAuthServer<Env> {
     protectedResourceMetadata(origin: string): Record<string, unknown>;
     /** The two mounts: `/.well-known` (no database) and `basePath`. */
     routes(): RouteContribution<Env>[];
+    /**
+     * Disconnect everything one person connected: their access and refresh tokens stop working and their unused
+     * codes no longer exchange. Call it when the password is reset or changed. Returns how many token pairs it revoked.
+     */
+    revokeAllForUser(env: Env, userId: string, via: 'password-reset' | 'password-change'): Promise<number>;
     /** Delete expired codes and token pairs whose refresh period ended more than a day ago. */
     prune(env: Env): Promise<{ codes: number; tokens: number }>;
 }
@@ -270,6 +275,11 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
             : null;
     }
 
+    /** A registered client whose row was deleted. A metadata document has no row, so nothing here can remove it. */
+    async function clientIsGone(appId: string, clientId: string): Promise<boolean> {
+        return !clientId.startsWith('https://') && !(await OAuthClient.findForApp(appId, clientId));
+    }
+
     /** The redirect back to the client (RFC 6749 4.1.2), with `iss` (RFC 9207) on success and error alike. */
     function redirectUrl(
         redirectUri: string,
@@ -433,6 +443,7 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
         if (!CODE_VERIFIER_RE.test(verifier) || (await pkceS256(verifier)) !== grant.codeChallenge) {
             return oauthError('invalid_grant', 'PKCE verification failed');
         }
+        if (await clientIsGone(appId, clientId)) return oauthError('invalid_client', 'The client is not registered');
         if (grant.usedAt !== null) return reuse();
         if (grant.expiresAt <= now()) return oauthError('invalid_grant', 'The code has expired');
         const resource = form.get('resource');
@@ -440,7 +451,10 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
             return oauthError('invalid_target', 'resource does not match the authorization request');
         }
         // The guarded write: only one exchange of this code changes the row.
-        if (!(await OAuthCode.markUsed(grant.id, appId, now()))) return reuse();
+        const withdrawn = () => oauthError('invalid_grant', 'The code was withdrawn');
+        if (!(await OAuthCode.markUsed(grant.id, appId, now()))) {
+            return (await OAuthCode.fateOf(grant.id, appId)) === 'withdrawn' ? withdrawn() : reuse();
+        }
         const response = await issuePair({
             appId,
             familyId: grant.id,
@@ -451,10 +465,12 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
             scopes: grant.scopes,
             resource: grant.resource,
         });
-        // A reuse that landed between our guarded write and the insert could not revoke this pair.
-        if (await OAuthCode.wasReused(grant.id, appId)) {
+        // A reuse, a disconnect or a password reset that landed between our guarded write and the insert could not
+        // revoke this pair.
+        const fate = await OAuthCode.fateOf(grant.id, appId);
+        if (fate) {
             await OAuthToken.revokeFamily(appId, grant.id, now());
-            return oauthError('invalid_grant', 'The code was already used');
+            return fate === 'withdrawn' ? withdrawn() : oauthError('invalid_grant', 'The code was already used');
         }
         await emit(env, {
             type: 'token.issued',
@@ -478,6 +494,7 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
         const token = row.toView();
         if (token.clientId !== clientId)
             return oauthError('invalid_grant', 'The refresh token was issued to another client');
+        if (await clientIsGone(appId, clientId)) return oauthError('invalid_client', 'The client is not registered');
         const reuse = async () => {
             // A rotated refresh token came back: someone holds a copy. Revoke the whole family.
             const revoked = await OAuthToken.revokeFamily(appId, token.familyId, now());
@@ -735,7 +752,7 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
                 granted = unique([...requiredScopes, ...(narrowed as string[])]);
             }
             const code = randomToken(TOKEN_LENGTH, random);
-            await OAuthCode.issue(
+            const issued = await OAuthCode.issue(
                 {
                     appId,
                     clientId: request.client.clientId,
@@ -750,6 +767,18 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
                 await sha256Hex(code),
                 now() + codeTtl * 1000,
             );
+            // Reading the body and the client's metadata document take as long as somebody else likes. Whoever was
+            // signed out or left the organization meanwhile gives no consent: a revocation of everything they granted
+            // has either seen this row or happened before the question is asked again.
+            const still = await sessionFor(c);
+            if (
+                still instanceof Response ||
+                still.userId !== session.userId ||
+                !organizationsOf(still).some((org) => org.id === organizationId)
+            ) {
+                await OAuthCode.delete(String(issued.get('id')));
+                return errorResponse('Unauthorized', 401, { code: 'UNAUTHORIZED' });
+            }
             return redirectTo(request.redirectUri, c.url.origin, { code, state: request.state });
         });
 
@@ -780,8 +809,10 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
             const session = await sessionFor(c);
             if (session instanceof Response) return session;
             const appId = options.appId(c.env);
+            // Codes first: an exchange that inserts its tokens after the revocation then finds its code gone.
+            const codes = await OAuthCode.withdraw(appId, session.userId, c.params.clientId);
             const revoked = await OAuthToken.revokeForClient(appId, session.userId, c.params.clientId, now());
-            if (!revoked) return errorResponse('Not found', 404, { code: 'NOT_FOUND' });
+            if (!codes && !revoked) return errorResponse('Not found', 404, { code: 'NOT_FOUND' });
             await emit(c.env, {
                 type: 'token.revoked',
                 appId,
@@ -864,6 +895,20 @@ export function createOAuthServer<Env = unknown>(options: OAuthServerOptions<Env
                 { basePath: '/.well-known', build: wellKnownRouter },
                 { basePath, build: apiRouter },
             ];
+        },
+
+        async revokeAllForUser(env, userId, via) {
+            if (!userId) return 0;
+            const appId = options.appId(env);
+            // Codes first, as when one app is disconnected.
+            await OAuthCode.withdraw(appId, userId);
+            const byClient = await OAuthToken.revokeForUser(appId, userId, now());
+            let total = 0;
+            for (const [clientId, revoked] of byClient) {
+                total += revoked;
+                await emit(env, { type: 'token.revoked', appId, clientId, userId, via, revoked });
+            }
+            return total;
         },
 
         async prune(env) {

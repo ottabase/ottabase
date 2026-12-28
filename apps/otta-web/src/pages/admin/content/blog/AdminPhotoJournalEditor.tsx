@@ -832,7 +832,9 @@ export function AdminPhotoJournalEditor({ initialData }: { initialData?: PhotoJo
                                 disableHooks
                                 post={{
                                     id: initialData?.id ?? 'preview',
-                                    title: createPhotoJournalTitle(title, photos[0]),
+                                    // As typed: `createPhotoJournalTitle` refuses a title that is still too
+                                    // short, which is for saving to say.
+                                    title: title.trim() || createPhotoJournalTitle(null, photos[0]),
                                     slug: initialData?.slug ?? 'preview',
                                     photoNote: note.trim() || null,
                                     photoAlbum: photos,

@@ -21,7 +21,7 @@ Set these as secrets for what you use:
 | ----------------------------- | --------------------------------------------------------------------------------------- |
 | `EMAIL_UNSUBSCRIBE_SECRET`    | Links to unsubscribe. 16 characters or more. Never change it, or old links stop working |
 | `EMAIL_RESEND_WEBHOOK_SECRET` | Bounces from Resend. Resend shows it: `whsec_…`                                         |
-| `EMAIL_SES_WEBHOOK_SECRET`    | Bounces from Amazon SES. You make it up                                                 |
+| `EMAIL_SES_WEBHOOK_SECRET`    | Bounces from Amazon SES. You make it up. Without it the route answers 503               |
 
 A route whose secret is missing answers 503, so nobody can report an address as dead in your name.
 
@@ -154,17 +154,17 @@ otta-web takes every address that is routed to it. To refuse some, pass `accept:
 
 ### Options of `createPostmasterPackage`
 
-| Option            | Meaning                                                                   | Default            |
-| ----------------- | ------------------------------------------------------------------------- | ------------------ |
-| `appId`           | Whose list it is                                                          | Required           |
-| `suppressions`    | From `createSuppressions()`                                               | Required           |
-| `unsubscribe`     | From `createUnsubscribe({ secret, url, mailto })`, or a function of `env` | No such route      |
-| `resend`          | `webhookSecret`                                                           | No such route      |
-| `ses`             | `pathSecret`, and `verify` to check the signature of SNS                  | No such route      |
-| `onProviderEvent` | A report came in, and the address is already on the list                  | None               |
-| `onUnsubscribe`   | Somebody used a link                                                      | None               |
-| `onResubscribe`   | They took it back on the page the link opens                              | None               |
-| `basePath`        | Where the routes are                                                      | `/api/email/hooks` |
+| Option            | Meaning                                                                     | Default            |
+| ----------------- | --------------------------------------------------------------------------- | ------------------ |
+| `appId`           | Whose list it is                                                            | Required           |
+| `suppressions`    | From `createSuppressions()`                                                 | Required           |
+| `unsubscribe`     | From `createUnsubscribe({ secret, url, mailto })`, or a function of `env`   | No such route      |
+| `resend`          | `webhookSecret`                                                             | No such route      |
+| `ses`             | `pathSecret` (required), and `verify` to check the signature of SNS as well | No such route      |
+| `onProviderEvent` | A report came in, and the address is already on the list                    | None               |
+| `onUnsubscribe`   | Somebody used a link                                                        | None               |
+| `onResubscribe`   | They took it back on the page the link opens                                | None               |
+| `basePath`        | Where the routes are                                                        | `/api/email/hooks` |
 
 ### Tables
 
@@ -177,7 +177,7 @@ Under `/api/email/hooks`:
 | Route               | Checked by                                             |
 | ------------------- | ------------------------------------------------------ |
 | `POST /resend`      | The signature, at most five minutes old                |
-| `POST /ses/:secret` | The secret in the address                              |
+| `POST /ses/:secret` | The secret in the address. 503 when none is set        |
 | `GET /unsubscribe`  | The signature in the link. It asks and changes nothing |
 | `POST /unsubscribe` | The signature in the link. `undo=1` takes it back      |
 

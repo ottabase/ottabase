@@ -491,6 +491,26 @@ describe('planStrip', () => {
         });
     });
 
+    it.each([
+        ['a block', '// otta:begin ottablog\nhandOver(a);\n// otta:end ottablog\n'],
+        ['a block of another package', '// otta:begin other\nhandOver(a);\n// otta:end other\n'],
+        ['a line', 'handOver(a); // otta:only ottablog\nkeep(b);\n'],
+    ])('leaves the text of a kept template alone when it has a marker: %s', (_name, base) => {
+        const root = fixture();
+        const file = path.join(root, 'apps/otta-web/.ottabase-templates.json');
+        const kept = { 'src/pages/Other.tsx': { package: 'other', base } };
+        const gone = { 'ottabase/packages/ottablog.ts': { package: 'ottablog', base: 'x' } };
+        // With and without an entry of the stripped package: only the first rewrites the record.
+        for (const files of [{ ...gone, ...kept }, kept]) {
+            fs.outputJsonSync(file, { version: 1, files }, { spaces: 4 });
+            const plan = planStrip(root, 'otta-web', ['ottablog']);
+            for (const step of plan.steps) {
+                if (step.file.endsWith('.ottabase-templates.json')) fs.writeFileSync(file, step.content!);
+            }
+            expect(fs.readJsonSync(file).files).toEqual(kept);
+        }
+    });
+
     it('strips the demo: a footprint-only key with its own dependency and an unless block', () => {
         const root = fixture();
         applyStrip(root, planStrip(root, 'otta-web', ['demo']));

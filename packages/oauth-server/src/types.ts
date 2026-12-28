@@ -55,7 +55,7 @@ export type OAuthEvent =
           appId: string;
           clientId: string;
           userId: string;
-          via: 'client' | 'connections';
+          via: 'client' | 'connections' | 'password-reset' | 'password-change';
           revoked: number;
       };
 

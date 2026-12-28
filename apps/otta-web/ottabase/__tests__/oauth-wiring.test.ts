@@ -29,7 +29,8 @@ import { memoryKv, sqliteD1 } from './sqlite-d1';
 
 vi.mock('@ottabase/auth/backend', async () => {
     const actual = await vi.importActual<Record<string, unknown>>('@ottabase/auth/backend');
-    return { ...actual, getSession: vi.fn() };
+    // No cookie behind the session here, so what hands out keys and codes cannot ask how old it is
+    return { ...actual, getSession: vi.fn(), sessionPredatesAccessEnd: vi.fn(async () => false) };
 });
 
 const ORIGIN = 'https://acme.test';
