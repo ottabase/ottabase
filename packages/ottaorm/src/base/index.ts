@@ -10,6 +10,8 @@ export {
     BaseModel,
     ConcurrentMutationError,
     QueryBindingLimitError,
+    InvalidFilterError,
+    UnknownFieldError,
     MAX_SEARCH_TERM_BYTES,
     likeCondition,
 } from './BaseModel';

@@ -96,6 +96,8 @@ export {
     BaseModel,
     ConcurrentMutationError,
     QueryBindingLimitError,
+    InvalidFilterError,
+    UnknownFieldError,
     QueryBuilder,
     RecordNotFoundError,
     MAX_SEARCH_TERM_BYTES,

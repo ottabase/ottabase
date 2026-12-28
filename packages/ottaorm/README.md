@@ -1410,10 +1410,13 @@ app** scope (aligned with composite unique indexes on posts).
 `CrudRequest`. Both `handleCrud` and `executeSecureCrudRequest` short-circuit with **HTTP 400** when `parseError` is
 present, so malformed input never silently degrades into an empty-body no-op or an unfiltered query:
 
-| Scenario                        | Code            | Status |
-| ------------------------------- | --------------- | ------ |
-| Invalid JSON in `?where=` param | `INVALID_QUERY` | 400    |
-| Invalid JSON body on POST/PATCH | `INVALID_BODY`  | 400    |
+| Scenario                                                                    | Code            | Status |
+| --------------------------------------------------------------------------- | --------------- | ------ |
+| Invalid JSON in `?where=` param                                             | `INVALID_QUERY` | 400    |
+| `where` names a field the table does not have (`UnknownFieldError` in code) | `INVALID_QUERY` | 400    |
+| `where` has an unknown operator, or is not an object (`InvalidFilterError`) | `INVALID_QUERY` | 400    |
+| `?field=` without `?value=`                                                 | `INVALID_QUERY` | 400    |
+| Invalid JSON body on POST/PATCH                                             | `INVALID_BODY`  | 400    |
 
 ### SecurityContext
 

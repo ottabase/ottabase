@@ -152,7 +152,7 @@ describe('OttaORM field/value find functionality', () => {
             paginateSpy.mockRestore();
         });
 
-        it('should not trigger field/value lookup when value is undefined', async () => {
+        it('refuses a field without a value instead of answering with the whole list', async () => {
             const paginateSpy = vi.spyOn(TestModel, 'paginate').mockResolvedValue({
                 data: [],
                 total: 0,
@@ -174,9 +174,8 @@ describe('OttaORM field/value find functionality', () => {
                 },
             });
 
-            // Should fall through to regular list query
-            expect(paginateSpy).toHaveBeenCalledWith(1, 15, undefined, expect.any(Object));
-            expect(result.success).toBe(true);
+            expect(result).toMatchObject({ success: false, status: 400, code: 'INVALID_QUERY' });
+            expect(paginateSpy).not.toHaveBeenCalled();
 
             paginateSpy.mockRestore();
         });
