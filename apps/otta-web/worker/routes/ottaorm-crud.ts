@@ -99,9 +99,10 @@ async function resolveCommentSecurityContext(
           acceptsComments: boolean;
           /**
            * Set when the target is a post that is not open to everyone: `unpublished` (a draft, scheduled or archived)
-           * or `locked` (its body is withheld until unlocked). See `refuseRestrictedPost`.
+           * or `locked` (its body is withheld until unlocked). See `refuseRestrictedPost`. `passwordHash` is the
+           * stored hash of a locked post, for checking an unlock token: it goes into no answer and no log.
            */
-          restrictedPost?: { why: 'unpublished' | 'locked'; id: string; authorId: string | null };
+          restrictedPost?: RestrictedPost;
       }
     | { ok: false; response: Response }
 > {
@@ -137,7 +138,12 @@ async function resolveCommentSecurityContext(
             securityContext: { ...ambient, organizationId: targetOrgId, memberOrganizationIds },
             acceptsComments: post.get('allowComments') !== false,
             ...(why && {
-                restrictedPost: { why, id: targetId, authorId: (post.get('authorId') as string | null) ?? null },
+                restrictedPost: {
+                    why,
+                    id: targetId,
+                    authorId: (post.get('authorId') as string | null) ?? null,
+                    passwordHash: why === 'locked' ? String(post.get('passwordHash')) : null,
+                },
             }),
         };
     }
@@ -198,18 +204,28 @@ function canModerateComments(
     return hasGrantedPermission(permissions, 'comments:moderate');
 }
 
+/** A post that is not open to everyone, as the comment routes see it. */
+interface RestrictedPost {
+    why: 'unpublished' | 'locked';
+    id: string;
+    authorId: string | null;
+    /** The stored hash of a locked post, else null. Never leaves this file. */
+    passwordHash: string | null;
+}
+
 /**
  * Who reaches the comments of a post that is not open to everyone, to read them or to write one. An unpublished post:
  * its author, a comment moderator, or a post manager in its org (the grants canManagePostInOrg in content-guard.ts
  * checks, read here from the ambient context). A password-protected post: the same people, and a reader who unlocked it
- * and sends the token of POST /api/blog/posts/unlock in `X-Post-Unlock`.
+ * and sends the token of POST /api/blog/posts/unlock in `X-Post-Unlock`. The token is proof of the password the post has
+ * now: one from before the password was changed opens nothing.
  */
 async function reachesRestrictedPost(
     request: Request,
     env: CloudflareEnv,
     userId: string | null,
     ambient: Awaited<ReturnType<typeof getSecurityContext>>,
-    post: { why: 'unpublished' | 'locked'; id: string; organizationId: string | null; authorId: string | null },
+    post: RestrictedPost & { organizationId: string | null },
 ): Promise<boolean> {
     if (userId && post.authorId === userId) return true;
     if (canModerateComments(ambient, post.organizationId)) return true;
@@ -224,11 +240,12 @@ async function reachesRestrictedPost(
     if (post.why === 'unpublished') return false;
     const token = request.headers.get('x-post-unlock');
     const secret = blogTokenSecret(env);
-    if (!token || !secret) return false;
+    if (!token || !secret || !post.passwordHash) return false;
     return verifyUnlockToken(secret, token, {
         postId: post.id,
         appId: String(ambient.appId),
         organizationId: post.organizationId,
+        passwordHash: post.passwordHash,
     });
 }
 
@@ -240,7 +257,7 @@ async function refuseRestrictedPost(
     ambient: Awaited<ReturnType<typeof getSecurityContext>>,
     target: {
         organizationId: string | null;
-        restrictedPost?: { why: 'unpublished' | 'locked'; id: string; authorId: string | null };
+        restrictedPost?: RestrictedPost;
     },
 ): Promise<Response | null> {
     const post = target.restrictedPost;

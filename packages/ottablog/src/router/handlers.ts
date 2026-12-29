@@ -2114,6 +2114,7 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
             postId: String(record.get('id')),
             appId,
             organizationId: (record.get('organizationId') as string | null) ?? null,
+            passwordHash: String(passwordHash),
         });
         return jsonResponse({ ...data, unlockToken: unlock.token, unlockExpiresAt: unlock.expiresAt });
     }

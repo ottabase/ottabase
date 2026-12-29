@@ -269,7 +269,10 @@ returns the post with an `unlockToken`, which is good for two hours. The web app
 Turnstile check.
 
 Keep the token in memory and send it with a write that needs the post open. The web app wants it in the `X-Post-Unlock`
-header for a comment, and checks it with `verifyUnlockToken(secret, token, { postId, appId, organizationId })`.
+header for a comment, and checks it with
+`verifyUnlockToken(secret, token, { postId, appId, organizationId, passwordHash })`. `passwordHash` is the post's stored
+hash: the token is signed with it, so changing the post's password ends every unlock made with the old one, and readers
+type the new password.
 
 To share a draft, an editor asks for a preview link with `POST /api/blog/posts/preview-token`. It lasts 24 hours unless
 you ask for another time, up to seven days.

@@ -952,21 +952,16 @@ describe('handleOttaormCrud (comments)', () => {
             expect(execute).not.toHaveBeenCalled();
         });
 
-        it('accepts the comment with an unlock token for this post, and refuses one for another post', async () => {
+        it('accepts the comment with an unlock token for this post, and refuses one for another post or an older password', async () => {
             const { signUnlockToken } = await import('@ottabase/ottablog');
-            const forThis = await signUnlockToken(SECRET, {
-                postId: 'post-1',
-                appId: 'otta-web',
-                organizationId: 'org-1',
-            });
-            const forOther = await signUnlockToken(SECRET, {
-                postId: 'post-2',
-                appId: 'otta-web',
-                organizationId: 'org-1',
-            });
+            const post = { postId: 'post-1', appId: 'otta-web', organizationId: 'org-1', passwordHash: 'hash' };
+            const forThis = await signUnlockToken(SECRET, post);
+            const forOther = await signUnlockToken(SECRET, { ...post, postId: 'post-2' });
+            const fromBefore = await signUnlockToken(SECRET, { ...post, passwordHash: 'the hash it had before' });
 
             let execute = await setUpLockedCreate();
             expect((await handleOttaormCrud(lockedContext({ 'X-Post-Unlock': forOther.token }))).status).toBe(403);
+            expect((await handleOttaormCrud(lockedContext({ 'X-Post-Unlock': fromBefore.token }))).status).toBe(403);
             expect(execute).not.toHaveBeenCalled();
 
             execute = await setUpLockedCreate();

@@ -625,8 +625,14 @@ describe('what must keep working', () => {
 
 describe('comments on a post that is not open to everyone', () => {
     const posts: Record<string, { id: string; comment: string }> = {};
-    const unlock = (id: string) =>
-        signUnlockToken(String(env.AUTH_SECRET), { postId: id, appId, organizationId: null });
+    const unlock = async (id: string) =>
+        signUnlockToken(String(env.AUTH_SECRET), {
+            postId: id,
+            appId,
+            organizationId: null,
+            // The hash the post has, as the unlock route would sign it
+            passwordHash: String((await Post.find(id))!.get('passwordHash')),
+        });
     const list = (reader: Reader, id: string, headers: Record<string, string> = {}) =>
         call(
             reader,
@@ -636,7 +642,8 @@ describe('comments on a post that is not open to everyone', () => {
 
     beforeAll(async () => {
         const cases = {
-            draft: { status: 'draft' },
+            // A draft with a password: a token for it is rightly signed, and still opens nothing
+            draft: { status: 'draft', isProtected: true, passwordHash: 'z'.repeat(32) },
             archived: { status: 'archived' },
             scheduled: { status: 'scheduled', publishAt: Date.now() + 86_400_000 },
             locked: { status: 'published', isProtected: true, passwordHash: 'x'.repeat(32) },

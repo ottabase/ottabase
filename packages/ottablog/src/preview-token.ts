@@ -52,6 +52,8 @@ async function hmacKey(secret: string, usage: 'sign' | 'verify'): Promise<Crypto
 /**
  * A post-unlock token: proof that this reader gave a password-protected post's password. The
  * unlock route returns it; the host checks it on writes that need the post unlocked (a comment).
+ * It is proof of THAT password: the post's stored hash is part of the key it is signed with, so a
+ * new password ends every token made with the old one, and nothing about the hash is in the token.
  */
 export interface UnlockTokenPayload {
     purpose: 'unlock';
@@ -66,6 +68,9 @@ export interface UnlockTokenPayload {
 
 /** How long an unlock lasts: a reading session. */
 export const UNLOCK_TOKEN_TTL_MS = 2 * 60 * 60 * 1000;
+
+/** The key unlock tokens of one post are signed with: the app's secret and the post's stored password hash. */
+const unlockSecret = (secret: string, passwordHash: string) => `${secret}\nunlock\n${passwordHash}`;
 
 async function signPayload(secret: string, payload: object): Promise<string> {
     const payloadJson = JSON.stringify(payload);
@@ -129,11 +134,15 @@ export async function verifyPreviewToken(secret: string, token: string): Promise
     return payload as unknown as PreviewTokenPayload;
 }
 
-/** Sign an unlock token for a post. `ttlMs` defaults to UNLOCK_TOKEN_TTL_MS (2 hours). */
+/**
+ * Sign an unlock token for a post. `passwordHash` is the post's stored hash, as it is right now. `ttlMs` defaults
+ * to UNLOCK_TOKEN_TTL_MS (2 hours).
+ */
 export async function signUnlockToken(
     secret: string,
-    input: { postId: string; appId: string; organizationId: string | null; ttlMs?: number },
+    input: { postId: string; appId: string; organizationId: string | null; passwordHash: string; ttlMs?: number },
 ): Promise<{ token: string; expiresAt: number }> {
+    if (!input.passwordHash) throw new Error('A post without a password has nothing to unlock');
     const expiresAt = Date.now() + (input.ttlMs ?? UNLOCK_TOKEN_TTL_MS);
     const payload: UnlockTokenPayload = {
         purpose: 'unlock',
@@ -142,19 +151,21 @@ export async function signUnlockToken(
         organizationId: input.organizationId,
         exp: expiresAt,
     };
-    return { token: await signPayload(secret, payload), expiresAt };
+    return { token: await signPayload(unlockSecret(secret, input.passwordHash), payload), expiresAt };
 }
 
 /**
- * True when `token` is a valid, unexpired unlock token for exactly this post (id, app and org).
- * A preview token, or an unlock token for another post, is refused.
+ * True when `token` is a valid, unexpired unlock token for exactly this post (id, app and org) and
+ * the password it has now (`passwordHash`, the stored hash). A preview token, an unlock token for
+ * another post, or one from before the password was changed is refused.
  */
 export async function verifyUnlockToken(
     secret: string,
     token: string,
-    post: { postId: string; appId: string; organizationId: string | null },
+    post: { postId: string; appId: string; organizationId: string | null; passwordHash: string },
 ): Promise<boolean> {
-    const payload = await verifyPayload(secret, token);
+    if (!post.passwordHash) return false;
+    const payload = await verifyPayload(unlockSecret(secret, post.passwordHash), token);
     return (
         payload?.purpose === 'unlock' &&
         payload.postId === post.postId &&

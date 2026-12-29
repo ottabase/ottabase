@@ -63,7 +63,7 @@ describe('preview tokens', () => {
 });
 
 describe('unlock tokens', () => {
-    const POST = { postId: 'p1', appId: 'otta-web', organizationId: 'org-1' };
+    const POST = { postId: 'p1', appId: 'otta-web', organizationId: 'org-1', passwordHash: 'stored-hash-1' };
 
     it('verifies for exactly the post it was signed for', async () => {
         const { token, expiresAt } = await signUnlockToken(SECRET, POST);
@@ -73,6 +73,15 @@ describe('unlock tokens', () => {
         expect(await verifyUnlockToken(SECRET, token, { ...POST, appId: 'other-app' })).toBe(false);
         expect(await verifyUnlockToken(SECRET, token, { ...POST, organizationId: null })).toBe(false);
         expect(await verifyUnlockToken('another-secret-entirely-here!!!!', token, POST)).toBe(false);
+    });
+
+    it('is over once the post has another password, and is never made or accepted for a post without one', async () => {
+        const { token } = await signUnlockToken(SECRET, POST);
+        expect(await verifyUnlockToken(SECRET, token, { ...POST, passwordHash: 'stored-hash-2' })).toBe(false);
+        expect(await verifyUnlockToken(SECRET, token, { ...POST, passwordHash: '' })).toBe(false);
+        await expect(signUnlockToken(SECRET, { ...POST, passwordHash: '' })).rejects.toThrow('nothing to unlock');
+        // The hash is in the key, not in the token
+        expect(Buffer.from(token.split('.')[0], 'base64url').toString()).not.toContain('stored-hash');
     });
 
     it('rejects an expired token', async () => {

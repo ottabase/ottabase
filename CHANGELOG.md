@@ -868,6 +868,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   **Upgrading: run init straight after the deploy** (`POST /api/ottaorm/init`): until the column is there the media
   library cannot read its records. A `FileStore` of your own may add `insertWithin(record, limit)`; without it the
   service writes the record, looks again and takes it back. Its `update` now also gets `privateCopy`.
+- **A new password on a post ends the unlocks made with the old one.** A reader who had opened a password-protected post
+  could go on reading and writing its comments for up to two hours after the author changed the password. The unlock
+  token is now signed with the post's stored password hash, so it stops working the moment the password changes, and
+  readers type the new one. `signUnlockToken` and `verifyUnlockToken` take a `passwordHash`. Tokens from before this
+  stop working once.
 - **The audit log shows a member only their own rows in an organization they do not run.** `GET /api/audit/logs` gave a
   caller who passed the admin guard every row of every organization they were an active member of, whatever their role
   there, and everyone passes that guard as the owner of their own workspace. So a plain member of an organization could

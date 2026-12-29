@@ -2271,8 +2271,10 @@ describe('createBlogHandlers', () => {
             const body = (await response.json()) as { unlockToken: string; unlockExpiresAt: number };
 
             const { verifyPreviewToken, verifyUnlockToken, UNLOCK_TOKEN_TTL_MS } = await import('../preview-token');
-            const post = { postId: 'p7', appId: 'test-app', organizationId: 'org-7' };
+            const post = { postId: 'p7', appId: 'test-app', organizationId: 'org-7', passwordHash: 'hash' };
             expect(await verifyUnlockToken(SECRET, body.unlockToken, post)).toBe(true);
+            // Proof of this password only
+            expect(await verifyUnlockToken(SECRET, body.unlockToken, { ...post, passwordHash: 'other' })).toBe(false);
             expect(await verifyPreviewToken(SECRET, body.unlockToken)).toBeNull();
             expect(body.unlockExpiresAt).toBeLessThanOrEqual(Date.now() + UNLOCK_TOKEN_TTL_MS);
         });
