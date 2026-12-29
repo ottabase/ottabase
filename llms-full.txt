@@ -2817,6 +2817,20 @@ You can go 10,000 rows deep. Beyond that, narrow the list with a filter.
 - Combine with `$and` and `$or`, each a list of objects
 
 A field the model does not have is refused with 400 `INVALID_QUERY`, so a typing mistake never answers with every row.
+So is a field the model hides from answers, such as a password hash: it cannot be filtered, looked up or checked for
+uniqueness either. An `orderBy` that is no column, or that names a hidden one, gives the usual order.
+
+A value is read as the column's type, wherever it comes from in the address:
+
+| Column  | You may send                                                    |
+| ------- | --------------------------------------------------------------- |
+| Date    | Milliseconds, or ISO 8601: `2026-01-31`, `2026-01-31T12:00:00Z` |
+| Boolean | `true`, `false`, `1`, `0`, as a value or as text                |
+| Number  | A number, or text such as `"5"`                                 |
+| Text    | Text. A number is read as text                                  |
+
+A date alone is midnight UTC, and a time without an offset is UTC. A value that cannot be read that way, such as
+`"yesterday"` for a date or `"maybe"` for a boolean, is refused with 400 `INVALID_QUERY`.
 
 ### Without pages
 
@@ -6745,6 +6759,9 @@ From code, `apiKeys` has `issue`, `list`, `revoke` and `verify` as well.
 
 `apiKeys.revokeAllForUser(env, { appId, userId })` revokes every key of one person, in every organization. Call it on a
 password reset: whoever knew the old password may have made a key. An organization's keys have no user and stay.
+`apiKeys.listOrganizationKeysMadeBy(env, { appId, userId })` returns the ones that person made and that still work, so
+that the mail after a reset can name them. The key routes record who asked for an organization's key (`createdBy`); if
+you call `issue` yourself for one, pass `createdBy`.
 
 ## Reference
 
@@ -7232,9 +7249,10 @@ if (result.success) window.location.assign('/dashboard');
 None of these throws. A failure is `{ success: false, error, code }`, and no answer at all has the code `NETWORK_ERROR`.
 When the person closes the browser's passkey window you get `cancelled: true`: show nothing.
 
-Changing a factor needs a sign-in from the last 15 minutes, else the answer is 403 `REAUTH_REQUIRED`. A session from
-before a new password gets the same answer (`markAccessEnded`, below). Your own sensitive routes can ask for the same
-with `requireRecentSignIn(request, env, options)`, which returns `null` or the response to send.
+Changing a factor needs a sign-in from the last 15 minutes, else the answer is 403 `REAUTH_REQUIRED`. Your own sensitive
+routes can ask for the same with `requireRecentSignIn(request, env, options)`, which returns `null` or the response to
+send. A session that was ended gets that answer from it too, and on a request that changes something it is not a session
+at all (see "End sessions" below).
 
 ### Require it
 
@@ -7267,6 +7285,13 @@ A package can bring the rule through its manifest (`auth.secondFactorRequiredFro
 
 `resetTwoFactor(userId, env, options)` removes every factor of a person who lost their device. It does not check who is
 asking: that is your route's job, and `requireRecentSignIn` belongs there.
+
+otta-web has that route, `POST /api/admin/users/:userId/two-factor/reset`, for a platform admin who signed in within the
+last 15 minutes and sends the CSRF token. It also signs the person out everywhere: whoever holds the factor that was not
+theirs, or the lost device, is signed in with it. Its button is "Clear two-factor" on the person's page under Admin,
+Users. The person gets an email, and the audit trail keeps who did it. An admin's own two-factor is turned off on their
+security page, not here. When the one platform admin is the person locked out, make a second account a platform owner at
+`/__bootstrap__/promote-owner` and clear it from there.
 
 ## Sessions
 
@@ -7301,18 +7326,41 @@ Do this after changing a name, a picture, a role or a membership. For a change t
 | `revokeAllUserSessions(userId, env)`        | All of them, and sign-ins waiting for a second factor. Use it after a password change |
 | `purgeUserSessions(userId, env)`            | All of them, and deletes the records. Use it when you erase an account                |
 
-**On a new password, call `markAccessEnded(userId, env)` first, then `revokeAllUserSessions`.** The sign-out takes about
-a minute to reach every location, and anything handed out on an old session meanwhile (a passkey, an API key) would
-outlive it. The mark is a row in `verification_tokens`, which every location sees at once. The factor routes, the
-second-factor challenge and the password sign-in ask for it themselves. A route of your own that hands out lasting
-access asks `sessionPredatesAccessEnd(request, env)` twice, before its write and after it: refuse on true, and undo the
-write if it has become true. `revokeAllUserSessions` alone sets no mark.
+**An ended session changes nothing, at once and everywhere.** The sign-out lives in KV and takes about a minute to reach
+every location. So each of the four calls above also writes a mark to D1 (a row in `verification_tokens`), which every
+location sees at once, and `getSession` asks it for every request that changes something: any method but GET, HEAD and
+OPTIONS. For that minute an ended session can still read. It cannot write: the request finds no session, as it will
+everywhere a minute later.
+
+- The cost is one D1 read for a request that changes something, of two rows at most: a person has one mark for
+  everything, and one for each session they ended since. Reads stay on KV alone.
+- When D1 cannot answer, that one request gets 503 and the person stays signed in.
+- An app without `OBCF_D1` has no marks and works on KV alone, as before.
+
+"Sign out my other sessions" (`revokeOtherUserSessions`) also ends a session its list has not heard of yet, and a
+sign-in that had not finished on another device: the marker it writes names the one session it spares.
+
+Three cases are still yours:
+
+- **Wait for the body before your router runs:** `request = await requestBodyArrived(request, env)`, and hand that
+  request on. A session is judged when a handler asks for it, and a handler reads the body afterwards. Without the wait,
+  a request held open would write whenever its sender lets the body go, also after the session was ended. otta-web calls
+  it in `handleApiRequest`. It gives the same request back when there is no session cookie or no body. A body past 8 MB
+  (an upload) is not held back: it goes on as it comes, and if the session ended before its last byte, the body breaks
+  off there and the route's read of it fails.
+
+- A route that hands out lasting access (a passkey, an API key, a connected app) asks
+  `sessionPredatesAccessEnd(request, env)` twice, before its write and after it: refuse on true, and undo the write if
+  it has become true. The second look is for a session that is ended while the route works, and the first is for a route
+  reached with GET. The factor routes, the second-factor challenge and the password sign-in do this themselves.
+- When one step revokes more than sessions (API keys, connected apps), call `markAccessEnded(userId, env)` first, so
+  that nothing is handed out between the steps.
 
 otta-web does more on a new password. A reset also disconnects every connected app and revokes the person's own API
 keys; a change disconnects the apps and keeps the keys. When a step fails, the route answers 500 `REVOCATION_FAILED` and
 says what is still open. Passkeys and the authenticator app stay, else whoever reads the mailbox could get past
 two-factor with a reset, and the owner gets an email that lists them. If the only factor is a stranger's, the owner
-cannot sign in to remove it: an administrator has to, with `resetTwoFactor`.
+cannot sign in to remove it: a platform admin clears it for them (see "Reset it for someone").
 
 ### When KV refuses a write
 
@@ -7323,8 +7371,8 @@ allows 1,000 a day for the whole account, reset at 00:00 UTC.
   links go back there with `?notice=auth.sign-in-unavailable`. `completeSignIn` and `createSessionCookieForUser` throw
   `SignInUnavailableError`, for routes that call them.
 - A sign-out still clears the cookie, answers `{ success: true, revoked: false }` and logs
-  `auth_sign_out_revoke_failed`. That browser is signed out. A copy of the cookie, if somebody has one, may work until
-  the session expires.
+  `auth_sign_out_revoke_failed`. That browser is signed out. A copy of the cookie, if somebody has one, may still read
+  until the session expires. It changes nothing: the sign-out is marked in D1 as well.
 
 To keep writes for sign-ins, bind `OBCF_RATE_LIMITER` (without it the limiter counts in KV), turn Turnstile on and
 require a verified address. Use Workers Paid for an app people depend on: writes are billed there, not refused.
@@ -9520,9 +9568,10 @@ type to `resolveCommentSecurityContext` in `apps/otta-web/worker/routes/ottaorm-
 
 A post with a password shows and takes comments only for readers who unlocked it. Send the token from the unlock route
 as `X-Post-Unlock`: on the list, on new comments and replies, and when reading, editing or reacting to one comment by
-its id. Without it the answer is 403 `POST_LOCKED`, and 404 for one comment by its id. `useUpdate` cannot send the
-header, so a page with reactions on such posts sends that request itself. [`@ottabase/ottablog`](../ottablog/README.md)
-explains where the token comes from.
+its id. Without it the answer is 403 `POST_LOCKED`, and 404 for one comment by its id. `useUpdate` sends it when you
+pass it: `mutate({ id, data, headers })`. The token lasts two hours and ends when the post's password changes, so a page
+that stays open asks for the password again on `POST_LOCKED`. [`@ottabase/ottablog`](../ottablog/README.md) explains
+where the token comes from.
 
 The comments of a post that is not published (a draft, scheduled or archived) answer 404. The post's author, a comment
 moderator and a post manager of its organization reach both kinds without a token, and everyone reaches a comment of
@@ -13996,7 +14045,10 @@ returns the post with an `unlockToken`, which is good for two hours. The web app
 Turnstile check.
 
 Keep the token in memory and send it with a write that needs the post open. The web app wants it in the `X-Post-Unlock`
-header for a comment, and checks it with `verifyUnlockToken(secret, token, { postId, appId, organizationId })`.
+header for a comment, and checks it with
+`verifyUnlockToken(secret, token, { postId, appId, organizationId, passwordHash })`. `passwordHash` is the post's stored
+hash: the token is signed with it, so changing the post's password ends every unlock made with the old one, and readers
+type the new password.
 
 To share a draft, an editor asks for a preview link with `POST /api/blog/posts/preview-token`. It lasts 24 hours unless
 you ask for another time, up to seven days.
@@ -14089,8 +14141,10 @@ organization of the address.
 | `POST /posts/unlock`                                                            | A protected post, for its password                                      |
 
 `GET /posts` takes `page`, `perPage` (15, up to 50), `contentType`, `categoryId`, `tagId`, `seriesId`, `authorId`,
-`search`, `year`, `month`, `lang`, `orderBy` and `orderDirection`. A number out of range becomes the default. Private
-notes and email addresses are never in a public response.
+`search`, `year`, `month`, `lang`, `orderBy` and `orderDirection`. A number out of range becomes the default. `orderBy`
+is `publishedAt`, `createdAt`, `updatedAt`, `title`, `viewCount` or `seriesOrder`; any other name sorts by
+`publishedAt`. `search` finds a protected post by its title, slug and excerpt only, in every language. Private notes and
+email addresses are never in a public response.
 
 | Signed-in route                                                        | Needs                                                        |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -15446,6 +15500,14 @@ A key that is not a column of the table throws an `UnknownFieldError`. A misspel
 an object, throws an `InvalidFilterError`. The API answers both with 400 `INVALID_QUERY`, and a `field` without a
 `value` too.
 
+The API reads more strictly than your own code, because its filters come from outside:
+
+- A value is read as the column's type: an ISO date becomes milliseconds, `"false"` becomes false, `"5"` becomes 5 for a
+  number column. One that cannot be read that way is refused. Your own `Model.where` takes what you pass, as before.
+- A field in the model's `hidden`, or a password field, cannot be filtered, looked up or checked for uniqueness. The
+  answer is the one for a field that does not exist. Your own code may still filter on it.
+- An `orderBy` that is no column, or that names a hidden one, gives the usual order.
+
 ### Build a query step by step
 
 `query()` is the same thing as a chain. It is the easier way to write conditions that depend on input.
@@ -15861,16 +15923,16 @@ export function ProjectList() {
 }
 ```
 
-| Hook                                                   | What it does                                                                                                                                                                                     |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `useList(options)`                                     | An array. Without `limit` it is the first 15 rows, with no total                                                                                                                                 |
-| `useInfiniteList(options, perPage, { enabled, meta })` | Pages with `total` and `hasNextPage`. Use it for anything that grows. 10 a page                                                                                                                  |
-| `useDetail(id)`                                        | One record, or `null` when it does not exist                                                                                                                                                     |
-| `useFind(field, value)`                                | One record by another field                                                                                                                                                                      |
-| `useCreate()`                                          | `mutate(data)`                                                                                                                                                                                   |
-| `useUpdate()`                                          | `mutate({ id, data })`. The cached record changes when the server has answered. `useUpdate({ optimistic: true })` changes it at once and takes it back on an error: for a switch, not for a form |
-| `useDelete()`                                          | `mutate(id)`                                                                                                                                                                                     |
-| `usePrefetch()`, `useInvalidate()`                     | Load ahead, or mark as stale                                                                                                                                                                     |
+| Hook                                                   | What it does                                                                                                                                                                                                                                             |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useList(options)`                                     | An array. Without `limit` it is the first 15 rows, with no total                                                                                                                                                                                         |
+| `useInfiniteList(options, perPage, { enabled, meta })` | Pages with `total` and `hasNextPage`. Use it for anything that grows. 10 a page                                                                                                                                                                          |
+| `useDetail(id)`                                        | One record, or `null` when it does not exist                                                                                                                                                                                                             |
+| `useFind(field, value)`                                | One record by another field                                                                                                                                                                                                                              |
+| `useCreate()`                                          | `mutate(data)`                                                                                                                                                                                                                                           |
+| `useUpdate()`                                          | `mutate({ id, data })`, with `headers` beside them when the route asks for one. The cached record changes when the server has answered. `useUpdate({ optimistic: true })` changes it at once and takes it back on an error: for a switch, not for a form |
+| `useDelete()`                                          | `mutate(id)`                                                                                                                                                                                                                                             |
+| `usePrefetch()`, `useInvalidate()`                     | Load ahead, or mark as stale                                                                                                                                                                                                                             |
 
 `useList` takes `where`, `search`, `orderBy`, `orderDirection`, `limit` and `offset`. For a searchable, sortable table
 with server paging, use [`@ottabase/ui-datatable`](../ui-datatable/README.md).
@@ -16901,7 +16963,9 @@ let the app pass it in.
 ## What happens to an upload
 
 1. **The size and the storage limit are checked first.** A file is not read past its limit. Each organization, or each
-   person outside one, has 1,024 MB. Change that with `FILES_QUOTA_MB`. The copies made from an image count too.
+   person outside one, has 1,024 MB. Change that with `FILES_QUOTA_MB`. The copies made from an image count too. The
+   limit also holds for uploads sent at the same moment: the record is written only while the file still fits, so of two
+   that do not both fit, one is kept and the other answers 413.
 2. **The real type is read from the bytes.** The name and the browser's label do not count.
 3. **Metadata such as the place a photo was taken is removed.** The picture itself is not touched, and stays the right
    way up. An AVIF is stored as WebP, because its metadata cannot be cut out.
@@ -16953,6 +17017,13 @@ The app has one service, `files` in `apps/otta-web/ottabase/files.ts`, made with
 purposes of every package and `mediaFileStore` from [`@ottabase/ottaorm`](../ottaorm/README.md), which writes the
 records. [Cloudflare configuration](../../docs/CLOUDFLARE_CONFIGURATION_GUIDE.md) lists the bindings and settings.
 
+A store of your own (`FileStore`) keeps the limit in two places, and its `update` now also gets `privateCopy: true` with
+a quarantine or a restore: store it, or leave it out if you do not count such copies. `usedBytes` adds up every original
+and every variant, and counts a file that is `ready` and has `privateCopy` twice. `insertWithin(record, limit)` is
+optional: it writes the record only while the owner stays within the limit, in one step, and says whether it did.
+Without it the service writes the record, looks again and takes it back when the limit is passed. That never stores too
+much, but two uploads at the same moment can both be refused.
+
 A record in `media` has:
 
 | Column                                    | What it holds                                      |
@@ -16965,6 +17036,7 @@ A record in `media` has:
 | `title`, `altText`, `caption`             | Words people can change                            |
 | `fileSize`, `width`, `height`, `variants` | Its size, and the copies                           |
 | `status`                                  | `ready` or `quarantined`                           |
+| `privateCopy`                             | A copy is in the private bucket too. Never shown   |
 | `metadata`                                | Anything of yours                                  |
 
 ## Routes in the web app
@@ -16991,9 +17063,10 @@ be in Cloudflare's cache. With `CLOUDFLARE_FILES_ZONE_ID` and `CLOUDFLARE_PURGE_
 Otherwise the answer has `purge: 'manual'` and the `urls` you have to purge by hand, and `files_purge_needed` is logged.
 The list names every size the file could have, so some may never have existed.
 
-`restore()` copies the file back and keeps the private copies until it is deleted. If it fails halfway, it hides the
-file again and throws. Call it or `quarantine()` again after `files_restore_undo_failed` in the log. On a file that is
-already `ready` it brings back public copies that are missing.
+`restore()` copies the file back and keeps the private copies until it is deleted: a quarantine at the same moment can
+then never remove the last copy. A restored file therefore takes its size twice, and the storage limit counts it twice.
+If it fails halfway, it hides the file again and throws. Call it or `quarantine()` again after
+`files_restore_undo_failed` in the log. On a file that is already `ready` it brings back public copies that are missing.
 
 ## The uploader
 
