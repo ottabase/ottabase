@@ -850,6 +850,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   app now waits for the body first (`request = await requestBodyArrived(request, env)` from `@ottabase/auth/backend`,
   before the router). An app with a router of its own calls it the same way. A body past 8 MB, an upload, goes on as it
   comes and breaks off at its end when the session was ended meanwhile.
+- **The mail after a password reset names more of what the reset leaves in place.** Besides passkeys and the
+  authenticator app, it now lists every invitation the account sent that is still open, the people it added in the last
+  30 days, and the organization keys made from it that still work: twenty of each at most, and how many more. Nothing is
+  removed: most resets are a forgotten password. A list that cannot be read is said to be missing, and the others are
+  still sent. The key routes now record who asked for an organization key (`createdBy`), and
+  `apiKeys.listOrganizationKeysMadeBy(env, { appId, userId })` returns the ones that still work. Keys made before this
+  have no maker and are not listed.
 - **The storage quota counts image variants**, not only originals, and a variant that is no smaller than its original or
   no longer fits the quota is not kept. Owners close to their quota may find they are over it: existing files stay, new
   uploads are refused.

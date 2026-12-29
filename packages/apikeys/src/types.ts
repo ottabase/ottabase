@@ -38,6 +38,8 @@ export interface IssueInput {
     scopes?: Scope[];
     /** Epoch ms; omit for a key that does not expire. */
     expiresAt?: number | null;
+    /** Who asked for the key, when it is an organization's own and so names no person. A person's key is their own. */
+    createdBy?: string | null;
 }
 
 export interface IssuedKey {
@@ -75,6 +77,11 @@ export interface ApiKeys<Env = unknown> {
      * no user, stay. Returns how many it revoked.
      */
     revokeAllForUser(env: Env, subject: { appId: string; userId: string }): Promise<number>;
+    /**
+     * The organization keys this person made that still work, newest first, 50 at most. A password reset leaves them,
+     * so tell the person about them.
+     */
+    listOrganizationKeysMadeBy(env: Env, subject: { appId: string; userId: string }): Promise<ApiKeyView[]>;
     /** Verify a plaintext key. Touches `lastUsedAt` (throttled). Does not check scopes. */
     verify(env: Env, token: string | null | undefined, options?: { scopes?: Scope[] }): Promise<VerifyResult>;
     /** Read the key from `Authorization: Bearer` or `X-Api-Key`, verify it, check scopes. Returns the auth or the 401/403. */

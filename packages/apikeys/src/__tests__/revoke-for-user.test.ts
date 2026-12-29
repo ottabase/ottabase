@@ -1,5 +1,6 @@
 // @vitest-environment node
-// `revokeAllForUser` is one UPDATE over the table, so it runs here as real SQL (node:sqlite, in memory).
+// `revokeAllForUser` is one UPDATE over the table, so it runs here as real SQL (node:sqlite, in memory). So does the
+// list of the organization keys a person made, which a reset leaves alone.
 
 import { autoInit, clearConnection, registerConnection, registerModels } from '@ottabase/ottaorm';
 import { drizzle } from 'drizzle-orm/d1';
@@ -77,4 +78,40 @@ it('leaves the date of a key that was revoked before', async () => {
     clock.now += 60_000;
     expect(await keys.revokeAllForUser({}, { appId: 'app', userId: 'u-1' })).toBe(0);
     expect((await keys.list({}, subject))[0].revokedAt).toBe(before);
+});
+
+it('lists the organization keys a person made that still work, newest first', async () => {
+    const organization = { appId: 'app', organizationId: 'org-1', userId: null };
+    const make = (name: string, createdBy: string | null, expiresAt?: number) =>
+        keys.issue({}, organization, { name, createdBy, expiresAt });
+    await make('first', 'u-1');
+    clock.now += 1000;
+    await make('second', 'u-1');
+    const revoked = await make('revoked', 'u-1');
+    await keys.revoke({}, organization, revoked.record.id);
+    await make('expired', 'u-1', clock.now + 500);
+    await make('theirs', 'u-2');
+    await make('nobody', null);
+    // A person's own key is theirs, whoever is named as its maker
+    await keys.issue({}, { ...organization, userId: 'u-1' }, { name: 'personal', createdBy: 'u-2' });
+    await keys.issue({}, { ...organization, appId: 'other-app' }, { name: 'elsewhere', createdBy: 'u-1' });
+    clock.now += 1000;
+
+    // Fifty newer keys that were revoked again do not push the two that work out of the list
+    for (let round = 0; round < 50; round += 1) {
+        clock.now += 1;
+        const { record } = await keys.issue(
+            {},
+            { ...organization, organizationId: `org-${round}` },
+            { name: 'gone', createdBy: 'u-1' },
+        );
+        await keys.revoke({}, { ...organization, organizationId: `org-${round}` }, record.id);
+    }
+
+    const made = await keys.listOrganizationKeysMadeBy({}, { appId: 'app', userId: 'u-1' });
+    expect(made.map((key) => key.name)).toEqual(['second', 'first']);
+    expect(made.every((key) => key.userId === null && key.createdBy === 'u-1')).toBe(true);
+    expect(await keys.listOrganizationKeysMadeBy({}, { appId: 'app', userId: '' })).toEqual([]);
+    const personal = (await keys.list({}, { ...organization, userId: 'u-1' }))[0];
+    expect(personal.createdBy).toBe('u-1');
 });

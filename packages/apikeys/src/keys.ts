@@ -103,7 +103,7 @@ export function createApiKeys<Env = unknown>(options: ApiKeysOptions<Env> = {}):
                 prefix: key.slice(0, prefix.length + PREFIX_VISIBLE),
                 hash: await sha256Hex(key),
                 scopes,
-                createdBy: subject.userId,
+                createdBy: subject.userId ?? input.createdBy ?? null,
                 expiresAt: input.expiresAt ?? null,
             })) as ApiKey;
             return { key, record: row.toView() };
@@ -128,6 +128,24 @@ export function createApiKeys<Env = unknown>(options: ApiKeysOptions<Env> = {}):
             // '' is how an organization's own key is stored
             if (!appId || !userId) return 0;
             return ApiKey.revokeForUser(appId, userId, now());
+        },
+
+        async listOrganizationKeysMadeBy(_env, { appId, userId }) {
+            if (!appId || !userId) return [];
+            const at = now();
+            // '' is how an organization's own key is stored. Live ones only, said in the query: a run of newer keys
+            // that were made and revoked must not push a working one out of the fifty.
+            const rows = (await ApiKey.where(
+                {
+                    appId,
+                    userId: '',
+                    createdBy: userId,
+                    revokedAt: null,
+                    $or: [{ expiresAt: null }, { expiresAt: { $gt: at } }],
+                },
+                { orderBy: 'createdAt', orderDirection: 'desc', limit: 50 },
+            )) as ApiKey[];
+            return rows.map((row) => row.toView());
         },
 
         async verify(_env, token, verifyOptions = {}) {

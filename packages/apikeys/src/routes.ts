@@ -92,6 +92,7 @@ export function createApiKeysRouter<Env>(options: ApiKeysRouterOptions<Env>): Ro
                 name: String(body.name ?? ''),
                 scopes,
                 expiresAt: body.expiresAt ?? null,
+                createdBy: who.userId,
             });
             // The body may have taken its time. Whoever was signed out meanwhile gets no key: a revocation of all
             // their keys has either seen this row or happened before the question is asked again.

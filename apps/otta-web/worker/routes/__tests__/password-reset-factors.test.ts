@@ -1,7 +1,8 @@
 // @vitest-environment node
 /// <reference path="../../../ottabase/__tests__/node-sqlite.d.ts" />
 // What a new password does to the ways of signing in: nothing is added or finished on a session from before it, and the
-// owner is mailed what still works. The Worker's own fetch handler over SQLite, with a KV that can lag behind. The passkey
+// owner is mailed what still works: those factors and the people the account invited lately (the organization keys made
+// from it are in password-reset-mail-organization-keys.test.ts, which goes with the keys package). The Worker's own fetch handler over SQLite, with a KV that can lag behind. The passkey
 // and code checks themselves are in packages/auth (factors-after-new-password.test.ts); here a factor is a row.
 
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
@@ -323,5 +324,108 @@ describe('the mail after a reset', { timeout: 60_000 }, () => {
         }
         expect(await signedOut(session)).toBe(true);
         expect(await factorsOf(email)).toEqual(['passkey']);
+    });
+
+    /** Invite an address to the person's own organization, as the members page does. */
+    const invite = async (person: Person, email: string) => {
+        const me = await call('/api/auth/session', { cookie: person.session });
+        return call(`/api/admin/organizations/${me.body.user.organizationId}/members/invite`, {
+            method: 'POST',
+            cookie: person.session,
+            body: JSON.stringify({ email, role: 'admin' }),
+        });
+    };
+
+    it('names the people the account invited or added lately, and nobody from long ago', async () => {
+        const person = await account('notice-invites@acme.test');
+        const joined = await account('joined@acme.test');
+        const longAgo = await account('long-ago@acme.test');
+        expect((await invite(person, 'stranger@example.test')).status).toBe(201);
+        expect((await invite(person, joined.email)).status).toBe(201);
+        expect((await invite(person, longAgo.email)).status).toBe(201);
+        const { Organization, OrganizationMember } = await import('@ottabase/ottaorm/models');
+        // A name is somebody's own words: it goes into the mail as text
+        const me = await call('/api/auth/session', { cookie: person.session });
+        await Organization.update(me.body.user.organizationId, { name: 'Acme <b>bold</b>' });
+        const old = (await OrganizationMember.first({
+            userId: await idOf(longAgo.email),
+            invitedBy: await idOf(person.email),
+        }))!;
+        await OrganizationMember.update(String(old.get('id')), { invitedAt: Date.now() - 31 * 24 * 60 * 60 * 1000 });
+
+        await resetPassword(person.email);
+        const [notice, ...more] = noticesTo(person.email);
+        expect(more).toEqual([]);
+        expect(notice.body).toContain('<li>stranger@example.test, invited to Acme &#60;b&#62;bold&#60;/b&#62; on ');
+        expect(notice.body).not.toContain('<b>');
+        expect(notice.body).toContain(', has not joined yet</li>');
+        expect(notice.body).toContain('<li>joined@acme.test, added to ');
+        expect(notice.body).not.toContain('long-ago@acme.test');
+        // Their own place in their own organization is not an invitation
+        expect(notice.body).not.toContain(person.email);
+        expect(notice.body.match(/<li>/g)).toHaveLength(2);
+    });
+
+    it('names an invitation that is still open, however old it is', async () => {
+        const person = await account('notice-open@acme.test');
+        expect((await invite(person, 'waiting@example.test')).status).toBeLessThan(300);
+        const { OrganizationMember } = await import('@ottabase/ottaorm/models');
+        const open = (await OrganizationMember.first({ invitedEmail: 'waiting@example.test' }))!;
+        await OrganizationMember.update(String(open.get('id')), { invitedAt: Date.now() - 400 * 24 * 60 * 60 * 1000 });
+        await resetPassword(person.email);
+        expect(noticesTo(person.email)[0].body).toContain('<li>waiting@example.test, invited to ');
+    });
+
+    it('puts the open invitations first, shows twenty people and counts the rest', async () => {
+        const person = await account('notice-many@acme.test');
+        const me = await call('/api/auth/session', { cookie: person.session });
+        const organizationId = me.body.user.organizationId as string;
+        const invitedBy = await idOf(person.email);
+        const { OrganizationMember, User: Users } = await import('@ottabase/ottaorm/models');
+        // Twenty-one people added today, each a second before the one before, and one invitation from long ago that
+        // nobody took up
+        const today = Date.now();
+        for (let n = 0; n < 21; n += 1) {
+            const user = await Users.create({ email: `added-${n}@acme.test`, name: `Added ${n}` } as never);
+            await OrganizationMember.create({
+                userId: String(user.get('id')),
+                organizationId,
+                role: 'member',
+                status: 'active',
+                invitedBy,
+                invitedAt: today - n * 1000,
+            } as never);
+        }
+        await OrganizationMember.create({
+            invitedEmail: 'forgotten@example.test',
+            organizationId,
+            role: 'owner',
+            status: 'invited',
+            invitedBy,
+            invitedAt: Date.now() - 200 * 24 * 60 * 60 * 1000,
+        } as never);
+
+        await resetPassword(person.email);
+        const { body } = noticesTo(person.email)[0];
+        const items = body.match(/<li>.*?<\/li>/g)!;
+        expect(items).toHaveLength(21);
+        expect(items[0]).toContain('forgotten@example.test, invited to ');
+        expect(items[1]).toContain('added-0@acme.test, added to ');
+        expect(items[20]).toBe('<li>and 2 more</li>');
+    });
+
+    it('still names the passkey when the invitations cannot be read, and says that a part is missing', async () => {
+        const { email } = await account('notice-unread@acme.test');
+        await givePasskey(email, 'Laptop');
+        const { OrganizationMember } = await import('@ottabase/ottaorm/models');
+        const where = OrganizationMember.where.bind(OrganizationMember);
+        const away = vi.spyOn(OrganizationMember, 'where').mockImplementation((async (filter: any, ...rest: []) => {
+            if (filter?.invitedBy) throw new Error('D1 is away');
+            return where(filter, ...rest);
+        }) as never);
+        await resetPassword(email).finally(() => away.mockRestore());
+        const [notice] = noticesTo(email);
+        expect(notice.body).toContain('Passkey "Laptop", added ');
+        expect(notice.body).toContain('A part of this could not be read just now.');
     });
 });

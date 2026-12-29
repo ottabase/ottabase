@@ -22,7 +22,7 @@ import { getLoginConfig } from '@ottabase/auth/config';
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
 import { sendTemplatedEmail } from '@ottabase/email';
 import { ConcurrentMutationError, registerConnection } from '@ottabase/ottaorm';
-import { Authenticator, OrganizationMember, User, VerificationToken } from '@ottabase/ottaorm/models';
+import { Authenticator, Organization, OrganizationMember, User, VerificationToken } from '@ottabase/ottaorm/models';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { isEmail } from '@ottabase/utils/string';
@@ -105,29 +105,166 @@ async function endOldAccess(userId: string, env: CloudflareEnv, via: 'reset' | '
 /** A passkey's name is the person's own words, or those of whoever added it. */
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (character) => `&#${character.charCodeAt(0)};`);
 
+/** The people someone added are named in the mail after a reset when it was within these days, or is still open. */
+const RECENT_INVITE_DAYS = 30;
+/** No list in that mail is longer than this; the rest is counted. */
+const MAIL_LIST_MAX = 20;
+
+const millis = (value: unknown) => (value instanceof Date ? value.getTime() : Number(value));
+const longDate = (value: unknown) =>
+    new Date(millis(value)).toLocaleDateString('en-GB', { dateStyle: 'long', timeZone: 'UTC' });
+
+/** One list of the mail: its first items as `<li>`, and how many there are in all. */
+interface MailList {
+    items: string[];
+    total: number;
+}
+const NOTHING: MailList = { items: [], total: 0 };
+const listed = ({ items, total }: MailList) =>
+    total > items.length ? [...items, `<li>and ${total - items.length} more</li>`].join('') : items.join('');
+
 /**
- * After a password reset: mail the owner the passkeys and the authenticator app that still work. A reset keeps them (else
- * whoever reads the mailbox could get past two-factor), so one a stranger added has to be seen to be removed. Nothing to
- * mail without any. Best-effort: the reset is done, and a mail that fails is logged.
+ * The people this account invited or added, for the mail after a reset. The invitations that are still open come
+ * first, whatever their age: one to a stranger's address is a way back in. Then the people added lately. Never more
+ * rows than the mail shows are read, and the names are looked up for those alone.
  */
-async function mailRemainingFactors(user: User, email: string, request: Request, env: CloudflareEnv): Promise<void> {
+async function invitedBy(userId: string): Promise<MailList> {
+    const since = Date.now() - RECENT_INVITE_DAYS * 24 * 60 * 60 * 1000;
+    const newest = { orderBy: 'invitedAt', orderDirection: 'desc' as const, limit: MAIL_LIST_MAX };
+    const open = { invitedBy: userId, status: 'invited' };
+    // Their own place in their own organization is not an invitation
+    const added = {
+        invitedBy: userId,
+        status: { $ne: 'invited' },
+        userId: { $ne: userId },
+        invitedAt: { $gte: since },
+    };
+    const [openRows, addedRows, openTotal, addedTotal] = await Promise.all([
+        OrganizationMember.where(open, newest) as Promise<OrganizationMember[]>,
+        OrganizationMember.where(added, newest) as Promise<OrganizationMember[]>,
+        OrganizationMember.count(open),
+        OrganizationMember.count(added),
+    ]);
+    const rows = [...openRows, ...addedRows].slice(0, MAIL_LIST_MAX).map((row) => ({
+        userId: (row.get('userId') as string | null) ?? null,
+        email: (row.get('invitedEmail') as string | null) ?? null,
+        organizationId: String(row.get('organizationId')),
+        open: row.get('status') === 'invited',
+        at: millis(row.get('invitedAt')) || 0,
+    }));
+    if (rows.length === 0) return NOTHING;
+    const ids = (values: Array<string | null>) => [...new Set(values.filter((value): value is string => !!value))];
+    const people = ids(rows.map((row) => row.userId));
+    const [users, organizations] = await Promise.all([
+        people.length ? (User.where({ id: { $in: people } }) as Promise<User[]>) : [],
+        Organization.where({ id: { $in: ids(rows.map((row) => row.organizationId)) } }) as Promise<Organization[]>,
+    ]);
+    const emailOf = new Map(users.map((person) => [String(person.get('id')), String(person.get('email') ?? '')]));
+    const nameOf = new Map(organizations.map((org) => [String(org.get('id')), String(org.get('name') ?? '')]));
+    return {
+        total: openTotal + addedTotal,
+        items: rows.map((row) => {
+            const who = escapeHtml(row.email || emailOf.get(row.userId ?? '') || 'Someone');
+            const where = escapeHtml(nameOf.get(row.organizationId) || 'an organization');
+            const when = row.at ? ` on ${longDate(row.at)}` : '';
+            return row.open
+                ? `<li>${who}, invited to ${where}${when}, has not joined yet</li>`
+                : `<li>${who}, added to ${where}${when}</li>`;
+        }),
+    };
+}
+
+// otta:begin apikeys
+/** The organization keys made from this account that still work, for the mail after a reset. */
+async function organizationKeysMadeBy(userId: string, env: CloudflareEnv): Promise<MailList> {
+    const keys = await apiKeys.listOrganizationKeysMadeBy(env, { appId: getOttabaseConfig(env).appId, userId });
+    if (keys.length === 0) return NOTHING;
+    const shown = keys.slice(0, MAIL_LIST_MAX);
+    const organizations = (await Organization.where({
+        id: { $in: [...new Set(shown.map((key) => key.organizationId ?? ''))] },
+    })) as Organization[];
+    const nameOf = new Map(organizations.map((org) => [String(org.get('id')), String(org.get('name') ?? '')]));
+    return {
+        total: keys.length,
+        items: shown.map(
+            (key) =>
+                `<li>Key "${escapeHtml(key.name)}" (${escapeHtml(key.prefix)}) of ${escapeHtml(
+                    nameOf.get(key.organizationId ?? '') || 'an organization',
+                )}, made ${longDate(key.createdAt)}</li>`,
+        ),
+    };
+}
+// otta:end apikeys
+
+/**
+ * After a password reset: mail the owner what a reset leaves in place, so that anything a stranger set up is seen.
+ * - The passkeys and the authenticator app: a reset keeps them, else whoever reads the mailbox could get past
+ *   two-factor.
+ * - The people this account invited or added lately: an invitation to a stranger's address is a way back in.
+ * - The organization keys made from this account: they belong to the organization, so the reset does not revoke them.
+ * Each list is read on its own: one that cannot be read is said to be missing, and the others are still sent. Nothing
+ * to mail without any of these. Best-effort: the reset is done, and a mail that fails is logged.
+ */
+async function mailWhatAResetLeaves(user: User, email: string, request: Request, env: CloudflareEnv): Promise<void> {
     try {
-        const factors = (await Authenticator.listForUser(String(user.get('id')))).filter(
-            (row) => row.confirmedAt != null,
-        );
-        if (factors.length === 0) return;
+        const userId = String(user.get('id'));
+        let unread = false;
+        const read = async (what: string, list: () => Promise<MailList>): Promise<MailList> => {
+            try {
+                return await list();
+            } catch (error) {
+                logAuthFailure(`auth_reset_mail_${what}_unread`, error);
+                unread = true;
+                return NOTHING;
+            }
+        };
+        const factors = await read('factors', async () => {
+            const rows = (await Authenticator.listForUser(userId)).filter((row) => row.confirmedAt != null);
+            return {
+                total: rows.length,
+                items: rows.slice(0, MAIL_LIST_MAX).map((row) => {
+                    const what =
+                        row.kind === 'passkey' ? `Passkey "${escapeHtml(row.name ?? 'Passkey')}"` : 'Authenticator app';
+                    return `<li>${what}, added ${longDate(row.confirmedAt)}</li>`;
+                }),
+            };
+        });
+        const invites = await read('invitations', () => invitedBy(userId));
+        let keys = NOTHING;
+        // otta:begin apikeys
+        keys = await read('keys', () => organizationKeysMadeBy(userId, env));
+        // otta:end apikeys
+        if (factors.total + invites.total + keys.total === 0 && !unread) return;
         const { mailer, from } = await resolveMailer(env);
         if (!mailer) return;
-        const rows = factors.map((row) => {
-            const what =
-                row.kind === 'passkey' ? `Passkey "${escapeHtml(row.name ?? 'Passkey')}"` : 'Authenticator app';
-            const added = new Date(row.confirmedAt!).toLocaleDateString('en-GB', {
-                dateStyle: 'long',
-                timeZone: 'UTC',
-            });
-            return `<li>${what}, added ${added}</li>`;
-        });
         const securityUrl = new URL('/security', env.AUTH_URL || request.url);
+        const parts = ['<p>Your account has a new password.</p>'];
+        if (factors.total) {
+            parts.push(
+                `<p>These were added before it, and still work:</p>
+<ul>${listed(factors)}</ul>
+<p>If you do not recognize one, remove it on your <a href="${securityUrl.toString()}">security page</a>. If it keeps you from signing in, contact the people who run this app.</p>`,
+            );
+        }
+        if (invites.total) {
+            parts.push(
+                `<p>You invited or added these people in the last ${RECENT_INVITE_DAYS} days, or their invitation is still open:</p>
+<ul>${listed(invites)}</ul>
+<p>If you do not recognize one, remove them from that organization.</p>`,
+            );
+        }
+        if (keys.total) {
+            parts.push(
+                `<p>These keys of an organization were made from your account, and still work:</p>
+<ul>${listed(keys)}</ul>
+<p>If you do not recognize one, revoke it.</p>`,
+            );
+        }
+        if (unread) {
+            parts.push(
+                `<p>A part of this could not be read just now. Look at your <a href="${securityUrl.toString()}">security page</a>, and at the members and the keys of your organizations, yourself.</p>`,
+            );
+        }
         registerAppEmailTemplates();
         const sent = await sendTemplatedEmail(mailer, {
             from,
@@ -137,9 +274,7 @@ async function mailRemainingFactors(user: User, email: string, request: Request,
             variables: {
                 subject: 'Your password was reset',
                 header: 'Your password was reset',
-                body: `<p>Your account has a new password. These were added before it, and still work:</p>
-<ul>${rows.join('')}</ul>
-<p>If you do not recognize one, remove it on your <a href="${securityUrl.toString()}">security page</a>. If it keeps you from signing in, contact the people who run this app.</p>`,
+                body: parts.join('\n'),
                 footer: `<p>If you did not reset your password, someone else can read your email.</p>`,
             },
         });
@@ -544,7 +679,7 @@ export async function handlePasswordResetConfirm(context: AuthRouteContext): Pro
     // Wrong guesses may have locked sign-in: the new password must work now, also when a step above
     // failed. The clear never throws; a failure is logged inside it and only means waiting out the window.
     await clearPasswordAttempts(email);
-    await mailRemainingFactors(user, email, request, env);
+    await mailWhatAResetLeaves(user, email, request, env);
 
     if (stillOpen) {
         return withAuthCors(

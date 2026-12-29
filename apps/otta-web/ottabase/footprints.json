@@ -149,7 +149,10 @@
     "flags": { "description": "Feature flags. Composition only." },
     "apikeys": {
         "description": "API keys: composition, and the tests that make one.",
-        "paths": ["worker/routes/__tests__/ended-sessions-keys-and-webhooks.test.ts"]
+        "paths": [
+            "worker/routes/__tests__/ended-sessions-keys-and-webhooks.test.ts",
+            "worker/routes/__tests__/password-reset-mail-organization-keys.test.ts"
+        ]
     },
     "postmaster": {
         "description": "Inbound mail, suppressions, unsubscribe links and provider bounce events. Composition plus the Worker's email handler and its queue wrapper.",

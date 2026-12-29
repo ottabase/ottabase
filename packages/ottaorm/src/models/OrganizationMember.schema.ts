@@ -47,6 +47,8 @@ export const organizationMembersTable = sqliteTable(
         memberEmailUnique: uniqueIndex('organization_members_org_email_unique').on(t.organizationId, t.invitedEmail),
         userIdx: index('organization_members_user_idx').on(t.userId),
         orgIdx: index('organization_members_org_idx').on(t.organizationId),
+        // "Whom did this person invite": asked after their password reset
+        invitedByIdx: index('organization_members_invited_by_idx').on(t.invitedBy),
         roleCheck: check('organization_members_role_check', sql`${t.role} IN ('owner', 'admin', 'member')`),
         statusCheck: check('organization_members_status_check', sql`${t.status} IN ('active', 'invited', 'suspended')`),
         pendingInviteStatusCheck: check(
