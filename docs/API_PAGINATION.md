@@ -56,6 +56,19 @@ You can go 10,000 rows deep. Beyond that, narrow the list with a filter.
 - Combine with `$and` and `$or`, each a list of objects
 
 A field the model does not have is refused with 400 `INVALID_QUERY`, so a typing mistake never answers with every row.
+The same goes for `orderBy`.
+
+A value is read as the column's type, wherever it comes from in the address:
+
+| Column  | You may send                                                    |
+| ------- | --------------------------------------------------------------- |
+| Date    | Milliseconds, or ISO 8601: `2026-01-31`, `2026-01-31T12:00:00Z` |
+| Boolean | `true`, `false`, `1`, `0`, as a value or as text                |
+| Number  | A number, or text such as `"5"`                                 |
+| Text    | Text. A number is read as text                                  |
+
+A date alone is midnight UTC, and a time without an offset is UTC. A value that cannot be read that way, such as
+`"yesterday"` for a date or `"maybe"` for a boolean, is refused with 400 `INVALID_QUERY`.
 
 ### Without pages
 

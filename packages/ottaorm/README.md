@@ -255,6 +255,12 @@ A key that is not a column of the table throws an `UnknownFieldError`. A misspel
 an object, throws an `InvalidFilterError`. The API answers both with 400 `INVALID_QUERY`, and a `field` without a
 `value` too.
 
+The API reads more strictly than your own code, because its filters come from outside:
+
+- A value is read as the column's type: an ISO date becomes milliseconds, `"false"` becomes false, `"5"` becomes 5 for a
+  number column. One that cannot be read that way is refused. Your own `Model.where` takes what you pass, as before.
+- A list refuses an `orderBy` that is no column.
+
 ### Build a query step by step
 
 `query()` is the same thing as a chain. It is the easier way to write conditions that depend on input.

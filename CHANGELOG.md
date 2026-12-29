@@ -1436,6 +1436,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Filters on the API read a value as the column's type.** A date sent as text matched every row for `$lt` and none for
+  `$gt`, the text `"false"` counted as true, and `?field=completed&value=false` found the completed rows: the address
+  carries text, and SQLite compares text with a number column without complaint. An ISO date is now read as
+  milliseconds, `"true"`, `"false"`, `"1"` and `"0"` as booleans, and `"5"` as 5 for a number column. A value that
+  cannot be read as the column's type answers 400 `INVALID_QUERY`, where it answered the wrong rows or a 500. An
+  `orderBy` that is no column still gives the usual order, now for any name (`orderBy=constructor` answered 500).
+  Parameters the route does not know are still ignored, and `Model.where` in your own code is unchanged.
 - **Changing your password keeps you on the page.** The dialog said that it signs you out here too and sent the page to
   sign-in, while the server keeps this device signed in. It now stays, says that the other devices are signed out, and
   names what else a new password ends: connected apps, and after a reset your own API keys too.

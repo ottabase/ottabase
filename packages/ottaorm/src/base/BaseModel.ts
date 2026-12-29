@@ -269,6 +269,27 @@ export class BaseModel extends AbstractBaseModel {
     }
 
     /**
+     * How a column's values are stored: `date` (milliseconds in an integer column the model casts or declares as a
+     * date), `number`, `boolean`, `text`, or `other` (JSON and custom columns). Null for a name that is no column.
+     * For reading a request's filter value as the column's type (`crud/query-input.ts`).
+     */
+    static columnKind(field: string): 'date' | 'number' | 'boolean' | 'text' | 'other' | null {
+        if (!this.hasColumn(field)) return null;
+        const declared = this.casts[field] ?? this.fields[field]?.type;
+        switch ((this.table as any)[field].dataType) {
+            case 'boolean':
+                return 'boolean';
+            case 'number':
+                if (declared === 'json') return 'other';
+                return declared === 'date' || declared === 'datetime' ? 'date' : 'number';
+            case 'string':
+                return declared === 'json' ? 'other' : 'text';
+            default:
+                return 'other';
+        }
+    }
+
+    /**
      * Get database driver for this model's connection
      * Uses the connection specified in static connection property
      */
@@ -430,7 +451,9 @@ export class BaseModel extends AbstractBaseModel {
     ): any {
         const table = this.getTable();
         const direction = options?.orderDirection === 'desc' ? 'desc' : 'asc';
-        const orderColumn = (table as any)[options?.orderBy ?? this.primaryKey] ?? (table as any)[this.primaryKey];
+        // Own columns only: a table also inherits names such as `constructor`
+        const orderBy = options?.orderBy && this.hasColumn(options.orderBy) ? options.orderBy : this.primaryKey;
+        const orderColumn = (table as any)[orderBy];
         if (!orderColumn) return query;
 
         const order = direction === 'desc' ? desc(orderColumn) : asc(orderColumn);

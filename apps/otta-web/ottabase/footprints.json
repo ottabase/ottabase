@@ -36,7 +36,8 @@
             "public/ottabase-demo",
             "scripts/gen-screenshots.mjs",
             "__tests__/blog-kitchensink-fixture.test.ts",
-            "__tests__/demo-seed-fixtures.test.ts"
+            "__tests__/demo-seed-fixtures.test.ts",
+            "worker/routes/__tests__/filter-value-types.test.ts"
         ],
         "dependencies": ["three", "@types/three"],
         "scripts": ["gen:screenshots"]
@@ -72,7 +73,8 @@
             "worker/routes/__tests__/blog-unlock.test.ts",
             "worker/routes/__tests__/ottaorm-taxonomy.test.ts",
             "worker/routes/__tests__/platform-blog-publish.test.ts",
-            "worker/routes/__tests__/platform-blog-signup-owner-refusals.test.ts"
+            "worker/routes/__tests__/platform-blog-signup-owner-refusals.test.ts",
+            "worker/routes/__tests__/filter-value-types.test.ts"
         ]
     },
     "comments": {

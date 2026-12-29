@@ -15,6 +15,7 @@ import {
 } from '../base/BaseModel';
 import { getModel, hasModel } from '../registry';
 import { normalizeValidationFailure } from '../validation';
+import { typeQueryInput } from './query-input';
 
 /** Maximum allowed limit for non-paginated list queries */
 const MAX_LIST_LIMIT = 1000;
@@ -59,10 +60,12 @@ export interface CrudRequest {
         page?: number;
         perPage?: number;
         uniqueField?: string;
-        uniqueValue?: string;
+        /** Text as the address carries it; `handleCrud` reads it as the column's type. */
+        uniqueValue?: string | number | boolean;
         uniqueIgnoreId?: string;
         field?: string;
-        value?: string;
+        /** Text as the address carries it; `handleCrud` reads it as the column's type. */
+        value?: string | number | boolean;
         search?: string;
     };
 }
@@ -159,7 +162,8 @@ export interface CrudResponse {
  * ```
  */
 export async function handleCrud(request: CrudRequest): Promise<CrudResponse> {
-    const { method, model: entityName, id, body, query } = request;
+    const { method, model: entityName, id, body } = request;
+    let { query } = request;
 
     // Fail closed on malformed request payloads surfaced by parseCrudRequest.
     if (request.parseError) {
@@ -195,6 +199,10 @@ export async function handleCrud(request: CrudRequest): Promise<CrudResponse> {
     const Model = getModel(entityName)!;
 
     try {
+        // A read's filter, lookup and sort are text from outside: read each value as its column's type, and refuse
+        // what cannot be read that way, before any of it reaches a query. A sort on no column gives the usual order.
+        if (method === 'GET' && Model.table) query = typeQueryInput(Model, query) as CrudRequest['query'];
+
         // GET uniqueness check
         if (method === 'GET' && id === 'unique') {
             const uniqueField = query?.uniqueField;
