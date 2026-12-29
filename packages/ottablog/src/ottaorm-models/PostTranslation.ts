@@ -591,13 +591,27 @@ export class PostTranslation extends BaseModel {
         };
         if (options.appId !== undefined) where.appId = options.appId;
         if (options.organizationId !== undefined) where.organizationId = options.organizationId;
-        const rows = await this.search(
-            query,
-            ['title', 'slug', 'excerpt', 'blurbText', 'photoNote', 'content'],
-            where,
-            { limit: options.limit ?? 10000, select: ['postId'] },
-        );
-        return [...new Set(rows.map((row) => String(row.get('postId'))))];
+        const found = { limit: options.limit ?? 10000, select: ['postId'] };
+        const idsOf = (rows: PostTranslation[]) => rows.map((row) => String(row.get('postId')));
+        // What a list shows of any post, and the text, which a protected post shows nobody until it is unlocked
+        const [shown, text] = await Promise.all([
+            this.search(query, ['title', 'slug', 'excerpt', 'blurbText', 'photoNote'], where, found),
+            this.search(query, ['content'], where, found),
+        ]);
+        let byText = idsOf(text as PostTranslation[]);
+        if (byText.length > 0) {
+            // A match in the text of a protected post would say what it holds, one search after another: its text is
+            // not searched, as the text of a post is not in its own language either
+            const { Post } = await import('./Post');
+            const scope: Record<string, unknown> = { isProtected: true };
+            if (options.appId !== undefined) scope.appId = options.appId;
+            if (options.organizationId !== undefined) scope.organizationId = options.organizationId;
+            const locked = new Set(
+                (await Post.where(scope, { select: ['id'], limit: 10000 })).map((post) => String(post.get('id'))),
+            );
+            byText = byText.filter((id) => !locked.has(id));
+        }
+        return [...new Set([...idsOf(shown as PostTranslation[]), ...byText])];
     }
 
     static async findBySlug(

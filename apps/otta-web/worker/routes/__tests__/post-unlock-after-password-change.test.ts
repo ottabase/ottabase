@@ -304,3 +304,68 @@ describe('what an unlock token must keep doing', () => {
         expect((await react('kim', post, await tokenFor(post, OLD))).status).toBe(200);
     });
 });
+
+describe('the text of a protected post in another language', () => {
+    const TEXT = (words: string) => ({ blocks: [{ type: 'paragraph', data: { text: words } }] });
+    const found = async (words: string) => {
+        const { status, body } = await call('anon', `/api/blog/posts?lang=fr&search=${encodeURIComponent(words)}`);
+        return { status, slugs: ((body?.data ?? []) as Array<{ slug: string }>).map((post) => post.slug).sort() };
+    };
+
+    beforeAll(async () => {
+        const { OttablogSettings, PostTranslation } = await import('@ottabase/ottablog');
+        await OttablogSettings.create({
+            appId,
+            organizationId: null,
+            defaultLanguage: 'en',
+            supportedLanguages: [
+                { code: 'en', name: 'English', nativeName: 'English' },
+                { code: 'fr', name: 'French', nativeName: 'Francais' },
+            ],
+            fallbackToDefault: true,
+        } as never);
+        const languages = (await OttablogSettings.forScope({ appId, organizationId: null }))!.config();
+        const post = async (slug: string, isProtected: boolean, french: string) => {
+            const made = await Post.create({
+                title: `In English ${slug}`,
+                slug,
+                status: 'published',
+                contentType: 'blog',
+                content: TEXT('english words'),
+                appId,
+                organizationId: null,
+                userId: 'pat',
+                authorId: 'pat',
+                publishedAt: Date.now() - 1000,
+                ...(isProtected && { isProtected: true, passwordHash: await hashPassword(OLD) }),
+            } as never);
+            await PostTranslation.createForPost(
+                String(made.get('id')),
+                {
+                    language: 'fr',
+                    title: `Titre ${slug}`,
+                    slug: `fr-${slug}`,
+                    status: 'published',
+                    content: TEXT(french),
+                    appId,
+                    organizationId: null,
+                } as never,
+                languages,
+            );
+        };
+        await post('locked-tr', true, 'le code de lancement est 7391');
+        await post('open-tr', false, 'la recette du pain est 7391');
+    });
+
+    it('is not searched: a right guess and a wrong one give the same answer', async () => {
+        expect(await found('lancement est 73')).toEqual({ status: 200, slugs: [] });
+        expect(await found('lancement est 74')).toEqual({ status: 200, slugs: [] });
+        // What it has in common with an open post finds the open one alone
+        expect(await found('est 7391')).toEqual({ status: 200, slugs: ['fr-open-tr'] });
+    });
+
+    it('is still found by what a list shows of it, and an open post by its text', async () => {
+        expect(await found('Titre locked-tr')).toEqual({ status: 200, slugs: ['fr-locked-tr'] });
+        expect(await found('recette du pain')).toEqual({ status: 200, slugs: ['fr-open-tr'] });
+    });
+});

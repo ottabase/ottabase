@@ -875,6 +875,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   The uniqueness check for a post's slug still answers for the whole workspace, and for any other field only among the
   caller's own posts. The public list of posts sorts on `publishedAt`, `createdAt`, `updatedAt`, `title`, `viewCount`
   and `seriesOrder` only. Your own code filters on hidden columns as before.
+- **The text of a protected post is not searched in its translations.** A search of the public list of posts in another
+  language looked in the translated text of every post, also one behind a password. A protected post is now found by
+  what a list shows of it (title, slug, excerpt), as it is in its own language.
 - **The version history of a post is for whoever may read the post.** `post_versions` was limited to the organization
   and the app, so a writer could list, read, change and delete the saved versions of a colleague's draft. A version now
   follows its post: someone who does not manage every post reaches the versions of their own posts only.

@@ -367,7 +367,8 @@ organization of the address.
 `GET /posts` takes `page`, `perPage` (15, up to 50), `contentType`, `categoryId`, `tagId`, `seriesId`, `authorId`,
 `search`, `year`, `month`, `lang`, `orderBy` and `orderDirection`. A number out of range becomes the default. `orderBy`
 is `publishedAt`, `createdAt`, `updatedAt`, `title`, `viewCount` or `seriesOrder`; any other name sorts by
-`publishedAt`. Private notes and email addresses are never in a public response.
+`publishedAt`. `search` finds a protected post by its title, slug and excerpt only, in every language. Private notes and
+email addresses are never in a public response.
 
 | Signed-in route                                                        | Needs                                                        |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------ |
