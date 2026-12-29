@@ -45,6 +45,11 @@ export interface IModelConstructorParams {
      * returning undefined, so a collection-loaded record can never be mistaken for a complete one.
      */
     omitted?: string[];
+    /**
+     * The data is a row just read from the database. `save()` then writes only what is set or changed afterwards.
+     * Without it the record counts as built by hand, and its first save writes all of it.
+     */
+    loaded?: boolean;
 }
 
 // Re-export types
@@ -130,6 +135,15 @@ export class UnknownFieldError extends InvalidFilterError {
 
 const unknownOperator = (operator: string, field: string) =>
     new InvalidFilterError(`Unknown operator "${operator.slice(0, 64)}" in the filter on "${field}"`);
+
+/**
+ * A value in a form two of them can be compared in with `===`: a list, an object or a date as text, anything else as
+ * it is. Taken when a record is read, so a list or object changed in place later still differs from it.
+ */
+function comparable(value: unknown): unknown {
+    if (value === null || typeof value !== 'object') return value;
+    return value instanceof Date ? `date:${value.getTime()}` : `json:${JSON.stringify(value)}`;
+}
 
 /** A `where` is a plain object: a list, a text or a number would filter nothing. */
 export function isWhereObject(value: unknown): value is Record<string, unknown> {
@@ -239,6 +253,7 @@ export class BaseModel extends AbstractBaseModel {
         super();
         this.fill(params.data);
         if (params.omitted?.length) this.omitted = [...params.omitted];
+        if (params.loaded) this.markLoaded();
     }
 
     // ============================================================
@@ -751,7 +766,7 @@ export class BaseModel extends AbstractBaseModel {
         const selected = Object.keys(projection);
         return rows.map((row) => {
             const data = Object.fromEntries(selected.map((field) => [field, row.attributes[field]]));
-            return new this({ entity: this.entity, data, omitted }) as InstanceType<T>;
+            return new this({ entity: this.entity, data, omitted, loaded: true }) as InstanceType<T>;
         });
     }
 
@@ -787,6 +802,7 @@ export class BaseModel extends AbstractBaseModel {
         return new this({
             entity: this.entity,
             data: results[0],
+            loaded: true,
         }) as InstanceType<T>;
     }
 
@@ -819,6 +835,7 @@ export class BaseModel extends AbstractBaseModel {
         return new this({
             entity: this.entity,
             data: results[0],
+            loaded: true,
         }) as InstanceType<T>;
     }
 
@@ -892,7 +909,9 @@ export class BaseModel extends AbstractBaseModel {
 
         const results = await query;
 
-        return results.map((row: any) => new this({ entity: this.entity, data: row, omitted }) as InstanceType<T>);
+        return results.map(
+            (row: any) => new this({ entity: this.entity, data: row, omitted, loaded: true }) as InstanceType<T>,
+        );
     }
 
     /**
@@ -1315,6 +1334,7 @@ export class BaseModel extends AbstractBaseModel {
         return new this({
             entity: this.entity,
             data: result[0],
+            loaded: true,
         }) as InstanceType<T>;
     }
 
@@ -1375,10 +1395,18 @@ export class BaseModel extends AbstractBaseModel {
         currentData?: Record<string, unknown>,
         guard?: AtomicMutationGuard,
         prepared = false,
-    ): Promise<InstanceType<T>> {
+        only?: Set<string>,
+    ): Promise<InstanceType<T> | null> {
         const normalizedData = prepared
             ? { ...data }
             : await this.prepareUpdateMutation({ ...data }, { id, currentData, driver });
+        // `only`: a loaded record is being saved, and these are the columns it was given or changed. What the model's
+        // own hook changes is part of the save as well. The hook and the validation below still see the whole record.
+        if (only) {
+            for (const key of Object.keys(normalizedData)) {
+                if (comparable(normalizedData[key]) !== comparable(data[key])) only.add(key);
+            }
+        }
         // Validate before update if fields are defined
         let validatedData = normalizedData;
         if (Object.keys(this.fields).length > 0) {
@@ -1401,10 +1429,26 @@ export class BaseModel extends AbstractBaseModel {
         // Auto-add updatedAt if model has it in casts and value not provided
         if (this.casts && this.casts.updatedAt && validatedData.updatedAt === undefined) {
             validatedData.updatedAt = this.nextMutationTimestamp(currentData, guard);
+            // A record that was read without its timestamp gets a new one on a save, as it always did
+            only?.add('updatedAt');
         }
 
         // Prepare data for database (convert string dates, etc.)
         const updateData = this.prepareForDatabase(validatedData);
+
+        if (only) {
+            for (const key of Object.keys(updateData)) {
+                // What the validation left without a value is not written, as before: the statement cannot say it
+                if (!only.has(key) || key === this.primaryKey || updateData[key] === undefined) delete updateData[key];
+            }
+            // Nothing was set or changed: nothing to write, and the row keeps whatever somebody else wrote meanwhile
+            if (Object.keys(updateData).length === 0) return null;
+            // A save never moved the timestamp unless the caller set one: it wrote the loaded value back. It now
+            // leaves the column as the database has it. Said outright, because a column that stamps itself
+            // (`$onUpdateFn`) would take a statement without it for a reason to stamp.
+            const stamp = (table as any).updatedAt;
+            if (stamp?.onUpdateFn && !('updatedAt' in updateData)) updateData.updatedAt = sql`${stamp}`;
+        }
 
         const conditions: any[] = [eq(pkColumn, id)];
         if (guard) {
@@ -1434,6 +1478,7 @@ export class BaseModel extends AbstractBaseModel {
         return new this({
             entity: this.entity,
             data: result[0],
+            loaded: true,
         }) as InstanceType<T>;
     }
 
@@ -1449,7 +1494,7 @@ export class BaseModel extends AbstractBaseModel {
         data: Record<string, any>,
         options: { driver?: DbDriver; guard?: AtomicMutationGuard } = {},
     ): Promise<InstanceType<T>> {
-        return this.persistUpdate(id, data, options.driver, undefined, options.guard, true);
+        return (await this.persistUpdate(id, data, options.driver, undefined, options.guard, true)) as InstanceType<T>;
     }
 
     /**
@@ -1464,7 +1509,7 @@ export class BaseModel extends AbstractBaseModel {
         driver?: DbDriver,
         currentData?: Record<string, unknown>,
     ): Promise<InstanceType<T>> {
-        return this.persistUpdate(id, data, driver, currentData);
+        return (await this.persistUpdate(id, data, driver, currentData)) as InstanceType<T>;
     }
 
     /** Atomically carry RLS and snapshot predicates into the UPDATE statement. */
@@ -1484,7 +1529,7 @@ export class BaseModel extends AbstractBaseModel {
                 `${this.entity} overrides update() but not prepareUpdateMutation(); refusing to bypass model logic in atomic CRUD`,
             );
         }
-        return this.persistUpdate(id, data, driver, currentData, guard);
+        return (await this.persistUpdate(id, data, driver, currentData, guard)) as InstanceType<T>;
     }
 
     /**
@@ -1811,7 +1856,9 @@ export class BaseModel extends AbstractBaseModel {
         }
 
         const results = await query;
-        return results.map((row: any) => new this({ entity: this.entity, data: row, omitted }) as InstanceType<T>);
+        return results.map(
+            (row: any) => new this({ entity: this.entity, data: row, omitted, loaded: true }) as InstanceType<T>,
+        );
     }
 
     static async countSearch<T extends typeof BaseModel>(
@@ -1985,7 +2032,48 @@ export class BaseModel extends AbstractBaseModel {
     // ============================================================
 
     /**
-     * Save instance (create or update)
+     * Note what the record holds now as what the database holds: the row was just read or written. From here on
+     * `save()` writes only what is set or changed.
+     */
+    protected markLoaded(): void {
+        const ModelClass = this.constructor as typeof BaseModel;
+        const loaded = new Map<string, unknown>();
+        for (const key of Object.keys(this.attributes)) {
+            if (ModelClass.hasColumn(key)) loaded.set(key, comparable(this.attributes[key]));
+        }
+        this.loaded = loaded;
+        this.touched.clear();
+    }
+
+    /**
+     * The columns a save of this record writes: those given a value since it was read (`set`, `fill`), also the same
+     * value again, and those whose list or object was changed in place. Null for a record that was not read from the
+     * database: all of it is written.
+     */
+    private columnsToSave(): Set<string> | null {
+        if (!this.loaded) return null;
+        const ModelClass = this.constructor as typeof BaseModel;
+        const columns = new Set<string>();
+        for (const key of Object.keys(this.attributes)) {
+            if (!ModelClass.hasColumn(key)) continue;
+            if (
+                this.touched.has(key) ||
+                !this.loaded.has(key) ||
+                comparable(this.attributes[key]) !== this.loaded.get(key)
+            ) {
+                columns.add(key);
+            }
+        }
+        return columns;
+    }
+
+    /**
+     * Save instance (create or update).
+     *
+     * A record that was read from the database writes only what was set or changed since, not the whole row: a column
+     * that somebody else changed in the meantime keeps their value. With nothing set or changed it writes nothing.
+     * `updatedAt` is left as it is unless you set it; the static `update()` moves it. Two saves of the same column
+     * still end with the later one.
      */
     async save(driver?: DbDriver): Promise<this> {
         const ModelClass = this.constructor as typeof BaseModel;
@@ -1996,12 +2084,20 @@ export class BaseModel extends AbstractBaseModel {
             // A complete instance is already the current row. A projected/deferred
             // instance is not: let specialized models reload before normalizing.
             const currentData = this.omitted.length === 0 ? this.attributes : undefined;
-            const updated = await ModelClass.update(pk, this.attributes, driver, currentData);
-            this.fill(updated.attributes);
+            // A model with a static `update` of its own keeps it on its way: it gets the whole record, as before
+            const only = ModelClass.update === BaseModel.update ? this.columnsToSave() : null;
+            const updated = only
+                ? await ModelClass.persistUpdate(pk, this.attributes, driver, currentData, undefined, false, only)
+                : await ModelClass.update(pk, this.attributes, driver, currentData);
+            if (updated) {
+                this.fill(updated.attributes);
+                this.markLoaded();
+            }
         } else {
             // Create new
             const created = await ModelClass.create(this.attributes, driver);
             this.fill(created.attributes);
+            this.markLoaded();
         }
 
         return this;
@@ -2039,6 +2135,7 @@ export class BaseModel extends AbstractBaseModel {
         }
 
         this.fill(fresh.attributes);
+        this.markLoaded();
         return this;
     }
 
@@ -2184,6 +2281,7 @@ export class BaseModel extends AbstractBaseModel {
         return new relatedModel({
             entity: relatedModel.entity,
             data: results[0],
+            loaded: true,
         }) as InstanceType<T>;
     }
 
@@ -2278,6 +2376,7 @@ export class BaseModel extends AbstractBaseModel {
                 new relatedModel({
                     entity: relatedModel.entity,
                     data: row,
+                    loaded: true,
                 }) as InstanceType<T>,
         );
     }

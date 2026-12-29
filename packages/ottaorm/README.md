@@ -350,6 +350,14 @@ await project.destroy(); // an instance
 await Project.delete(id); // or by id
 ```
 
+`save()` on a record you read from the database writes what you set or changed since, not the whole row. So when two
+requests read the same row and each changes another field, both changes stay: a whole-row write would put the first
+one's field back. A field you `set` is written also when the value is the same, a list or object you changed in place is
+written too, and with nothing set or changed nothing is written. `updatedAt` is left as it is unless you set it; the
+static `update()` moves it. Two saves of the same field still end with the later one: for a counter, or a check against
+a value you read, use `updateConstrained()`. A record you build yourself, `new Project({ entity, data })`, writes all of
+its data on its first save, and so does every save of a model that has a static `update` of its own.
+
 `create()`, `update()` and `save()` validate against the model's fields first and throw a `ValidationError` when a value
 does not fit.
 

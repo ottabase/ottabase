@@ -396,6 +396,17 @@ export abstract class AbstractBaseModel {
      */
     protected omitted: string[] = [];
 
+    /**
+     * What this record held, column by column, when it was read from the database or last saved, in a form two values
+     * can be compared in (`BaseModel.markLoaded`). Null for a record that was not read: one built by hand, until it is
+     * saved. `save()` uses it to write only what was set or changed since, so a column somebody else changed in the
+     * meantime is not put back.
+     */
+    protected loaded: Map<string, unknown> | null = null;
+
+    /** The fields given a value, with `set` or `fill`, since the record was read or last saved. */
+    protected touched = new Set<string>();
+
     // ============================================================
     // INSTANCE METHODS - Data Manipulation
     // ============================================================
@@ -408,6 +419,7 @@ export abstract class AbstractBaseModel {
     fill(data: { [key: string]: any }): void {
         for (const key in data) {
             this.attributes[key] = this.castAttributeValue(key, data[key]);
+            this.touched.add(key);
         }
         // Filled means loaded. `save()` and `refresh()` both fill from a full row, so without this a
         // record that has just been round-tripped would keep reporting its deferred columns as
@@ -441,6 +453,7 @@ export abstract class AbstractBaseModel {
      */
     set(key: string, value: any): void {
         this.attributes[key] = this.castAttributeValue(key, value);
+        this.touched.add(key);
         // Written means known: a caller that supplies the value has resolved the omission itself.
         if (this.omitted.length > 0) this.omitted = this.omitted.filter((field) => field !== key);
     }

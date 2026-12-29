@@ -1449,6 +1449,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **`save()` writes what changed, not the whole row.** A record read from the database wrote every column back on
+  `save()`, with the values it had read. Two requests that read the same row and changed different fields ended with the
+  first one's field put back, and a row deleted in the meantime came back. `save()` now writes the fields that were set
+  and the lists and objects changed in place, and nothing when there is nothing. That goes for a record reached through
+  a relation too. The model's hook and the validation still see the whole record, and a field the hook changes is
+  written. `updatedAt` is left as the database has it, as a save always left it. Two saves of the same field still end
+  with the later one. A record built by hand writes all of its data on its first save, and a model with a static
+  `update` of its own is saved through it with the whole record, both as before.
 - **A protected post asks for its password again when the unlock ends.** An unlock lasts two hours and ends when the
   post's password changes. On a page that stayed open, the comments then stopped loading without a word, or with a
   toast, and nothing asked for the password. The password form now appears above the comments, the comments stay on

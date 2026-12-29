@@ -104,7 +104,7 @@ export class VerificationToken extends BaseModel {
         const row = Array.isArray(rows) ? rows[0] : rows;
         if (!row) return null;
 
-        return new this({ entity: this.entity, data: row as any });
+        return new this({ entity: this.entity, data: row as any, loaded: true });
     }
 
     /**
@@ -127,7 +127,7 @@ export class VerificationToken extends BaseModel {
         const row = Array.isArray(deleted) ? deleted[0] : deleted;
         if (!row) return null;
 
-        return new this({ entity: this.entity, data: row as any });
+        return new this({ entity: this.entity, data: row as any, loaded: true });
     }
 
     /**
