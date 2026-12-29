@@ -49,6 +49,7 @@ const THINGS: Record<string, string> = {
     failed_job: 'failed jobs',
     database: 'the database',
     session: 'a session',
+    two_factor: "a person's two-factor sign-in",
     role: 'a role',
     vault: 'the vault',
     files: 'files',

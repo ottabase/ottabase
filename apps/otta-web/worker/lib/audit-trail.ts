@@ -68,6 +68,13 @@ export const AUDITED: readonly AuditRule[] = [
     { on: 'POST /api/auth/password/change', action: 'password_change', resource: 'auth' },
     { on: 'POST /api/users/me/sessions/revoke-others', action: 'revoke', resource: 'session' },
     { on: 'DELETE /api/users/me/sessions/:id', action: 'revoke', resource: 'session', id: 'id' },
+    {
+        on: 'POST /api/admin/users/:userId/two-factor/reset',
+        of: 'platform',
+        action: 'reset',
+        resource: 'two_factor',
+        id: 'userId',
+    },
 
     // Organizations, members, roles
     { on: 'POST /api/ottaorm/organizations', action: 'create', resource: 'organization', keep: ['name', 'slug'] },

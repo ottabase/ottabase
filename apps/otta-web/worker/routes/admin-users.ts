@@ -1,11 +1,23 @@
+import { requireCsrf, requireRecentSignIn, resetTwoFactor, revokeAllUserSessions } from '@ottabase/auth/backend';
+import { sendTemplatedEmail } from '@ottabase/email';
 import { MAX_SEARCH_TERM_BYTES } from '@ottabase/ottaorm';
-import { OrganizationMember, PLATFORM_ADMIN_PERMISSION, Role, User, UserRole } from '@ottabase/ottaorm/models';
-import { errorResponse } from '@ottabase/utils/http-errors';
+import {
+    Authenticator,
+    OrganizationMember,
+    PLATFORM_ADMIN_PERMISSION,
+    Role,
+    User,
+    UserRole,
+} from '@ottabase/ottaorm/models';
+import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { paginatedJsonResponse, parsePaginationParams } from '@ottabase/utils/pagination';
 import { hasGrantedPermission } from '@ottabase/utils/permissions';
 import { SYSTEM_ORGANIZATION_ID } from '@ottabase/rbac/admin-guard';
+import { registerAppEmailTemplates } from '../../src/email/templates';
 import { requireAdminAccess } from '../lib/admin-guard';
+import { getAuthOptions, resolveMailer } from '../lib/auth-utils';
+import { logMailRefused } from '../lib/email-provider';
 import type { ApiRouteContext } from './router';
 
 function parseSearchLimit(rawValue: string | null): number {
@@ -210,11 +222,94 @@ export async function handleAdminUserById(context: ApiRouteContext, userId: stri
         // organization_members table may not exist yet
     }
 
+    // The page stands without it: it then says that it could not be read
+    const factors = await Authenticator.listForUser(userId)
+        .then((rows) => rows.filter((row) => row.confirmedAt != null))
+        .catch(() => null);
+
     return jsonResponse({
         data: {
             ...withImage(user.toJson()),
             ...(await systemStanding([userId]))(userId),
             memberships,
+            // What stands between their password and a session. Counts only: a passkey's name is theirs.
+            twoFactor: factors && {
+                app: factors.some((row) => row.kind === 'totp'),
+                passkeys: factors.filter((row) => row.kind === 'passkey').length,
+            },
         },
     });
+}
+
+/**
+ * POST /api/admin/users/:userId/two-factor/reset: take every sign-in factor off an account (authenticator app,
+ * passkeys, recovery codes) and sign it out everywhere. For a person who lost their device, and for an account whose
+ * only factor is one a stranger added: its owner cannot sign in to remove it, and whoever holds that factor, or the
+ * lost device, is still signed in until the sessions end too. A platform admin only, with the CSRF token the pages
+ * send, signed in within the last 15 minutes, so a borrowed session or another site cannot do it. Their own two-factor
+ * is theirs to turn off on their security page, which knows the rules of their organization. The person is told by
+ * mail.
+ */
+export async function handleAdminUserTwoFactorReset(context: ApiRouteContext, userId: string): Promise<Response> {
+    const { env, request } = context;
+    const auth = await requireAdminAccess(context, { scope: 'system' });
+    if (auth instanceof Response) return auth;
+
+    const body = (await request.json().catch(() => ({}))) as { csrfToken?: unknown };
+    const forged = await requireCsrf(request, env as never, body?.csrfToken);
+    if (forged) return forged;
+
+    const user = await User.find(userId);
+    if (!user) return errorResponse('User not found', 404, { code: 'NOT_FOUND' });
+    if (auth.userId === userId) {
+        return errorResponse('Turn your own two-factor off on your security page', 400, { code: 'OWN_ACCOUNT' });
+    }
+
+    // Last, so nobody signs in again for a reset that would be refused anyway
+    const options = getAuthOptions(env);
+    const stale = await requireRecentSignIn(request, env as never, options);
+    if (stale) return stale;
+
+    let removed: boolean;
+    try {
+        ({ removed } = await resetTwoFactor(userId, env as never, options));
+    } catch (error) {
+        // The factors are deleted before the sessions are told (KV). When that last step fails they are gone all the
+        // same, and the sessions end below: go on, so that the person still hears of it.
+        if (await Authenticator.hasTwoFactor(userId)) throw error;
+        console.error(JSON.stringify({ event: 'admin_two_factor_reset_incomplete', error: redactErrorForLog(error) }));
+        removed = true;
+    }
+    // Whoever holds the factor that was not theirs, or the lost device, is signed in with it
+    await revokeAllUserSessions(userId, env as never, options);
+    if (removed) await mailTwoFactorReset(user, context);
+    return jsonResponse({ data: { removed, signedOut: true } });
+}
+
+/** Best-effort: the reset is done, and a mail that fails is logged. */
+async function mailTwoFactorReset(user: User, { env, request }: ApiRouteContext): Promise<void> {
+    try {
+        const email = user.get('email');
+        const { mailer, from } = await resolveMailer(env);
+        if (!mailer || typeof email !== 'string' || !email) return;
+        const securityUrl = new URL('/security', env.AUTH_URL || request.url);
+        registerAppEmailTemplates();
+        const subject = 'Two-factor sign-in was turned off for your account';
+        const sent = await sendTemplatedEmail(mailer, {
+            from,
+            to: email,
+            template: 'minimalist',
+            subject,
+            variables: {
+                subject,
+                header: subject,
+                body: `<p>An administrator removed your authenticator app, your passkeys and your recovery codes, and signed you out on every device. Sign in again the way you usually do: you are not asked for a second step.</p>
+<p>You can turn two-factor on again on your <a href="${securityUrl.toString()}">security page</a>.</p>`,
+                footer: `<p>If you did not ask for this, change your password and contact the people who run this app.</p>`,
+            },
+        });
+        if (!sent.success) logMailRefused('two-factor-reset', sent);
+    } catch (error) {
+        console.error(JSON.stringify({ event: 'admin_two_factor_reset_mail_failed', error: redactErrorForLog(error) }));
+    }
 }

@@ -3,7 +3,8 @@
  *
  * Memberships come from GET /api/admin/users/:id, which returns only the organizations the caller is in too; the page
  * says so instead of claiming a complete list. Changes go through /api/admin/organizations/:orgId/members/*, which
- * guards the last owner.
+ * guards the last owner. A platform admin can also clear the person's two-factor sign-in here, for a lost device or a
+ * factor that is not theirs (POST /api/admin/users/:id/two-factor/reset).
  */
 import { usePageName } from '@/hooks/usePageName';
 import { PersonAvatar, personName } from '@/components/Person';
@@ -11,6 +12,7 @@ import { ApiErrorDisplay } from '@/components/ErrorBoundary';
 import { RelativeTime } from '@/components/RelativeTime';
 import { useInviteMember, useRemoveMember, useRoles, useUpdateMemberRole } from '@/hooks/useRBAC';
 import { api, getErrorMessage } from '@/lib/api';
+import { getCsrfToken } from '@/lib/auth-api';
 import type { MemberRole, OrganizationMemberRecord, OrganizationRecord } from '@/types/rbac';
 import { useApiQuery } from '@ottabase/ottaorm/client';
 import { OttaSelect, type OttaSelectItem } from '@ottabase/ottaselect';
@@ -46,7 +48,7 @@ import {
     Tag,
     toast,
 } from '@ottabase/ui';
-import { useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link, useParams } from '@tanstack/react-router';
 import { Building2, ChevronDown, Plus, Trash2 } from 'lucide-react';
 import { useState } from 'react';
@@ -69,6 +71,17 @@ interface UserDetail {
     /** Roles held over the whole platform, on top of whatever an organization gives. */
     systemRoles?: string[];
     platformAdmin?: boolean;
+    /** What they need besides their password to sign in. Null when it could not be read. */
+    twoFactor?: { app: boolean; passkeys: number } | null;
+}
+
+/** "an authenticator app and 2 passkeys", or null when two-factor is off. */
+function twoFactorWords(twoFactor: UserDetail['twoFactor']): string | null {
+    const parts = [
+        twoFactor?.app && 'an authenticator app',
+        twoFactor?.passkeys && (twoFactor.passkeys === 1 ? '1 passkey' : `${twoFactor.passkeys} passkeys`),
+    ].filter(Boolean);
+    return parts.length ? parts.join(' and ') : null;
 }
 
 interface Membership {
@@ -110,6 +123,7 @@ export function UserRBACPage() {
     const [selectedOrg, setSelectedOrg] = useState<OttaSelectItem | null>(null);
     const [selectedRole, setSelectedRole] = useState<MemberRole>('member');
     const [removing, setRemoving] = useState<Membership | null>(null);
+    const [clearing, setClearing] = useState(false);
 
     const {
         data: user,
@@ -156,6 +170,25 @@ export function UserRBACPage() {
     const removeMutation = useRemoveMember();
     const updateRoleMutation = useUpdateMemberRole();
     const refreshUser = () => void queryClient.invalidateQueries({ queryKey: ['users', 'admin', userId] });
+    const clearTwoFactor = useMutation({
+        mutationFn: async () =>
+            api(`/api/admin/users/${userId}/two-factor/reset`, {
+                method: 'POST',
+                body: { csrfToken: await getCsrfToken() },
+            }),
+        meta: { errorPresentation: 'inline' },
+        onSuccess: () => {
+            toast.success('Two-factor sign-in cleared', {
+                description: 'They are signed out everywhere, and sign in again without it.',
+            });
+            setClearing(false);
+            refreshUser();
+        },
+        onError: (err) => {
+            setClearing(false);
+            toast.error('Two-factor sign-in was not cleared', { description: getErrorMessage(err) });
+        },
+    });
 
     const add = (event: React.FormEvent) => {
         event.preventDefault();
@@ -207,6 +240,7 @@ export function UserRBACPage() {
 
     const name = personName(user);
     const systemRoles = user.systemRoles ?? [];
+    const twoFactor = twoFactorWords(user.twoFactor);
     const addButton = (
         <Button
             onClick={() => {
@@ -337,6 +371,17 @@ export function UserRBACPage() {
                         <DataListValue>{user.emailVerified ? 'Verified' : 'Not verified'}</DataListValue>
                     </DataListItem>
                     <DataListItem>
+                        <DataListLabel>Two-factor sign-in</DataListLabel>
+                        <DataListValue className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                            {twoFactor ? `On, with ${twoFactor}` : user.twoFactor ? 'Off' : 'Could not be read'}
+                            {twoFactor && (
+                                <Button variant="outline" size="sm" onClick={() => setClearing(true)}>
+                                    Clear two-factor
+                                </Button>
+                            )}
+                        </DataListValue>
+                    </DataListItem>
+                    <DataListItem>
                         <DataListLabel>Joined</DataListLabel>
                         <DataListValue>
                             <RelativeTime value={toMs(user.createdAt)} fallback="Unknown" />
@@ -410,6 +455,19 @@ export function UserRBACPage() {
                 onConfirm={remove}
                 confirmProps={{ disabled: removeMutation.isPending }}
                 cancelProps={{ disabled: removeMutation.isPending }}
+            />
+
+            <ConfirmDialog
+                open={clearing}
+                onOpenChange={(open) => !open && setClearing(false)}
+                title={`Clear two-factor sign-in for ${name}?`}
+                description="Their authenticator app, passkeys and recovery codes stop working, and they are signed out everywhere. They sign in again without a second step. Use it when they lost their device, or when a factor on the account is not theirs. They get an email about it."
+                tone="destructive"
+                secondaryActionText="Cancel"
+                primaryActionText="Clear two-factor"
+                onConfirm={() => clearTwoFactor.mutate()}
+                confirmProps={{ disabled: clearTwoFactor.isPending }}
+                cancelProps={{ disabled: clearTwoFactor.isPending }}
             />
         </div>
     );

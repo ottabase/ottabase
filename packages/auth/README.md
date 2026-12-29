@@ -354,6 +354,13 @@ A package can bring the rule through its manifest (`auth.secondFactorRequiredFro
 `resetTwoFactor(userId, env, options)` removes every factor of a person who lost their device. It does not check who is
 asking: that is your route's job, and `requireRecentSignIn` belongs there.
 
+otta-web has that route, `POST /api/admin/users/:userId/two-factor/reset`, for a platform admin who signed in within the
+last 15 minutes and sends the CSRF token. It also signs the person out everywhere: whoever holds the factor that was not
+theirs, or the lost device, is signed in with it. Its button is "Clear two-factor" on the person's page under Admin,
+Users. The person gets an email, and the audit trail keeps who did it. An admin's own two-factor is turned off on their
+security page, not here. When the one platform admin is the person locked out, make a second account a platform owner at
+`/__bootstrap__/promote-owner` and clear it from there.
+
 ## Sessions
 
 A session is a signed cookie plus a record in KV. The cookie says who the person is. The record holds what can change:
@@ -421,7 +428,7 @@ otta-web does more on a new password. A reset also disconnects every connected a
 keys; a change disconnects the apps and keeps the keys. When a step fails, the route answers 500 `REVOCATION_FAILED` and
 says what is still open. Passkeys and the authenticator app stay, else whoever reads the mailbox could get past
 two-factor with a reset, and the owner gets an email that lists them. If the only factor is a stranger's, the owner
-cannot sign in to remove it: an administrator has to, with `resetTwoFactor`.
+cannot sign in to remove it: a platform admin clears it for them (see "Reset it for someone").
 
 ### When KV refuses a write
 

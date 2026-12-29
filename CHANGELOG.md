@@ -9,6 +9,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added (Unreleased)
 
+- **A platform admin can clear a person's two-factor sign-in.** "Clear two-factor" on the person's page under Admin,
+  Users takes their authenticator app, passkeys and recovery codes off and signs them out everywhere, for a lost device
+  or for a factor on the account that is not theirs. Until now only code could do it (`resetTwoFactor`), so a person
+  whose only factor was someone else's stayed locked out. `POST /api/admin/users/:userId/two-factor/reset` asks for a
+  platform admin who signed in within the last 15 minutes and the CSRF token, is not for the admin's own account, mails
+  the person and leaves a row in the audit trail. The page also says whether two-factor is on.
 - **otta-web has a new look, built on one idea: a single line.** "Otta" means one and the mark is one stroke, so one
   marker slides between the items of a list (header, sidebars, tabs, settings), icons redraw their stroke when touched,
   and the mark draws itself while a page loads. The verdant preset keeps its hue with more colour in it, cooler

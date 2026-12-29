@@ -91,7 +91,12 @@ import {
     handleAdminRoleUpdate,
     handleAdminRolesList,
 } from './admin-roles';
-import { handleAdminUserById, handleAdminUserSearch, handleAdminUsers } from './admin-users';
+import {
+    handleAdminUserById,
+    handleAdminUserSearch,
+    handleAdminUsers,
+    handleAdminUserTwoFactorReset,
+} from './admin-users';
 import { handleAuditLogs } from './audit';
 import {
     handleAuthConfig,
@@ -248,6 +253,9 @@ apiRouter.get('/api/audit/logs', h(handleAuditLogs));
 apiRouter.get('/api/admin/users', h(handleAdminUsers));
 apiRouter.get('/api/admin/users/search', h(handleAdminUserSearch));
 apiRouter.get('/api/admin/users/:userId', (c) => handleAdminUserById(ctxOf(c), c.params.userId));
+apiRouter.post('/api/admin/users/:userId/two-factor/reset', (c) =>
+    handleAdminUserTwoFactorReset(ctxOf(c), c.params.userId),
+);
 apiRouter.get('/api/admin/roles', h(handleAdminRolesList));
 apiRouter.post('/api/admin/roles', h(handleAdminRoleCreate));
 apiRouter.patch('/api/admin/roles/:roleId', (c) => handleAdminRoleUpdate(ctxOf(c), c.params.roleId));

@@ -45,6 +45,7 @@ export const EVENT_GROUPS: EventGroup[] = [
                 'password_reset',
             ]),
             ...kind('session', null, ['revoke']),
+            ...kind('two_factor', null, ['reset']),
         ],
     },
     {
