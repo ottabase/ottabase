@@ -317,9 +317,10 @@ if (result.success) window.location.assign('/dashboard');
 None of these throws. A failure is `{ success: false, error, code }`, and no answer at all has the code `NETWORK_ERROR`.
 When the person closes the browser's passkey window you get `cancelled: true`: show nothing.
 
-Changing a factor needs a sign-in from the last 15 minutes, else the answer is 403 `REAUTH_REQUIRED`. A session from
-before a new password gets the same answer (`markAccessEnded`, below). Your own sensitive routes can ask for the same
-with `requireRecentSignIn(request, env, options)`, which returns `null` or the response to send.
+Changing a factor needs a sign-in from the last 15 minutes, else the answer is 403 `REAUTH_REQUIRED`. Your own sensitive
+routes can ask for the same with `requireRecentSignIn(request, env, options)`, which returns `null` or the response to
+send. A session that was ended gets that answer from it too, and on a request that changes something it is not a session
+at all (see "End sessions" below).
 
 ### Require it
 
@@ -386,12 +387,35 @@ Do this after changing a name, a picture, a role or a membership. For a change t
 | `revokeAllUserSessions(userId, env)`        | All of them, and sign-ins waiting for a second factor. Use it after a password change |
 | `purgeUserSessions(userId, env)`            | All of them, and deletes the records. Use it when you erase an account                |
 
-**On a new password, call `markAccessEnded(userId, env)` first, then `revokeAllUserSessions`.** The sign-out takes about
-a minute to reach every location, and anything handed out on an old session meanwhile (a passkey, an API key) would
-outlive it. The mark is a row in `verification_tokens`, which every location sees at once. The factor routes, the
-second-factor challenge and the password sign-in ask for it themselves. A route of your own that hands out lasting
-access asks `sessionPredatesAccessEnd(request, env)` twice, before its write and after it: refuse on true, and undo the
-write if it has become true. `revokeAllUserSessions` alone sets no mark.
+**An ended session changes nothing, at once and everywhere.** The sign-out lives in KV and takes about a minute to reach
+every location. So each of the four calls above also writes a mark to D1 (a row in `verification_tokens`), which every
+location sees at once, and `getSession` asks it for every request that changes something: any method but GET, HEAD and
+OPTIONS. For that minute an ended session can still read. It cannot write: the request finds no session, as it will
+everywhere a minute later.
+
+- The cost is one D1 read for a request that changes something, of two rows at most: a person has one mark for
+  everything, and one for each session they ended since. Reads stay on KV alone.
+- When D1 cannot answer, that one request gets 503 and the person stays signed in.
+- An app without `OBCF_D1` has no marks and works on KV alone, as before.
+
+"Sign out my other sessions" (`revokeOtherUserSessions`) also ends a session its list has not heard of yet, and a
+sign-in that had not finished on another device: the marker it writes names the one session it spares.
+
+Three cases are still yours:
+
+- **Wait for the body before your router runs:** `request = await requestBodyArrived(request, env)`, and hand that
+  request on. A session is judged when a handler asks for it, and a handler reads the body afterwards. Without the wait,
+  a request held open would write whenever its sender lets the body go, also after the session was ended. otta-web calls
+  it in `handleApiRequest`. It gives the same request back when there is no session cookie or no body. A body past 8 MB
+  (an upload) is not held back: it goes on as it comes, and if the session ended before its last byte, the body breaks
+  off there and the route's read of it fails.
+
+- A route that hands out lasting access (a passkey, an API key, a connected app) asks
+  `sessionPredatesAccessEnd(request, env)` twice, before its write and after it: refuse on true, and undo the write if
+  it has become true. The second look is for a session that is ended while the route works, and the first is for a route
+  reached with GET. The factor routes, the second-factor challenge and the password sign-in do this themselves.
+- When one step revokes more than sessions (API keys, connected apps), call `markAccessEnded(userId, env)` first, so
+  that nothing is handed out between the steps.
 
 otta-web does more on a new password. A reset also disconnects every connected app and revokes the person's own API
 keys; a change disconnects the apps and keeps the keys. When a step fails, the route answers 500 `REVOCATION_FAILED` and
@@ -408,8 +432,8 @@ allows 1,000 a day for the whole account, reset at 00:00 UTC.
   links go back there with `?notice=auth.sign-in-unavailable`. `completeSignIn` and `createSessionCookieForUser` throw
   `SignInUnavailableError`, for routes that call them.
 - A sign-out still clears the cookie, answers `{ success: true, revoked: false }` and logs
-  `auth_sign_out_revoke_failed`. That browser is signed out. A copy of the cookie, if somebody has one, may work until
-  the session expires.
+  `auth_sign_out_revoke_failed`. That browser is signed out. A copy of the cookie, if somebody has one, may still read
+  until the session expires. It changes nothing: the sign-out is marked in D1 as well.
 
 To keep writes for sign-ins, bind `OBCF_RATE_LIMITER` (without it the limiter counts in KV), turn Turnstile on and
 require a verified address. Use Workers Paid for an app people depend on: writes are billed there, not refused.

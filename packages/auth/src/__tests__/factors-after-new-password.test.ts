@@ -2,6 +2,9 @@
 // factor added on such a session would outlive it, so the factor routes and the second-factor challenge ask D1 as well
 // (`markAccessEnded`). Here ONLY the mark is set and no session is revoked: what a location sees before the sign-out
 // arrives. Real routes through handleAuthRequest, real SQLite behind the D1 API, an in-memory KV.
+// A request that changes something finds no session at all on such a cookie (`getSession` asks the mark, see
+// ended-sessions-change-nothing.test.ts). The routes here ask again around their own write, for a new password that
+// comes while they work.
 
 import { autoInit, clearConnection, registerConnection, registerModels } from '@ottabase/ottaorm';
 import {
@@ -202,6 +205,8 @@ describe('sign-in factors on a session from before a new password', { timeout: 3
         await newPassword();
         // The session itself still answers here: only the mark says it is over
         expect(await getSession(b.request('/'), env, options)).not.toBeNull();
+        // A route that only reads and asks for a recent sign-in hears it from the mark
+        expect((await requireRecentSignIn(b.request('/api/admin/x'), env, options))?.status).toBe(403);
 
         const answers = [
             await b.post('/api/auth/factors/totp'),
@@ -209,9 +214,10 @@ describe('sign-in factors on a session from before a new password', { timeout: 3
             await b.post('/api/auth/factors/passkeys/options'),
             await b.post('/api/auth/factors/passkeys', { credential }),
         ];
-        for (const { status, body } of answers) expect([status, body.code]).toEqual([403, 'REAUTH_REQUIRED']);
+        for (const { status, body } of answers) expect([status, body.code]).toEqual([401, 'UNAUTHORIZED']);
         expect(await factors()).toEqual([]);
-        expect((await requireRecentSignIn(b.request('/api/admin/x'), env, options))?.status).toBe(403);
+        // The refused change told KV here: from now on the session does not read either
+        expect((await requireRecentSignIn(b.request('/api/admin/x'), env, options))?.status).toBe(401);
 
         await pastTheMark();
         const owner = await signIn();
@@ -220,7 +226,7 @@ describe('sign-in factors on a session from before a new password', { timeout: 3
             await b.call('DELETE', '/api/auth/factors/totp'),
             await b.post('/api/auth/factors/recovery-codes'),
         ]) {
-            expect([status, body.code]).toEqual([403, 'REAUTH_REQUIRED']);
+            expect([status, body.code]).toEqual([401, 'UNAUTHORIZED']);
         }
         expect(await factors()).toEqual(['totp']);
         expect(await recoveryCodes()).toBe(10);
@@ -266,17 +272,19 @@ describe('sign-in factors on a session from before a new password', { timeout: 3
         expect(await recoveryCodes()).toBe(0);
     });
 
-    it('takes a passkey back when the second look cannot be made', async () => {
+    it('takes a passkey back when the look after it is stored cannot be made', async () => {
         const b = await signIn();
         const credential = await passkeyFor(b);
         const where = VerificationToken.where.bind(VerificationToken);
+        // Three looks at the marks: the session's own, then the route's before its write and after it
         let looks = 0;
         vi.spyOn(VerificationToken, 'where').mockImplementation((async (filter: any, ...rest: []) => {
-            if (String(filter?.identifier).startsWith('access-ended:') && ++looks === 2) throw new Error('D1 is away');
+            const marks = JSON.stringify(filter?.identifier ?? '').includes('access-ended:');
+            if (marks && ++looks === 3) throw new Error('D1 is away');
             return where(filter, ...rest);
         }) as never);
         expect((await b.post('/api/auth/factors/passkeys', { credential })).status).toBe(403);
-        expect(looks).toBe(2);
+        expect(looks).toBe(3);
         expect(await factors()).toEqual([]);
     });
 });

@@ -16,7 +16,13 @@
 // by mountPackages() and mountPremiumPackages() below.
 // ============================================================
 
-import { getSession, isTwoFactorSetupPending, sessionRefusal, wasSessionRevoked } from '@ottabase/auth/backend';
+import {
+    getSession,
+    isTwoFactorSetupPending,
+    requestBodyArrived,
+    sessionRefusal,
+    wasSessionRevoked,
+} from '@ottabase/auth/backend';
 import { handleAnalyticsTrack } from '@ottabase/analytics/server';
 import { mountPackages, runHealth } from '@ottabase/kernel';
 import { Router } from '@ottabase/ottarouter';
@@ -473,8 +479,10 @@ export async function handleApiRequest(
     env: CloudflareEnv,
     ctx?: ExecutionContext,
 ): Promise<Response | null> {
-    const response = await apiRouter.handle(request, env, ctx);
-    return response?.status === 401 ? markRevokedSession(request, env, response) : response;
+    // Before any handler asks who this is: a request held open would be judged now and write later
+    const whole = await requestBodyArrived(request, env as never);
+    const response = await apiRouter.handle(whole, env, ctx);
+    return response?.status === 401 ? markRevokedSession(whole, env, response) : response;
 }
 
 /** The header a 401 carries when the session was revoked, so the browser can say so (notice `session-revoked`). */

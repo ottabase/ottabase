@@ -18,6 +18,11 @@
 //   - Bulk revoke (password change/reset) writes a "revoked since <ms>"
 //     marker for the user; any session created before it is rejected.
 //
+// KV takes about a minute to say so everywhere. Each of these therefore
+// also writes a mark to D1 (`access-marks.ts`), which every location
+// sees at once, and a request that changes something asks it: a session
+// that was ended reads for a minute at most, and changes nothing.
+//
 // The per-session registry record is an allow-list snapshot cache. A
 // freshly-issued session may land on a colo that has not yet seen the
 // registry write (KV is eventually consistent across colos), so within a
@@ -30,6 +35,7 @@
 
 import { createD1Driver } from '@ottabase/db/drizzle-d1';
 import { orgKey, userKey } from '@ottabase/cf/cache-keys';
+import { createdBeforeAccessEnd, markAccessEnded, markOtherSessionsEnded, markSessionEnded } from './access-marks';
 import { hmacSign } from './crypto';
 import { describeRequestDevice, type SessionDevice } from './device';
 import { registerConnection } from '@ottabase/ottaorm';
@@ -156,6 +162,16 @@ function revokedJtiKey(userId: string, jti: string): string {
 
 function revokedSinceKey(userId: string): string {
     return userKey('auth', userId, 'revoked');
+}
+
+/**
+ * The user's "revoked since" marker in KV. `<ms>`: every session from before that moment is over. `<ms>:<jti>`: every
+ * one but that session ("sign out my other sessions"). Null when there is none.
+ */
+function parseRevokedSince(raw: string | null): { at: number; keep: string | null } | null {
+    if (!raw) return null;
+    const cut = raw.indexOf(':');
+    return cut === -1 ? { at: Number(raw), keep: null } : { at: Number(raw.slice(0, cut)), keep: raw.slice(cut + 1) };
 }
 
 function profileVersionKey(userId: string): string {
@@ -785,6 +801,12 @@ function allowedBeforeTwoFactorSetup(request: Request): boolean {
  */
 export type SessionRefusal = 'revoked' | 'two-factor-setup' | 'unavailable';
 
+/** Requests that change nothing: these are answered from KV alone. */
+const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+/** What D1 said about the session of a request that changes something: asked once for each request. */
+const markAnswers = new WeakMap<Request, Promise<boolean>>();
+
 /** What `getSession` concluded about each request it saw: a refusal reason, or null. */
 const refusals = new WeakMap<Request, SessionRefusal | null>();
 
@@ -806,6 +828,9 @@ export function sessionRefusal(request: Request): SessionRefusal | null | undefi
  * profile-version counter and the organization-version counter). No database read unless a
  * version bump flags the snapshot stale, or a freshly-issued session's registry record has not
  * yet propagated (self-healed from D1 within the grace window).
+ *
+ * A request that changes something (any method but GET, HEAD and OPTIONS) costs one more read, of
+ * D1: KV may not have heard yet that the session was ended, and D1 has (`access-marks.ts`).
  */
 export async function getSession(
     request: Request,
@@ -894,11 +919,11 @@ async function resolveSession(
     const currentVersion = Number(profileVersionRaw || 0) || 0;
     let snapshot = parseSnapshot(registryRaw);
 
-    // Bulk revocation ("revoked since <ms>"): reject any session created before it.
-    if (revokedSinceRaw) {
-        const revokedAtMs = Number(revokedSinceRaw);
+    // Bulk revocation ("revoked since <ms>"): reject any session created before it, but the one it spares.
+    const revokedSince = parseRevokedSince(revokedSinceRaw);
+    if (revokedSince && revokedSince.keep !== payload.jti) {
         const createdMs = snapshot?.c || createdMsClaim;
-        if (Number.isFinite(revokedAtMs) && createdMs > 0 && createdMs < revokedAtMs) {
+        if (Number.isFinite(revokedSince.at) && createdMs > 0 && createdMs < revokedSince.at) {
             return { session: null, refusal: 'revoked' };
         }
     }
@@ -955,6 +980,32 @@ async function resolveSession(
         }).catch(() => {});
     }
 
+    // KV said the session lives, and for about a minute after it was ended another location's KV still says so. What
+    // changes something asks D1 too. An answer that cannot be had refuses this request only.
+    if (!SAFE_METHODS.has(request.method) && env.OBCF_D1) {
+        try {
+            // Asked once for a request, however many of its handlers look at the session
+            let ended = markAnswers.get(request);
+            if (!ended) {
+                ended = createdBeforeAccessEnd(payload.sub, createdClaim, env, payload.jti).then(async (isOver) => {
+                    // Tell this location's KV, so that the next read here agrees and the browser is not sent back
+                    // and forth between a page that says "signed out" and one that says "signed in"
+                    if (isOver) {
+                        await tombstoneSession(payload.sub, payload.jti, env, resolveSessionMaxAge(env, options)).catch(
+                            () => undefined,
+                        );
+                    }
+                    return isOver;
+                });
+                markAnswers.set(request, ended);
+            }
+            if (await ended) return { session: null, refusal: 'revoked' };
+        } catch (error) {
+            console.warn(JSON.stringify({ event: 'auth_access_mark_read_failed', error: redactErrorForLog(error) }));
+            return { session: null, refusal: 'unavailable' };
+        }
+    }
+
     if (twoFactorSetupRequired(snapshot) && !allowedBeforeTwoFactorSetup(request)) {
         return { session: null, refusal: 'two-factor-setup' };
     }
@@ -1009,9 +1060,26 @@ export async function bumpOrganizationVersion(
 }
 
 /**
+ * Run every step of a revocation, whatever the ones before it did, then fail loudly with the first error: a mark that
+ * could not be written must not leave KV unrevoked, nor the other way round.
+ */
+async function allOrFirstError(steps: Array<() => Promise<unknown>>): Promise<void> {
+    let failure: { error: unknown } | null = null;
+    for (const step of steps) {
+        try {
+            await step();
+        } catch (error) {
+            failure ??= { error };
+        }
+    }
+    if (failure) throw failure.error;
+}
+
+/**
  * Revoke a single session (used by normal sign-out). Fails loudly so callers can surface it, but
  * drops the registry snapshot even then: without it a copy of the cookie stops working two minutes
  * after the sign-in, unless it is used before that (the grace window stores the snapshot again).
+ * The mark in D1 comes first: from then on the session changes nothing, at any location.
  */
 export async function revokeSession(
     userId: string,
@@ -1019,8 +1087,16 @@ export async function revokeSession(
     env: AuthEnv,
     options?: CreateAuthConfigOptions,
 ): Promise<void> {
-    if (!env.OBCF_KV) return;
     const maxAgeSeconds = resolveSessionMaxAge(env, options);
+    await allOrFirstError([
+        async () => env.OBCF_D1 && markSessionEnded(userId, jti, env, maxAgeSeconds * 1000),
+        () => tombstoneSession(userId, jti, env, maxAgeSeconds),
+    ]);
+}
+
+/** The KV half of ending one session. */
+async function tombstoneSession(userId: string, jti: string, env: AuthEnv, maxAgeSeconds: number): Promise<void> {
+    if (!env.OBCF_KV) return;
     // Write a deny-list tombstone (honored even within the registry grace window) and
     // drop the allow-list snapshot. The tombstone TTL covers the max session lifetime.
     try {
@@ -1043,26 +1119,31 @@ export async function revokeSession(
 export async function createdBeforeRevocation(userId: string, createdMs: number, env: AuthEnv): Promise<boolean> {
     if (!Number.isFinite(createdMs) || createdMs <= 0 || !env.OBCF_KV) return true;
     try {
-        const revokedSinceRaw = await env.OBCF_KV.get(revokedSinceKey(userId));
-        if (!revokedSinceRaw) return false;
-        const revokedAtMs = Number(revokedSinceRaw);
-        return !Number.isFinite(revokedAtMs) || createdMs < revokedAtMs;
+        // "All but one session" ends a sign-in that is under way as well: it is nobody's session yet
+        const revokedSince = parseRevokedSince(await env.OBCF_KV.get(revokedSinceKey(userId)));
+        if (!revokedSince) return false;
+        return !Number.isFinite(revokedSince.at) || createdMs < revokedSince.at;
     } catch {
         return true;
     }
 }
 
-/** Revoke every session for a user (used by password change/reset). Fails loudly. */
+/**
+ * Revoke every session for a user (used by password change/reset). Fails loudly. The mark in D1 comes first
+ * (`markAccessEnded`): from then on no session from before changes anything, at any location.
+ */
 export async function revokeAllUserSessions(
     userId: string,
     env: AuthEnv,
     options?: CreateAuthConfigOptions,
 ): Promise<void> {
-    if (!env.OBCF_KV) return;
     const maxAgeSeconds = resolveSessionMaxAge(env, options);
-    // Millisecond granularity so a session reissued in the same second as the revoke
-    // (e.g. change-password-then-stay-signed-in) is not wrongly invalidated.
-    await env.OBCF_KV.put(revokedSinceKey(userId), String(Date.now()), { expirationTtl: maxAgeSeconds });
+    await allOrFirstError([
+        async () => env.OBCF_D1 && markAccessEnded(userId, env),
+        // Millisecond granularity so a session reissued in the same second as the revoke
+        // (e.g. change-password-then-stay-signed-in) is not wrongly invalidated.
+        async () => env.OBCF_KV?.put(revokedSinceKey(userId), String(Date.now()), { expirationTtl: maxAgeSeconds }),
+    ]);
 }
 
 // ============================================================
@@ -1145,7 +1226,8 @@ async function listRegistryKeys(userId: string, env: AuthEnv): Promise<ListedSes
         env.OBCF_KV.list<SessionMetadata>({ prefix, limit: SESSION_LIST_LIMIT }),
         env.OBCF_KV.get(revokedSinceKey(userId)),
     ]);
-    const revokedAt = Number(revokedSinceRaw) || 0;
+    const revokedSince = parseRevokedSince(revokedSinceRaw);
+    const revokedAt = revokedSince?.at || 0;
     return result.keys
         .map((key) => ({
             key: key.name,
@@ -1153,7 +1235,7 @@ async function listRegistryKeys(userId: string, env: AuthEnv): Promise<ListedSes
             metadata: (key.metadata as SessionMetadata | undefined) ?? null,
             expiration: key.expiration,
         }))
-        .filter((entry) => !revokedAt || (entry.metadata?.c ?? 0) >= revokedAt);
+        .filter((entry) => !revokedAt || entry.jti === revokedSince?.keep || (entry.metadata?.c ?? 0) >= revokedAt);
 }
 
 /**
@@ -1243,8 +1325,10 @@ export async function revokeUserSessionById(
 }
 
 /**
- * Sign out every listed session except `currentJti`. Unlike `revokeAllUserSessions`, whose
- * "revoked since" marker would also kill the current one, this tombstones each other jti.
+ * Sign out every session except `currentJti`. The "revoked since" marker is written with the session it
+ * spares, so it also ends one the listing has not heard of yet (KV lists up to a minute late); the listed
+ * ones get their tombstone too, which is what the answer counts. One mark in D1 says the same at every
+ * location at once: from then on only `currentJti`, and sessions opened later, change anything.
  */
 export async function revokeOtherUserSessions(
     userId: string,
@@ -1252,9 +1336,21 @@ export async function revokeOtherUserSessions(
     env: AuthEnv,
     options?: CreateAuthConfigOptions,
 ): Promise<number> {
-    const others = (await listRegistryKeys(userId, env)).filter((entry) => entry.jti !== currentJti);
-    await Promise.all(others.map((entry) => revokeSession(userId, entry.jti, env, options)));
-    return others.length;
+    const maxAgeSeconds = resolveSessionMaxAge(env, options);
+    let ended = 0;
+    await allOrFirstError([
+        async () => env.OBCF_D1 && markOtherSessionsEnded(userId, currentJti, env, maxAgeSeconds * 1000),
+        async () => {
+            const others = (await listRegistryKeys(userId, env)).filter((entry) => entry.jti !== currentJti);
+            ended = others.length;
+            await Promise.all(others.map((entry) => tombstoneSession(userId, entry.jti, env, maxAgeSeconds)));
+        },
+        async () =>
+            env.OBCF_KV?.put(revokedSinceKey(userId), `${Date.now()}:${currentJti}`, {
+                expirationTtl: maxAgeSeconds,
+            }),
+    ]);
+    return ended;
 }
 
 /**
@@ -1279,9 +1375,10 @@ export async function wasSessionRevoked(request: Request, env: AuthEnv): Promise
             env.OBCF_KV.get(revokedSinceKey(payload.sub)),
         ]);
         if (tombstone) return true;
-        const revokedAt = Number(revokedSince) || 0;
+        const since = parseRevokedSince(revokedSince);
+        const revokedAt = since?.at || 0;
         const createdMs = Number(payload.cms) || 0;
-        return revokedAt > 0 && createdMs > 0 && createdMs < revokedAt;
+        return revokedAt > 0 && since?.keep !== payload.jti && createdMs > 0 && createdMs < revokedAt;
     } catch {
         return false;
     }

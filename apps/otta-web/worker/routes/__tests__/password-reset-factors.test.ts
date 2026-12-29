@@ -241,7 +241,8 @@ describe('sign-in factors around a new password', { timeout: 60_000 }, () => {
                 { csrfToken: c.token },
                 () => (how === 'reset' ? resetPassword(person.email) : changePassword(person)),
             );
-            expect([late.status, late.body.code]).toEqual([403, 'REAUTH_REQUIRED']);
+            // The whole request is waited for before anybody asks who sends it: by then its session is over
+            expect([late.status, late.body.code]).toEqual([401, 'UNAUTHORIZED']);
             expect(await factorsOf(person.email)).toEqual([]);
         });
     }
@@ -253,7 +254,8 @@ describe('sign-in factors around a new password', { timeout: 60_000 }, () => {
         await resetPassword(person.email);
         await beforeTheSignOutArrives(async () => {
             expect(await signedOut(person.session)).toBe(false);
-            expect((await post('/api/auth/factors/totp', person.session)).status).toBe(403);
+            // A request that changes something finds no session on this cookie
+            expect((await post('/api/auth/factors/totp', person.session)).status).toBe(401);
         });
         expect(await factorsOf(person.email)).toEqual([]);
         expect((await signIn(person.email, NEW_PASSWORD)).session).not.toBe('');

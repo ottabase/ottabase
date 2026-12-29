@@ -2,7 +2,7 @@
 // @ottabase/ottaorm - VerificationToken Model
 // ============================================================
 
-import { and, eq, gt, gte, inArray, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gt, gte, inArray, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { BaseModel, ModelFields, type PackageType } from '../base/BaseModel';
 import { verificationTokensTable } from './VerificationToken.schema';
 
@@ -339,6 +339,37 @@ export class VerificationToken extends BaseModel {
             )
             .returning();
         return Array.isArray(deleted) ? deleted.length : 0;
+    }
+
+    /**
+     * Delete the expired tokens of every identifier that starts with `prefix`. Housekeeping for a family of
+     * identifiers (one per ended session of a person) that nothing would visit again. A range, not a LIKE, so it
+     * uses the index.
+     */
+    static async deleteExpiredUnder(prefix: string): Promise<void> {
+        const t = verificationTokensTable;
+        await this.getDriver()
+            .getDb()
+            .delete(t)
+            .where(and(gte(t.identifier, prefix), lt(t.identifier, `${prefix}\u{10ffff}`), lt(t.expires, Date.now())));
+    }
+
+    /**
+     * Delete what a new token of `identifier` takes the place of: the identifier's other tokens, and every token of
+     * the identifiers that start with `childPrefix`. For a value where only the newest counts, kept as one row a
+     * reader never finds missing: the new row is written first, then this.
+     */
+    static async deleteReplacedBy(identifier: string, token: string, childPrefix: string): Promise<void> {
+        const t = verificationTokensTable;
+        await this.getDriver()
+            .getDb()
+            .delete(t)
+            .where(
+                or(
+                    and(eq(t.identifier, identifier), ne(t.token, token)),
+                    and(gte(t.identifier, childPrefix), lt(t.identifier, `${childPrefix}\u{10ffff}`)),
+                ),
+            );
     }
 
     /**

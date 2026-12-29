@@ -563,7 +563,7 @@ describe('access asked for on an old session while the password changes', { time
         const { cookie, body } = await newConsent(person, await registerClient('Unsure app'));
         const where = VerificationToken.where.bind(VerificationToken);
         const away = vi.spyOn(VerificationToken, 'where').mockImplementation((async (filter: any, ...rest: []) => {
-            if (String(filter?.identifier).startsWith('access-ended:')) throw new Error('D1 is away');
+            if (JSON.stringify(filter?.identifier ?? '').includes('access-ended:')) throw new Error('D1 is away');
             return where(filter, ...rest);
         }) as never);
         try {
@@ -575,7 +575,8 @@ describe('access asked for on an old session while the password changes', { time
                 body: JSON.stringify(body),
             });
             expect(away).toHaveBeenCalled();
-            expect([key.status, consented.status]).toEqual([500, 500]);
+            // The session itself cannot be judged: try again, without being signed out
+            expect([key.status, consented.status]).toEqual([503, 503]);
         } finally {
             away.mockRestore();
         }

@@ -828,6 +828,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   that was being checked at that moment gets no session. Passkeys and authenticator apps from before a reset keep
   working, and the owner now gets an email that lists them. An app with its own password routes calls the new
   `markAccessEnded(userId, env)` before `revokeAllUserSessions`.
+- **An ended session changes nothing, at once and everywhere.** Ending a session takes about a minute to reach every
+  location. `revokeSession`, `revokeOtherUserSessions`, `revokeAllUserSessions` and `purgeUserSessions` now also write a
+  mark to D1, and `getSession` asks it for every request that changes something (any method but GET, HEAD and OPTIONS).
+  After a new password, a sign-out, "sign out my other sessions" or a session ended from the sessions page, that session
+  finds itself signed out on such a request at every location. For that minute it can still read. The cost is one D1
+  read for a request that changes something, of two rows at most; reads stay on KV alone. When D1 cannot answer, the
+  request gets 503 and the person stays signed in. The factor routes answer an ended session with 401 now, not 403
+  `REAUTH_REQUIRED`. `markAccessEnded` stays for a step that revokes more than sessions.
+- **"Sign out my other sessions" ends every other session.** It ended the sessions the list knew of, and KV lists up to
+  a minute late: one opened just before went on until it expired. The marker it writes now names the one session it
+  spares, so every other one is over, and so is a sign-in that had not finished on another device.
+- **A request held open does not outlive its session.** A request that changes something was judged when a handler asked
+  for its session, and written when its body arrived, which the sender could put off until after a new password. The web
+  app now waits for the body first (`request = await requestBodyArrived(request, env)` from `@ottabase/auth/backend`,
+  before the router). An app with a router of its own calls it the same way. A body past 8 MB, an upload, goes on as it
+  comes and breaks off at its end when the session was ended meanwhile.
 - **The storage quota counts image variants**, not only originals, and a variant that is no smaller than its original or
   no longer fits the quota is not kept. Owners close to their quota may find they are over it: existing files stay, new
   uploads are refused.

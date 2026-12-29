@@ -23,6 +23,12 @@ vi.mock('@ottabase/ottaorm/models', async (importOriginal) => ({
     OrganizationMember: { where: memberWhere },
     // No factors: the two-factor flag is read through the same seam.
     Authenticator: { hasTwoFactor: async () => false },
+    // The marks in D1 have a file of their own with a real database (ended-sessions-change-nothing.test.ts)
+    VerificationToken: {
+        create: async () => undefined,
+        deleteExpiredUnder: async () => undefined,
+        where: async () => [],
+    },
 }));
 
 const TEST_SECRET = 'test-secret-at-least-32-chars-long!!';

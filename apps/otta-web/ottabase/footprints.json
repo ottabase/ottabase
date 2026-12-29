@@ -147,7 +147,10 @@
         "description": "Usage metering. Composition only; OttaAI depends on it."
     },
     "flags": { "description": "Feature flags. Composition only." },
-    "apikeys": { "description": "API keys. Composition only." },
+    "apikeys": {
+        "description": "API keys: composition, and the tests that make one.",
+        "paths": ["worker/routes/__tests__/ended-sessions-keys-and-webhooks.test.ts"]
+    },
     "postmaster": {
         "description": "Inbound mail, suppressions, unsubscribe links and provider bounce events. Composition plus the Worker's email handler and its queue wrapper.",
         "paths": ["ottabase/__tests__/postmaster-queue.test.ts"]
@@ -174,7 +177,10 @@
     },
     "webhooks": {
         "description": "Outbound webhooks: the admin page.",
-        "paths": ["src/pages/admin/growth/WebhooksPage.tsx"]
+        "paths": [
+            "src/pages/admin/growth/WebhooksPage.tsx",
+            "worker/routes/__tests__/ended-sessions-keys-and-webhooks.test.ts"
+        ]
     },
     "mcp": {
         "description": "Agent access: the remote MCP server, keyed REST, the OpenAPI document, the profile card and the in-app assistant route, with their end-to-end test. Agents authenticate with API keys, so it needs apikeys.",
