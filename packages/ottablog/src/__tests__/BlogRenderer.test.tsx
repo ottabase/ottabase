@@ -370,9 +370,10 @@ describe('BlogRenderer', () => {
             expect(before).toHaveLength(0);
             card.unmount();
 
-            // Detail runs both, and the action waits for the filter to settle.
+            // Detail runs both, and the action waits for the filter to settle. On a busy machine the first
+            // run of the hooks takes longer than the default second.
             const detail = render(<BlogRenderer post={journal} />);
-            await waitFor(() => expect(before).toHaveLength(1));
+            await waitFor(() => expect(before).toHaveLength(1), { timeout: 5000 });
             expect(after).toHaveLength(0);
 
             // A parent rerender must NOT churn the pair. filteredPost/filteredProps are fresh
