@@ -1020,13 +1020,15 @@ export async function runAutoMigrations(
         allowDestructive?: boolean;
         renameMap?: Record<string, Record<string, string>>;
         suppressIndexes?: string[];
+        /** Log each statement as it runs. Default: true. */
+        verbose?: boolean;
     },
 ): Promise<{ success: boolean; message: string; details: MigrationOutcome }> {
     const result = await autoMigrate({
         driver,
         tables,
         customMigrations,
-        verbose: true,
+        verbose: options?.verbose ?? true,
         allowDestructive: options?.allowDestructive,
         renameMap: options?.renameMap,
         suppressIndexes: options?.suppressIndexes,

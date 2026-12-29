@@ -168,6 +168,7 @@ export async function autoInit(config: AutoInitConfig): Promise<{
         allowDestructive,
         renameMap,
         suppressIndexes,
+        verbose,
     });
 
     if (verbose) {
