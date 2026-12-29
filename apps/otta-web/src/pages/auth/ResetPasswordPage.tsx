@@ -89,7 +89,10 @@ export function ResetPasswordPage() {
 
     if (state === 'done') {
         return (
-            <AuthFrame title="Password changed" description="You were signed out everywhere. Sign in with the new one.">
+            <AuthFrame
+                title="Password changed"
+                description="You were signed out everywhere, and connected apps and your own API keys no longer work. Sign in with the new one."
+            >
                 <AuthLine shape="done" />
                 <p role="status" className="sr-only">
                     Your password is changed. Taking you to the sign-in page.
@@ -106,7 +109,8 @@ export function ResetPasswordPage() {
             title="Choose a new password"
             description={
                 <>
-                    For <span className="break-words text-foreground">{email}</span>. It signs you out everywhere else.
+                    For <span className="break-words text-foreground">{email}</span>. It signs you out everywhere,
+                    disconnects connected apps and revokes your own API keys.
                 </>
             }
         >

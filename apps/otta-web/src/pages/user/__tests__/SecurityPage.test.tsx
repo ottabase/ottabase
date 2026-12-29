@@ -127,6 +127,35 @@ describe('SecurityPage', () => {
         expect(h.toast.error).not.toHaveBeenCalled();
     });
 
+    it('a changed password keeps the person on the page, and says who was signed out', async () => {
+        h.factors.current = factors();
+        h.api.changePassword.mockResolvedValue({ success: true });
+        const { invalidateAuthSession } = await import('@ottabase/auth/react');
+        render(<SecurityPage />);
+        fireEvent.click(screen.getByRole('button', { name: 'Change password' }));
+        const dialog = await screen.findByRole('dialog');
+        expect(dialog.textContent).toContain('You stay signed in here.');
+
+        const type = (label: string, value: string) =>
+            fireEvent.change(screen.getByLabelText(label, { selector: 'input' }), { target: { value } });
+        type('Current password', 'Old!Passw0rd');
+        type('New password', 'N3w!Passw0rd-long');
+        type('New password again', 'N3w!Passw0rd-long');
+        await act(async () => {
+            fireEvent.submit(dialog.querySelector('form')!);
+        });
+
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+        expect(h.api.changePassword).toHaveBeenCalledWith({
+            currentPassword: 'Old!Passw0rd',
+            newPassword: 'N3w!Passw0rd-long',
+        });
+        expect(h.toast.success).toHaveBeenCalledWith('Password changed', expect.anything());
+        // The server gave this device a new session for the same person. Forgetting it sends the page to sign-in.
+        expect(invalidateAuthSession).not.toHaveBeenCalled();
+        expect(h.navigate).not.toHaveBeenCalled();
+    });
+
     it('shows new recovery codes once, focused, with nothing competing, until dismissed', async () => {
         h.factors.current = factors({
             twoFactor: { passkeys: 1 },

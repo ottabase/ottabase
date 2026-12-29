@@ -1394,6 +1394,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **Changing your password keeps you on the page.** The dialog said that it signs you out here too and sent the page to
+  sign-in, while the server keeps this device signed in. It now stays, says that the other devices are signed out, and
+  names what else a new password ends: connected apps, and after a reset your own API keys too.
 - **Keyboard, touch and small screens, in `@ottabase/ui`.**
     - A dialog, sheet, drawer or confirm that is opened by state gives the focus back to what opened it, also when that
       was an item of a menu. Before, the keyboard started again at the top of the page. `useFocusReturn` does it for a

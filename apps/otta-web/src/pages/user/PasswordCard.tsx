@@ -1,10 +1,9 @@
 /**
- * Changing the password on /security: the current one, a new one, and then a fresh sign-in with it (the server signs every
- * session out when the password changes).
+ * Changing the password on /security: the current one and a new one. The server signs every other session out and gives
+ * this device a new one, so the person stays here.
  */
 import { changePassword } from '@/lib/auth-api';
 import { PasswordField, checkPassword } from '@ottabase/auth/components';
-import { invalidateAuthSession } from '@ottabase/auth/react';
 import {
     Button,
     Dialog,
@@ -13,8 +12,8 @@ import {
     DialogFooter,
     DialogHeader,
     DialogTitle,
+    toast,
 } from '@ottabase/ui';
-import { withNotice } from '@ottabase/utils/url';
 import { useRef, useState } from 'react';
 
 const EMPTY = { currentPassword: '', newPassword: '', confirmPassword: '' };
@@ -73,9 +72,10 @@ export function ChangePassword() {
             } else setError(result.error || 'Your password was not changed. Try again.');
             return;
         }
-        // Every session ends with the old password; sign in again with the new one.
-        invalidateAuthSession();
-        window.location.href = withNotice('/login', 'password-changed');
+        // The answer brought this device a new session cookie for the same person: nothing to read again
+        setOpen(false);
+        setForm(EMPTY);
+        toast.success('Password changed', { description: 'Your other devices are signed out.' });
     };
 
     const field = (id: keyof PasswordForm, label: string, autoComplete: string, showStrength = false) => (
@@ -106,7 +106,8 @@ export function ChangePassword() {
                     <DialogHeader>
                         <DialogTitle>Change your password</DialogTitle>
                         <DialogDescription>
-                            It signs you out everywhere, here too. You come back in with the new one.
+                            It signs you out on every other device and disconnects connected apps. You stay signed in
+                            here.
                         </DialogDescription>
                     </DialogHeader>
                     <form
