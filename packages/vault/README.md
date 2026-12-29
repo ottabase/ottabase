@@ -63,8 +63,31 @@ In the admin you type the backup's id to confirm.
 Anybody who is signed in can download their data from `GET /api/vault/export/me`: the organization's rows if they manage
 it, their own rows otherwise. A platform administrator can take any organization's from the Vault page.
 
-The file has one JSON object on each line, `{ "table": "posts", "row": { … } }`. It covers every table with an
-`organization_id` column, or `user_id` for a person. From code:
+You say what that download holds. Nothing leaves through `/export/me` that is not listed, so a table or a column you add
+later stays in until you list it:
+
+```typescript
+createVaultPackage({
+    vault,
+    resolveCaller,
+    exportTables: {
+        posts: { columns: ['id', 'title', 'content', 'published_at'] },
+        // No organization column to go by: a person's rows only
+        todos: { columns: ['id', 'title', 'completed'], organizationColumn: null },
+        // Not part of a person's own download
+        organization_members: { columns: ['user_id', 'role'], userColumn: null },
+    },
+});
+```
+
+- Leave out what your own pages do not show that person: hashes and secrets, other people's addresses, private notes.
+- A person gets the rows that carry their id and belong to the organization they are in now, or to none. What they wrote
+  in an organization they have left is that organization's.
+- Without `exportTables` the route answers 404 `EXPORT_NOT_CONFIGURED`.
+
+The file has one JSON object on each line, `{ "table": "posts", "row": { … } }`. The operator's export on the Vault
+page, and the one from code, cover every column of every table with an `organization_id` column, or `user_id` for a
+person. From code:
 
 ```typescript
 import { vault } from '../../ottabase/packages/vault';

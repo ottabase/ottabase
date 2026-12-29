@@ -174,7 +174,7 @@
     },
     "vault": {
         "description": "Backups to R2: the admin page. Fleet reports the newest backup through it.",
-        "paths": ["src/pages/admin/infrastructure/VaultPage.tsx"]
+        "paths": ["src/pages/admin/infrastructure/VaultPage.tsx", "ottabase/__tests__/vault-export-tables.test.ts"]
     },
     "fleet": { "description": "The fleet report for Tower. Composition only." },
     "screenshot": {

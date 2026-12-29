@@ -2,7 +2,15 @@ import { createPackageRegistry, mountPackages } from '@ottabase/kernel';
 import { Router } from '@ottabase/ottarouter';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
-import { createVault, createVaultPackage, d1Driver, defaultBackupId, type BucketLike, type RawDriver } from '../index';
+import {
+    createVault,
+    createVaultPackage,
+    d1Driver,
+    defaultBackupId,
+    type BucketLike,
+    type ExportTables,
+    type RawDriver,
+} from '../index';
 
 // ---------- a real database (Node's SQLite) and a Map-backed bucket ----------
 
@@ -439,7 +447,9 @@ describe('routes and package', () => {
         who?: { userId: string; organizationId: string | null; platformAdmin?: boolean; canManage?: boolean } | null;
     };
 
-    function mount(limits: { maxManualBackups?: number; minBackupIntervalMinutes?: number } = {}) {
+    function mount(
+        limits: { maxManualBackups?: number; minBackupIntervalMinutes?: number; exportTables?: ExportTables } = {},
+    ) {
         const { vault, env } = build();
         const pkg = createVaultPackage<RouteEnv>({
             vault: vault as never,
@@ -514,7 +524,7 @@ describe('routes and package', () => {
     });
 
     it('exports a tenant for the operator and a person their own rows', async () => {
-        const { call } = mount();
+        const { call } = mount({ exportTables: { posts: { columns: ['id', 'organization_id', 'title'] } } });
 
         const admin = await call('/export?organizationId=org-b');
         expect(admin?.status).toBe(200);
@@ -540,6 +550,94 @@ describe('routes and package', () => {
         );
         expect(member?.headers.get('content-disposition')).toContain('user-u4.ndjson');
         expect((await member!.text()).trim()).toBe('');
+    });
+
+    describe('the export a person takes themselves', () => {
+        const lines = async (response: Response | null | undefined) =>
+            (await response!.text())
+                .trim()
+                .split('\n')
+                .filter(Boolean)
+                .map((line) => JSON.parse(line) as { table: string; row: Record<string, unknown> });
+        const TABLES: ExportTables = {
+            posts: { columns: ['id', 'title'] },
+            notes: { columns: ['id', 'text'] },
+            visits: { columns: ['id', 'page'], organizationColumn: null },
+            members: { columns: ['user_id', 'role'], userColumn: null },
+        };
+        function withPeople(exportTables: ExportTables | null = TABLES) {
+            const mounted = mount({ exportTables: exportTables ?? undefined });
+            mounted.env.db.exec(`
+                CREATE TABLE notes (id TEXT, user_id TEXT, organization_id TEXT, text TEXT, private_notes TEXT);
+                INSERT INTO notes VALUES
+                    ('n1', 'me', 'org-a', 'mine here', 'kept back'),
+                    ('n2', 'me', 'org-b', 'mine, in an organization I left', 'kept back'),
+                    ('n3', 'me', NULL, 'mine, in no organization', 'kept back'),
+                    ('n4', 'you', 'org-a', 'a colleague', 'kept back');
+                CREATE TABLE visits (id TEXT, user_id TEXT, page TEXT, ip_address TEXT);
+                INSERT INTO visits VALUES ('v1', 'me', '/pricing', '203.0.113.7'), ('v2', 'you', '/', '203.0.113.8');
+                CREATE TABLE members (user_id TEXT, organization_id TEXT, role TEXT, invited_email TEXT);
+                INSERT INTO members VALUES ('me', 'org-a', 'member', 'me@acme.test'), ('you', 'org-a', 'owner', NULL);
+                CREATE TABLE keys (id TEXT, user_id TEXT, organization_id TEXT, hash TEXT);
+                INSERT INTO keys VALUES ('k1', 'me', 'org-a', 'a-hash');
+            `);
+            return mounted;
+        }
+        const member = { who: { userId: 'me', organizationId: 'org-a', canManage: false } };
+        const manager = { who: { userId: 'me', organizationId: 'org-a', canManage: true } };
+
+        it('is not there until the app says what it holds', async () => {
+            const { call } = withPeople(null);
+            for (const who of [member, manager]) {
+                const response = await call('/export/me', {}, who);
+                expect(response?.status).toBe(404);
+                expect(await response!.json()).toMatchObject({ code: 'EXPORT_NOT_CONFIGURED' });
+            }
+            // The operator's export does not depend on the list
+            expect((await call('/export?organizationId=org-a'))?.status).toBe(200);
+        });
+
+        it('gives a person their own rows of the listed tables, the listed columns only', async () => {
+            const { call } = withPeople();
+            const response = await call('/export/me', {}, member);
+            expect(response?.status).toBe(200);
+            expect(await lines(response)).toEqual([
+                { table: 'notes', row: { id: 'n1', text: 'mine here' } },
+                { table: 'notes', row: { id: 'n3', text: 'mine, in no organization' } },
+                { table: 'visits', row: { id: 'v1', page: '/pricing' } },
+            ]);
+        });
+
+        it('gives a person without an organization the rows that are in none', async () => {
+            const { call } = withPeople();
+            const alone = { who: { userId: 'me', organizationId: null, canManage: false } };
+            expect(await lines(await call('/export/me', {}, alone))).toEqual([
+                { table: 'notes', row: { id: 'n3', text: 'mine, in no organization' } },
+                { table: 'visits', row: { id: 'v1', page: '/pricing' } },
+            ]);
+        });
+
+        it('gives whoever manages an organization its rows of the listed tables, the listed columns only', async () => {
+            const { call } = withPeople();
+            const response = await call('/export/me', {}, manager);
+            expect(response?.headers.get('content-disposition')).toContain('organization-org-a.ndjson');
+            expect(await lines(response)).toEqual([
+                { table: 'members', row: { user_id: 'me', role: 'member' } },
+                { table: 'members', row: { user_id: 'you', role: 'owner' } },
+                { table: 'notes', row: { id: 'n1', text: 'mine here' } },
+                { table: 'notes', row: { id: 'n4', text: 'a colleague' } },
+                { table: 'posts', row: { id: 1, title: 'one' } },
+                { table: 'posts', row: { id: 2, title: 'two' } },
+            ]);
+        });
+
+        it('leaves out a listed column or table the database does not have', async () => {
+            const { call } = withPeople({ notes: { columns: ['id', 'gone'] }, nowhere: { columns: ['id'] } });
+            expect(await lines(await call('/export/me', {}, member))).toEqual([
+                { table: 'notes', row: { id: 'n1' } },
+                { table: 'notes', row: { id: 'n3' } },
+            ]);
+        });
     });
 
     it('the scheduled handler backs up, then prunes; health reports the newest backup', async () => {

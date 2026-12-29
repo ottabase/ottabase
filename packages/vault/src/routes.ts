@@ -2,7 +2,7 @@ import { Router, type Ctx } from '@ottabase/ottarouter';
 import { errorResponse } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { DEFAULT_MAX_MANUAL_BACKUPS, DEFAULT_MIN_BACKUP_INTERVAL_MINUTES } from './constants';
-import { VaultError, type Awaitable, type Vault } from './types';
+import { VaultError, type Awaitable, type ExportPick, type ExportTables, type Vault } from './types';
 
 export interface VaultCaller {
     userId: string;
@@ -18,6 +18,11 @@ export interface VaultRouterOptions<Env> {
     vault: Vault<Env>;
     /** The host's session → caller. Null means anonymous. Never read from request headers. */
     resolveCaller: (request: Request, env: Env) => Awaitable<VaultCaller | null>;
+    /**
+     * What `GET /export/me` gives out: the tables, and the columns of each. Nothing else is exported, so a table or
+     * a column added later stays in until it is listed here. Without it the route answers 404.
+     */
+    exportTables?: ExportTables | ((env: Env) => ExportTables);
     /** Guard for everything but `/export/me`. Defaults to `caller.platformAdmin === true`. */
     requireAdmin?: (c: Ctx<Env>, caller: VaultCaller) => Awaitable<Response | null>;
     /** The column a tenant export filters on. Default `organization_id`; personal exports use `user_id`. */
@@ -61,7 +66,8 @@ function tableList(value: unknown): string[] | undefined {
  * Platform admin: `GET|POST /backups`, `GET|DELETE /backups/:id`,
  * `POST /backups/:id/restore` (body `{ confirm: id, tables?, truncate? }`), and
  * `GET /export?organizationId=|userId=` for any tenant.
- * Any signed-in user: `GET /export/me`, their organization (when they manage it) or their own rows.
+ * Any signed-in user: `GET /export/me`, their organization (when they manage it) or their own rows, of the tables
+ * and columns in `exportTables` only.
  */
 export function createVaultRouter<Env>(options: VaultRouterOptions<Env>): Router<Env> {
     const router = new Router<Env>();
@@ -84,8 +90,14 @@ export function createVaultRouter<Env>(options: VaultRouterOptions<Env>): Router
               : errorResponse('Forbidden', 403, { code: 'FORBIDDEN' });
         return denied ?? who;
     };
-    const download = (env: Env, column: string, value: string, name: string): Response =>
-        new Response(options.vault.export(env, { column, value }), {
+    const download = (
+        env: Env,
+        column: string,
+        value: string,
+        name: string,
+        only?: Record<string, ExportPick>,
+    ): Response =>
+        new Response(options.vault.export(env, { column, value }, only ? { only } : undefined), {
             status: 200,
             headers: {
                 'content-type': 'application/x-ndjson; charset=utf-8',
@@ -205,10 +217,32 @@ export function createVaultRouter<Env>(options: VaultRouterOptions<Env>): Router
     router.get('/export/me', async (c) => {
         const who = await caller(c.req, c.env);
         if (who instanceof Response) return who;
-        if (who.organizationId && who.canManage) {
-            return download(c.env, tenantColumn, who.organizationId, `organization-${who.organizationId}`);
+        const listed = typeof options.exportTables === 'function' ? options.exportTables(c.env) : options.exportTables;
+        if (!listed) {
+            return errorResponse('This app has not set up the export of your data', 404, {
+                code: 'EXPORT_NOT_CONFIGURED',
+            });
         }
-        return download(c.env, userColumn, who.userId, `user-${who.userId}`);
+        const manages = Boolean(who.organizationId && who.canManage);
+        const only: Record<string, ExportPick> = {};
+        for (const [table, entry] of Object.entries(listed)) {
+            const organization = entry.organizationColumn === undefined ? tenantColumn : entry.organizationColumn;
+            const person = entry.userColumn === undefined ? userColumn : entry.userColumn;
+            if (manages) {
+                if (organization) only[table] = { columns: entry.columns, column: organization };
+            } else if (person) {
+                only[table] = {
+                    columns: entry.columns,
+                    column: person,
+                    // What a person wrote in an organization is that organization's once they have left it
+                    ...(organization ? { within: { column: organization, value: who.organizationId } } : {}),
+                };
+            }
+        }
+        if (manages) {
+            return download(c.env, tenantColumn, who.organizationId!, `organization-${who.organizationId}`, only);
+        }
+        return download(c.env, userColumn, who.userId, `user-${who.userId}`, only);
     });
 
     return router;

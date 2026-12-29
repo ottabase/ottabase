@@ -815,6 +815,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   which answered with more rows than were asked for; it now answers 400 `INVALID_QUERY`. So do a misspelled operator, a
   `where` that is not an object and a `field` without a `value`. In code, `where` throws `UnknownFieldError` or
   `InvalidFilterError`. Check your own filters for misspelled fields.
+- **A person's own export holds only what the app lists.** `GET /api/vault/export/me` gave every column of every table
+  with a `user_id` column, or `organization_id` for whoever manages one: also columns the app's own pages keep back. The
+  app now lists the tables and columns (`exportTables` on `createVaultPackage`), and nothing else is exported. A
+  person's rows are kept to the organization they are in now. otta-web lists posts, comments, files, to-dos and a few
+  more in `ottabase/packages/vault.ts`. **Upgrading:** without a list the route answers 404 `EXPORT_NOT_CONFIGURED`; add
+  your own tables to the list. The operator's export is unchanged.
 - **Comments follow the post they are on.** The comments of a draft, scheduled or archived post answer 404, and those of
   a password-protected post 403 `POST_LOCKED` (404 for one comment by its id) until `X-Post-Unlock` proves it was
   opened. The author, a comment moderator and a post manager of the organization still reach them, and everyone reaches

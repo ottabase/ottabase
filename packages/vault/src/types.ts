@@ -136,6 +136,35 @@ export interface ExportScope {
     value: string;
 }
 
+/** What an export takes of one table, when it is given a list (`only`). */
+export interface ExportPick {
+    /** The columns given out. One the table does not have is left out. */
+    columns: string[];
+    /** The column to match in this table, in place of the scope's. */
+    column?: string;
+    /** Also keep to rows where this column equals `value` or is empty. Skipped when the table has no such column. */
+    within?: { column: string; value: string | null };
+}
+
+/**
+ * One table of the export a person takes themselves (`GET /export/me`). A table that is not listed is not exported,
+ * and neither is a column.
+ */
+export interface ExportTable {
+    /** The columns given out. */
+    columns: string[];
+    /** The column that names the person. Default: the router's `userColumn`. `null`: not in a person's export. */
+    userColumn?: string | null;
+    /**
+     * The column that names the organization. Default: the router's `tenantColumn`. A person's rows are kept to
+     * their organization by it. `null`: not in an organization's export, and a person's rows are not kept to one.
+     */
+    organizationColumn?: string | null;
+}
+
+/** Table name to what `GET /export/me` gives out of it. */
+export type ExportTables = Record<string, ExportTable>;
+
 export interface VaultOptions<Env> {
     driver: (env: Env) => RawDriver;
     /**
@@ -190,8 +219,15 @@ export interface Vault<Env> {
      * bytes no remaining backup names. Returns the ids removed.
      */
     prune(env: Env, keepDays: number): Promise<string[]>;
-    /** NDJSON stream of `{ table, row }` lines for one tenant. */
-    export(env: Env, scope: ExportScope, options?: { tables?: string[] }): ReadableStream<Uint8Array>;
+    /**
+     * NDJSON stream of `{ table, row }` lines for one tenant. With `only`, the tables it names and nothing else,
+     * each with the columns listed for it.
+     */
+    export(
+        env: Env,
+        scope: ExportScope,
+        options?: { tables?: string[]; only?: Record<string, ExportPick> },
+    ): ReadableStream<Uint8Array>;
 }
 
 export class VaultError extends Error {

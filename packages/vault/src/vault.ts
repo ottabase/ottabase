@@ -325,18 +325,33 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
             return removed;
         },
 
-        export(env, scope, { tables: only } = {}) {
-            const column = quoteIdent(scope.column);
+        export(env, scope, { tables: named, only } = {}) {
+            quoteIdent(scope.column); // refuse an unsafe name at once, not on the first read
             const driver = options.driver(env);
             const encoder = new TextEncoder();
             const lines = (async function* () {
                 const all = await tables(env);
                 for (const table of all) {
-                    if (only && !only.includes(table.name)) continue;
-                    if (!(await columns(driver, table.name)).includes(scope.column)) continue;
-                    const where = { sql: `${column} = ?`, params: [scope.value] };
+                    if (named && !named.includes(table.name)) continue;
+                    const pick =
+                        only && Object.prototype.hasOwnProperty.call(only, table.name) ? only[table.name] : null;
+                    if (only && !pick) continue;
+                    const has = await columns(driver, table.name);
+                    const match = pick?.column ?? scope.column;
+                    if (!has.includes(match)) continue;
+                    const where = { sql: `${quoteIdent(match)} = ?`, params: [scope.value] as unknown[] };
+                    if (pick?.within && has.includes(pick.within.column)) {
+                        const within = quoteIdent(pick.within.column);
+                        if (pick.within.value === null) where.sql += ` AND ${within} IS NULL`;
+                        else {
+                            where.sql += ` AND (${within} = ? OR ${within} IS NULL)`;
+                            where.params.push(pick.within.value);
+                        }
+                    }
+                    const keep = pick ? pick.columns.filter((name) => has.includes(name)) : null;
                     for await (const row of rows(driver, table.name, where)) {
-                        yield encoder.encode(`${JSON.stringify({ table: table.name, row: encodeRow(row) })}\n`);
+                        const out = keep ? Object.fromEntries(keep.map((name) => [name, row[name]])) : row;
+                        yield encoder.encode(`${JSON.stringify({ table: table.name, row: encodeRow(out) })}\n`);
                     }
                 }
             })();
