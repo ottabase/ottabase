@@ -47,23 +47,40 @@ export function errorShape(message: string): string {
         .slice(0, 120);
 }
 
+/** A part of a path that is a word of the route: lower case, with at most two digits at its end (`v1`, `oauth2`). */
+const ROUTE_WORD = /^[a-z][a-z._-]{0,31}\d{0,2}(\.[a-z]{2,5})?$/;
+
+/**
+ * A path with every part that is not a word of the route replaced by `*`: an id, a file name, a secret a webhook
+ * carries in its address. An alert goes to chat rooms and inboxes, so it names the route and not what was sent to it.
+ */
+export function routeShape(pathname: string): string {
+    return pathname
+        .split('/')
+        .map((part) => (part === '' || ROUTE_WORD.test(part) ? part : '*'))
+        .join('/')
+        .slice(0, 200);
+}
+
 /** An unhandled error as an alert: redacted, keyed by where it broke and the shape of its message. */
 export function alertFromIncident<Env>(incident: ErrorIncident<Env>): AlertInput {
     const { name, message, stack } = redactErrorForLog(incident.error, 600);
     let where: string | null = incident.task ?? null;
     if (incident.request) {
         try {
-            where = `${incident.request.method} ${new URL(incident.request.url).pathname}`;
+            where = `${incident.request.method} ${routeShape(new URL(incident.request.url).pathname)}`;
         } catch {
             where = incident.request.method;
         }
     }
     const firstLine = message.split('\n')[0]!.slice(0, 160);
-    // The stack's top frames: enough to know where, short enough for a chat message.
+    // The stack's top frames: enough to know where, short enough for a chat message. Only lines that name a place:
+    // a message of several lines sits at the top of the stack, and a failed query's second line holds its values.
     const frames = stack
         ?.split('\n')
-        .slice(1, 9)
         .map((line) => line.trim())
+        .filter((line) => line.startsWith('at '))
+        .slice(0, 8)
         .join('\n');
     return {
         source: 'errors',

@@ -137,6 +137,10 @@ if (!(await verifySignatureHeader(secret, body, signature))) return new Response
 One bug raises one alert an hour, however often it strikes. Numbers and ids in the message are ignored when the package
 compares them, and private data is removed before anything is stored.
 
+The alert names the route, not the address: every part of the path that is not a plain word of the route (an id, a file
+name, a secret in a webhook's address) reads `*`, as in `POST /api/email/hooks/ses/*`. Of the error it carries the first
+line of the message and the lines of the stack that name a place, so the values of a failed query stay out.
+
 `reportErrors: false` in the composition turns this off. otta-web turns it off by itself when Blackbox, the error
 tracker of Ottabase Pro, is installed.
 

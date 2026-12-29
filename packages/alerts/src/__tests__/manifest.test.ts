@@ -6,7 +6,7 @@
 import { createPackageRegistry, runHealth } from '@ottabase/kernel';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALERTS_PRUNE_HANDLER, ALERTS_SWEEP_HANDLER } from '../constants';
-import { alertFromIncident, createAlertsPackage, errorShape } from '../manifest';
+import { alertFromIncident, createAlertsPackage, errorShape, routeShape } from '../manifest';
 import { ENV, SLACK_URL, closeDatabase, makeEngine, openDatabase, type TestEnv } from './harness';
 
 beforeEach(openDatabase);
@@ -68,9 +68,9 @@ describe('unhandled errors', () => {
             source: 'errors',
             kind: 'request',
             severity: 'warning',
-            title: 'Server error (POST /api/users/42): TypeError: Cannot read x of undefined',
+            title: 'Server error (POST /api/users/*): TypeError: Cannot read x of undefined',
             fields: [
-                { label: 'Where', value: 'POST /api/users/42' },
+                { label: 'Where', value: 'POST /api/users/*' },
                 { label: 'Request id', value: 'ray-1' },
             ],
             // The path is not in the key: a caller chooses it.
@@ -80,6 +80,44 @@ describe('unhandled errors', () => {
         expect(alertFromIncident({ error: 'boom', env: ENV, source: 'cron', task: 'vault:backup' }).title).toBe(
             'Scheduled task failed (vault:backup): NonErrorThrow: boom',
         );
+    });
+
+    it('names the route, not the values in its path', () => {
+        expect(routeShape('/api/email/hooks/ses/S3cretPathValue123')).toBe('/api/email/hooks/ses/*');
+        expect(routeShape('/api/blog/posts/9f86d081-884c-7d65-9a2f-ea0c5f3c0d1e/versions')).toBe(
+            '/api/blog/posts/*/versions',
+        );
+        expect(routeShape('/api/v1/oauth2/well-known_things/file.json')).toBe(
+            '/api/v1/oauth2/well-known_things/file.json',
+        );
+        expect(routeShape('/api/files/public/Report%20Final.pdf')).toBe('/api/files/public/*');
+        expect(routeShape('/')).toBe('/');
+        const alert = alertFromIncident({
+            error: new Error('boom'),
+            env: ENV,
+            source: 'request',
+            request: new Request('https://acme.test/api/email/hooks/ses/S3cretPathValue123', { method: 'POST' }),
+        });
+        expect(alert.title).toBe('Server error (POST /api/email/hooks/ses/*): Error: boom');
+        expect(JSON.stringify(alert)).not.toContain('S3cretPathValue123');
+    });
+
+    it('carries the lines of the stack that say where, and nothing else of a long message', () => {
+        const error = new Error(
+            'Failed query: insert into "people" ("email", "note") values (?, ?)\nparams: jane@example.com,private note',
+        );
+        const alert = alertFromIncident({ error, env: ENV, source: 'cron', task: 'people:import' });
+        expect(alert.title).toBe(
+            'Scheduled task failed (people:import): Error: Failed query: insert into "people" ("email", "note") values (?, ?)',
+        );
+        expect(JSON.stringify(alert)).not.toContain('jane@example.com');
+        expect(JSON.stringify(alert)).not.toContain('private note');
+        expect(alert.body).toMatch(/^at /);
+        expect(alert.body!.split('\n').every((line) => line.startsWith('at '))).toBe(true);
+        // An error without a stack has no body
+        const bare = new Error('first\nsecond line');
+        bare.stack = undefined;
+        expect(alertFromIncident({ error: bare, env: ENV, source: 'other' }).body).toBeNull();
     });
 
     it('raises through the kernel, once per hour per shape, and not at all when switched off', async () => {

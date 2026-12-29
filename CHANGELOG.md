@@ -806,6 +806,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Security (Unreleased)
 
+- **An alert for an unhandled error names the route and holds no value of a query.** The alert carried the whole path of
+  the request and the first lines of the stack. A path can hold a secret or an id, and the stack of a failed query
+  begins with the values that were sent to the database. Every part of the path that is not a plain word of the route
+  now reads `*`, and only the lines of the stack that name a place are kept. Alerts stored before this keep their old
+  text until they are pruned: if a webhook address with a secret in its path may have failed, replace that secret.
 - **A filter on a field the table does not have is refused.** The generic CRUD route used to leave such a filter out,
   which answered with more rows than were asked for; it now answers 400 `INVALID_QUERY`. So do a misspelled operator, a
   `where` that is not an object and a `field` without a `value`. In code, `where` throws `UnknownFieldError` or

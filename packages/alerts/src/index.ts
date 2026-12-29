@@ -39,7 +39,7 @@ export {
     type SweepResult,
     type TestResult,
 } from './engine';
-export { alertFromIncident, createAlertsPackage, errorShape } from './manifest';
+export { alertFromIncident, createAlertsPackage, errorShape, routeShape } from './manifest';
 export { AlertChannel as AlertChannelModel } from './ottaorm-models/AlertChannel';
 export { AlertDelivery as AlertDeliveryModel } from './ottaorm-models/AlertDelivery';
 export { AlertEvent as AlertEventModel } from './ottaorm-models/AlertEvent';
