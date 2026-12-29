@@ -68,6 +68,18 @@ describe('createModelClient', () => {
         }
     });
 
+    it('sends the headers of an update, and none when there are none', async () => {
+        const { api, fn } = mockApi(record);
+        const client = createModelClient<TestModel>({ entityName: 'comments' }, api);
+        await client.updateItem('c1', { title: 'Edited' } as never, { 'X-Post-Unlock': 'proof' });
+        await client.updateItem('c1', { title: 'Edited' } as never);
+        expect(fn.mock.calls[0]).toEqual([
+            '/api/ottaorm/comments/c1',
+            { method: 'PATCH', body: { title: 'Edited' }, headers: { 'X-Post-Unlock': 'proof' } },
+        ]);
+        expect(fn.mock.calls[1]).toEqual(['/api/ottaorm/comments/c1', { method: 'PATCH', body: { title: 'Edited' } }]);
+    });
+
     it('uses the mandatory client and forwards the query AbortSignal', async () => {
         const { api, fn } = mockApi({ data: [record] });
         const client = createModelClient<TestModel>({ entityName: 'posts' }, api);

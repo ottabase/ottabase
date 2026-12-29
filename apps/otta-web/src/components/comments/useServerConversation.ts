@@ -9,7 +9,7 @@ import { useCommentsInfinite, useComments, useUpdateComment, type CommentType } 
 import { api } from '@/lib/api';
 import { useSession } from '@/lib/auth';
 import type { DefaultReaction } from '@ottabase/comments/types';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
     canModerateIn,
     mergeComments,
@@ -22,6 +22,8 @@ import {
 /** Comments loaded per request. The list route allows at most 100. */
 const PAGE_SIZE = 50;
 const HELD_STATUSES = ['pending', 'flagged', 'hidden'];
+/** The lock is answered by the page's own form (see `reportApiError`). */
+const LOCK_ANSWERED_HERE = { handledCodes: ['POST_LOCKED'] };
 /** One object, so a caller without extra headers does not make a new `post` on every render. */
 const NO_HEADERS: Record<string, string> = {};
 
@@ -29,19 +31,30 @@ export interface ServerConversationOptions {
     targetType: string;
     /** Null while the thing the comments are on is still loading. */
     targetId: string | null;
-    /** Sent with every new comment: a protected post's unlock proof (`X-Post-Unlock`). */
+    /** Sent with every request about the comments: a protected post's unlock proof (`X-Post-Unlock`). */
     headers?: Record<string, string>;
     /** False reads nothing: a locked post, or one that takes no comments. */
     enabled?: boolean;
+    /**
+     * The page shows a form of its own when the server says the thing is locked (`source.locked`), so that refusal
+     * needs no notice in the corner. Without it the refusal is reported like any other.
+     */
+    asksAgain?: boolean;
 }
 
 type Reactions = NonNullable<CommentType['reactions']>;
+
+/** The comments route's answer for a protected post whose unlock proof is missing, too old or from an older password. */
+const isLocked = (failure: unknown) => answerOf(failure).code === 'POST_LOCKED';
+/** The code and status of a refusal, whatever kind of error carries them. */
+const answerOf = (failure: unknown) => (failure ?? {}) as { code?: unknown; status?: unknown };
 
 export function useServerConversation({
     targetType,
     targetId,
     headers: extraHeaders = NO_HEADERS,
     enabled = true,
+    asksAgain = false,
 }: ServerConversationOptions): { source: ConversationSource; viewer: ConversationViewer } {
     const { user } = useSession();
     const userId = user?.id ?? null;
@@ -56,9 +69,15 @@ export function useServerConversation({
             headers: extraHeaders,
         },
         PAGE_SIZE,
-        { enabled: on },
+        { enabled: on, ...(asksAgain && { meta: LOCK_ANSWERED_HERE }) },
     );
     const { data, dataUpdatedAt, isLoading, isFetching, error, hasNextPage, refetch, fetchNextPage } = list;
+
+    // A write that was refused because the unlock is over. The list says so itself; a write has to be remembered, until
+    // a new proof comes.
+    const [lockedOnWrite, setLockedOnWrite] = useState(false);
+    useEffect(() => setLockedOnWrite(false), [extraHeaders]);
+    const locked = lockedOnWrite || isLocked(error);
 
     const viewer = useMemo<ConversationViewer>(
         () => ({
@@ -82,7 +101,13 @@ export function useServerConversation({
     );
     const refetchHeld = held.refetch;
 
-    const active = useMemo(() => data?.pages.flatMap((page) => page.data) ?? [], [data]);
+    // A new unlock proof is a new request for the same thread. What was on screen stays there until it answers, so the
+    // comments do not blink away and the words somebody is writing stay where they are.
+    const lastRead = useRef({ targetId, data });
+    if (data) lastRead.current = { targetId, data };
+    const pages = data ?? (lastRead.current.targetId === targetId ? lastRead.current.data : undefined);
+
+    const active = useMemo(() => pages?.pages.flatMap((page) => page.data) ?? [], [pages]);
     const heldForMe = useMemo(
         () => (mightModerate ? (held.data ?? []).filter((comment) => viewer.canModerate(comment)) : []),
         [held.data, mightModerate, viewer],
@@ -128,6 +153,9 @@ export function useServerConversation({
                     ...(guest ? { authorName: guest.name, ...(guest.email ? { authorEmail: guest.email } : {}) } : {}),
                 },
                 headers: { ...extraHeaders, ...botCheck },
+            }).catch((failure: unknown) => {
+                if (isLocked(failure)) setLockedOnWrite(true);
+                throw failure;
             });
             if (created.status !== 'pending') await reloadToEnd();
             else if (mightModerate) await refetchHeld();
@@ -140,10 +168,10 @@ export function useServerConversation({
     const { mutateAsync: update } = useUpdateComment({ meta: { errorPresentation: 'local' } });
     const edit = useCallback<ConversationSource['edit']>(
         async (id, body) => {
-            await update({ id, data: { body } });
+            await update({ id, data: { body }, headers: extraHeaders });
             await reload();
         },
-        [update, reload],
+        [update, reload, extraHeaders],
     );
     const react = useCallback<ConversationSource['react']>(
         async (id, emoji: DefaultReaction) => {
@@ -156,7 +184,11 @@ export function useServerConversation({
             show(toggledReaction(before, emoji, userId));
             try {
                 // Only the emoji to toggle: the server applies it for this person, whatever the page believes.
-                const answer = await update({ id, data: { _reaction: emoji } as Record<string, unknown> });
+                const answer = await update({
+                    id,
+                    data: { _reaction: emoji } as Record<string, unknown>,
+                    headers: extraHeaders,
+                });
                 const reactions = (answer?.reactions ?? toggledReaction(before, emoji, userId)) as Reactions;
                 setTouched((all) => ({ ...all, [id]: { reactions, at: Date.now() } }));
             } catch (failure) {
@@ -164,32 +196,36 @@ export function useServerConversation({
                     const { [id]: _undone, ...rest } = all;
                     return rest;
                 });
+                // "Not found" is also what one comment answers when the post's unlock is over. The list tells the two
+                // apart: ask it.
+                if (answerOf(failure).status === 404) void refetch();
                 throw failure;
             }
         },
-        [update, userId],
+        [update, userId, extraHeaders, refetch],
     );
 
     const setStatus = useCallback<ConversationSource['setStatus']>(
         async (id, status: SettableStatus) => {
             // The server blanks a deleted comment's text and clears its reactions itself.
-            await update({ id, data: { status } as Record<string, unknown> });
+            await update({ id, data: { status } as Record<string, unknown>, headers: extraHeaders });
             await reload();
         },
-        [update, reload],
+        [update, reload, extraHeaders],
     );
 
-    const total = data?.pages.at(-1)?.total ?? active.length;
+    const total = pages?.pages.at(-1)?.total ?? active.length;
     const source = useMemo<ConversationSource>(
         () => ({
             comments,
             total,
             // Every page reports the thread's size; the last one loaded is the freshest.
-            isLoading,
+            isLoading: isLoading && !pages,
             // Any request for the thread, the reload after a post included: "Show more" during that reload would cancel it
             // and leave the comments already shown stale.
             isFetching,
             error: error ? error.message || 'The comments did not load.' : null,
+            locked,
             retry: () => void refetch(),
             hasMore: Boolean(hasNextPage),
             loadMore: () => void fetchNextPage(),
@@ -202,8 +238,10 @@ export function useServerConversation({
             comments,
             total,
             isLoading,
+            pages,
             isFetching,
             error,
+            locked,
             refetch,
             hasNextPage,
             fetchNextPage,

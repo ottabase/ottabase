@@ -83,9 +83,10 @@ type to `resolveCommentSecurityContext` in `apps/otta-web/worker/routes/ottaorm-
 
 A post with a password shows and takes comments only for readers who unlocked it. Send the token from the unlock route
 as `X-Post-Unlock`: on the list, on new comments and replies, and when reading, editing or reacting to one comment by
-its id. Without it the answer is 403 `POST_LOCKED`, and 404 for one comment by its id. `useUpdate` cannot send the
-header, so a page with reactions on such posts sends that request itself. [`@ottabase/ottablog`](../ottablog/README.md)
-explains where the token comes from.
+its id. Without it the answer is 403 `POST_LOCKED`, and 404 for one comment by its id. `useUpdate` sends it when you
+pass it: `mutate({ id, data, headers })`. The token lasts two hours and ends when the post's password changes, so a page
+that stays open asks for the password again on `POST_LOCKED`. [`@ottabase/ottablog`](../ottablog/README.md) explains
+where the token comes from.
 
 The comments of a post that is not published (a draft, scheduled or archived) answer 404. The post's author, a comment
 moderator and a post manager of its organization reach both kinds without a token, and everyone reaches a comment of

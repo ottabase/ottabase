@@ -84,6 +84,7 @@
             "src/hooks/commentHooks.ts",
             "src/components/comments",
             "src/pages/blog/PostComments.tsx",
+            "src/pages/blog/__tests__/BlogDetailPage.unlock-over.test.tsx",
             "src/pages/demo/comments",
             "src/pages/demo/__tests__/CommentsDemoPage.test.tsx",
             "src/pages/admin/content/comments",

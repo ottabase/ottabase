@@ -41,6 +41,8 @@ export interface ConversationSource {
     isLoading: boolean;
     isFetching?: boolean;
     error?: string | null;
+    /** The server says this reader has to unlock the thing first: the proof they sent is over, or they sent none. */
+    locked?: boolean;
     retry?: () => void;
     hasMore?: boolean;
     loadMore?: () => void;

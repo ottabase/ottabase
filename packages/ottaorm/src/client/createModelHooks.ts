@@ -61,8 +61,15 @@ export interface ModelClient<T extends { id: string | number }> {
         signal?: AbortSignal,
     ): Promise<PaginationResult<T>>;
     createItem(data: Partial<T>): Promise<T>;
-    updateItem(id: string | number, data: Partial<T>): Promise<T>;
+    updateItem(id: string | number, data: Partial<T>, headers?: Record<string, string>): Promise<T>;
     deleteItem(id: string | number): Promise<boolean>;
+}
+
+/** What `useUpdate` is called with. `headers` go with this one request: a proof the route asks for, say. */
+interface UpdateVariables<T> {
+    id: string | number;
+    data: Partial<T>;
+    headers?: Record<string, string>;
 }
 
 function normalizeListResponse<T>(result: unknown, entity: string): T[] {
@@ -237,10 +244,11 @@ export function createModelClient<T extends { id: string | number }>(
             return normalizeItemResponse<T>(result);
         },
 
-        async updateItem(id: string | number, data: Partial<T>): Promise<T> {
+        async updateItem(id: string | number, data: Partial<T>, headers?: Record<string, string>): Promise<T> {
             const result = await apiClient<unknown>(`${apiPath}/${encodeURIComponent(String(id))}`, {
                 method: 'PATCH',
                 body: data,
+                ...(headers && { headers }),
             });
             return normalizeItemResponse<T>(result);
         },
@@ -362,7 +370,7 @@ export function createModelHooks<T extends { id: string | number }>(config: Mode
     }
 
     function useUpdate(
-        mutationOptions?: ModelMutationHookOptions<T, { id: string | number; data: Partial<T> }, MutationContext<T>> & {
+        mutationOptions?: ModelMutationHookOptions<T, UpdateVariables<T>, MutationContext<T>> & {
             /**
              * Show the new values in the cached record before the server has answered, and take them back if it refuses. For a
              * switch or a star. Not for a form: one that follows the record takes the way back for a change made elsewhere,
@@ -382,14 +390,14 @@ export function createModelHooks<T extends { id: string | number }>(config: Mode
             ...consumerOptions
         } = mutationOptions ?? {};
 
-        return useMutation<T, ApiClientError, { id: string | number; data: Partial<T> }, MutationContext<T>>({
+        return useMutation<T, ApiClientError, UpdateVariables<T>, MutationContext<T>>({
             ...consumerOptions,
             meta: {
                 ...consumerMeta,
                 entity: entityName,
                 errorPresentation: consumerMeta?.errorPresentation ?? (consumerOnError ? 'local' : 'global'),
             },
-            mutationFn: ({ id, data }) => client.updateItem(id, data),
+            mutationFn: ({ id, data, headers }) => client.updateItem(id, data, headers),
             retry: false,
             onMutate: async (variables, mutationContext) => {
                 await queryClient.cancelQueries({ queryKey: queryKeys.detail(variables.id) });

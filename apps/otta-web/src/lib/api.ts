@@ -108,6 +108,12 @@ export function reportApiError(error: unknown, context?: Pick<OttaQueryErrorCont
         return;
     }
 
+    // A refusal the page that asked answers itself, where it happened (`meta: { handledCodes: ['POST_LOCKED'] }`)
+    const handled = context?.meta?.handledCodes;
+    if (Array.isArray(handled) && error.code && handled.includes(error.code)) {
+        return;
+    }
+
     // 501 NOT_CONFIGURED = a feature left dormant on this deployment (no secret configured).
     // The copy is for the OPERATOR, and the surface that asked already hides itself, so a
     // toast only tells an end user about a feature they cannot see or act on.

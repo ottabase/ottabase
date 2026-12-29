@@ -44,6 +44,17 @@ describe('reportApiError', () => {
         expect(toastError).not.toHaveBeenCalled();
     });
 
+    it('adds no notice to a refusal the page says it answers itself, and reports every other one', () => {
+        const context = { meta: { handledCodes: ['POST_LOCKED'] } };
+        const locked = new ApiError({ error: 'Unlock this post', code: 'POST_LOCKED', status: 403 });
+        reportApiError(locked, context);
+        expect(toastError).not.toHaveBeenCalled();
+        // Without the page's word for it, and for another code, the notice is shown as always
+        reportApiError(locked);
+        reportApiError(new ApiError({ error: 'Forbidden', code: 'FORBIDDEN', status: 403 }), context);
+        expect(toastError).toHaveBeenCalledTimes(2);
+    });
+
     it('does not duplicate validation errors that forms present locally', () => {
         reportApiError(
             new ApiError({

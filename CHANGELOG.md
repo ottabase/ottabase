@@ -1446,6 +1446,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed (Unreleased)
 
+- **A protected post asks for its password again when the unlock ends.** An unlock lasts two hours and ends when the
+  post's password changes. On a page that stayed open, the comments then stopped loading without a word, or with a
+  toast, and nothing asked for the password. The password form now appears above the comments, the comments stay on
+  screen with whatever the reader was writing, and they load again once the password is given. A reaction to somebody
+  else's comment on such a post was refused even with a fresh unlock, because the request went without the proof: the
+  thread now sends it with every change. `useUpdate` takes `headers` beside `id` and `data`.
 - **Filters on the API read a value as the column's type.** A date sent as text matched every row for `$lt` and none for
   `$gt`, the text `"false"` counted as true, and `?field=completed&value=false` found the completed rows: the address
   carries text, and SQLite compares text with a number column without complaint. An ISO date is now read as

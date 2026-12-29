@@ -26,7 +26,7 @@ import { BlogRenderer } from '@ottabase/ottablog/renderer';
 import { ShareButton } from '@ottabase/ottablog/share';
 import type { OutputData } from '@ottabase/ottaeditor';
 import { createModelHooks, useApiQuery } from '@ottabase/ottaorm/client';
-import { Button, Field, FieldDescription, FieldError, FieldLabel, PasswordInput, Skeleton } from '@ottabase/ui';
+import { Button, cn, Field, FieldDescription, FieldError, FieldLabel, PasswordInput, Skeleton } from '@ottabase/ui';
 import { useTurnstile } from '@ottabase/ui/turnstile';
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router';
 import { Pencil } from 'lucide-react';
@@ -360,6 +360,14 @@ export function BlogDetailPage() {
                                     postId={displayPost.id}
                                     unlockToken={unlockedPost?.unlockToken}
                                     authorId={displayPost.authorId}
+                                    askAgain={
+                                        <UnlockForm
+                                            post={displayPost}
+                                            requestedLanguage={requestedLanguage}
+                                            onUnlock={setUnlockedPost}
+                                            again
+                                        />
+                                    }
                                 />
                             )}
                             {/* otta:end comments */}
@@ -429,14 +437,31 @@ function inWords(items: ReactNode[]): ReactNode {
 }
 
 /** A protected post before it is opened: what it is, and the one thing it needs. */
-function LockedPost({
+function LockedPost(props: { post: BlogPost; requestedLanguage: string; onUnlock: (post: BlogPost) => void }) {
+    const { post } = props;
+    return (
+        <div className="blog-post blog-article">
+            <h1 className="blog-article__title">{post.title}</h1>
+            {post.excerpt && <p className="blog-article__lead">{post.excerpt}</p>}
+            <UnlockForm {...props} />
+        </div>
+    );
+}
+
+/**
+ * The password of a protected post. `again`: the post was open and its unlock ended (two hours passed, or the author
+ * changed the password), so the form stands where the comments are and says why it is back.
+ */
+function UnlockForm({
     post,
     requestedLanguage,
     onUnlock,
+    again = false,
 }: {
     post: BlogPost;
     requestedLanguage: string;
     onUnlock: (post: BlogPost) => void;
+    again?: boolean;
 }) {
     const { slug } = post;
     const [password, setPassword] = useState('');
@@ -475,49 +500,44 @@ function LockedPost({
     };
 
     return (
-        <div className="blog-post blog-article">
-            <h1 className="blog-article__title">{post.title}</h1>
-            {post.excerpt && <p className="blog-article__lead">{post.excerpt}</p>}
-            <form onSubmit={handleUnlock} className="article-after mt-12 border-t border-input pt-8">
-                <Field data-invalid={unlockError ? true : undefined}>
-                    <FieldLabel htmlFor="post-password">This post needs a password</FieldLabel>
-                    <div className="flex flex-wrap gap-2 sm:flex-nowrap">
-                        <div className="w-full min-w-0">
-                            <PasswordInput
-                                id="post-password"
-                                placeholder="Password"
-                                value={password}
-                                onChange={(event) => {
-                                    setPassword(event.target.value);
-                                    setUnlockError(null);
-                                }}
-                                aria-invalid={unlockError ? true : undefined}
-                                aria-describedby="post-password-note"
-                                autoComplete="current-password"
-                                disabled={isUnlocking}
-                            />
-                        </div>
-                        <Button
-                            type="submit"
-                            disabled={!password.trim()}
-                            loading={isUnlocking}
-                            className="max-sm:w-full"
-                        >
-                            Open the post
-                        </Button>
+        <form onSubmit={handleUnlock} className={cn('mt-12 border-t border-input pt-8', !again && 'article-after')}>
+            <Field data-invalid={unlockError ? true : undefined}>
+                <FieldLabel htmlFor="post-password">This post needs a password</FieldLabel>
+                <div className="flex flex-wrap gap-2 sm:flex-nowrap">
+                    <div className="w-full min-w-0">
+                        <PasswordInput
+                            id="post-password"
+                            placeholder="Password"
+                            value={password}
+                            onChange={(event) => {
+                                setPassword(event.target.value);
+                                setUnlockError(null);
+                            }}
+                            aria-invalid={unlockError ? true : undefined}
+                            aria-describedby="post-password-note"
+                            autoComplete="current-password"
+                            disabled={isUnlocking}
+                        />
                     </div>
-                    {/* One line, always there: the answer takes the hint's place and nothing moves */}
-                    {unlockError ? (
-                        <FieldError id="post-password-note">{unlockError}</FieldError>
-                    ) : (
-                        <FieldDescription id="post-password-note">
-                            {post.passwordHint ? `Hint: ${post.passwordHint}` : 'Whoever sent you here has it.'}
-                        </FieldDescription>
-                    )}
-                </Field>
-                {unlockHuman.widget && <div className="mt-4">{unlockHuman.widget}</div>}
-            </form>
-        </div>
+                    <Button type="submit" disabled={!password.trim()} loading={isUnlocking} className="max-sm:w-full">
+                        Open the post
+                    </Button>
+                </div>
+                {/* One line, always there: the answer takes the hint's place and nothing moves */}
+                {unlockError ? (
+                    <FieldError id="post-password-note">{unlockError}</FieldError>
+                ) : (
+                    <FieldDescription id="post-password-note">
+                        {again
+                            ? 'Your unlock is over. Give the password again to go on with the comments.'
+                            : post.passwordHint
+                              ? `Hint: ${post.passwordHint}`
+                              : 'Whoever sent you here has it.'}
+                    </FieldDescription>
+                )}
+            </Field>
+            {unlockHuman.widget && <div className="mt-4">{unlockHuman.widget}</div>}
+        </form>
     );
 }
 
