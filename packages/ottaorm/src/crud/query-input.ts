@@ -1,13 +1,16 @@
 // ============================================================
 // @ottabase/ottaorm - What a request may ask of a model
 // ============================================================
-// A request's filter, lookup and sort are text somebody outside the app wrote. Before they reach a query, a value is
-// read as the column's own type (`typeQueryInput`). SQLite compares a text with a number column without complaint and
-// answers wrongly: every row for a date sent as text, the wrong rows for the text "false".
-// It lives here, where request input is read. `Model.where` stays as it is: the app's own code passes its own values.
+// A request's filter, lookup and sort are text somebody outside the app wrote. Before they reach a query:
+//   - a column the model hides from answers is not one to ask about either (`refuseHiddenFields`). Whether a row
+//     matches a guess, or where it sorts, says as much as reading the value.
+//   - a value is read as the column's own type (`typeQueryInput`). SQLite compares a text with a number column without
+//     complaint and answers wrongly: every row for a date sent as text, the wrong rows for the text "false".
+// Both live here, where request input is read. `Model.where` stays as it is: the app's own code filters on hidden
+// columns and passes its own values.
 // ============================================================
 
-import { InvalidFilterError, isWhereObject } from '../base/BaseModel';
+import { InvalidFilterError, UnknownFieldError, isWhereObject } from '../base/BaseModel';
 
 /** How a column's values are stored, which decides how a request's value for it is read. */
 export type ColumnKind = 'date' | 'number' | 'boolean' | 'text' | 'other';
@@ -16,6 +19,8 @@ export type ColumnKind = 'date' | 'number' | 'boolean' | 'text' | 'other';
 export interface QueryInputModel {
     entity: string;
     hasColumn(field: string): boolean;
+    /** Columns no answer shows: the model's `hidden`, and its password fields. */
+    isHiddenField(field: string): boolean;
     /** Null for a name that is no column. */
     columnKind(field: string): ColumnKind | null;
 }
@@ -33,6 +38,42 @@ export interface QueryInput {
 const COMPARISONS = new Set(['$eq', '$ne', '$gt', '$gte', '$lt', '$lte']);
 const LISTS = new Set(['$in', '$nin']);
 const TEXT_MATCHES = new Set(['$contains', '$startsWith', '$endsWith']);
+
+/** Every field a `where` names, at any depth of its `$and` and `$or` groups. */
+export function whereFields(where: unknown, into: Set<string> = new Set()): Set<string> {
+    if (!where || typeof where !== 'object') return into;
+    if (Array.isArray(where)) {
+        for (const child of where) whereFields(child, into);
+        return into;
+    }
+    for (const [key, value] of Object.entries(where)) {
+        // Whatever sits under a `$` name is looked into: a name hidden there must not pass because the group is odd
+        if (key.startsWith('$')) whereFields(value, into);
+        else into.add(key);
+    }
+    return into;
+}
+
+/**
+ * Refuse a query that filters, looks up or checks uniqueness on a column the model hides. The refusal is the one for
+ * a field the table does not have, so it does not say that the column is there. A sort on one is taken out of the
+ * query instead (`withoutHiddenSort`), as a sort on a name that is no column is.
+ */
+export function refuseHiddenFields(Model: QueryInputModel, query: QueryInput | undefined): void {
+    if (!query) return;
+    const named = whereFields(query.where);
+    for (const field of [query.field, query.uniqueField]) if (field) named.add(field);
+    for (const field of named) {
+        if (Model.isHiddenField(field)) throw new UnknownFieldError(field, Model.entity);
+    }
+}
+
+/** The query without its sort when that names a column the model hides: the rows come in the usual order. */
+export function withoutHiddenSort<Q extends QueryInput>(Model: QueryInputModel, query: Q | undefined): Q | undefined {
+    if (!query?.orderBy || !Model.isHiddenField(query.orderBy)) return query;
+    const { orderBy: _hidden, ...rest } = query;
+    return rest as Q;
+}
 
 const refuse = (field: string, expected: string) =>
     new InvalidFilterError(`The filter on "${field.slice(0, 64)}" needs ${expected}`);

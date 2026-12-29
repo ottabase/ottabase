@@ -259,7 +259,9 @@ The API reads more strictly than your own code, because its filters come from ou
 
 - A value is read as the column's type: an ISO date becomes milliseconds, `"false"` becomes false, `"5"` becomes 5 for a
   number column. One that cannot be read that way is refused. Your own `Model.where` takes what you pass, as before.
-- A list refuses an `orderBy` that is no column.
+- A field in the model's `hidden`, or a password field, cannot be filtered, looked up or checked for uniqueness. The
+  answer is the one for a field that does not exist. Your own code may still filter on it.
+- An `orderBy` that is no column, or that names a hidden one, gives the usual order.
 
 ### Build a query step by step
 

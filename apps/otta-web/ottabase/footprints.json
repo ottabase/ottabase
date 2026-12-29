@@ -91,7 +91,8 @@
             "worker/lib/__tests__/comment-moderation.test.ts",
             "worker/routes/__tests__/comments-list-enrichment-binding-limit.test.ts",
             "worker/routes/__tests__/comments-unpublished-doors.test.ts",
-            "worker/routes/__tests__/post-unlock-after-password-change.test.ts"
+            "worker/routes/__tests__/post-unlock-after-password-change.test.ts",
+            "worker/routes/__tests__/hidden-columns-in-queries.test.ts"
         ]
     },
     "ottalanding": {
@@ -154,7 +155,8 @@
         "description": "API keys: composition, and the tests that make one.",
         "paths": [
             "worker/routes/__tests__/ended-sessions-keys-and-webhooks.test.ts",
-            "worker/routes/__tests__/password-reset-mail-organization-keys.test.ts"
+            "worker/routes/__tests__/password-reset-mail-organization-keys.test.ts",
+            "worker/routes/__tests__/hidden-columns-in-queries.test.ts"
         ]
     },
     "postmaster": {

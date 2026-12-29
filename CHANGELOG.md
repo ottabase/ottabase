@@ -868,6 +868,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   **Upgrading: run init straight after the deploy** (`POST /api/ottaorm/init`): until the column is there the media
   library cannot read its records. A `FileStore` of your own may add `insertWithin(record, limit)`; without it the
   service writes the record, looks again and takes it back. Its `update` now also gets `privateCopy`.
+- **A column the API hides cannot be asked about either.** A field in a model's `hidden`, or a password field, could
+  still be filtered, looked up, sorted and checked for uniqueness through `/api/ottaorm/<model>` and the admin data
+  screens, and whether a row matched said as much as reading the value. A filter, a lookup or a uniqueness check on one
+  is now refused with 400 `INVALID_QUERY`, like a field that does not exist, and a sort on one gives the usual order.
+  The uniqueness check for a post's slug still answers for the whole workspace, and for any other field only among the
+  caller's own posts. The public list of posts sorts on `publishedAt`, `createdAt`, `updatedAt`, `title`, `viewCount`
+  and `seriesOrder` only. Your own code filters on hidden columns as before.
+- **The version history of a post is for whoever may read the post.** `post_versions` was limited to the organization
+  and the app, so a writer could list, read, change and delete the saved versions of a colleague's draft. A version now
+  follows its post: someone who does not manage every post reaches the versions of their own posts only.
 - **A new password on a post ends the unlocks made with the old one.** A reader who had opened a password-protected post
   could go on reading and writing its comments for up to two hours after the author changed the password. The unlock
   token is now signed with the post's stored password hash, so it stops working the moment the password changes, and

@@ -1,10 +1,18 @@
-// What a request may ask of a model: every value read as its column's type.
+// What a request may ask of a model: no question about a hidden column, and every value read as its column's type.
 // A plain stand-in for the model: the rules need only its column kinds. The real routes run the same code over
-// SQLite in apps/otta-web (filter-value-types.test.ts).
+// SQLite in apps/otta-web (filter-value-types.test.ts, hidden-columns-in-queries.test.ts).
 
+import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { describe, expect, it } from 'vitest';
-import { InvalidFilterError } from '../base/BaseModel';
-import { typeQueryInput, type ColumnKind, type QueryInputModel } from '../crud/query-input';
+import { BaseModel, InvalidFilterError, UnknownFieldError } from '../base/BaseModel';
+import {
+    refuseHiddenFields,
+    typeQueryInput,
+    whereFields,
+    withoutHiddenSort,
+    type ColumnKind,
+    type QueryInputModel,
+} from '../crud/query-input';
 
 const KINDS: Record<string, ColumnKind> = {
     title: 'text',
@@ -12,10 +20,12 @@ const KINDS: Record<string, ColumnKind> = {
     completed: 'boolean',
     position: 'number',
     settings: 'other',
+    passwordHash: 'text',
 };
 const Model: QueryInputModel = {
     entity: 'todos',
     hasColumn: (field) => Object.prototype.hasOwnProperty.call(KINDS, field),
+    isHiddenField: (field) => field === 'passwordHash',
     columnKind: (field) => (Object.prototype.hasOwnProperty.call(KINDS, field) ? KINDS[field] : null),
 };
 const where = (input: Record<string, unknown>) => typeQueryInput(Model, { where: input })!.where;
@@ -100,5 +110,101 @@ describe('a value is read as its column type', () => {
         });
         expect(typeQueryInput(Model, { orderBy: 'constructor' })).toEqual({});
         expect(typeQueryInput(Model, { orderBy: 'createdAt' })).toEqual({ orderBy: 'createdAt' });
+    });
+});
+
+describe('a hidden column cannot be asked about', () => {
+    it.each([
+        ['a filter', { where: { passwordHash: { $startsWith: 'a' } } }],
+        ['a filter inside groups', { where: { $or: [{ title: 'x' }, { $and: [{ passwordHash: 'x' }] }] } }],
+        ['a lookup', { field: 'passwordHash', value: 'x' }],
+        ['a uniqueness check', { uniqueField: 'passwordHash', uniqueValue: 'x' }],
+    ])('refuses %s, as it refuses a field that does not exist', (_name, query) => {
+        expect(() => refuseHiddenFields(Model, query)).toThrow(UnknownFieldError);
+        expect(() => refuseHiddenFields(Model, query)).toThrow('it has no such field');
+    });
+
+    it('takes a sort on one out of the query, as a sort on a name that is no column', () => {
+        const query = { orderBy: 'passwordHash', orderDirection: 'desc', where: { title: 'x' } };
+        expect(() => refuseHiddenFields(Model, query)).not.toThrow();
+        expect(withoutHiddenSort(Model, query)).toEqual({ orderDirection: 'desc', where: { title: 'x' } });
+        const fine = { orderBy: 'createdAt' };
+        expect(withoutHiddenSort(Model, fine)).toBe(fine);
+    });
+
+    it('lets every other query through', () => {
+        expect(() =>
+            refuseHiddenFields(Model, { where: { title: 'x', $and: [{ completed: true }] }, orderBy: 'createdAt' }),
+        ).not.toThrow();
+        expect(() => refuseHiddenFields(Model, undefined)).not.toThrow();
+    });
+
+    it('names every field of a filter, at any depth', () => {
+        expect([...whereFields({ a: 1, $or: [{ b: 1 }, { $and: [{ c: { $gt: 1 } }] }] })].sort()).toEqual([
+            'a',
+            'b',
+            'c',
+        ]);
+    });
+});
+
+describe('what a real model says about its columns', () => {
+    class Thing extends BaseModel {
+        static entity = 'qi_things';
+        static table = sqliteTable('qi_things', {
+            id: text('id').primaryKey(),
+            title: text('title'),
+            secret: text('secret'),
+            pin: text('pin'),
+            done: integer('done', { mode: 'boolean' }),
+            dueAt: integer('due_at'),
+            seenAt: integer('seen_at'),
+            count: integer('count'),
+            tags: text('tags', { mode: 'json' }),
+            notes: text('notes'),
+        });
+        protected static hidden = ['secret'];
+        static casts = { dueAt: 'date' as const, notes: 'json' as const };
+        protected static fields = {
+            pin: { type: 'string' as const, formConfig: { fieldType: 'password' as const } },
+            seenAt: { type: 'date' as const },
+        };
+    }
+
+    it('hides what is in its hidden list, and a password field that is not', () => {
+        expect(['secret', 'pin', 'title', 'nope'].map((field) => Thing.isHiddenField(field))).toEqual([
+            true,
+            true,
+            false,
+            false,
+        ]);
+    });
+
+    it('reads the kind of a column from how it is stored, and from what the model says a number holds', () => {
+        const kinds = Object.fromEntries(
+            ['title', 'done', 'dueAt', 'seenAt', 'count', 'tags', 'notes', 'nope', 'constructor'].map((field) => [
+                field,
+                Thing.columnKind(field),
+            ]),
+        );
+        expect(kinds).toEqual({
+            title: 'text',
+            done: 'boolean',
+            // A cast, or the field's own type, says that this number is a date
+            dueAt: 'date',
+            seenAt: 'date',
+            count: 'number',
+            tags: 'other',
+            notes: 'other',
+            nope: null,
+            constructor: null,
+        });
+    });
+
+    it('is what the two rules ask', () => {
+        expect(() => refuseHiddenFields(Thing, { where: { pin: '1234' } })).toThrow(UnknownFieldError);
+        expect(typeQueryInput(Thing, { where: { seenAt: { $gte: '2026-01-01' }, done: 'false' } })).toEqual({
+            where: { seenAt: { $gte: Date.UTC(2026, 0, 1) }, done: false },
+        });
     });
 });

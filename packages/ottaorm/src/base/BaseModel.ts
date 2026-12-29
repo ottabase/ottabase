@@ -268,6 +268,11 @@ export class BaseModel extends AbstractBaseModel {
         return !!table && Object.prototype.hasOwnProperty.call(table, field) && !!table[field];
     }
 
+    /** Whether no answer shows this field: it is in the model's `hidden`, or it is a password field. */
+    static isHiddenField(field: string): boolean {
+        return this.hidden.includes(field) || this.fields[field]?.formConfig?.fieldType === 'password';
+    }
+
     /**
      * How a column's values are stored: `date` (milliseconds in an integer column the model casts or declares as a
      * date), `number`, `boolean`, `text`, or `other` (JSON and custom columns). Null for a name that is no column.

@@ -56,7 +56,8 @@ You can go 10,000 rows deep. Beyond that, narrow the list with a filter.
 - Combine with `$and` and `$or`, each a list of objects
 
 A field the model does not have is refused with 400 `INVALID_QUERY`, so a typing mistake never answers with every row.
-The same goes for `orderBy`.
+So is a field the model hides from answers, such as a password hash: it cannot be filtered, looked up or checked for
+uniqueness either. An `orderBy` that is no column, or that names a hidden one, gives the usual order.
 
 A value is read as the column's type, wherever it comes from in the address:
 

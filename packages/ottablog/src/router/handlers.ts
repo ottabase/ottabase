@@ -131,6 +131,9 @@ const D1_IN_CHUNK = 90;
 // private even when that user is the author of public content.
 const PUBLIC_AUTHOR_FIELDS = ['id', 'name', 'image', 'avatarKey'] as const;
 
+/** What the public list of posts may be sorted on: columns a reader sees in the answer. */
+const PUBLIC_POST_SORTS = new Set(['publishedAt', 'createdAt', 'updatedAt', 'title', 'viewCount', 'seriesOrder']);
+
 /** An author as public responses show them: `image` is the uploaded avatar, else the provider's picture. */
 function publicAuthor(author: { get(key: string): unknown }) {
     return {
@@ -1759,7 +1762,10 @@ export function createBlogHandlers<Env = unknown>(config: BlogRouterConfig<Env>)
         const tagId = url.searchParams.get('tagId') || null;
         const authorId = url.searchParams.get('authorId') || null;
         const search = url.searchParams.get('search') || null;
-        const orderBy = url.searchParams.get('orderBy') || 'publishedAt';
+        // A list anyone may ask for sorts on what a reader can see. Any other name, a hidden column or the text of a
+        // post among them, would hand out the order of values the answer does not show.
+        const asked = url.searchParams.get('orderBy');
+        const orderBy = asked && PUBLIC_POST_SORTS.has(asked) ? asked : 'publishedAt';
         const orderDirection = (url.searchParams.get('orderDirection') || 'desc') as 'asc' | 'desc';
         // Date archive: filter posts by year (and optionally month) of publishedAt
         const yearParam = url.searchParams.get('year') || null;

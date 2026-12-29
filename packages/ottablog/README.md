@@ -365,8 +365,9 @@ organization of the address.
 | `POST /posts/unlock`                                                            | A protected post, for its password                                      |
 
 `GET /posts` takes `page`, `perPage` (15, up to 50), `contentType`, `categoryId`, `tagId`, `seriesId`, `authorId`,
-`search`, `year`, `month`, `lang`, `orderBy` and `orderDirection`. A number out of range becomes the default. Private
-notes and email addresses are never in a public response.
+`search`, `year`, `month`, `lang`, `orderBy` and `orderDirection`. A number out of range becomes the default. `orderBy`
+is `publishedAt`, `createdAt`, `updatedAt`, `title`, `viewCount` or `seriesOrder`; any other name sorts by
+`publishedAt`. Private notes and email addresses are never in a public response.
 
 | Signed-in route                                                        | Needs                                                        |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------ |

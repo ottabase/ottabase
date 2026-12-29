@@ -4,7 +4,9 @@
  * Replaces manual tenant filtering with automatic RLS enforcement
  */
 
+import { InvalidFilterError } from '../base/BaseModel';
 import { handleCrud, parseStrictQueryInteger, validateCrudQuery, type CrudRequest, type CrudResponse } from '../crud';
+import { refuseHiddenFields, withoutHiddenSort } from '../crud/query-input';
 import { getModel } from '../registry';
 import { normalizeValidationFailure } from '../validation';
 import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
@@ -452,6 +454,22 @@ async function executeSecureCrud(params: {
             };
         }
 
+        // A column no answer shows is not one to filter, look up, sort or check uniqueness on either: whether a row
+        // matches a guess, or where it sorts, tells as much as reading it. A filter, a lookup and a uniqueness check
+        // on one are refused; a sort on one is left out, like a sort on a name that is no column. The caller's query
+        // only: the row rules below are the app's own.
+        const Model = getModel(model);
+        let asked = query;
+        if (Model) {
+            try {
+                refuseHiddenFields(Model, query);
+            } catch (error) {
+                if (!(error instanceof InvalidFilterError)) throw error;
+                return { success: false, error: error.message, code: 'INVALID_QUERY', status: 400 };
+            }
+            asked = withoutHiddenSort(Model, query);
+        }
+
         // Pure RLS filter (also runs role/permission checks). Validate its columns before
         // merging so a misconfigured policy fails closed instead of returning unscoped rows.
         const rlsFilter = globalRLS.getReadFilter(model, context);
@@ -460,11 +478,16 @@ async function executeSecureCrud(params: {
         // Merge over caller-supplied where; RLS keys win (spread last) so scope can't be widened.
         let rlsWhere: Record<string, any> = { ...(query?.where ?? {}), ...rlsFilter };
 
-        // Slug uniqueness must match DB scope (organization + app), not "only my rows".
-        // Posts use Hierarchical RLS (organizationId + userId + appId); strip userId for /unique only.
-        if (id === 'unique' && model === 'posts') {
-            const { userId: _omitUserId, ...orgAndApp } = rlsWhere;
-            rlsWhere = orgAndApp;
+        // "Is this slug taken" has to answer for the scope the database keeps slugs unique in (organization + app),
+        // not for "my rows": else a slug a colleague's draft holds looks free and the save fails. So the owner is
+        // left out of the row rules for it, and so is the caller's own filter, which would turn the answer into a
+        // question about any column of those rows. Any other field is checked among the caller's own rows.
+        // The app is the one part of the caller's filter that stays when the row rules name none: the editor sends
+        // it, and slugs are unique within an app.
+        if (id === 'unique' && model === 'posts' && query?.uniqueField === 'slug') {
+            const { userId: _omitUserId, ...orgAndApp } = rlsFilter;
+            const app = query.where?.appId;
+            rlsWhere = !('appId' in orgAndApp) && typeof app === 'string' ? { appId: app, ...orgAndApp } : orgAndApp;
         }
 
         const crudRequest: CrudRequest = {
@@ -472,7 +495,7 @@ async function executeSecureCrud(params: {
             model,
             id,
             query: {
-                ...query,
+                ...asked,
                 where: rlsWhere,
             },
             address,

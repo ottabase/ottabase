@@ -11,7 +11,7 @@
 // that touches a field the caller cannot see would answer "does a row with this value exist".
 // ============================================================
 
-import { getModel, visibleFieldNames, type CrudRequest } from '@ottabase/ottaorm';
+import { getModel, visibleFieldNames, whereFields, type CrudRequest } from '@ottabase/ottaorm';
 import { errorResponse } from '@ottabase/utils/http-errors';
 import { getKillSwitchStatus } from './killswitch';
 
@@ -30,20 +30,6 @@ export interface CrudGrant {
 }
 
 const WRITES = new Set(['POST', 'PUT', 'PATCH']);
-
-/** Every field name a where clause names, at any depth of its `$and` / `$or` / `$not` groups. */
-export function whereFields(where: unknown, into: Set<string> = new Set()): Set<string> {
-    if (!where || typeof where !== 'object') return into;
-    if (Array.isArray(where)) {
-        for (const child of where) whereFields(child, into);
-        return into;
-    }
-    for (const [key, value] of Object.entries(where)) {
-        if (key.startsWith('$')) whereFields(value, into);
-        else into.add(key);
-    }
-    return into;
-}
 
 const refuse = (message: string, status = 403, code = 'FORBIDDEN', hint?: string) =>
     errorResponse(message, status, { code, ...(hint ? { hint } : {}) });

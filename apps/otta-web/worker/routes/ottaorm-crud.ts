@@ -11,6 +11,7 @@ import {
     PostCategoryLink,
     PostTag,
     PostTagLink,
+    PostVersion,
     validatePostWrite,
     verifyUnlockToken,
 } from '@ottabase/ottablog';
@@ -203,6 +204,67 @@ function canModerateComments(
     const permissions = (ambient.permissions as string[] | undefined) ?? [];
     return hasGrantedPermission(permissions, 'comments:moderate');
 }
+
+// otta:begin ottablog
+/** An unfiltered list of versions names at most this many posts in one query (D1 binds 100 values a statement). */
+const VERSION_LIST_POSTS = 90;
+
+/**
+ * A version follows its post: the history of a post is for whoever may read that post. The row rules of
+ * `post_versions` know the organization and the app only, because the table has no owner, so on their own a member
+ * would get the versions of a colleague's draft, title and text. Someone the rules of `posts` let reach every post of
+ * the organization passes as they are. For anyone else:
+ * - one version (read, change, delete) answers 404 unless its post is theirs to read;
+ * - a new version needs a post that is;
+ * - a list is cut down to the versions of posts that are: the one post it names, or their newest ones.
+ * Returns the refusal, or null to go on (the list's filter may have been narrowed).
+ */
+async function keepToVersionsOfReachablePosts(
+    crudRequest: NonNullable<Awaited<ReturnType<typeof parseCrudRequest>>>,
+    context: Awaited<ReturnType<typeof getSecurityContext>>,
+): Promise<Response | null> {
+    let posts: Record<string, unknown>;
+    try {
+        posts = globalRLS.getReadFilter('posts', context as never);
+    } catch {
+        // No rule lets this caller read posts at all: the versions' own rules answer below
+        return null;
+    }
+    if (!('userId' in posts)) return null;
+    const reaches = async (postId: unknown) =>
+        typeof postId === 'string' && postId !== '' && !!(await Post.first({ ...posts, id: postId }));
+
+    if (crudRequest.id) {
+        const version = await PostVersion.find(crudRequest.id);
+        return version && (await reaches(version.get('postId')))
+            ? null
+            : errorResponse('Version not found', 404, { code: 'NOT_FOUND' });
+    }
+    if (crudRequest.method === 'POST') {
+        return (await reaches((crudRequest.body as Record<string, unknown> | undefined)?.postId))
+            ? null
+            : errorResponse('Post not found', 404, { code: 'NOT_FOUND' });
+    }
+    if (crudRequest.method !== 'GET') return null;
+
+    const where = (crudRequest.query?.where ?? {}) as Record<string, unknown>;
+    if (typeof where.postId === 'string') {
+        // An empty list is "no version", as it is for a post that has none
+        if (!(await reaches(where.postId)))
+            crudRequest.query = { ...crudRequest.query, where: { ...where, postId: [] } };
+        return null;
+    }
+    const own = await Post.where(posts, {
+        select: ['id'],
+        orderBy: 'updatedAt',
+        orderDirection: 'desc',
+        limit: VERSION_LIST_POSTS,
+    });
+    const ids = own.map((post) => String(post.get('id')));
+    crudRequest.query = { ...crudRequest.query, where: { $and: [where, { postId: ids }] } };
+    return null;
+}
+// otta:end ottablog
 
 /** A post that is not open to everyone, as the comment routes see it. */
 interface RestrictedPost {
@@ -860,6 +922,11 @@ export async function runOttaormCrud(context: OttaormCrudContext, caller: CrudCa
                 code: 'FORBIDDEN',
             });
         }
+    }
+
+    if (crudRequest.model === 'post_versions') {
+        const refused = await keepToVersionsOfReachablePosts(crudRequest, securityContext);
+        if (refused) return refused;
     }
     // otta:end ottablog
 

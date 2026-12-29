@@ -20,6 +20,7 @@ export type { ModelMetadata, ModelRegistryEntry } from './registry';
 
 // Generic CRUD handler
 export { handleCrud, parseCrudRequest, parseStrictQueryInteger, validateCrudQuery } from './crud';
+export { whereFields } from './crud/query-input';
 export type { CrudRequest, CrudResponse } from './crud';
 
 // CrudHub (generic admin data screens): model opt-in and descriptors
