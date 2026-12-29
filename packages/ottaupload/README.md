@@ -114,7 +114,9 @@ let the app pass it in.
 ## What happens to an upload
 
 1. **The size and the storage limit are checked first.** A file is not read past its limit. Each organization, or each
-   person outside one, has 1,024 MB. Change that with `FILES_QUOTA_MB`. The copies made from an image count too.
+   person outside one, has 1,024 MB. Change that with `FILES_QUOTA_MB`. The copies made from an image count too. The
+   limit also holds for uploads sent at the same moment: the record is written only while the file still fits, so of two
+   that do not both fit, one is kept and the other answers 413.
 2. **The real type is read from the bytes.** The name and the browser's label do not count.
 3. **Metadata such as the place a photo was taken is removed.** The picture itself is not touched, and stays the right
    way up. An AVIF is stored as WebP, because its metadata cannot be cut out.
@@ -166,6 +168,13 @@ The app has one service, `files` in `apps/otta-web/ottabase/files.ts`, made with
 purposes of every package and `mediaFileStore` from [`@ottabase/ottaorm`](../ottaorm/README.md), which writes the
 records. [Cloudflare configuration](../../docs/CLOUDFLARE_CONFIGURATION_GUIDE.md) lists the bindings and settings.
 
+A store of your own (`FileStore`) keeps the limit in two places, and its `update` now also gets `privateCopy: true` with
+a quarantine or a restore: store it, or leave it out if you do not count such copies. `usedBytes` adds up every original
+and every variant, and counts a file that is `ready` and has `privateCopy` twice. `insertWithin(record, limit)` is
+optional: it writes the record only while the owner stays within the limit, in one step, and says whether it did.
+Without it the service writes the record, looks again and takes it back when the limit is passed. That never stores too
+much, but two uploads at the same moment can both be refused.
+
 A record in `media` has:
 
 | Column                                    | What it holds                                      |
@@ -178,6 +187,7 @@ A record in `media` has:
 | `title`, `altText`, `caption`             | Words people can change                            |
 | `fileSize`, `width`, `height`, `variants` | Its size, and the copies                           |
 | `status`                                  | `ready` or `quarantined`                           |
+| `privateCopy`                             | A copy is in the private bucket too. Never shown   |
 | `metadata`                                | Anything of yours                                  |
 
 ## Routes in the web app
@@ -204,9 +214,10 @@ be in Cloudflare's cache. With `CLOUDFLARE_FILES_ZONE_ID` and `CLOUDFLARE_PURGE_
 Otherwise the answer has `purge: 'manual'` and the `urls` you have to purge by hand, and `files_purge_needed` is logged.
 The list names every size the file could have, so some may never have existed.
 
-`restore()` copies the file back and keeps the private copies until it is deleted. If it fails halfway, it hides the
-file again and throws. Call it or `quarantine()` again after `files_restore_undo_failed` in the log. On a file that is
-already `ready` it brings back public copies that are missing.
+`restore()` copies the file back and keeps the private copies until it is deleted: a quarantine at the same moment can
+then never remove the last copy. A restored file therefore takes its size twice, and the storage limit counts it twice.
+If it fails halfway, it hides the file again and throws. Call it or `quarantine()` again after
+`files_restore_undo_failed` in the log. On a file that is already `ready` it brings back public copies that are missing.
 
 ## The uploader
 

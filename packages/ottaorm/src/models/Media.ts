@@ -2,7 +2,7 @@
 // @ottabase/ottaorm - Media Model
 // ============================================================
 
-import { and, sql } from 'drizzle-orm';
+import { and, getTableColumns, sql, type SQL } from 'drizzle-orm';
 import { BaseModel, ModelFields, type PackageType } from '../base/BaseModel';
 import { mediaTable, type MediaType } from './Media.schema';
 
@@ -62,6 +62,9 @@ export class Media extends BaseModel {
     protected static defaults = {
         status: 'ready',
     };
+
+    /** For the quota alone: no screen and no answer shows it. */
+    static hidden = ['privateCopy'];
 
     protected static fields: ModelFields = {
         id: {
@@ -177,6 +180,13 @@ export class Media extends BaseModel {
             uiConfig: { label: 'Status', description: 'ready, or quarantined (never served)' },
             tableConfig: { visible: true, colWidth: 120 },
         },
+        privateCopy: {
+            type: 'boolean',
+            editable: false,
+            uiConfig: { label: 'Private copy', description: 'The private bucket holds a copy too' },
+            formConfig: { visible: false },
+            tableConfig: { visible: false },
+        },
         variants: {
             type: 'json',
             editable: false,
@@ -247,26 +257,75 @@ export class Media extends BaseModel {
         return ['image', 'video', 'audio', 'document'].includes((this.get('mediaKind') as string) || '');
     }
 
-    /** The bytes the matching files take in the bucket: every original and every variant made from it. */
-    static async storedBytes(where: Record<string, unknown>): Promise<number> {
-        const { fileSize, variants } = mediaTable;
+    /**
+     * The query for the bytes the matching files take in the buckets: every original and every variant made from it,
+     * and all of that once more for a restored file, whose copies stay in the private bucket.
+     */
+    private static storedBytesQuery(where: Record<string, unknown>) {
+        const { fileSize, variants, privateCopy, status } = mediaTable;
         const variantBytes = sql`(select sum(json_extract(value, '$.size')) from json_each(${variants}))`;
-        const [row] = await this.getDriver()
+        const copies = sql`case when ${privateCopy} = 1 and ${status} = 'ready' then 2 else 1 end`;
+        return this.getDriver()
             .getDb()
-            .select({ bytes: sql<number>`coalesce(sum(${fileSize} + coalesce(${variantBytes}, 0)), 0)` })
+            .select({
+                bytes: sql<number>`coalesce(sum((${fileSize} + coalesce(${variantBytes}, 0)) * ${copies}), 0)`,
+            })
             .from(mediaTable)
             .where(and(...this.buildWhereConditions(where)));
+    }
+
+    /** The bytes the matching files take in the buckets (see `storedBytesQuery`). */
+    static async storedBytes(where: Record<string, unknown>): Promise<number> {
+        const [row] = await this.storedBytesQuery(where);
         return Number(row?.bytes ?? 0);
+    }
+
+    /**
+     * Write the row only while the matching files, this one included, take no more than `limit` bytes. The look and
+     * the write are one statement: of two uploads at the same moment that do not both fit, exactly one is written.
+     * False when it did not fit.
+     */
+    static async createWithin(
+        record: Record<string, unknown>,
+        where: Record<string, unknown>,
+        limit: number,
+    ): Promise<boolean> {
+        const data = this.prepareCreate(record);
+        const variants = (record.variants ?? {}) as Record<string, { size?: number } | undefined>;
+        const bytes =
+            Number(record.fileSize ?? 0) +
+            Object.values(variants).reduce((sum, info) => sum + Number(info?.size ?? 0), 0);
+        // Every column in the table's order, as `values()` would send it: what the row does not say takes its default
+        const values: SQL[] = Object.entries(getTableColumns(mediaTable)).map(([key, column]) => {
+            const given = data[key];
+            const value = given !== undefined ? given : (column.defaultFn?.() ?? column.default ?? null);
+            return sql`${sql.param(value, column)}`;
+        });
+        const written = await this.getDriver()
+            .getDb()
+            .insert(mediaTable)
+            .select(
+                sql`select ${sql.join(values, sql`, `)} where (${this.storedBytesQuery(where)}) + ${bytes} <= ${limit}`,
+            )
+            .returning({ id: mediaTable.id });
+        return written.length === 1;
     }
 }
 
 /** A row as the files service reads it: the shape `FileRecord` in `@ottabase/ottaupload` describes. */
-export type MediaRecord = Omit<MediaType, 'audience' | 'status'> & {
+export type MediaRecord = Omit<MediaType, 'audience' | 'status' | 'privateCopy'> & {
     audience: 'public' | 'members' | 'owner';
     status: 'ready' | 'quarantined';
+    privateCopy?: boolean;
 };
 
 const toRecord = (media: Media | null): MediaRecord | null => (media ? (media.toJson() as MediaRecord) : null);
+
+/** Whose files count together: the organization's, or the user's own when there is no organization. */
+const ownedBy = (owner: { appId: string; userId: string | null; organizationId: string | null }) =>
+    owner.organizationId
+        ? { appId: owner.appId, organizationId: owner.organizationId }
+        : { appId: owner.appId, organizationId: null, userId: owner.userId };
 
 /**
  * The files service's store (`FileStore` in `@ottabase/ottaupload`), backed by this model.
@@ -276,12 +335,16 @@ export const mediaFileStore = {
     async insert(record: MediaRecord): Promise<void> {
         await Media.create(record as unknown as Record<string, unknown>);
     },
+    /** The row, written only while its owner's files stay within `limit` bytes with it (one statement). */
+    async insertWithin(record: MediaRecord, limit: number): Promise<boolean> {
+        return Media.createWithin(record as unknown as Record<string, unknown>, ownedBy(record), limit);
+    },
     async get(id: string): Promise<MediaRecord | null> {
         return toRecord(await Media.find(id));
     },
     async update(
         id: string,
-        fields: Partial<Pick<MediaRecord, 'title' | 'altText' | 'caption' | 'status'>>,
+        fields: Partial<Pick<MediaRecord, 'title' | 'altText' | 'caption' | 'status' | 'privateCopy'>>,
     ): Promise<MediaRecord | null> {
         if (!(await Media.find(id))) return null;
         return toRecord(await Media.update(id, fields));
@@ -289,12 +352,12 @@ export const mediaFileStore = {
     async delete(id: string): Promise<void> {
         await Media.delete(id);
     },
-    /** One SUM, variants included: the organization's files, or the user's own when there is no organization. */
+    /**
+     * One SUM, variants included, and a restored file's private copies with them: the organization's files, or the
+     * user's own when there is no organization.
+     */
     async usedBytes(owner: { appId: string; userId: string | null; organizationId: string | null }): Promise<number> {
-        const where = owner.organizationId
-            ? { appId: owner.appId, organizationId: owner.organizationId }
-            : { appId: owner.appId, organizationId: null, userId: owner.userId };
-        return Media.storedBytes(where);
+        return Media.storedBytes(ownedBy(owner));
     },
     async uploadedBy(appId: string, userId: string, limit: number): Promise<MediaRecord[]> {
         const rows = await Media.where({ appId, userId }, { limit, orderBy: 'createdAt', orderDirection: 'asc' });

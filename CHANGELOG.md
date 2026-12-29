@@ -860,6 +860,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The storage quota counts image variants**, not only originals, and a variant that is no smaller than its original or
   no longer fits the quota is not kept. Owners close to their quota may find they are over it: existing files stay, new
   uploads are refused.
+- **The storage quota holds for uploads sent at the same moment, and counts the private copy of a restored file.** Each
+  upload read the used bytes before any of the others had a record, so several could pass together. The record is now
+  written only while the file still fits, in one statement: of two that do not both fit, one is kept and the other
+  answers 413, and an image that no longer fits whole is kept without its largest copies. A file that was quarantined
+  and restored keeps its copies in the private bucket, and the quota now counts them (`media.private_copy`).
+  **Upgrading: run init straight after the deploy** (`POST /api/ottaorm/init`): until the column is there the media
+  library cannot read its records. A `FileStore` of your own may add `insertWithin(record, limit)`; without it the
+  service writes the record, looks again and takes it back. Its `update` now also gets `privateCopy`.
 - **The audit log shows a member only their own rows in an organization they do not run.** `GET /api/audit/logs` gave a
   caller who passed the admin guard every row of every organization they were an active member of, whatever their role
   there, and everyone passes that guard as the owner of their own workspace. So a plain member of an organization could

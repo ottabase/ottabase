@@ -47,6 +47,8 @@ export const mediaTable = sqliteTable(
         mediaKind: text('media_kind').notNull().default('other'),
         // 'ready' | 'quarantined'
         status: text('status').notNull().default('ready'),
+        // The private bucket holds a copy too: the file was quarantined once, and a restore keeps that copy
+        privateCopy: integer('private_copy', { mode: 'boolean' }).notNull().default(false),
 
         // File info
         originalName: text('original_name').notNull(),

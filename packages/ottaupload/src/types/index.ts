@@ -188,6 +188,11 @@ export interface FileRecord {
     mimeType: string;
     mediaKind: string;
     status: FileStatus;
+    /**
+     * The private bucket holds a copy of the file too: it was quarantined once, and a restore keeps that copy. The
+     * service sets it with the quarantine; the store counts such a file twice while it is ready.
+     */
+    privateCopy?: boolean;
     originalName: string;
     title: string | null;
     altText: string | null;
@@ -216,8 +221,8 @@ export interface FileView extends FileRecord {
 /** Fields a person may change after upload. */
 export type FileEdit = Partial<Pick<FileRecord, 'title' | 'altText' | 'caption'>>;
 
-/** What the store may change on a row: the describing text, and the status (quarantine). */
-export type FileUpdate = FileEdit & Partial<Pick<FileRecord, 'status'>>;
+/** What the store may change on a row: the describing text, the status (quarantine), and that it has a private copy. */
+export type FileUpdate = FileEdit & Partial<Pick<FileRecord, 'status' | 'privateCopy'>>;
 
 /**
  * Where records live. `@ottabase/ottaorm` ships `mediaFileStore` (the Media model); a test passes
@@ -225,12 +230,20 @@ export type FileUpdate = FileEdit & Partial<Pick<FileRecord, 'status'>>;
  */
 export interface FileStore {
     insert(record: FileRecord): Promise<void>;
+    /**
+     * Write the row only while the owner's files, this one included, take no more than `limit` bytes, and say whether
+     * it was written. The look and the write must be one step (one SQL statement): then of two uploads at the same
+     * moment that do not both fit, exactly one is kept. Without it the service writes the row, looks again and takes
+     * the row back when the limit is passed, which never stores too much but can refuse both.
+     */
+    insertWithin?(record: FileRecord, limit: number): Promise<boolean>;
     get(id: string): Promise<FileRecord | null>;
     update(id: string, fields: FileUpdate): Promise<FileRecord | null>;
     delete(id: string): Promise<void>;
     /**
-     * The bytes the owner's files take: every original (`fileSize`) and every variant (`variants[*].size`). The
-     * organization's files, or the user's when there is none.
+     * The bytes the owner's files take: every original (`fileSize`) and every variant (`variants[*].size`), and all
+     * of it once more for a file that is ready and has `privateCopy`. The organization's files, or the user's when
+     * there is none.
      */
     usedBytes(owner: FileOwner): Promise<number>;
     /** Every file one user uploaded in the app, a page at a time (`removeOwned` deletes as it goes). */

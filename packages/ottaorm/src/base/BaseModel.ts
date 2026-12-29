@@ -1240,13 +1240,10 @@ export class BaseModel extends AbstractBaseModel {
     }
 
     /**
-     * Create a new record (validates against Zod schema if fields are defined)
+     * The row `create` writes for this data: validated, with the model's defaults, in stored form, with an id. For a
+     * model that writes the row itself, in a statement of its own.
      */
-    static async create<T extends typeof BaseModel>(
-        this: T,
-        data: Record<string, any>,
-        driver?: DbDriver,
-    ): Promise<InstanceType<T>> {
+    protected static prepareCreate(data: Record<string, any>): Record<string, any> {
         // Validate before create if fields are defined
         let validatedData = data;
         if (Object.keys(this.fields).length > 0) {
@@ -1258,9 +1255,6 @@ export class BaseModel extends AbstractBaseModel {
             validatedData = result.data!;
         }
 
-        const db = this.getDriver(driver).getDb();
-        const table = this.getTable();
-
         // Merge with defaults and prepare for database
         const createData = this.prepareForDatabase({ ...this.defaults, ...validatedData });
 
@@ -1269,6 +1263,20 @@ export class BaseModel extends AbstractBaseModel {
         if (this.primaryKey === 'id' && (createData.id === undefined || createData.id === null)) {
             createData.id = crypto.randomUUID();
         }
+        return createData;
+    }
+
+    /**
+     * Create a new record (validates against Zod schema if fields are defined)
+     */
+    static async create<T extends typeof BaseModel>(
+        this: T,
+        data: Record<string, any>,
+        driver?: DbDriver,
+    ): Promise<InstanceType<T>> {
+        const db = this.getDriver(driver).getDb();
+        const table = this.getTable();
+        const createData = this.prepareCreate(data);
 
         const result = await db.insert(table).values(createData).returning();
 

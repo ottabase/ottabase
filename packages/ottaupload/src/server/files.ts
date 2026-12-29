@@ -615,9 +615,18 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
         await home.delete(keys);
     }
 
-    /** Note the file's new status; null when it was deleted meanwhile. */
+    /**
+     * Note the file's new status; null when it was deleted meanwhile. A public file that is quarantined has its copies
+     * in the private bucket from then on, also after a restore: the same write says so, for the quota. A restore says
+     * it too, for a file that was quarantined before anything kept note of it.
+     */
     async function setStatus(env: Env, record: FileRecord, status: FileRecord['status']): Promise<FileRecord | null> {
-        const updated = await options.store.update(record.id, { status });
+        const hasPrivateCopy =
+            record.audience === 'public' && (status === 'quarantined' || record.status === 'quarantined');
+        const updated = await options.store.update(
+            record.id,
+            hasPrivateCopy ? { status, privateCopy: true } : { status },
+        );
         // Deleted while it was moving: the copies just made belong to no file.
         if (!updated) await deleteObjects(env, { ...record, status });
         return updated;
@@ -700,6 +709,45 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
         // Once more now that the row is gone: a restore that finished in between left its copies.
         await deleteObjects(env, record).catch(() => undefined);
         return true;
+    }
+
+    /**
+     * Write the row of an upload, unless the owner's files pass the limit with it. The look at the start of an upload
+     * cannot decide that: uploads sent at the same moment all read it before any of them has a row.
+     * - A store that can look and write in one step: an image that does not fit is tried again without its largest
+     *   copy, down to the original alone, as an upload that came a moment later would have been stored.
+     * - Any other store: the row is written, and taken back when the limit is passed with it.
+     * Throws 413 when it does not fit; the caller then removes the objects.
+     */
+    async function insertWithin(
+        record: FileRecord,
+        limit: number | null,
+        owner: FileOwner,
+        bucket: FilesBucket,
+    ): Promise<FileRecord> {
+        const overQuota = () => new FilesError(413, 'QUOTA_EXCEEDED', 'Storage quota exceeded');
+        // No limit, also when an app says so with Infinity: that is no number a database can compare with
+        if (limit === null || !Number.isFinite(limit)) {
+            await options.store.insert(record);
+            return record;
+        }
+        if (!options.store.insertWithin) {
+            await options.store.insert(record);
+            if ((await options.store.usedBytes(owner)) > limit) throw overQuota();
+            return record;
+        }
+        let kept = record;
+        const dropped: string[] = [];
+        while (!(await options.store.insertWithin(kept, limit))) {
+            const names = Object.keys(kept.variants ?? {}) as FileVariant[];
+            const last = names.at(-1);
+            if (!last) throw overQuota();
+            const { [last]: gone, ...rest } = kept.variants!;
+            if (gone) dropped.push(gone.key);
+            kept = { ...kept, variants: names.length > 1 ? rest : null };
+        }
+        if (dropped.length) await bucket.delete(dropped).catch(() => undefined);
+        return kept;
     }
 
     return {
@@ -804,8 +852,7 @@ export function createFiles<Env>(options: FilesOptions<Env>): Files<Env> {
                     createdAt: now,
                     updatedAt: now,
                 };
-                await options.store.insert(record);
-                return view(env, record);
+                return view(env, await insertWithin(record, limit, owner, bucket));
             } catch (error) {
                 // No row, no objects: a failed put leaves nothing behind to count against the quota. The
                 // row's own answer can be lost too, so it is deleted as well.
