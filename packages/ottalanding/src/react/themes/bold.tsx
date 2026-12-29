@@ -1,4 +1,4 @@
-import { getInitials } from '@ottabase/utils';
+import { getInitials } from '@ottabase/utils/string';
 import { safeImageProps } from '@ottabase/utils/sanitize';
 // Bold: a poster in aubergine and yellow. One typeface with a width axis: headlines are set
 // condensed and as large as the page allows, and type that is touched widens. Solid color does

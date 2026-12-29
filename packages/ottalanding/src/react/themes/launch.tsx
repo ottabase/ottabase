@@ -1,4 +1,4 @@
-import { getInitials } from '@ottabase/utils';
+import { getInitials } from '@ottabase/utils/string';
 import { safeImageProps } from '@ottabase/utils/sanitize';
 // Launch: cobalt on white. One figure carries the theme, a row of bars climbing to the right: it
 // fills the empty side of the hero, counts through the features and closes the page. Everything
