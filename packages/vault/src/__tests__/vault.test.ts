@@ -417,6 +417,37 @@ describe('object snapshots', () => {
     });
 });
 
+describe('the list of backups', () => {
+    it('gives the newest finished ones, whatever other folders there are, and reads no more than it must', async () => {
+        const bucket = memoryBucket();
+        bucket.objects.set('uploads/a.txt', 'alpha');
+        let tick = 0;
+        const base = Date.now();
+        const vault = createVault<Env>({
+            driver: (env) => sqliteDriver(env.db),
+            bucket: (env) => env.bucket,
+            appId: () => 'app',
+            now: () => new Date(base + tick++),
+            id: (at) => at.toISOString().replace(/[-:.]/g, ''),
+            objects: {},
+        });
+        const env = { bucket, db: seed() } as Env;
+        const ids: string[] = [];
+        for (let i = 0; i < 5; i++) ids.unshift((await vault.backup(env)).id);
+        // A newer one that stopped before its manifest
+        bucket.objects.set('vault/app/99990101T000000000Z/posts.ndjson', '');
+
+        const get = vi.spyOn(bucket, 'get');
+        expect((await vault.list(env, 1)).map((manifest) => manifest.id)).toEqual(ids.slice(0, 1));
+        expect(get).toHaveBeenCalledTimes(2); // the unfinished one, then the newest
+        expect((await vault.list(env, 3)).map((manifest) => manifest.id)).toEqual(ids.slice(0, 3));
+        expect((await vault.list(env)).map((manifest) => manifest.id)).toEqual(ids);
+
+        const { health } = createVaultPackage<Env>({ vault, resolveCaller: () => null });
+        expect(await health!(env)).toMatchObject({ name: 'vault:latest-backup', ok: true });
+    });
+});
+
 describe('d1Driver', () => {
     it('binds parameters and batches prepared statements', async () => {
         const calls: string[] = [];

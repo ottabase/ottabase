@@ -200,7 +200,7 @@ export interface Vault<Env> {
         env: Env,
         options?: { tables?: string[]; label?: string; objects?: boolean; trigger?: BackupTrigger },
     ): Promise<BackupManifest>;
-    /** Newest first. */
+    /** The newest `limit` finished backups (default 20), newest first. */
     list(env: Env, limit?: number): Promise<BackupManifest[]>;
     manifest(env: Env, id: string): Promise<BackupManifest | null>;
     /**
