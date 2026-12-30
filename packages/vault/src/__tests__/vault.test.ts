@@ -9,6 +9,7 @@ import {
     defaultBackupId,
     type BucketLike,
     type ExportTables,
+    type HttpMetadata,
     type RawDriver,
 } from '../index';
 
@@ -47,12 +48,26 @@ const etagOf = (value: string) => {
     return hash.toString(16);
 };
 
-function memoryBucket(): BucketLike & { objects: Map<string, string>; types: Map<string, string> } {
+type Metadata = { httpMetadata?: HttpMetadata; customMetadata?: Record<string, string> };
+
+function memoryBucket(): BucketLike & {
+    objects: Map<string, string>;
+    types: Map<string, string>;
+    metadata: Map<string, Metadata>;
+} {
     const objects = new Map<string, string>();
     const types = new Map<string, string>();
+    /** What `put` was given; `types` is the content type alone, and has the last word. */
+    const metadata = new Map<string, Metadata>();
+    const http = (key: string): HttpMetadata | undefined => {
+        const type = types.get(key);
+        const given = metadata.get(key)?.httpMetadata;
+        return type || given ? { ...given, ...(type ? { contentType: type } : {}) } : undefined;
+    };
     return {
         objects,
         types,
+        metadata,
         async put(key, value, options) {
             objects.set(
                 key,
@@ -62,23 +77,28 @@ function memoryBucket(): BucketLike & { objects: Map<string, string>; types: Map
                       ? await new Response(value).text()
                       : new TextDecoder().decode(value as ArrayBuffer),
             );
+            // A put replaces the metadata too, as R2 does
+            metadata.set(key, { httpMetadata: options?.httpMetadata, customMetadata: options?.customMetadata });
             if (options?.httpMetadata?.contentType) types.set(key, options.httpMetadata.contentType);
+            else types.delete(key);
         },
         async get(key) {
             const value = objects.get(key);
             if (value === undefined) return null;
-            const contentType = types.get(key);
+            const httpMetadata = http(key);
+            const customMetadata = metadata.get(key)?.customMetadata;
             return {
                 text: async () => value,
                 body: new Blob([value]).stream(),
                 etag: etagOf(value),
-                ...(contentType ? { httpMetadata: { contentType } } : {}),
+                ...(httpMetadata ? { httpMetadata } : {}),
+                ...(customMetadata ? { customMetadata } : {}),
             };
         },
-        async list({ prefix = '', delimiter } = {}) {
+        async list({ prefix = '', delimiter, include = [] } = {}) {
             const keys = [...objects.keys()].filter((key) => key.startsWith(prefix)).sort();
             const prefixes = new Set<string>();
-            const direct: Array<{ key: string; size: number; etag: string; uploaded: Date }> = [];
+            const direct: Array<{ key: string; size: number; etag: string; uploaded: Date } & Metadata> = [];
             for (const key of keys) {
                 const rest = key.slice(prefix.length);
                 const at = delimiter ? rest.indexOf(delimiter) : -1;
@@ -90,7 +110,11 @@ function memoryBucket(): BucketLike & { objects: Map<string, string>; types: Map
                         size: value.length,
                         etag: etagOf(value),
                         uploaded: new Date(0),
-                        ...(types.get(key) ? { httpMetadata: { contentType: types.get(key)! } } : {}),
+                        // Metadata comes only when asked for, as from R2
+                        ...(include.includes('httpMetadata') ? { httpMetadata: http(key) ?? {} } : {}),
+                        ...(include.includes('customMetadata')
+                            ? { customMetadata: metadata.get(key)?.customMetadata ?? {} }
+                            : {}),
                     });
                 }
             }
@@ -395,6 +419,72 @@ describe('object snapshots', () => {
         expect(restored.objects?.private).toEqual({ restored: 1, skipped: 1, missing: [] });
         expect(privateFiles.objects.get('app/attachment/b.pdf')).toBe('private bytes');
         expect(publicFiles.objects.has('app/attachment/b.pdf')).toBe(false);
+    });
+
+    describe('files with the same bytes', () => {
+        const A = {
+            httpMetadata: { contentType: 'text/plain', cacheControl: 'no-store', cacheExpiry: new Date(86_400_000) },
+            customMetadata: { owner: 'ann' },
+        };
+        const B = {
+            httpMetadata: { contentType: 'text/csv', contentDisposition: 'attachment; filename="b.csv"' },
+            customMetadata: { owner: 'bob' },
+        };
+        async function twins() {
+            const { vault, env, bucket } = withObjects();
+            await bucket.put('twins/a.txt', 'same', A);
+            await bucket.put('twins/b.csv', 'same', B);
+            await bucket.put('twins/c', 'same');
+            const read = async (key: string) => {
+                const { httpMetadata, customMetadata } = (await bucket.get(key))!;
+                return { httpMetadata, customMetadata };
+            };
+            return { vault, env, bucket, read };
+        }
+
+        it('are stored once and restored each with its own metadata', async () => {
+            const { vault, env, bucket, read } = await twins();
+            const backup = await vault.backup(env);
+            expect(backup.objects?.files).toMatchObject({ count: 5, copied: 3 });
+
+            await bucket.delete(['twins/a.txt', 'twins/b.csv', 'twins/c']);
+            expect((await vault.restore(env, backup.id)).objects?.files).toMatchObject({ restored: 3, missing: [] });
+            expect(await read('twins/a.txt')).toEqual(A);
+            expect(await read('twins/b.csv')).toEqual(B);
+            expect((await read('twins/c')).httpMetadata?.contentType).toBeUndefined();
+            expect((await read('twins/c')).customMetadata ?? {}).toEqual({});
+            expect(bucket.objects.get('twins/c')).toBe('same');
+        });
+
+        it('get their metadata back when only that has changed, and are left alone when nothing has', async () => {
+            const { vault, env, bucket, read } = await twins();
+            const backup = await vault.backup(env);
+            await bucket.put('twins/b.csv', 'same', A);
+            expect((await vault.restore(env, backup.id)).objects?.files).toMatchObject({ restored: 1, skipped: 4 });
+            expect(await read('twins/b.csv')).toEqual(B);
+            expect((await vault.restore(env, backup.id)).objects?.files).toMatchObject({ restored: 0, skipped: 5 });
+        });
+
+        it('come back from a backup whose listing has the content type only', async () => {
+            const { vault, env, bucket, read } = await twins();
+            const backup = await vault.backup(env);
+            const listing = backup.objects!.files!.key;
+            const old = bucket.objects
+                .get(listing)!
+                .trim()
+                .split('\n')
+                .map((line) => {
+                    const { key, etag, size, uploaded, contentType } = JSON.parse(line);
+                    return JSON.stringify({ key, etag, size, uploaded, contentType });
+                });
+            bucket.objects.set(listing, `${old.join('\n')}\n`);
+            await bucket.delete(['twins/a.txt', 'twins/b.csv', 'twins/c']);
+
+            expect((await vault.restore(env, backup.id)).objects?.files).toMatchObject({ restored: 3, skipped: 2 });
+            expect(await read('twins/a.txt')).toEqual(A);
+            expect((await read('twins/b.csv')).httpMetadata?.contentType).toBe('text/csv');
+            expect((await read('twins/c')).httpMetadata?.contentType).toBeUndefined();
+        });
     });
 
     it('prunes the bytes no remaining backup names', async () => {

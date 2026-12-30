@@ -24,19 +24,29 @@ export interface RawDriver {
     batch?(statements: RawStatement[]): Promise<RawResult[]>;
 }
 
+/** What R2 keeps of a file's headers. */
+export interface HttpMetadata {
+    contentType?: string;
+    contentLanguage?: string;
+    contentDisposition?: string;
+    contentEncoding?: string;
+    cacheControl?: string;
+    cacheExpiry?: Date;
+}
+
 /** The slice of `R2Bucket` the vault uses, so tests can hand it a Map. */
 export interface BucketLike {
     put(
         key: string,
         value: string | ArrayBuffer | ReadableStream,
-        options?: { httpMetadata?: { contentType?: string }; customMetadata?: Record<string, string> },
+        options?: { httpMetadata?: HttpMetadata; customMetadata?: Record<string, string> },
     ): Promise<unknown>;
     get(key: string): Promise<{
         text(): Promise<string>;
         /** The bytes as a stream, which an R2 `put` takes as is: how an object is copied. */
         body?: ReadableStream;
         etag?: string;
-        httpMetadata?: { contentType?: string };
+        httpMetadata?: HttpMetadata;
         customMetadata?: Record<string, string>;
     } | null>;
     list(options?: {
@@ -52,7 +62,8 @@ export interface BucketLike {
             size: number;
             etag?: string;
             uploaded?: Date | string;
-            httpMetadata?: { contentType?: string };
+            httpMetadata?: HttpMetadata;
+            customMetadata?: Record<string, string>;
         }>;
         delimitedPrefixes: string[];
         truncated: boolean;
@@ -63,7 +74,7 @@ export interface BucketLike {
 
 /** What a backup says about the bucket's objects it snapshotted. */
 export interface BackupObjects {
-    /** Object key of the `objects.ndjson` listing (key, etag, size, uploaded, content type per line). */
+    /** Object key of the `objects.ndjson` listing (key, etag, size, uploaded, metadata per line). */
     key: string;
     count: number;
     bytes: number;
@@ -73,7 +84,7 @@ export interface BackupObjects {
 
 export interface RestoredObjects {
     restored: number;
-    /** Live objects whose etag already matched the snapshot. */
+    /** Live objects whose bytes and metadata already matched the snapshot. */
     skipped: number;
     /** Keys whose bytes were gone from the content store. */
     missing: string[];

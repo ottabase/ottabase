@@ -54,7 +54,8 @@ await vault.restore(env, id, { tables: ['posts'], truncate: false });
 - The first line empties each table and puts the backup's rows in, all in one transaction.
 - With `truncate: false`, rows are added, or replaced where the id exists, and nothing is deleted.
 - A column that the table no longer has is left out and reported. So is a table that is gone.
-- Files go back under their old names. A file that has not changed is skipped.
+- Files go back under their old names, each with its own content type, cache settings and custom metadata. A file that
+  has not changed is skipped.
 
 In the admin you type the backup's id to confirm.
 
@@ -164,7 +165,7 @@ Under `/api/vault`. All are for platform administrators, except `/export/me`.
 ```text
 vault/<appId>/<id>/manifest.json           what is in it, and the CREATE statements
 vault/<appId>/<id>/<table>.ndjson          one row on each line
-vault/<appId>/<id>/objects.<name>.ndjson   the files of one bucket
+vault/<appId>/<id>/objects.<name>.ndjson   the files of one bucket, each with its metadata
 vault/<appId>/_objects/<etag>              the contents of the files
 ```
 

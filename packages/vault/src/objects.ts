@@ -3,13 +3,15 @@
 // ============================================================
 // The uploads, media and files an app keeps in R2 are part of its state as much as its
 // rows. A snapshot lists every object of one source bucket under the chosen prefixes (key,
-// etag, size, when it was uploaded, its content type) into `objects.<source>.ndjson` beside
+// etag, size, when it was uploaded, its metadata) into `objects.<source>.ndjson` beside
 // the tables, and copies each object's bytes into the vault bucket's content store keyed by
-// etag, once: a second snapshot of an unchanged bucket copies nothing. Restore puts every listed object back under its key, skipping the
-// ones whose live etag already matches. Pruning deletes content no remaining snapshot names.
+// etag, once: a second snapshot of an unchanged bucket copies nothing. Files with the same
+// bytes share one stored object, so the metadata of each is the listing's, not the store's.
+// Restore puts every listed object back under its key, skipping the ones whose live etag and
+// metadata already match. Pruning deletes content no remaining snapshot names.
 // ============================================================
 
-import type { BackupObjects, BucketLike, RestoredObjects } from './types';
+import type { BackupObjects, BucketLike, HttpMetadata, RestoredObjects } from './types';
 
 export interface ObjectEntry {
     key: string;
@@ -17,6 +19,14 @@ export interface ObjectEntry {
     size: number;
     uploaded: string | null;
     contentType: string | null;
+    /**
+     * The file's own metadata. Not there in a listing from before it was kept: then only the content type above is
+     * known to be the file's. JSON has no dates, so `cacheExpiry` is an ISO string in the listing.
+     */
+    metadata?: {
+        http: Omit<HttpMetadata, 'cacheExpiry'> & { cacheExpiry?: string };
+        custom: Record<string, string>;
+    };
 }
 
 /** Where an etag's bytes live: `<prefix>/<appId>/_objects/<etag>`. */
@@ -25,21 +35,60 @@ export const contentKey = (store: string, etag: string): string => `${store}${et
 export async function* listAll(bucket: BucketLike, prefix: string) {
     let cursor: string | undefined;
     do {
-        const page = await bucket.list({ prefix, cursor, include: ['httpMetadata'] });
+        const page = await bucket.list({ prefix, cursor, include: ['httpMetadata', 'customMetadata'] });
         for (const object of page.objects) yield object;
         cursor = page.truncated ? page.cursor : undefined;
     } while (cursor);
 }
 
-/** Copy one object's bytes and metadata to another key, as R2 copies: a get streamed into a put. */
-async function copy(from: BucketLike, key: string, to: BucketLike, target: string): Promise<boolean> {
+interface Metadata {
+    httpMetadata?: HttpMetadata;
+    customMetadata?: Record<string, string>;
+}
+
+/** Copy one object to another key: a get streamed into a put. `metadata` says what the copy gets; default the same. */
+async function copy(
+    from: BucketLike,
+    key: string,
+    to: BucketLike,
+    target: string,
+    metadata: (stored: Metadata) => Metadata = (stored) => stored,
+): Promise<boolean> {
     const object = await from.get(key);
     if (!object || !object.body) return false;
+    const { httpMetadata, customMetadata } = metadata(object);
     await to.put(target, object.body, {
-        ...(object.httpMetadata ? { httpMetadata: object.httpMetadata } : {}),
-        ...(object.customMetadata ? { customMetadata: object.customMetadata } : {}),
+        ...(httpMetadata ? { httpMetadata } : {}),
+        ...(customMetadata ? { customMetadata } : {}),
     });
     return true;
+}
+
+/** The metadata a listed file goes back with. */
+function metadataOf(entry: ObjectEntry, stored: Metadata): Metadata {
+    if (entry.metadata) {
+        const { cacheExpiry, ...http } = entry.metadata.http;
+        return {
+            httpMetadata: { ...http, ...(cacheExpiry ? { cacheExpiry: new Date(cacheExpiry) } : {}) },
+            customMetadata: entry.metadata.custom,
+        };
+    }
+    // An older listing: the content type is the file's, the rest is the best there is
+    const { contentType: _stored, ...rest } = stored.httpMetadata ?? {};
+    return {
+        ...stored,
+        httpMetadata: { ...rest, ...(entry.contentType ? { contentType: entry.contentType } : {}) },
+    };
+}
+
+function sameMetadata(a: Metadata, b: Metadata): boolean {
+    const text = (fields: object = {}) =>
+        JSON.stringify(
+            Object.entries(fields)
+                .filter(([, value]) => value != null)
+                .sort(([x], [y]) => (x < y ? -1 : 1)),
+        );
+    return text(a.httpMetadata) === text(b.httpMetadata) && text(a.customMetadata) === text(b.customMetadata);
 }
 
 export interface SnapshotInput {
@@ -87,6 +136,10 @@ export async function snapshotObjects(input: SnapshotInput): Promise<BackupObjec
                 size: object.size,
                 uploaded: object.uploaded ? new Date(object.uploaded).toISOString() : null,
                 contentType: object.httpMetadata?.contentType ?? null,
+                metadata: {
+                    http: JSON.parse(JSON.stringify(object.httpMetadata ?? {})),
+                    custom: object.customMetadata ?? {},
+                },
             };
             lines.push(JSON.stringify(entry));
             bytes += object.size;
@@ -113,17 +166,19 @@ export interface RestoreInput {
     entries: ObjectEntry[];
 }
 
-/** Put every listed object back; one whose live etag already matches is left alone. */
+/** Put every listed object back with its own metadata; one whose live etag and metadata already match is left alone. */
 export async function restoreObjects(input: RestoreInput): Promise<RestoredObjects> {
     const result: RestoredObjects = { restored: 0, skipped: 0, missing: [] };
     for (const entry of input.entries) {
         const live = await input.source.get(entry.key);
-        if (live?.etag === entry.etag) {
+        if (live?.etag === entry.etag && (!entry.metadata || sameMetadata(live, metadataOf(entry, live)))) {
             result.skipped += 1;
             continue;
         }
-        if (await copy(input.vault, contentKey(input.store, entry.etag), input.source, entry.key)) result.restored += 1;
-        else result.missing.push(entry.key);
+        const from = contentKey(input.store, entry.etag);
+        if (await copy(input.vault, from, input.source, entry.key, (stored) => metadataOf(entry, stored))) {
+            result.restored += 1;
+        } else result.missing.push(entry.key);
     }
     return result;
 }
