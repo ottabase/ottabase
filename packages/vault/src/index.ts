@@ -25,6 +25,7 @@ export {
     type ExportScope,
     type ExportTable,
     type ExportTables,
+    type HttpMetadata,
     type ObjectsOptions,
     type RawDriver,
     type RawResult,
