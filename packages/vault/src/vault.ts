@@ -117,13 +117,15 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
         return JSON.parse(await object.text()) as BackupManifest;
     }
 
+    /** Every backup's folder, newest first, the unfinished ones too. The file store beside them is not one. */
     async function listIds(env: Env, bucket: BucketLike): Promise<string[]> {
         const base = appDir(env);
+        const store = objectStore(env);
         const ids: string[] = [];
         let cursor: string | undefined;
         do {
             const page = await bucket.list({ prefix: base, delimiter: '/', cursor });
-            for (const dir of page.delimitedPrefixes) ids.push(dir.slice(base.length, -1));
+            for (const dir of page.delimitedPrefixes) if (dir !== store) ids.push(dir.slice(base.length, -1));
             cursor = page.truncated ? page.cursor : undefined;
         } while (cursor);
         return ids.sort().reverse();
@@ -199,9 +201,10 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
 
         async list(env, limit = 20) {
             const bucket = bucketOf(env);
-            const ids = (await listIds(env, bucket)).slice(0, limit);
             const manifests: BackupManifest[] = [];
-            for (const id of ids) {
+            // An unfinished backup has no manifest and does not count, so read on until there are enough
+            for (const id of await listIds(env, bucket)) {
+                if (manifests.length >= limit) break;
                 const manifest = await readManifest(bucket, backupDir(env, id));
                 if (manifest) manifests.push(manifest);
             }
