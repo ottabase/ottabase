@@ -1,5 +1,5 @@
 import { byteLength, decodeRow, encodeRow, isInternalTable, isValidBackupId, ndjsonLines, quoteIdent } from './codec';
-import { collectGarbage, contentKey, parseEntries, restoreObjects, snapshotObjects } from './objects';
+import { contentKey, parseEntries, restoreObjects, snapshotObjects } from './objects';
 import {
     VaultError,
     type BackupManifest,
@@ -15,6 +15,12 @@ import {
 
 /** D1 binds at most 100 parameters per statement. */
 const MAX_PARAMS = 100;
+
+/**
+ * How long an unfinished backup counts as still running. A scheduled run may last 15 minutes and a request has no fixed
+ * end, so a day is far more than either needs; after it the backup is taken for dead and cleaned up.
+ */
+const UNFINISHED_MS = 24 * 3_600_000;
 
 /** `20261016T022300Z-3f9a`: sorts chronologically, safe in a URL and an object key. */
 export function defaultBackupId(at: Date): string {
@@ -117,6 +123,12 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
         return JSON.parse(await object.text()) as BackupManifest;
     }
 
+    /** When the backup in this folder began, by the note it leaves first. Null: the folder has no such note. */
+    async function startedAt(bucket: BucketLike, dir: string): Promise<number | null> {
+        const object = await bucket.get(`${dir}started.json`);
+        return object ? Date.parse((JSON.parse(await object.text()) as { startedAt: string }).startedAt) : null;
+    }
+
     /** Every backup's folder, newest first, the unfinished ones too. The file store beside them is not one. */
     async function listIds(env: Env, bucket: BucketLike): Promise<string[]> {
         const base = appDir(env);
@@ -155,6 +167,10 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
             const all = await tables(env);
             const chosen = only ? all.filter((table) => only.includes(table.name)) : all;
             const out: BackupTable[] = [];
+            // Written first, and before the file store is looked at: a prune that sees it deletes no stored file
+            await bucket.put(`${dir}started.json`, JSON.stringify({ startedAt: started.toISOString() }), {
+                httpMetadata: { contentType: 'application/json' },
+            });
             for (const table of chosen) {
                 const cols = await columns(driver, table.name);
                 // ponytail: a table's NDJSON is assembled in memory; move to an R2 multipart upload
@@ -299,31 +315,50 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
         },
 
         async prune(env, keepDays) {
-            const cutoff = now().getTime() - keepDays * 86_400_000;
-            const manifests = await api.list(env, Number.MAX_SAFE_INTEGER);
+            const bucket = bucketOf(env);
+            const store = objectStore(env);
+            const time = now().getTime();
+            const cutoff = time - keepDays * 86_400_000;
+            // Listed before the backups are read, so a file that a later one stores is never up for deletion
+            const stored = options.objects ? await keysUnder(bucket, store) : [];
+            const ids = await listIds(env, bucket);
+            const needed = new Set<string>();
             const removed: string[] = [];
-            // The newest backup is never pruned, whatever its age: an old copy beats no copy.
-            for (const manifest of manifests.slice(1)) {
-                if (Date.parse(manifest.createdAt) < cutoff) {
-                    await api.remove(env, manifest.id);
-                    removed.push(manifest.id);
+            let newest = true;
+            let running = false;
+            for (const id of ids) {
+                const dir = backupDir(env, id);
+                const manifest = await readManifest(bucket, dir);
+                if (!manifest) {
+                    const started = await startedAt(bucket, dir);
+                    // Without the note it may not be a backup at all: left alone
+                    if (started === null) continue;
+                    if (time - started >= UNFINISHED_MS) await api.remove(env, id);
+                    else running = true;
+                    continue;
                 }
-            }
-            // Object bytes are shared across snapshots: once a backup is gone, drop what no other names.
-            if (removed.length && options.objects) {
-                const bucket = bucketOf(env);
-                const store = objectStore(env);
-                const referenced = new Set<string>();
-                for (const manifest of manifests) {
-                    if (removed.includes(manifest.id) || !manifest.objects) continue;
-                    for (const snapshot of Object.values(manifest.objects)) {
+                // The newest backup is never pruned, whatever its age: an old copy beats no copy.
+                if (!newest && Date.parse(manifest.createdAt) < cutoff) {
+                    await api.remove(env, id);
+                    removed.push(id);
+                } else if (stored.length && !running) {
+                    for (const snapshot of Object.values(manifest.objects ?? {})) {
                         const listing = await bucket.get(snapshot.key);
                         if (!listing) continue;
                         for (const entry of parseEntries(await listing.text()))
-                            referenced.add(contentKey(store, entry.etag));
+                            needed.add(contentKey(store, entry.etag));
                     }
                 }
-                await collectGarbage(bucket, store, referenced);
+                newest = false;
+            }
+            // File bytes are shared across backups: drop what none names. A backup still running has not said yet what
+            // it needs, and that may be an old file, so then they all stay until the next prune.
+            const unused = running ? [] : stored.filter((key) => !needed.has(key));
+            const known = new Set(ids);
+            for (let i = 0; i < unused.length; i += 1000) {
+                // One may have started since
+                if ((await listIds(env, bucket)).some((id) => !known.has(id))) break;
+                await bucket.delete(unused.slice(i, i + 1000));
             }
             return removed;
         },

@@ -227,7 +227,9 @@ export interface Vault<Env> {
     remove(env: Env, id: string): Promise<boolean>;
     /**
      * Delete backups older than `keepDays`, always keeping the newest one, then drop the object
-     * bytes no remaining backup names. Returns the ids removed.
+     * bytes no remaining backup names. While another backup is being written no object bytes are
+     * dropped. One that began a day ago and never finished is deleted too. Returns the ids of the
+     * finished backups removed.
      */
     prune(env: Env, keepDays: number): Promise<string[]>;
     /**

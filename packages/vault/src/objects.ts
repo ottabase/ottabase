@@ -182,13 +182,3 @@ export async function restoreObjects(input: RestoreInput): Promise<RestoredObjec
     }
     return result;
 }
-
-/** Delete content no listed snapshot names. Returns how many objects went. */
-export async function collectGarbage(vault: BucketLike, store: string, referenced: Set<string>): Promise<number> {
-    const victims: string[] = [];
-    for await (const object of listAll(vault, store)) {
-        if (!referenced.has(object.key)) victims.push(object.key);
-    }
-    for (let i = 0; i < victims.length; i += 1000) await vault.delete(victims.slice(i, i + 1000));
-    return victims.length;
-}
