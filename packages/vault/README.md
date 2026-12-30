@@ -163,13 +163,16 @@ Under `/api/vault`. All are for platform administrators, except `/export/me`.
 ### In the bucket
 
 ```text
+vault/<appId>/<id>/started.json            when it began
 vault/<appId>/<id>/manifest.json           what is in it, and the CREATE statements
 vault/<appId>/<id>/<table>.ndjson          one row on each line
 vault/<appId>/<id>/objects.<name>.ndjson   the files of one bucket, each with its metadata
 vault/<appId>/_objects/<etag>              the contents of the files
 ```
 
-The manifest is written last. A backup that stopped half way has none, and does not appear in the list.
+The manifest is written last. A backup that stopped half way has none, and does not appear in the list. The first
+nightly run that is a day or more later deletes what it left. While a backup is being written, no stored file is
+deleted.
 
 ## Limits
 

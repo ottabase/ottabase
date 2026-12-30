@@ -507,6 +507,126 @@ describe('object snapshots', () => {
     });
 });
 
+describe('pruning around a backup that has no manifest yet', () => {
+    const HOUR = 3_600_000;
+    const DAY = 24 * HOUR;
+    function setup() {
+        const bucket = memoryBucket();
+        bucket.objects.set('uploads/a.txt', 'alpha');
+        let clock = Date.now();
+        const vault = createVault<Env>({
+            driver: (env) => sqliteDriver(env.db),
+            bucket: (env) => env.bucket,
+            appId: () => 'app',
+            now: () => new Date(clock++),
+            id: (at) => at.toISOString().replace(/[-:.]/g, ''),
+            objects: {},
+        });
+        const env = { bucket, db: seed() } as Env;
+        /** Run `act` when the next backup writes the file that `file` ends. */
+        const during = (file: string, act: () => Promise<unknown>) => {
+            const put = bucket.put;
+            bucket.put = async (key, value, options) => {
+                if (key.endsWith(file)) {
+                    bucket.put = put;
+                    await act();
+                }
+                return put(key, value, options);
+            };
+        };
+        const stored = () =>
+            [...bucket.objects]
+                .filter(([key]) => key.startsWith('vault/app/_objects/'))
+                .map(([, value]) => value)
+                .sort();
+        return { vault, env, bucket, during, stored, later: (ms: number) => (clock += ms) };
+    }
+
+    it('keeps the files that backup has just stored', async () => {
+        const { vault, env, bucket, during, later } = setup();
+        const old = await vault.backup(env);
+        await vault.backup(env);
+        later(40 * DAY);
+        bucket.objects.set('uploads/new.txt', 'new');
+        let removed: string[] = [];
+        during('manifest.json', async () => (removed = await vault.prune(env, 30)));
+        const running = await vault.backup(env);
+        expect(removed).toEqual([old.id]);
+
+        bucket.objects.delete('uploads/new.txt');
+        expect((await vault.restore(env, running.id)).objects?.files).toMatchObject({ restored: 1, missing: [] });
+        expect(bucket.objects.get('uploads/new.txt')).toBe('new');
+    });
+
+    it('keeps an older stored file that only the running backup still needs', async () => {
+        const { vault, env, bucket, during, later } = setup();
+        bucket.objects.set('uploads/back.txt', 'back again');
+        const old = await vault.backup(env);
+        bucket.objects.delete('uploads/back.txt');
+        await vault.backup(env); // does not name it
+        later(40 * DAY);
+        bucket.objects.set('uploads/back.txt', 'back again');
+        during('manifest.json', () => vault.prune(env, 30));
+        const running = await vault.backup(env);
+        expect(running.objects?.files?.copied).toBe(0);
+        expect(await vault.manifest(env, old.id)).toBeNull();
+
+        bucket.objects.delete('uploads/back.txt');
+        expect((await vault.restore(env, running.id)).objects?.files).toMatchObject({ restored: 1, missing: [] });
+    });
+
+    it('stops when a backup starts while it is choosing what to delete', async () => {
+        const { vault, env, bucket, stored } = setup();
+        const gone = await vault.backup(env);
+        bucket.objects.set('uploads/a.txt', 'alpha 2');
+        await vault.backup(env);
+        await vault.remove(env, gone.id);
+        const list = bucket.list;
+        let folders = 0;
+        bucket.list = async (options) => {
+            // Between its first look at the folders and the one before it deletes
+            if (options?.delimiter && ++folders === 2) {
+                await bucket.put('vault/app/99990101/started.json', JSON.stringify({ startedAt: new Date() }));
+            }
+            return list(options);
+        };
+        await vault.prune(env, 30);
+        expect(folders).toBe(2);
+        expect(stored()).toEqual(['alpha', 'alpha 2']);
+    });
+
+    it('cleans up after a backup that died, a day later', async () => {
+        const { vault, env, bucket, during, stored, later } = setup();
+        const good = await vault.backup(env);
+        bucket.objects.set('uploads/big.txt', 'never listed');
+        during('manifest.json', () => Promise.reject(new Error('the Worker was stopped')));
+        await expect(vault.backup(env)).rejects.toThrow('the Worker was stopped');
+        bucket.objects.delete('uploads/big.txt');
+        const folders = async () =>
+            (await bucket.list({ prefix: 'vault/app/', delimiter: '/' })).delimitedPrefixes.map((dir) => dir.slice(10));
+
+        later(23 * HOUR);
+        expect(await vault.prune(env, 30)).toEqual([]);
+        expect(await folders()).toHaveLength(3);
+        expect(stored()).toEqual(['alpha', 'never listed']);
+
+        later(2 * HOUR);
+        expect(await vault.prune(env, 30)).toEqual([]);
+        expect(await folders()).toEqual([`${good.id}/`, '_objects/']);
+        expect(stored()).toEqual(['alpha']);
+    });
+
+    it('leaves a folder alone that is not a backup', async () => {
+        const { vault, env, bucket, later } = setup();
+        await vault.backup(env);
+        bucket.objects.set('vault/app/notes/readme.txt', 'mine');
+        later(40 * DAY);
+        await vault.backup(env);
+        await vault.prune(env, 30);
+        expect(bucket.objects.get('vault/app/notes/readme.txt')).toBe('mine');
+    });
+});
+
 describe('the list of backups', () => {
     it('gives the newest finished ones, whatever other folders there are, and reads no more than it must', async () => {
         const bucket = memoryBucket();
