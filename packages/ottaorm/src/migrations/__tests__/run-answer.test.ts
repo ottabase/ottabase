@@ -54,8 +54,17 @@ describe('a column the code no longer has', () => {
         expect((await init()({ schema: { notes } })).details.errors[0]).not.toMatch(/refuses/);
     });
 
-    it('is no failure when it must have a value and has a default', async () => {
-        const run = database("CREATE TABLE notes (id TEXT PRIMARY KEY, name TEXT, extra TEXT NOT NULL DEFAULT '')");
+    it.each(['DEFAULT NULL', 'default (null)'])('counts %s as no default', async (none) => {
+        const run = database(`CREATE TABLE notes (id TEXT PRIMARY KEY, name TEXT, extra TEXT NOT NULL ${none})`);
+        const { success, details } = await run({ schema: { notes } });
+        expect(success).toBe(false);
+        expect(details.columnsRefusing).toEqual(['notes.extra']);
+    });
+
+    it.each(["''", "'null'"])('is no failure when it must have a value and has a default: %s', async (value) => {
+        const run = database(
+            `CREATE TABLE notes (id TEXT PRIMARY KEY, name TEXT, extra TEXT NOT NULL DEFAULT ${value})`,
+        );
         const { success, details } = await run({ schema: { notes } });
         expect(success).toBe(true);
         expect(details.columnsRefusing).toEqual([]);
