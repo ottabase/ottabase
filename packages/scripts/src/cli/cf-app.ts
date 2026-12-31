@@ -169,11 +169,27 @@ export function declaredResources(cfg: any, envName?: string): CfResource[] {
                 : `-${String(binding)
                       .toLowerCase()
                       .replace(/[^a-z0-9]+/g, '-')}`;
+        const givenName = (entry: Binding): string | undefined =>
+            kind === 'd1' ? entry.database_name : kind === 'r2' ? entry.bucket_name : entry.queue;
+        const nameIn = (target: string, entry: Binding): string => {
+            const made = `${target}-${kind === 'd1' ? 'db' : kind === 'r2' ? 'bucket' : kind}${suffix(entry)}`;
+            return (kind !== 'kv' && givenName(entry)) || made;
+        };
+        /**
+         * The name of a copy in `env.preview`. One that gives no name gets that of the binding it copies with
+         * `-preview`, never the same name: previews would then write to production's data.
+         */
+        const previewNameOf = (entry: Binding): string => {
+            if (kind === 'kv') return `${worker}-kv${suffix(entry)}_preview`;
+            const copied = isProduction ? own : production.length > 0 ? production : topLevel;
+            return givenName(entry) || `${nameIn(worker, sameBinding(copied, entry.binding) ?? entry)}-preview`;
+        };
+        /** A made-up name says which env it is for: without that, `--env=staging` would find production's data. */
         const nameOf = (entry: Binding): string => {
-            if (kind === 'd1') return entry.database_name || `${worker}-db${suffix(entry)}`;
-            if (kind === 'kv') return `${worker}${isProduction ? '' : `-${envName}`}-kv${suffix(entry)}`;
-            if (kind === 'r2') return entry.bucket_name || `${worker}-bucket${suffix(entry)}`;
-            return entry.queue || `${worker}-queue${suffix(entry)}`;
+            if (isProduction) return nameIn(worker, entry);
+            return envName === 'preview' && kind !== 'kv'
+                ? previewNameOf(entry)
+                : nameIn(`${worker}-${envName}`, entry);
         };
 
         if (kind === 'r2' || kind === 'queue') {
@@ -185,7 +201,7 @@ export function declaredResources(cfg: any, envName?: string): CfResource[] {
                 }
             }
             for (const entry of previews)
-                add({ kind, binding: entry.binding ?? '', name: nameOf(entry), preview: true });
+                add({ kind, binding: entry.binding ?? '', name: previewNameOf(entry), preview: true });
             continue;
         }
 
@@ -211,11 +227,10 @@ export function declaredResources(cfg: any, envName?: string): CfResource[] {
         if (!isProduction) continue;
         for (const entry of previews) {
             if (isRealId(entry[keys.id])) continue;
-            const name = kind === 'kv' ? `${nameOf(entry)}_preview` : nameOf(entry);
             add({
                 kind,
                 binding: entry.binding,
-                name,
+                name: previewNameOf(entry),
                 preview: true,
                 idName: entry[keys.id] || fillName(entry, 1),
                 ...extra(entry),
