@@ -4,7 +4,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { parseJsonc } from '../cli/cf-app';
+import { declaredResources, parseJsonc } from '../cli/cf-app';
 
 const execSync = vi.hoisted(() => vi.fn());
 vi.mock('child_process', async (original) => ({ ...(await original<typeof import('child_process')>()), execSync }));
@@ -145,6 +145,55 @@ describe('cf:setup --force', () => {
             'r2 bucket create files-try',
         ]);
         expect(Object.keys(ids).sort()).toEqual(['SHOP_DB_ID', 'SHOP_KV_ID', 'SHOP_KV_PREVIEW_ID']);
+    });
+
+    it('never gives a preview copy without a name the name of what it copies', async () => {
+        const root = appRoot({
+            name: 'shop',
+            env: {
+                production: {
+                    d1_databases: [d1('orders', 'DB_ID')],
+                    r2_buckets: [{ binding: 'FILES', bucket_name: 'files' }],
+                },
+                preview: {
+                    d1_databases: [{ binding: 'DB', database_id: 'DB_PREVIEW_ID' }],
+                    r2_buckets: [{ binding: 'FILES' }],
+                },
+            },
+        });
+        const ids = await setUp(root, 'shop', '--env=production');
+        expect(created).toEqual([
+            'd1 create orders',
+            'r2 bucket create files',
+            'd1 create orders-preview',
+            'r2 bucket create files-preview',
+        ]);
+        expect(ids.DB_PREVIEW_ID).not.toBe(ids.DB_ID);
+    });
+
+    it('never gives an env without names the names of production', async () => {
+        const unnamed = (id: string) => ({
+            d1_databases: [{ binding: 'DB', database_id: id }],
+            r2_buckets: [{ binding: 'FILES' }],
+            queues: { producers: [{ binding: 'JOBS' }] },
+        });
+        const config = {
+            name: 'shop',
+            env: {
+                production: { ...unnamed('DB_ID'), d1_databases: [d1('orders', 'DB_ID')] },
+                preview: unnamed('DB_PREVIEW_ID'),
+                staging: unnamed('DB_STAGING_ID'),
+            },
+        };
+        const names = (env: string, preview: boolean) =>
+            declaredResources(config, env)
+                .filter((resource) => resource.preview === preview)
+                .map(({ name }) => name);
+        const previews = ['orders-preview', 'shop-bucket-preview', 'shop-queue-preview'];
+        expect(names('production', false)).toEqual(['orders', 'shop-bucket', 'shop-queue']);
+        expect(names('production', true)).toEqual(previews);
+        expect(names('preview', false)).toEqual(previews);
+        expect(names('staging', false)).toEqual(['shop-staging-db', 'shop-staging-bucket', 'shop-staging-queue']);
     });
 
     it('leaves alone what has a real id, and creates no preview copy for one id used twice', async () => {

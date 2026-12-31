@@ -51,7 +51,9 @@ the file. `pnpm otta deploy` runs it for you and fills them in; see
 | `--given=A,B`  | Skips the databases and namespaces whose ids have these names |
 
 A preview copy is created only where the file declares one: a binding in `env.preview`, or a `preview_database_id`,
-`preview_id` or `preview_bucket_name` on a binding. Only production has them, so `--env=staging` creates none.
+`preview_id` or `preview_bucket_name` on a binding. Only production has them, so `--env=staging` creates none. A copy in
+`env.preview` without a name gets the name of the binding it copies, with `-preview`. In any other env, what has no name
+gets one with the env in it (`<worker>-staging-db`), so it is never production's.
 
 The ids go by the placeholders in `wrangler.jsonc`, such as `D1_DATABASE_ID` and `KV_PREVIEW_NAMESPACE_ID`, which is
 what CI expects. A binding whose id is already in the file is left alone. A second database or namespace is left alone
