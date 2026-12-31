@@ -290,9 +290,12 @@ async function mustBeFilled(driver: DbDriver, tableName: string, columns: string
     const keys = rows.filter(({ pk }) => pk);
     const numbered = keys.length === 1 && /^integer$/i.test(keys[0].type ?? '') ? keys[0].name : undefined;
     return rows.flatMap(({ name, notnull, dflt_value }) =>
-        notnull && dflt_value == null && name !== numbered && columns.includes(name) ? [name] : [],
+        notnull && isNoDefault(dflt_value) && name !== numbered && columns.includes(name) ? [name] : [],
     );
 }
+
+/** `DEFAULT NULL` is no default for a column that may not be empty. SQLite gives it back as it was written. */
+const isNoDefault = (value?: string | null) => value == null || /^[\s(]*null[\s)]*$/i.test(value);
 
 async function ensureMigrationTable(driver: DbDriver): Promise<void> {
     await driver.executeRaw(`
