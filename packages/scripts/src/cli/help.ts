@@ -115,7 +115,7 @@ const COMMAND_REGISTRY: CommandDoc[] = [
     {
         name: 'cf:setup',
         group: 'Cloudflare',
-        desc: 'Create D1, KV, R2 and Queue resources in your account',
+        desc: 'Create the D1, KV, R2 and Queue resources the app declares',
         risk: 'remote',
     },
     { name: 'cf:validate', group: 'Cloudflare', desc: 'Verify wrangler.jsonc resources exist (read-only)' },

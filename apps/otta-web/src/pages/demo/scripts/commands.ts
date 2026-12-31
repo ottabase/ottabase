@@ -50,7 +50,7 @@ export const COMMAND_GROUPS: { title: string; note?: string; commands: Command[]
                 usage: 'pnpm cf:setup',
                 what: 'Create the database, buckets and queues',
                 touches: 'cloudflare',
-                more: 'Asks about each D1 database, KV namespace, R2 bucket and queue, then prints the IDs to keep as GitHub secrets. It does not change wrangler.jsonc.',
+                more: 'Asks which of the D1 databases, KV namespaces, R2 buckets and queues in wrangler.jsonc to create, then prints the IDs to keep as GitHub secrets. It does not change wrangler.jsonc.',
             },
             {
                 name: 'cf:validate',

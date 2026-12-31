@@ -203,6 +203,19 @@ describe('deployApp', () => {
         });
     });
 
+    it('tells cf:setup which ids it was given, so that nothing is created in their place (#288)', async () => {
+        const calls: string[][] = [];
+        await deployApp(
+            fixture(),
+            'shop',
+            { set: ['D1_DATABASE_ID=mine', 'EMPTY='], skipPackages: true, skipBuild: true },
+            fakeExec(calls),
+            fakeFetch([]),
+        );
+        const setup = calls.map((call) => call.join(' ')).find((call) => call.includes('cf:setup'));
+        expect(setup).toMatch(/ --env=production --given=D1_DATABASE_ID"?$/);
+    });
+
     it('keeps the secrets that exist, skips the bootstrap it cannot do, and honours --url', async () => {
         const root = fixture();
         const calls: string[][] = [];

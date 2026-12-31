@@ -34,22 +34,28 @@ If none of these is set and there is more than one app, the command stops and li
 
 ```bash
 pnpm cf:login       # sign in with Wrangler
-pnpm cf:setup       # choose what to create: D1, KV, R2 and the queue
+pnpm cf:setup       # choose what to create of what wrangler.jsonc declares
 pnpm cf:validate    # check that everything in wrangler.jsonc exists
 ```
 
-`cf:setup` takes the names from the app's `wrangler.jsonc`, creates what is missing, and prints the ids. It does not
-change the file. `pnpm otta deploy` runs it for you and fills them in; see
+`cf:setup` creates the D1 databases, KV namespaces, R2 buckets and queues that the app's `wrangler.jsonc` declares and
+your account does not have yet, and prints the ids. What the file does not declare is not created. It does not change
+the file. `pnpm otta deploy` runs it for you and fills them in; see
 [deploying straight to Cloudflare](../cli/README.md#deploying-straight-to-cloudflare).
 
-| Option         | Does                                                   |
-| -------------- | ------------------------------------------------------ |
-| `--force`      | Creates all of them without asking                     |
-| `--env=<name>` | Uses the names in that `env` block of `wrangler.jsonc` |
-| `--json`       | Asks nothing, and prints the ids as JSON at the end    |
+| Option         | Does                                                          |
+| -------------- | ------------------------------------------------------------- |
+| `--force`      | Creates everything the file declares, without asking          |
+| `--env=<name>` | Goes by that `env` block of `wrangler.jsonc` alone            |
+| `--json`       | Asks nothing, and prints the ids as JSON at the end           |
+| `--given=A,B`  | Skips the databases and namespaces whose ids have these names |
 
-The ids go by the names `D1_DATABASE_ID`, `D1_PREVIEW_DATABASE_ID`, `KV_NAMESPACE_ID` and `KV_PREVIEW_NAMESPACE_ID`,
-which is what CI expects.
+A preview copy is created only where the file declares one: a binding in `env.preview`, or a `preview_database_id`,
+`preview_id` or `preview_bucket_name` on a binding. Only production has them, so `--env=staging` creates none.
+
+The ids go by the placeholders in `wrangler.jsonc`, such as `D1_DATABASE_ID` and `KV_PREVIEW_NAMESPACE_ID`, which is
+what CI expects. A binding whose id is already in the file is left alone. A second database or namespace is left alone
+too when a variable with the name of its placeholder is set.
 
 ## Fill in local secrets
 
@@ -104,4 +110,4 @@ Put it in `scripts` in the root `package.json`, and a line about it in `COMMAND_
 
 ## Limits
 
-- `cf:validate` looks whether things exist, not whether they are set up well.
+- `cf:validate` looks whether the declared things exist, not whether they are set up well.

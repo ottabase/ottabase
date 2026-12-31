@@ -1,6 +1,6 @@
 import checkbox from '@inquirer/checkbox';
 import { execSync } from 'child_process';
-import { escapeRegExp, resolveCfApp, type CfResourceNames } from './cf-app';
+import { escapeRegExp, resolveCfApp, type CfResource, type CfResourceKind } from './cf-app';
 
 const GREEN = '\x1b[32m';
 const YELLOW = '\x1b[33m';
@@ -8,9 +8,12 @@ const RED = '\x1b[31m';
 const BOLD = '\x1b[1m';
 const NC = '\x1b[0m';
 
-/** Resource types that can be created. */
-const RESOURCE_IDS = ['d1', 'kv', 'r2', 'queue'] as const;
-type ResourceId = (typeof RESOURCE_IDS)[number];
+const KIND_LABELS: Record<CfResourceKind, string> = {
+    d1: 'D1 Database',
+    kv: 'KV namespace',
+    r2: 'R2 Bucket',
+    queue: 'Queue',
+};
 
 /** `--json`: the ids go to stdout as one JSON object at the end; everything else goes to stderr. */
 const jsonMode = process.argv.includes('--json');
@@ -68,30 +71,24 @@ function isInteractive(): boolean {
     return process.stdin.isTTY === true;
 }
 
-async function selectResources(force: boolean, res: CfResourceNames): Promise<ResourceId[]> {
+/** The declared resources to create: all of them, or the kinds ticked in the list. */
+async function selectResources(force: boolean, declared: CfResource[]): Promise<CfResource[]> {
+    if (declared.length === 0) {
+        log('Nothing to create: wrangler.jsonc declares no D1, KV, R2 or Queue here, or their ids are given.', YELLOW);
+        return [];
+    }
     if (force || !isInteractive()) {
-        log('Force/non-interactive mode: selecting all resources.', YELLOW);
-        return [...RESOURCE_IDS];
+        log('Force/non-interactive mode: selecting everything wrangler.jsonc declares.', YELLOW);
+        return declared;
     }
 
-    const choices = [
-        { name: `D1 Database (${res.d1.name} + ${res.d1.previewName})`, value: 'd1' as ResourceId, checked: true },
-        {
-            name: `KV namespaces (${res.kv.title} + ${res.kv.previewTitle}; binding stays ${res.kv.binding})`,
-            value: 'kv' as ResourceId,
-            checked: true,
-        },
-        {
-            name: `R2 Buckets (${res.r2.map((bucket) => `${bucket.name} + ${bucket.previewName}`).join(', ')})`,
-            value: 'r2' as ResourceId,
-            checked: true,
-        },
-        { name: `Queue (${res.queue.name} + ${res.queue.previewName})`, value: 'queue' as ResourceId, checked: true },
-    ];
-
+    const kinds = [...new Set(declared.map(({ kind }) => kind))];
     const selected = await checkbox({
         message: 'Select resources to create (↑↓ move, space toggle, enter confirm)',
-        choices,
+        choices: kinds.map((kind) => {
+            const names = declared.filter((resource) => resource.kind === kind).map(({ name }) => name);
+            return { name: `${KIND_LABELS[kind]} (${names.join(', ')})`, value: kind, checked: true };
+        }),
         required: true,
         theme: {
             icon: {
@@ -102,27 +99,88 @@ async function selectResources(force: boolean, res: CfResourceNames): Promise<Re
         },
     });
 
-    if (selected.length === 0) {
-        log('No resources selected. Aborted.', YELLOW);
-        process.exit(0);
+    return declared.filter(({ kind }) => selected.includes(kind));
+}
+
+/** Finds the resource in the account, or creates it. Gives its id, for the kinds that have one. */
+function ensureResource(wranglerCmd: string, { kind, name }: CfResource): { id?: string; existed: boolean } {
+    const wrangler = (args: string, ignoreError = false) => runCommand(`${wranglerCmd} ${args}`, ignoreError);
+
+    if (kind === 'd1') {
+        // Wrangler v4+: d1 create/info --json removed, use d1 list --json or parse create output
+        const list = wrangler('d1 list --json', true);
+        const existing = list
+            ? extractJson<{ uuid: string; name: string }[]>(list).find((db) => db.name === name)
+            : undefined;
+        if (existing) return { id: existing.uuid, existed: true };
+        return { id: parseD1CreateOutput(wrangler(`d1 create ${name}`)), existed: false };
     }
 
-    return selected as ResourceId[];
+    if (kind === 'kv') {
+        // Wrangler v4+: kv namespace list/create --json removed, parse text output
+        const find = () => {
+            const list = wrangler('kv namespace list', true);
+            return list
+                ? extractJson<{ id: string; title: string }[]>(list).find((ns) => ns.title === name)
+                : undefined;
+        };
+        const existing = find();
+        if (existing) return { id: existing.id, existed: true };
+        // With --preview Wrangler puts `_preview` behind the title itself
+        const title = name.replace(/_preview$/, '');
+        try {
+            const output = wrangler(`kv namespace create ${title}${title === name ? '' : ' --preview'}`);
+            return { id: parseKvCreateOutput(output), existed: false };
+        } catch (error) {
+            // Create failed (e.g. already exists) - re-fetch list
+            const found = find();
+            if (found) return { id: found.id, existed: true };
+            throw error;
+        }
+    }
+
+    if (kind === 'r2') {
+        // The name to its end, so that "files" is not found in "files-preview"
+        const exists = new RegExp(`name:\\s*${escapeRegExp(name)}(?![a-z0-9-])`);
+        if (exists.test(wrangler('r2 bucket list', true))) return { existed: true };
+        wrangler(`r2 bucket create ${name}`);
+        return { existed: false };
+    }
+
+    const exists = new RegExp(`[|\\u2502]\\s*${escapeRegExp(name)}\\s*[|\\u2502]`);
+    if (exists.test(wrangler('queues list', true))) return { existed: true };
+    try {
+        wrangler(`queues create ${name}`);
+        return { existed: false };
+    } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes('already taken') || message.includes('11009')) return { existed: true };
+        throw error;
+    }
+}
+
+/**
+ * The declared resources whose id this run has to find. `--given=A,B` names the ids `otta deploy` was handed. For a
+ * database or namespace after the first, a value in the environment counts too: the app has its own then, and one made
+ * here would take its place.
+ */
+function stillWanted(declared: CfResource[], given: string[]): CfResource[] {
+    return declared.filter(
+        ({ idName, extra }) => !idName || !(given.includes(idName) || (extra && process.env[idName])),
+    );
 }
 
 async function main() {
     const force = process.argv.includes('--force') || jsonMode;
     const envFlag = process.argv.find((arg) => arg.startsWith('--env='))?.slice('--env='.length);
-    // Preview resources back `wrangler dev --remote` and PR previews of production; a named env
-    // other than production has its own block and needs none.
-    const withPreview = !envFlag || envFlag === 'production';
+    const given = process.argv.find((arg) => arg.startsWith('--given='))?.slice('--given='.length);
 
     log('', NC);
     log(`${BOLD}cf:setup - Cloudflare Resource Creation${NC}`);
     log('', NC);
 
     // Resolve the app + its resource names from wrangler.jsonc (single source of truth).
-    const { appName, packageName, wranglerCmd, resources: res } = resolveCfApp({ env: envFlag });
+    const { appName, packageName, wranglerCmd, resources: declared } = resolveCfApp({ env: envFlag });
     log(`App: ${appName} (${packageName})${envFlag ? `, env ${envFlag}` : ''}`, NC);
     log('', NC);
 
@@ -143,218 +201,24 @@ async function main() {
     log(`Authenticated as: ${whoamiResult.split('\n')[0]}`, GREEN);
     log('', NC);
 
-    // Interactive resource selection
-    const resources = await selectResources(force, res);
-    log('', NC);
-    log(`Creating: ${resources.join(', ')}`, YELLOW);
+    const resources = await selectResources(force, stillWanted(declared, given?.split(',') ?? []));
     log('', NC);
 
-    let d1Id = '';
-    let d1PreviewId = '';
-    let kvId = '';
-    let kvPreviewId = '';
-
-    // 1. D1 Database (Wrangler v4+: d1 create/info --json removed, use d1 list --json or parse create output)
-    if (resources.includes('d1')) {
-        log(`Setting up D1 Database '${res.d1.name}'...`, YELLOW);
+    /** The ids by the names wrangler.jsonc has for them, those of production and those of the preview copies. */
+    const ids: Record<'production' | 'preview', Record<string, string>> = { production: {}, preview: {} };
+    for (const resource of resources) {
+        const label = `${KIND_LABELS[resource.kind]}${resource.preview ? ' (preview copy)' : ''} '${resource.name}'`;
+        log(`Setting up ${label}${resource.binding ? ` for ${resource.binding}` : ''}...`, YELLOW);
         try {
-            const d1ListOutput = runCommand(`${wranglerCmd} d1 list --json`, true);
-            const existing = d1ListOutput
-                ? extractJson<{ uuid: string; name: string }[]>(d1ListOutput).find((db) => db.name === res.d1.name)
-                : null;
-            if (existing) {
-                d1Id = existing.uuid;
-                log(`Database already exists. ID: ${d1Id}`, GREEN);
-            } else {
-                const createOutput = runCommand(`${wranglerCmd} d1 create ${res.d1.name}`);
-                d1Id = parseD1CreateOutput(createOutput);
-                log(`Created D1 Database. ID: ${d1Id}`, GREEN);
-            }
+            const { id, existed } = ensureResource(wranglerCmd, resource);
+            log(`${existed ? 'Already exists.' : 'Created.'}${id ? ` ID: ${id}` : ''}`, GREEN);
+            if (id && resource.idName) ids[resource.preview ? 'preview' : 'production'][resource.idName] = id;
         } catch (e) {
-            log(`Error setting up D1 Database: ${e instanceof Error ? e.message : String(e)}`, RED);
-        }
-
-        // D1 Preview Database (isolated DB for `wrangler dev --remote` / PR preview deployments)
-        if (withPreview) {
-            log(`Setting up D1 Preview Database '${res.d1.previewName}'...`, YELLOW);
-            try {
-                const d1ListOutput = runCommand(`${wranglerCmd} d1 list --json`, true);
-                const existing = d1ListOutput
-                    ? extractJson<{ uuid: string; name: string }[]>(d1ListOutput).find(
-                          (db) => db.name === res.d1.previewName,
-                      )
-                    : null;
-                if (existing) {
-                    d1PreviewId = existing.uuid;
-                    log(`Preview Database already exists. ID: ${d1PreviewId}`, GREEN);
-                } else {
-                    const createOutput = runCommand(`${wranglerCmd} d1 create ${res.d1.previewName}`);
-                    d1PreviewId = parseD1CreateOutput(createOutput);
-                    log(`Created D1 Preview Database. ID: ${d1PreviewId}`, GREEN);
-                }
-            } catch (e) {
-                log(`Error setting up D1 Preview Database: ${e instanceof Error ? e.message : String(e)}`, RED);
-            }
+            log(`Error setting up ${label}: ${e instanceof Error ? e.message : String(e)}`, RED);
         }
     }
 
-    // 2. KV Namespaces (Wrangler v4+: kv namespace list/create --json removed, parse text output)
-    const getKvList = () => {
-        const out = runCommand(`${wranglerCmd} kv namespace list`, true);
-        return out ? extractJson<{ id: string; title: string }[]>(out) : [];
-    };
-
-    if (resources.includes('kv')) {
-        log(`Setting up KV namespace '${res.kv.title}' (binding ${res.kv.binding})...`, YELLOW);
-        try {
-            let kvList = getKvList();
-            let existingKv = kvList.find((ns) => ns.title === res.kv.title);
-            if (existingKv) {
-                kvId = existingKv.id;
-                log(`KV namespace already exists. ID: ${kvId}`, GREEN);
-            } else {
-                let createErr: unknown;
-                try {
-                    const createOutput = runCommand(`${wranglerCmd} kv namespace create ${res.kv.title}`);
-                    kvId = parseKvCreateOutput(createOutput);
-                    log(`Created KV namespace. ID: ${kvId}`, GREEN);
-                } catch (e) {
-                    createErr = e;
-                    // Create failed (e.g. already exists) - re-fetch list
-                    kvList = getKvList();
-                    existingKv = kvList.find((ns) => ns.title === res.kv.title);
-                    if (existingKv) {
-                        kvId = existingKv.id;
-                        log(`KV namespace already exists. ID: ${kvId}`, GREEN);
-                    } else throw createErr;
-                }
-            }
-        } catch (e) {
-            log(`Error setting up KV namespace: ${e instanceof Error ? e.message : String(e)}`, RED);
-        }
-
-        if (withPreview) {
-            log(`Setting up KV preview namespace '${res.kv.previewTitle}'...`, YELLOW);
-            try {
-                let kvList = getKvList();
-                let existingKvPreview = kvList.find((ns) => ns.title === res.kv.previewTitle);
-                if (existingKvPreview) {
-                    kvPreviewId = existingKvPreview.id;
-                    log(`KV preview namespace already exists. ID: ${kvPreviewId}`, GREEN);
-                } else {
-                    let createErr: unknown;
-                    try {
-                        const createOutput = runCommand(`${wranglerCmd} kv namespace create ${res.kv.title} --preview`);
-                        kvPreviewId = parseKvCreateOutput(createOutput);
-                        log(`Created KV preview namespace. ID: ${kvPreviewId}`, GREEN);
-                    } catch (e) {
-                        createErr = e;
-                        kvList = getKvList();
-                        existingKvPreview = kvList.find((ns) => ns.title === res.kv.previewTitle);
-                        if (existingKvPreview) {
-                            kvPreviewId = existingKvPreview.id;
-                            log(`KV preview namespace already exists. ID: ${kvPreviewId}`, GREEN);
-                        } else throw createErr;
-                    }
-                }
-            } catch (e) {
-                log(`Error setting up KV preview namespace: ${e instanceof Error ? e.message : String(e)}`, RED);
-            }
-        }
-    }
-
-    // 3. R2 Buckets (check list first to avoid redundant create): every bucket the app binds.
-    if (resources.includes('r2')) {
-        for (const bucket of res.r2) {
-            // `(?!-)` so a bucket check doesn't match the "<name>-preview" (or "<name>-demo") entry.
-            const r2Exists = new RegExp(`name:\\s*${escapeRegExp(bucket.name)}(?!-)`);
-            const r2PreviewExists = new RegExp(`name:\\s*${escapeRegExp(bucket.previewName)}`);
-
-            log(`Setting up R2 Bucket '${bucket.name}' (${bucket.binding})...`, YELLOW);
-            try {
-                const r2List = runCommand(`${wranglerCmd} r2 bucket list`, true);
-                if (r2List && r2Exists.test(r2List)) {
-                    log('R2 Bucket already exists.', GREEN);
-                } else {
-                    runCommand(`${wranglerCmd} r2 bucket create ${bucket.name}`);
-                    log('R2 Bucket created.', GREEN);
-                }
-            } catch (e) {
-                log(`Error setting up R2 Bucket: ${e instanceof Error ? e.message : String(e)}`, RED);
-            }
-
-            if (withPreview) {
-                log(`Setting up R2 preview bucket '${bucket.previewName}' (for \`wrangler dev --remote\`)...`, YELLOW);
-                try {
-                    const r2List = runCommand(`${wranglerCmd} r2 bucket list`, true);
-                    if (r2List && r2PreviewExists.test(r2List)) {
-                        log('R2 preview bucket already exists.', GREEN);
-                    } else {
-                        runCommand(`${wranglerCmd} r2 bucket create ${bucket.previewName}`);
-                        log('R2 preview bucket created.', GREEN);
-                    }
-                } catch (e) {
-                    log(`Error setting up R2 preview bucket: ${e instanceof Error ? e.message : String(e)}`, RED);
-                }
-            }
-        }
-    }
-
-    // 4. Queue (check list first; fallback: create fails with "already taken" = exists)
-    if (resources.includes('queue')) {
-        const queueExists = new RegExp(`[|\\u2502]\\s*${escapeRegExp(res.queue.name)}\\s*[|\\u2502]`);
-        const queuePreviewExists = new RegExp(`[|\\u2502]\\s*${escapeRegExp(res.queue.previewName)}\\s*[|\\u2502]`);
-
-        log(`Setting up Queue '${res.queue.name}'...`, YELLOW);
-        try {
-            const queueList = runCommand(`${wranglerCmd} queues list`, true);
-            const existsInList = queueList && queueExists.test(queueList);
-            if (existsInList) {
-                log('Queue already exists.', GREEN);
-            } else {
-                let createErr: unknown;
-                try {
-                    runCommand(`${wranglerCmd} queues create ${res.queue.name}`);
-                    log('Queue created.', GREEN);
-                } catch (e) {
-                    createErr = e;
-                    const msg = e instanceof Error ? e.message : String(e);
-                    if (msg.includes('already taken') || msg.includes('11009')) {
-                        log('Queue already exists.', GREEN);
-                    } else throw createErr;
-                }
-            }
-        } catch (e) {
-            log(`Error setting up Queue: ${e instanceof Error ? e.message : String(e)}`, RED);
-        }
-
-        if (withPreview) {
-            log(`Setting up Queue '${res.queue.previewName}' (for PR previews)...`, YELLOW);
-            try {
-                const queueList = runCommand(`${wranglerCmd} queues list`, true);
-                const existsPreview = queueList && queuePreviewExists.test(queueList);
-                if (existsPreview) {
-                    log('Preview queue already exists.', GREEN);
-                } else {
-                    let createErr: unknown;
-                    try {
-                        runCommand(`${wranglerCmd} queues create ${res.queue.previewName}`);
-                        log('Preview queue created.', GREEN);
-                    } catch (e) {
-                        createErr = e;
-                        const msg = e instanceof Error ? e.message : String(e);
-                        if (msg.includes('already taken') || msg.includes('11009')) {
-                            log('Preview queue already exists.', GREEN);
-                        } else throw createErr;
-                    }
-                }
-            } catch (e) {
-                log(`Error setting up preview queue: ${e instanceof Error ? e.message : String(e)}`, RED);
-            }
-        }
-    }
-
-    // 5. Analytics Engine: Workers Analytics Engine (OBCF_ANALYTICS_*)
+    // Analytics Engine: Workers Analytics Engine (OBCF_ANALYTICS_*)
     log('', NC);
     log('Analytics Engine (OBCF_ANALYTICS_*):', YELLOW);
     log('  - Dataset is auto-created on first write. No setup is needed.', NC);
@@ -366,16 +230,16 @@ async function main() {
     log('', NC);
     log('Setup Complete!', GREEN);
     log('', NC);
-    log('Production (Workers Builds build variables, or GitHub secrets for deploy.yml):', YELLOW);
-    if (d1Id) log(`  ${res.secrets.d1Id}=${d1Id}`);
-    if (kvId) log(`  ${res.secrets.kvId}=${kvId}`);
-    log('', NC);
-    log('Preview (GitHub secrets for the PR previews):', YELLOW);
-    if (d1PreviewId) log(`  ${res.secrets.d1PreviewId}=${d1PreviewId}`);
-    if (kvPreviewId) log(`  ${res.secrets.kvPreviewId}=${kvPreviewId}`);
+    const print = (title: string, values: Record<string, string>) => {
+        if (Object.keys(values).length === 0) return;
+        log(title, YELLOW);
+        for (const [name, id] of Object.entries(values)) log(`  ${name}=${id}`);
+        log('', NC);
+    };
+    print('Production (Workers Builds build variables, or GitHub secrets for deploy.yml):', ids.production);
+    print('Preview (GitHub secrets for the PR previews):', ids.preview);
 
     // Regenerate cloudflare-env.d.ts so TypeScript types reflect the new/updated bindings
-    log('', NC);
     log('Generating cloudflare-env.d.ts (wrangler types)...', YELLOW);
     try {
         runCommand(`${wranglerCmd} types`);
@@ -386,14 +250,7 @@ async function main() {
     }
 
     // The ids, machine-readable, for `otta deploy`: keyed by the placeholder names of the env block.
-    if (jsonMode) {
-        const ids: Record<string, string> = {};
-        if (d1Id) ids[res.secrets.d1Id] = d1Id;
-        if (kvId) ids[res.secrets.kvId] = kvId;
-        if (d1PreviewId) ids[res.secrets.d1PreviewId] = d1PreviewId;
-        if (kvPreviewId) ids[res.secrets.kvPreviewId] = kvPreviewId;
-        console.log(JSON.stringify(ids));
-    }
+    if (jsonMode) console.log(JSON.stringify({ ...ids.production, ...ids.preview }));
 }
 
 main().catch((err) => {

@@ -90,8 +90,9 @@ pnpm cf:login
 pnpm cf:setup
 ```
 
-Choose what to create, or add `--force` for everything. Running it twice is safe: it finds what exists. It creates the
-production and preview resources of the default app and prints their ids. For another app, add `--app=my-app`.
+Choose what to create, or add `--force` for everything `wrangler.jsonc` declares. Running it twice is safe: it finds
+what exists. It goes by the default app, creates a preview copy only where the file declares one, and prints the ids.
+For another app, add `--app=my-app`.
 
 `pnpm cf:validate` checks that they exist.
 
