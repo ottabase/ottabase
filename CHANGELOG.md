@@ -1597,6 +1597,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   own rules first: a refused title skips that post with the reason, a refused term name is left off with a warning
   naming it. The theme and plugin ids answer 400 when they are not text. Any other model field rule a blurb or photo
   journal route meets now answers 422 with the field errors, as `/api/ottaorm/posts` does (#263).
+- **A scheduled run that was stopped is recorded as failed once.** It was started again every five minutes, with no
+  failure saved and nobody told. A run that has not reported back after 16 minutes (it was 5) is now saved as failed,
+  `onError` hears of it once, and the task waits for its next regular time. `lockTimeoutMs` changes the limit (#285).
+- **An alert that could not be stored is tried again.** It counted as sent, so the same error was silent for an hour and
+  no alert existed (#286).
+- **The fleet report says when each task runs.** A task has `schedule` and `nextRunAt`, so a board can tell a task that
+  stopped being started from one that is not due yet (#287).
 - **A scheduled `queue:send-email` task keeps the mail's stream.** The task built its `send-email` job from `to`,
   `subject`, `body`, `template` and `data` only, so a newsletter scheduled with `stream: 'bulk'` was queued without a
   stream and sent as transactional mail: through Cloudflare Email Service when that was configured, from `EMAIL_FROM`,
