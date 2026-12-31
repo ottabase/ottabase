@@ -37,7 +37,19 @@ curl -H "Authorization: Bearer $FLEET_TOKEN" https://app.example.com/api/fleet/r
         "takenAt": 1792584000000,
         "packages": [{ "key": "vault", "name": "Vault", "version": "1.0.0" }],
         "health": { "ok": true, "checks": [{ "package": "core", "name": "env:OBCF_D1", "ok": true }] },
-        "tasks": [{ "name": "Nightly backup", "task": "vault:backup", "lastStatus": "success", "failCount": 0 }],
+        "tasks": [
+            {
+                "name": "Nightly backup",
+                "task": "vault:backup",
+                "isActive": true,
+                "schedule": "23 2 * * *",
+                "nextRunAt": 1792635780000,
+                "lastStatus": "success",
+                "lastRunAt": 1792549391000,
+                "lastError": null,
+                "failCount": 0
+            }
+        ],
         "backup": { "id": "20261016T022300Z-3f9a", "createdAt": "2026-10-16T02:23:00.000Z" },
         "users": { "total": 1280, "last24h": 12 },
         "icon": "https://cdn.example.com/brand/icon.png",
@@ -47,8 +59,9 @@ curl -H "Authorization: Bearer $FLEET_TOKEN" https://app.example.com/api/fleet/r
 }
 ```
 
-A task also has `isActive`, `lastRunAt` and `lastError`. A paid package also has `premium`, with the state of its
-license.
+An active task whose `nextRunAt` is well in the past is not being started any more. Times are in milliseconds, schedules
+in UTC. A report from an older app has no `schedule` and no `nextRunAt`. A paid package also has `premium`, with the
+state of its license.
 
 ## Judge a report
 

@@ -3,6 +3,7 @@
 // ============================================================
 
 import { createPackageRegistry, definePackage, mountPackages } from '@ottabase/kernel';
+import { ScheduledTask } from '@ottabase/ottaorm';
 import { Router } from '@ottabase/ottarouter';
 import { describe, expect, it, vi } from 'vitest';
 import { createFleetPackage, summarize, type FleetReport, type FleetReportTask } from '../index';
@@ -14,6 +15,8 @@ const task = (over: Partial<FleetReportTask> = {}): FleetReportTask => ({
     name: 'Nightly backup',
     task: 'vault:backup',
     isActive: true,
+    schedule: '0 2 * * *',
+    nextRunAt: T0 + 50_400_000,
     lastStatus: 'success',
     lastRunAt: T0 - 86_400_000,
     lastError: null,
@@ -157,6 +160,43 @@ describe('the fleet package', () => {
         expect(quiet).toHaveBeenCalledWith('[fleet] init failed', 'OBCF_D1 is not bound');
         quiet.mockRestore();
         expect((await app({ init: 'ok' }).call('/init', { method: 'POST' }, TOKEN))?.status).toBe(401);
+    });
+});
+
+describe('the default task list', () => {
+    it("reads each task's schedule and next time from the one query it already makes", async () => {
+        const { createReporter } = await import('../report');
+        const row = (data: Record<string, unknown>) => ({ get: (key: string) => data[key] });
+        const nightly = { name: 'nightly', task: 'slow', schedule: '0 2 * * *', lastStatus: 'success', failCount: 0 };
+        const where = vi
+            .spyOn(ScheduledTask, 'where')
+            .mockResolvedValue([
+                row({ ...nightly, isActive: true, nextRunAt: new Date(T0 + 1000), lastRunAt: new Date(T0 - 1000) }),
+                row({ ...nightly, name: 'paused', isActive: false, nextRunAt: null, lastRunAt: null }),
+            ] as never);
+        const registry = createPackageRegistry<Record<string, never>>({ packages: [] });
+        const report = await createReporter(registry, { appId: () => 'tool' })({}, { users: false });
+
+        expect(report.errors).toEqual([]);
+        expect(report.tasks).toEqual([
+            { ...nightly, isActive: true, nextRunAt: T0 + 1000, lastRunAt: T0 - 1000, lastError: null },
+            { ...nightly, name: 'paused', isActive: false, nextRunAt: null, lastRunAt: null, lastError: null },
+        ]);
+        expect(where).toHaveBeenCalledOnce();
+        where.mockRestore();
+    });
+
+    it('takes a host list that does not know the new fields', () => {
+        const old: FleetReportTask = {
+            name: 'n',
+            task: 't',
+            isActive: true,
+            lastStatus: null,
+            lastRunAt: null,
+            lastError: null,
+            failCount: 0,
+        };
+        expect(old.nextRunAt).toBeUndefined();
     });
 });
 
