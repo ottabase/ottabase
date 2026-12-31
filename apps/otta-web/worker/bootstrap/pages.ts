@@ -1575,7 +1575,9 @@ wrangler secret put MIGRATION_SECRET</code>
             if (auto.columnsRenamed && auto.columnsRenamed.length) log('log-init', 'Renamed columns: ' + auto.columnsRenamed.join(', '), 'ok');
             if (auto.columnsDropped && auto.columnsDropped.length) log('log-init', 'Deleted columns: ' + auto.columnsDropped.join(', '), 'ok');
             if (auto.customMigrationsRun && auto.customMigrationsRun.length) log('log-init', 'Ran migrations: ' + auto.customMigrationsRun.join(', '), 'ok');
-            if (auto.errors && auto.errors.length) auto.errors.forEach(function (msg) { log('log-init', 'Warning: ' + msg, 'err'); });
+            if (auto.columnsKept && auto.columnsKept.length) log('log-init', 'Kept columns the code no longer has: ' + auto.columnsKept.join(', '), '');
+            if (auto.columnsBlocked && auto.columnsBlocked.length) log('log-init', 'Missing columns, not added because they are NOT NULL without a default: ' + auto.columnsBlocked.join(', '), 'err');
+            if (auto.failures && auto.failures.length) auto.failures.forEach(function (msg) { log('log-init', 'Warning: ' + msg, 'err'); });
           }
           var sql = data.sqlMigrations;
           if (sql) {
@@ -1585,12 +1587,12 @@ wrangler secret put MIGRATION_SECRET</code>
           }
           // handleInit returns 200 even when individual migrations failed, so
           // never claim the schema is ready over the top of red output.
-          var problems = ((sql && sql.errors) || []).length + ((auto && auto.errors) || []).length;
+          var problems = ((sql && sql.errors) || []).length + ((auto && auto.failures) || []).length + ((auto && auto.columnsBlocked) || []).length;
           if (problems > 0) {
             showAlert(
               0,
               'Migrations finished with ' + problems + ' error' + (problems === 1 ? '' : 's'),
-              'Some tables may be missing. The lines in red below say which ones. Fix the cause and run it again: whatever already exists is left alone.'
+              'Some tables or columns may be missing. The lines in red below say which ones. Fix the cause and run it again: whatever already exists is left alone.'
             );
             setBusy(btnInit, false, 'Run again');
             // The next step opens, but this one stays flagged and the line stops short of it:

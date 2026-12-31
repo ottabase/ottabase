@@ -16,7 +16,7 @@ import {
 } from '@ottabase/ottaorm';
 import { ScheduledTask } from '@ottabase/ottaorm/models';
 import { LandingSite } from '@ottabase/ottalanding'; // otta:only ottalanding
-import { errorResponse } from '@ottabase/utils/http-errors';
+import { errorResponse, redactErrorForLog } from '@ottabase/utils/http-errors';
 import { jsonResponse } from '@ottabase/utils/http-response';
 import { getOttabaseConfig } from '../../ottabase/config.loader';
 import { getAllSchemas } from '../../ottabase/db/schemas-helper';
@@ -211,26 +211,38 @@ export async function handleOttaormInit(context: OttaormInitContext): Promise<Re
     const run = await withMigrationLease(driver, async () => {
         const result = await autoInit({ ...config, verbose: true });
         const { failures } = result.details;
-        // A column nobody let the run drop is in `errors`, not in `failures`: what comes after the schema still runs
+        // By `failures`, not `success`: a column that could not be added is said in the answer (`success: false`, and
+        // `message` names it), and what comes after the schema still runs
         if (failures.length > 0) return { ...result, failures, changes: changesOf(result.details, [], []) };
 
-        initDbConnection(env);
-        // Default brand kit + route mappings for the current app (brand kits are always app-scoped)
-        await ensureAppBrandDefaults(ottabaseConfig.appId);
-        // Every package's scheduled housekeeping (audit retention, …), once per app
-        const seededTasks = await ensurePackageSchedules(packages, ottabaseConfig.appId);
-        // onInstall / onUpgrade for packages seen for the first time or at a new version
-        const lifecycle = await applyPackageLifecycle({ registry: packages, env, store });
-        // otta:begin ottalanding
-        // Starter landing site, so the public site has content the moment the tables exist
-        if (packages.has('ottalanding')) await LandingSite.ensureForApp(ottabaseConfig.appId);
-        // otta:end ottalanding
-        return {
-            ...result,
-            failures,
-            packages: { seededTasks, lifecycle },
-            changes: changesOf(result.details, seededTasks, env.OBCF_KV ? lifecycle : []),
+        const seed = async () => {
+            initDbConnection(env);
+            // Default brand kit + route mappings for the current app (brand kits are always app-scoped)
+            await ensureAppBrandDefaults(ottabaseConfig.appId);
+            // Every package's scheduled housekeeping (audit retention, …), once per app
+            const seededTasks = await ensurePackageSchedules(packages, ottabaseConfig.appId);
+            // onInstall / onUpgrade for packages seen for the first time or at a new version
+            const lifecycle = await applyPackageLifecycle({ registry: packages, env, store });
+            // otta:begin ottalanding
+            // Starter landing site, so the public site has content the moment the tables exist
+            if (packages.has('ottalanding')) await LandingSite.ensureForApp(ottabaseConfig.appId);
+            // otta:end ottalanding
+            return {
+                ...result,
+                failures,
+                packages: { seededTasks, lifecycle },
+                changes: changesOf(result.details, seededTasks, env.OBCF_KV ? lifecycle : []),
+            };
         };
+        try {
+            return await seed();
+        } catch (error) {
+            // A missing column, or a kept one that must have a value, may be why. `result` names it: answer with that
+            if (result.details.errors.length === 0) throw error;
+            console.error(JSON.stringify({ event: 'init_seeds_not_finished', error: redactErrorForLog(error) }));
+            failures.push('What follows the tables did not finish. What `errors` says may be why');
+            return { ...result, success: false, failures, changes: changesOf(result.details, [], []) };
+        }
     });
 
     if (!run.ran) {

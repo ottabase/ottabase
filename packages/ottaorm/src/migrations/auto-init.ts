@@ -85,6 +85,8 @@ export interface AutoInitConfig {
  * - Adding columns to existing tables
  * - Running custom migrations
  *
+ * `success` is true when the database has everything the code needs. A column the code no longer has is only named.
+ *
  * @example
  * // In your /api/ottaorm/init route:
  * import { autoInit } from '@ottabase/ottaorm';
@@ -145,6 +147,7 @@ export async function autoInit(config: AutoInitConfig): Promise<{
                 tablesRebuilt: [],
                 columnsDropped: [],
                 columnsBlocked: [],
+                columnsKept: [],
                 customMigrationsRun: [],
                 customMigrationsSkipped: [],
                 tablesDetected: [],
@@ -172,7 +175,9 @@ export async function autoInit(config: AutoInitConfig): Promise<{
     });
 
     if (verbose) {
-        console.log('\n✅ Auto-Init Complete!\n');
+        console.log(
+            `\n${result.success ? '✅ Auto-Init Complete!' : '⚠️  Auto-Init finished, but the database is not complete'}\n`,
+        );
         console.log('Summary:');
         console.log(`  Tables detected: ${schemaKeys.length} (${schemaKeys.join(', ')})`);
         console.log(`  Tables created: ${result.details.tablesCreated.length}`);
@@ -186,10 +191,13 @@ export async function autoInit(config: AutoInitConfig): Promise<{
         console.log(`  Custom migrations run: ${result.details.customMigrationsRun.length}`);
         console.log(`  Custom migrations skipped: ${result.details.customMigrationsSkipped.length}`);
 
-        if (result.details.errors.length > 0) {
-            console.log(`  Errors: ${result.details.errors.length}`);
-            result.details.errors.forEach((err) => console.error(`    ❌ ${err}`));
+        const { failures, columnsBlocked, columnsKept } = result.details;
+        if (failures.length > 0) {
+            console.log(`  Errors: ${failures.length}`);
+            failures.forEach((failure) => console.error(`    ❌ ${failure}`));
         }
+        if (columnsBlocked.length > 0) console.log(`  Columns missing: ${columnsBlocked.join(', ')}`);
+        if (columnsKept.length > 0) console.log(`  Columns kept: ${columnsKept.join(', ')}`);
     }
 
     return {

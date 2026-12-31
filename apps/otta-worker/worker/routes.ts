@@ -16,9 +16,8 @@ import { getOttabaseConfig } from '../ottabase/config.loader';
 import { packages } from '../ottabase/packages';
 import { requireOperator } from '../ottabase/packages/caller';
 import { premium } from '../ottabase/premium';
-import { initDatabase } from './lib/db-utils';
 import { escapeHtml, html, page } from './lib/html';
-import { ensurePackageSchedules } from './lib/package-schedules';
+import { runInit } from './lib/init';
 
 export const router = new Router<CloudflareEnv>();
 
@@ -96,9 +95,9 @@ router.post('/api/admin/init', async (c) => {
     const denied = requireOperator(c.req, c.env);
     if (denied) return denied;
     if (!c.env.OBCF_D1) return errorResponse('OBCF_D1 is not bound', 503, { code: 'NOT_CONFIGURED' });
-    const result = await initDatabase(c.env);
-    const seeded = await ensurePackageSchedules(packages, getOttabaseConfig(c.env).appId);
-    return jsonResponse({ data: { ...result, seededSchedules: seeded } }, result.success ? 200 : 500);
+    const result = await runInit(c.env);
+    // 500 when a step failed or a column the code needs is missing. A column the code no longer has is only named.
+    return jsonResponse({ data: result }, result.success ? 200 : 500);
 });
 
 mountPackages(router, { packages });

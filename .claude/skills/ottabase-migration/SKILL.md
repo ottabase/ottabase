@@ -20,7 +20,8 @@ curl -X POST http://localhost:3004/api/ottaorm/init
 
 - **Can**: create missing tables, add new columns, ensure declared indexes, run tracked custom migrations. History lives
   in `_ottabase_migrations`; results report `tablesCreated` / `columnsAdded` / `indexesEnsured` / `customMigrationsRun`.
-- **A new NOT NULL column needs a DEFAULT** (otherwise it can't backfill existing rows).
+- **A new NOT NULL column needs a DEFAULT** (otherwise it can't backfill existing rows). Without one the run answers
+  `success: false` and names the column in `message`. A removed column that was kept is named too and is no failure.
 - **Can** rename a column with its data, once you declare it (next section).
 - **Cannot** drop a column by default. `allowDestructive: true` (`MIGRATION_ALLOW_DESTRUCTIVE` or request body) deletes
   **every** column the models no longer have, with its data. **No automatic rollback**: reversing a schema change is

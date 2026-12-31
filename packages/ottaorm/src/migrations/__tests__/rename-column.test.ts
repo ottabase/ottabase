@@ -145,7 +145,8 @@ describe('a rename in a run that is cut short', () => {
             if (ranBefore) await db.init();
             db.failOnce(statement);
             const first = await db.init({ renameMap, allowDestructive: true });
-            expect(first.success).toBe(false);
+            // With both columns there the values are copied, so there is no rename to fail
+            expect(first.success).toBe(ranBefore && statement.source === 'RENAME COLUMN');
 
             await db.init({ renameMap, allowDestructive: true });
 

@@ -59,7 +59,7 @@ afterEach(() => {
     document.body.innerHTML = '';
 });
 
-const created = { success: true, autoInit: { tablesCreated: ['users', 'roles'], errors: [] } };
+const created = { success: true, autoInit: { tablesCreated: ['users', 'roles'], failures: [], columnsBlocked: [] } };
 
 describe('the line in the setup wizard', () => {
     it('is not begun on a fresh install, and grows when the API confirms a step', async () => {
@@ -102,7 +102,7 @@ describe('the line in the setup wizard', () => {
         expect(drawn()).toBe(0);
     });
 
-    const partial = { body: { success: true, autoInit: { tablesCreated: ['users'], errors: ['posts: no'] } } };
+    const partial = { body: { success: true, autoInit: { tablesCreated: ['users'], columnsBlocked: ['posts.slug'] } } };
 
     it('stops short of a step that finished with errors, also after the reader goes on without it', async () => {
         await open({ init: partial, seed: { body: { success: true, roles: { created: ['owner'] } } } });
@@ -147,6 +147,17 @@ describe('the line in the setup wizard', () => {
         expect(el('next-0').textContent).toBe('Continue anyway');
         expect((el('next-0') as HTMLButtonElement).disabled).toBe(false);
         expect(el('btn-init').textContent).toBe('Run again');
+        expect(el('log-init').textContent).toContain('NOT NULL without a default: posts.slug');
+    });
+
+    it('ticks the step when a column the code no longer has was kept, and names the column', async () => {
+        const kept = { columnsKept: ['users.nickname'], errors: ['Detected removed columns on users: nickname'] };
+        await open({ init: { body: { success: true, autoInit: { ...created.autoInit, ...kept } } } });
+        el('btn-init').click();
+        await settle();
+        expect(el('marker-0').textContent).toBe('✓');
+        expect(hidden('btn-init')).toBe(true);
+        expect(el('log-init').textContent).toContain('Kept columns the code no longer has: users.nickname');
     });
 
     it('is whole, and the steps are sealed, once the platform is launched', async () => {

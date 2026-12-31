@@ -439,7 +439,9 @@ async function handleInit(context: BootstrapContext): Promise<Response> {
         const sqlResult = await runCoreSQLMigrations(env);
 
         return bootstrapSuccess({
-            success: initResult.success,
+            // The wizard stops when this is false, so it is false only for a step that failed. A column that
+            // could not be added is in `message` and `autoInit.columnsBlocked`: the wizard shows it and may go on.
+            success: initResult.details.failures.length === 0,
             message: initResult.message,
             autoInit: initResult.details,
             sqlMigrations: sqlResult,
