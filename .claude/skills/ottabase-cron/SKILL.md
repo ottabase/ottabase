@@ -55,8 +55,9 @@ if you want jobs defined purely in code with their own Cron Triggers, rather tha
   endpoints (e.g. blog publish-scheduled) and are open when `ENVIRONMENT` is a dev value.
 - Cron math is **UTC**. Convert for user-facing schedules.
 - Size a handler for one invocation, not more: the queue consumer runs with `max_batch_size: 1` so each `cron:run` job
-  is alone in its invocation. A duplicate delivery is a no-op (the lock re-checks due state), but a run reclaimed after
-  its lock lapsed (5 min) can repeat side effects, so handlers stay idempotent.
+  is alone in its invocation. A duplicate delivery is a no-op (the lock re-checks due state). A run that has not
+  reported back after 16 minutes is saved as failed and waits for its next time; it may still be going then, so handlers
+  stay idempotent.
 - Adding a cron trigger changes `wrangler.jsonc` — keep binding/trigger config in sync per the cloudflare rules.
 - A task that throws is reported to the kernel and becomes an operator alert through `@ottabase/alerts` (one per error
   shape per hour). Do not mail on failure by hand. A condition worth telling the operator about that is not a throw (a
