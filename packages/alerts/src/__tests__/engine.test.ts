@@ -198,8 +198,33 @@ describe('raise', () => {
         expect(net.sent).toHaveLength(2);
         // The one held before the failed write is still counted.
         expect((await alerts.feed(ENV, { limit: 1 }))[0]!.heldBefore).toBe(1);
+        // The alert whose deliveries were not stored is gone: the first one and the last one are left.
+        expect(await alerts.feed(ENV, { limit: 10 })).toHaveLength(2);
         // The cooldown is back in force.
         expect((await alerts.raise(ENV, input)).suppressed).toBe(true);
+        write.mockRestore();
+        error.mockRestore();
+    });
+
+    it('takes back the deliveries that were stored before the write failed', async () => {
+        const { alerts, clock, net } = makeEngine();
+        await alerts.createChannel(ENV, { name: 'Ops', type: 'slack', url: SLACK_URL });
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const insertMany = AlertDelivery.insertMany.bind(AlertDelivery);
+        const write = vi.spyOn(AlertDelivery, 'insertMany').mockImplementationOnce(async (rows) => {
+            await insertMany(rows);
+            throw new Error('D1_ERROR: overloaded');
+        });
+        const input = { source: 'app', kind: 'import.failed', title: 'Import failed', key: 'import' };
+        expect((await alerts.raise(ENV, input)).id).toBeNull();
+        expect(await alerts.feed(ENV, { limit: 10 })).toEqual([]);
+
+        clock.now += 1000;
+        expect((await alerts.raise(ENV, input)).routed).toBe(1);
+        // A sweep sends what is still waiting: nothing is, so nobody hears of it twice.
+        clock.now += 10 * 60_000;
+        await alerts.sweep(ENV);
+        expect(net.sent).toHaveLength(1);
         write.mockRestore();
         error.mockRestore();
     });

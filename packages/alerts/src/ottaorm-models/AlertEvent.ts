@@ -47,6 +47,12 @@ export class AlertEvent extends BaseModel {
         return rows[0] as AlertEventRecord;
     }
 
+    /** Takes back an alert that was stored in part: its deliveries, then the alert. */
+    static async discard(id: string): Promise<void> {
+        await this.db().delete(alertDeliveriesTable).where(eq(alertDeliveriesTable.eventId, id));
+        await this.db().delete(alertEventsTable).where(eq(alertEventsTable.id, id));
+    }
+
     static async findFor(appId: string, id: string): Promise<AlertEventRecord | null> {
         const t = alertEventsTable;
         const rows = await this.db()

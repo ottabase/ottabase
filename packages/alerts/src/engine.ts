@@ -571,7 +571,7 @@ export function createAlerts<Env>(options: AlertsOptions<Env>): Alerts<Env> {
         options,
 
         async raise(env: Env, input: AlertInput, raiseOptions: RaiseOptions = {}): Promise<RaiseResult> {
-            // Set while the key says "sent" and the alert is not stored yet: how to take that back.
+            // Set while the key says "sent" and the alert is not stored in full yet: how to take that back.
             let release: (() => Promise<void>) | null = null;
             try {
                 const appId = appIdOf(env);
@@ -596,6 +596,11 @@ export function createAlerts<Env>(options: AlertsOptions<Env>): Alerts<Env> {
                     heldBefore: carried,
                     raisedAt: at,
                 });
+                // The key first: if that fails there is no second try, and what was stored is all there is to see.
+                release = async () => {
+                    await AlertKey.release(appId, alert.key, alert.status, at);
+                    await AlertEvent.discard(event.id);
+                };
 
                 const channels = (await resolveAll(env)).filter((channel) => channelTakes(channel.view, alert));
                 if (channels.length === 0) {
