@@ -246,7 +246,7 @@ describe('a scheduled run of landing:notify-leads, through the Worker', () => {
     it('records a run the platform stopped as failed, raises an alert, and runs again at its next time', async () => {
         const before = Number((await landingTask()).get('failCount'));
         // What a killed run leaves behind: `running`, and a due time that has passed.
-        const started = now - 6 * 60_000;
+        const started = now - 20 * 60_000;
         await env.OBCF_D1.prepare(
             "UPDATE scheduled_tasks SET last_status = 'running', last_run_at = ?, next_run_at = ? WHERE name = ?",
         )
