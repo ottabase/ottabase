@@ -1,5 +1,6 @@
 import { byteLength, decodeRow, encodeRow, isInternalTable, isValidBackupId, ndjsonLines, quoteIdent } from './codec';
 import { contentKey, parseEntries, restoreObjects, snapshotObjects } from './objects';
+import { takeOrphans, type LoadedTable, type TableShape } from './orphans';
 import {
     VaultError,
     type BackupManifest,
@@ -29,6 +30,21 @@ export function defaultBackupId(at: Date): string {
         .replace(/[-:]/g, '')
         .replace(/\.\d{3}Z$/, 'Z');
     return `${stamp}-${crypto.randomUUID().slice(0, 4)}`;
+}
+
+/** How far a table has been read. */
+interface Place {
+    /** The last rowid read; null when the table was empty. */
+    rowid: number | null;
+    /** The table has no rowids and was read in one go. */
+    whole: boolean;
+}
+
+/** A table as the backup has read it, with what is needed to look at it once more. */
+interface ReadTable {
+    entry: BackupTable;
+    key: string[];
+    place: Place;
 }
 
 export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<Env> {
@@ -74,7 +90,7 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
     }
 
     /** A table's columns, and those of its primary key in key order. */
-    async function shape(driver: RawDriver, table: string): Promise<{ columns: string[]; key: string[] }> {
+    async function shape(driver: RawDriver, table: string): Promise<TableShape> {
         const rows = (await driver.executeRaw(`PRAGMA table_info(${quoteIdent(table)})`)).results ?? [];
         return {
             columns: rows.map((row) => String(row.name)),
@@ -85,11 +101,15 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
         };
     }
 
-    /** Rows in rowid order, a page at a time, so a large table never comes back in one result. */
+    /**
+     * Rows in rowid order, a page at a time, so a large table never comes back in one result. `place` is kept at
+     * the last rowid read, or `whole` for a table that has none.
+     */
     async function* rows(
         driver: RawDriver,
         table: string,
         where?: { sql: string; params: unknown[] },
+        place: Place = { rowid: null, whole: false },
     ): AsyncGenerator<Record<string, unknown>> {
         const from = quoteIdent(table);
         const filter = where ? ` AND ${where.sql}` : '';
@@ -110,6 +130,7 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
                     const all =
                         (await driver.executeRaw(`SELECT * FROM ${from} WHERE 1 = 1${filter}`, filterParams)).results ??
                         [];
+                    place.whole = true;
                     for (const row of all) yield row;
                     return;
                 }
@@ -118,10 +139,55 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
             for (const row of page) {
                 const { _rowid_, ...rest } = row;
                 cursor = Number(_rowid_);
+                place.rowid = cursor;
                 yield rest;
             }
             if (page.length < pageSize) return;
         }
+    }
+
+    /**
+     * What was added to the tables since each was read, all seen at one moment. A row and its parent that were both
+     * written after the parent's table was read would otherwise be in the backup without the parent. It needs no
+     * foreign keys. A row deleted meanwhile is not noticed, nor is one that took the rowid of a deleted row.
+     */
+    async function addNewRows(driver: RawDriver, bucket: BucketLike, read: ReadTable[]): Promise<void> {
+        const statements = read.map(({ entry, place }): RawStatement => {
+            const from = quoteIdent(entry.name);
+            if (place.whole) return { sql: `SELECT * FROM ${from}` };
+            if (place.rowid === null) return { sql: `SELECT * FROM ${from} ORDER BY rowid` };
+            return { sql: `SELECT * FROM ${from} WHERE rowid > ? ORDER BY rowid`, params: [place.rowid] };
+        });
+        if (statements.length === 0) return;
+        // ponytail: without a batch each table is seen at its own moment, and a row added in between can still be missed.
+        const results = driver.batch ? await driver.batch(statements) : [];
+        if (!driver.batch) {
+            for (const statement of statements) results.push(await driver.executeRaw(statement.sql, statement.params));
+        }
+        for (const [i, { entry, key, place }] of read.entries()) {
+            const added = (results[i].results ?? []).map(encodeRow);
+            if (added.length === 0 && !place.whole) continue;
+            let lines: string[] = [];
+            if (!place.whole) {
+                const object = await bucket.get(entry.key);
+                if (!object) throw new Error(`[vault] ${entry.key} is gone while its backup is being written`);
+                lines = [...ndjsonLines(await object.text())];
+                // A row that was replaced has a new rowid: only the new one stays
+                if (key.length > 0) {
+                    const idOf = (row: Record<string, unknown>) => JSON.stringify(key.map((name) => row[name]));
+                    const newer = new Set(added.map(idOf));
+                    lines = lines.filter((line) => !newer.has(idOf(JSON.parse(line) as Record<string, unknown>)));
+                }
+            }
+            for (const row of added) lines.push(JSON.stringify(row));
+            Object.assign(entry, await putRows(bucket, entry.key, lines));
+        }
+    }
+
+    async function putRows(bucket: BucketLike, key: string, lines: string[]): Promise<{ rows: number; bytes: number }> {
+        const body = lines.length ? `${lines.join('\n')}\n` : '';
+        await bucket.put(key, body, { httpMetadata: { contentType: 'application/x-ndjson' } });
+        return { rows: lines.length, bytes: byteLength(body) };
     }
 
     async function readManifest(bucket: BucketLike, dir: string): Promise<BackupManifest | null> {
@@ -173,22 +239,25 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
             const dir = backupDir(env, id);
             const all = await tables(env);
             const chosen = only ? all.filter((table) => only.includes(table.name)) : all;
-            const out: BackupTable[] = [];
+            const read: ReadTable[] = [];
             // Written first, and before the file store is looked at: a prune that sees it deletes no stored file
             await bucket.put(`${dir}started.json`, JSON.stringify({ startedAt: started.toISOString() }), {
                 httpMetadata: { contentType: 'application/json' },
             });
             for (const table of chosen) {
-                const { columns: cols } = await shape(driver, table.name);
+                const { columns, key: primary } = await shape(driver, table.name);
+                const place: Place = { rowid: null, whole: false };
                 // ponytail: a table's NDJSON is assembled in memory; move to an R2 multipart upload
                 // per page when one table outgrows the Worker's heap.
                 const lines: string[] = [];
-                for await (const row of rows(driver, table.name)) lines.push(JSON.stringify(encodeRow(row)));
-                const body = lines.length ? `${lines.join('\n')}\n` : '';
+                for await (const row of rows(driver, table.name, undefined, place)) {
+                    lines.push(JSON.stringify(encodeRow(row)));
+                }
                 const key = `${dir}${table.name}.ndjson`;
-                await bucket.put(key, body, { httpMetadata: { contentType: 'application/x-ndjson' } });
-                out.push({ name: table.name, key, rows: lines.length, bytes: byteLength(body), columns: cols });
+                const entry = { name: table.name, key, ...(await putRows(bucket, key, lines)), columns };
+                read.push({ entry, key: primary, place });
             }
+            await addNewRows(driver, bucket, read);
             const sources = withObjects ? objectSources(env) : [];
             let snapshot: Record<string, BackupObjects> | undefined;
             for (const [name, source] of sources) {
@@ -211,7 +280,7 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
                 trigger,
                 createdAt: started.toISOString(),
                 durationMs: Date.now() - t0,
-                tables: out,
+                tables: read.map(({ entry }) => entry),
                 schema: chosen.map(({ name, sql }) => ({ name, sql })),
                 ...(snapshot ? { objects: snapshot } : {}),
             };
@@ -244,12 +313,8 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
             const manifest = await readManifest(bucket, backupDir(env, id));
             if (!manifest) throw new VaultError('NOT_FOUND', `Backup ${id} not found`);
             const live = new Set((await tables(env)).map((table) => table.name));
-            const result: RestoreResult = { id, tables: [], skippedTables: [] };
-            // Every table is emptied before any row goes in. Deleting a parent deletes its children where the
-            // foreign key says so, also when keys are checked late, and would take rows that are already back.
-            const empties: RawStatement[] = [];
-            const inserts: RawStatement[] = [];
-
+            const result: RestoreResult = { id, tables: [], skippedTables: [], withoutParent: [] };
+            const loaded = new Map<string, LoadedTable>();
             for (const table of manifest.tables) {
                 if (only && !only.includes(table.name)) continue;
                 if (!live.has(table.name) || skip(table.name)) {
@@ -262,46 +327,41 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
                     continue;
                 }
                 const { columns: names, key } = await shape(driver, table.name);
-                const current = new Set(names);
-                const cols = table.columns.filter((column) => current.has(column));
-                const skippedColumns = table.columns.filter((column) => !current.has(column));
-                const target = quoteIdent(table.name);
-                if (truncate) empties.push({ sql: `DELETE FROM ${target}` });
-                let inserted = 0;
-                if (cols.length > 0) {
-                    const columnList = cols.map(quoteIdent).join(', ');
-                    // A row that exists is changed in place: a REPLACE deletes it first, and its children with it
-                    const others = cols.filter((column) => !key.includes(column)).map(quoteIdent);
-                    const onConflict =
-                        key.length > 0 && key.every((column) => cols.includes(column))
-                            ? ` ON CONFLICT (${key.map(quoteIdent).join(', ')}) DO ${
-                                  others.length > 0
-                                      ? `UPDATE SET ${others.map((name) => `${name} = excluded.${name}`).join(', ')}`
-                                      : 'NOTHING'
-                              }`
-                            : '';
-                    const perStatement = Math.max(1, Math.floor(MAX_PARAMS / cols.length));
-                    let batch: unknown[][] = [];
-                    const flush = () => {
-                        if (batch.length === 0) return;
-                        const values = batch.map(() => `(${cols.map(() => '?').join(', ')})`).join(', ');
-                        inserts.push({
-                            sql: `INSERT OR REPLACE INTO ${target} (${columnList}) VALUES ${values}${onConflict}`,
-                            params: batch.flat(),
-                        });
-                        inserted += batch.length;
-                        batch = [];
-                    };
-                    for (const line of ndjsonLines(await object.text())) {
-                        const row = decodeRow(line);
-                        batch.push(cols.map((column) => row[column] ?? null));
-                        if (batch.length >= perStatement) flush();
-                    }
-                    flush();
-                }
-                result.tables.push({ name: table.name, rows: inserted, skippedColumns });
+                const columns = table.columns.filter((column) => names.includes(column));
+                const skippedColumns = table.columns.filter((column) => !names.includes(column));
+                const rows = columns.length > 0 ? [...ndjsonLines(await object.text())].map(decodeRow) : [];
+                loaded.set(table.name, { name: table.name, columns, key, rows });
+                result.tables.push({ name: table.name, rows: rows.length, skippedColumns });
             }
+            result.withoutParent = await takeOrphans(driver, loaded, (table) => shape(driver, table), truncate);
+            for (const table of result.tables) table.rows = loaded.get(table.name)!.rows.length;
 
+            // Every table is emptied before any row goes in. Deleting a parent deletes its children where the
+            // foreign key says so, also when keys are checked late, and would take rows that are already back.
+            const empties: RawStatement[] = [];
+            const inserts: RawStatement[] = [];
+            for (const { name, columns, key, rows } of loaded.values()) {
+                const target = quoteIdent(name);
+                if (truncate) empties.push({ sql: `DELETE FROM ${target}` });
+                if (columns.length === 0) continue;
+                // A row that exists is changed in place: a REPLACE deletes it first, and its children with it
+                const others = columns.filter((column) => !key.includes(column)).map(quoteIdent);
+                const update = others.map((column) => `${column} = excluded.${column}`).join(', ');
+                const onConflict =
+                    key.length > 0 && key.every((column) => columns.includes(column))
+                        ? ` ON CONFLICT (${key.map(quoteIdent).join(', ')}) DO ${update ? `UPDATE SET ${update}` : 'NOTHING'}`
+                        : '';
+                const into = `INSERT OR REPLACE INTO ${target} (${columns.map(quoteIdent).join(', ')}) VALUES`;
+                const placeholders = `(${columns.map(() => '?').join(', ')})`;
+                const perStatement = Math.max(1, Math.floor(MAX_PARAMS / columns.length));
+                for (let i = 0; i < rows.length; i += perStatement) {
+                    const batch = rows.slice(i, i + perStatement);
+                    inserts.push({
+                        sql: `${into} ${batch.map(() => placeholders).join(', ')}${onConflict}`,
+                        params: batch.flatMap((row) => columns.map((column) => row[column] ?? null)),
+                    });
+                }
+            }
             const statements = [{ sql: 'PRAGMA defer_foreign_keys = true' }, ...empties, ...inserts];
             if (driver.batch) {
                 await driver.batch(statements);

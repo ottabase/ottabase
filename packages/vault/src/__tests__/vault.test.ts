@@ -544,6 +544,126 @@ describe('object snapshots', () => {
     });
 });
 
+describe('a backup taken while the app writes', () => {
+    function library(reference: string) {
+        const db = new DatabaseSync(':memory:');
+        db.exec(`
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE authors (id TEXT PRIMARY KEY, name TEXT);
+            CREATE TABLE books (id TEXT PRIMARY KEY, author_id TEXT ${reference}, title TEXT);
+            CREATE TABLE chapters (id TEXT PRIMARY KEY, book_id TEXT ${reference && 'REFERENCES books(id)'});
+            INSERT INTO authors VALUES ('a1', 'Ann');
+            INSERT INTO books VALUES ('b1', 'a1', 'One');
+            INSERT INTO chapters VALUES ('c1', 'b1');
+        `);
+        const { vault, env, bucket } = build(db);
+        /** Run `sql` once `table` has been read, before the next one is. */
+        const after = (table: string, sql: string) => {
+            const put = bucket!.put;
+            bucket!.put = async (key, value, options) => {
+                await put(key, value, options);
+                if (key.endsWith(`/${table}.ndjson`)) {
+                    bucket!.put = put;
+                    db.exec(sql);
+                }
+            };
+        };
+        const ids = (table: string) => rows(db, `SELECT id FROM ${table} ORDER BY id`).map((row) => row.id);
+        return { vault, env, bucket: bucket!, db, after, ids };
+    }
+    const WITH_KEY = 'REFERENCES authors(id)';
+
+    it.each([
+        ['with foreign keys', WITH_KEY],
+        ['without', ''],
+    ])('holds the parent of every row added meanwhile, %s', async (_name, reference) => {
+        const { vault, env, after, ids } = library(reference);
+        after('authors', "INSERT INTO authors VALUES ('a2', 'Bob'); INSERT INTO books VALUES ('b2', 'a2', 'Two')");
+        const manifest = await vault.backup(env);
+        expect(manifest.tables.map((table) => [table.name, table.rows])).toEqual([
+            ['authors', 2],
+            ['books', 2],
+            ['chapters', 1],
+        ]);
+
+        env.db.exec('DELETE FROM chapters; DELETE FROM books; DELETE FROM authors');
+        expect((await vault.restore(env, manifest.id)).withoutParent).toEqual([]);
+        expect(ids('authors')).toEqual(['a1', 'a2']);
+        expect(ids('books')).toEqual(['b1', 'b2']);
+    });
+
+    it('holds a row that was replaced meanwhile once, as it is now, and one in a table without rowids', async () => {
+        const { vault, env, bucket, db, after } = library('');
+        db.exec("CREATE TABLE zones (id TEXT PRIMARY KEY) WITHOUT ROWID; INSERT INTO zones VALUES ('z1')");
+        after('zones', "INSERT OR REPLACE INTO authors VALUES ('a1', 'Anna'); INSERT INTO zones VALUES ('z2')");
+        const manifest = await vault.backup(env);
+        const text = (table: string) => bucket.objects.get(`vault/app/${manifest.id}/${table}.ndjson`);
+        expect(text('authors')).toBe('{"id":"a1","name":"Anna"}\n');
+        expect(text('zones')).toBe('{"id":"z1"}\n{"id":"z2"}\n');
+        const authors = manifest.tables.find((table) => table.name === 'authors')!;
+        expect(authors).toMatchObject({ rows: 1, bytes: text('authors')!.length });
+    });
+
+    it('finds added rows with a driver that cannot batch as well', async () => {
+        const { env, bucket, after } = library('');
+        const vault = createVault<Env>({
+            driver: (e) => ({ executeRaw: sqliteDriver(e.db).executeRaw }),
+            bucket: () => bucket,
+            appId: () => 'app',
+        });
+        after('authors', "INSERT INTO authors VALUES ('a2', 'Bob'); INSERT INTO books VALUES ('b2', 'a2', 'Two')");
+        expect((await vault.backup(env)).tables.map((table) => table.rows)).toEqual([2, 2, 1]);
+    });
+
+    it('restores the rest when a parent was deleted meanwhile, and says which rows it left out', async () => {
+        const { vault, env, db, after, ids } = library(WITH_KEY);
+        db.exec(`
+            CREATE TABLE writers (id TEXT PRIMARY KEY);
+            CREATE TABLE poems (id TEXT PRIMARY KEY, writer_id TEXT REFERENCES writers(id));
+            CREATE TABLE lines (id TEXT PRIMARY KEY, poem_id TEXT REFERENCES poems(id));
+            INSERT INTO writers VALUES ('w1'), ('w2');
+            INSERT INTO poems VALUES ('p1', 'w1'), ('p2', 'w2'), ('p3', NULL);
+            INSERT INTO lines VALUES ('l1', 'p1'), ('l2', 'p2'), ('l3', 'p3');
+        `);
+        // `poems` and `lines` are read before `writers`
+        after(
+            'poems',
+            "DELETE FROM lines WHERE id = 'l2'; DELETE FROM poems WHERE id = 'p2'; DELETE FROM writers WHERE id = 'w2'",
+        );
+        const manifest = await vault.backup(env);
+        db.exec('DELETE FROM books WHERE 0; DELETE FROM lines; DELETE FROM poems; DELETE FROM writers');
+
+        const result = await vault.restore(env, manifest.id);
+        expect(result.withoutParent).toEqual([
+            { table: 'poems', parent: 'writers', rows: [{ id: 'p2' }] },
+            { table: 'lines', parent: 'poems', rows: [{ id: 'l2' }] },
+        ]);
+        expect(result.tables.find((table) => table.name === 'poems')?.rows).toBe(2);
+        expect(ids('poems')).toEqual(['p1', 'p3']);
+        expect(ids('lines')).toEqual(['l1', 'l3']);
+        expect(ids('books')).toEqual(['b1']);
+    });
+
+    it('looks for the parent in the database when the backup does not bring it', async () => {
+        const { vault, env, db, ids } = library(WITH_KEY);
+        db.exec("INSERT INTO books VALUES ('b2', 'a1', 'Two')");
+        const manifest = await vault.backup(env);
+        db.exec(`
+            DELETE FROM chapters; DELETE FROM books; DELETE FROM authors;
+            INSERT INTO authors VALUES ('a1', 'Ann, live');
+        `);
+        expect((await vault.restore(env, manifest.id, { tables: ['books'] })).withoutParent).toEqual([]);
+        expect(ids('books')).toEqual(['b1', 'b2']);
+
+        db.exec('DELETE FROM books; DELETE FROM authors');
+        const result = await vault.restore(env, manifest.id, { tables: ['books'], truncate: false });
+        expect(result.withoutParent).toEqual([
+            { table: 'books', parent: 'authors', rows: [{ id: 'b1' }, { id: 'b2' }] },
+        ]);
+        expect(ids('books')).toEqual([]);
+    });
+});
+
 describe('pruning around a backup that has no manifest yet', () => {
     const HOUR = 3_600_000;
     const DAY = 24 * HOUR;

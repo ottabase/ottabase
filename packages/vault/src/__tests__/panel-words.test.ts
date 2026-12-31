@@ -47,16 +47,18 @@ describe('what the vault panel says', () => {
 
     it('reports what a restore could not put back', () => {
         const table = { name: 'posts', rows: 4, skippedColumns: [] as string[] };
-        const clean: RestoreResult = { id: 'x', tables: [table], skippedTables: [] };
+        const clean: RestoreResult = { id: 'x', tables: [table], skippedTables: [], withoutParent: [] };
         expect(restoreReport(clean)).toEqual({ done: '4 rows back in 1 table.', left: [] });
         const { done, left } = restoreReport({
             ...clean,
             tables: [{ ...table, skippedColumns: ['mood'] }],
             skippedTables: ['old_notes'],
+            withoutParent: [{ table: 'comments', parent: 'posts', rows: [{ id: 'c1' }, { id: 'c2' }] }],
             objects: { files: { restored: 2, skipped: 1, missing: ['a.png'] } },
         });
         expect(done).toBe('4 rows back in 1 table, and 2 files replaced.');
-        expect(left).toHaveLength(3);
+        expect(left).toHaveLength(4);
         expect(left.join(' ')).toMatch(/old_notes.*mood.*a\.png/);
+        expect(left).toContain('2 rows of comments left out, because what they belong to in posts is gone: c1, c2.');
     });
 });

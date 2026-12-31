@@ -56,6 +56,8 @@ await vault.restore(env, id, { tables: ['posts'], truncate: false });
   unique value (a slug, say) which the backup has under another id.
 - Emptying a table can empty others: where a foreign key says `ON DELETE CASCADE`, the database deletes the children
   with their parent. If you bring back only some tables, name the children too, or pass `truncate: false`.
+- A row that belongs to one which is in neither the backup nor the database is left out, if the database has a foreign
+  key for it. The result names these rows in `withoutParent`, and the admin shows them. The backup still has them.
 - A column that the table no longer has is left out and reported. So is a table that is gone.
 - Files go back under their old names, each with its own content type, cache settings and custom metadata. A file that
   has not changed is skipped.
@@ -179,6 +181,14 @@ deleted.
 
 ## Limits
 
+- A backup is not a picture of one moment. It reads the tables one after another while your app goes on writing.
+    - Rows added meanwhile are in it, with what they belong to. A new row can be missed only if it does not go to the
+      end of its table: its number is lower than the last one's, or it takes the place of a last row that was just
+      deleted.
+    - A row changed or deleted meanwhile may be in it as it was before, and so without its parent if that was deleted
+      too. Tables that `autoInit` makes have no foreign keys, so a restore into them cannot see such a row and puts it
+      back.
+    - For one exact moment use Cloudflare's Time Travel, or back up while nobody writes.
 - A backup reads the whole database. That counts towards your D1 rows.
 - One table is held in memory while it is written, and the first copy of a large bucket may not fit in one run.
 - It keeps the rows, not the schema. To restore into an empty database, run the migrations first.

@@ -123,6 +123,11 @@ export interface RestoreResult {
     tables: Array<{ name: string; rows: number; skippedColumns: string[] }>;
     /** Tables in the backup that no longer exist (or are excluded) and were left alone. */
     skippedTables: string[];
+    /**
+     * Rows of the backup that were left out, because a foreign key says they belong to a row that is neither in the
+     * backup nor in the database. Each row is given by its primary key, or whole when its table has none.
+     */
+    withoutParent: Array<{ table: string; parent: string; rows: Array<Record<string, unknown>> }>;
     /** Per source bucket, by name. */
     objects?: Record<string, RestoredObjects>;
 }
@@ -204,6 +209,8 @@ export interface Vault<Env> {
     /** User tables, with their CREATE statements. */
     tables(env: Env): Promise<Array<{ name: string; sql: string }>>;
     /**
+     * Not a picture of one moment: a row deleted while it runs may be in it without its parent. Rows added while it
+     * runs are in it together with their parents.
      * `objects: false` leaves the bucket out of this backup even when snapshots are configured.
      * `trigger` defaults to `manual`; the cron job passes `scheduled`.
      */
@@ -217,7 +224,8 @@ export interface Vault<Env> {
     /**
      * Put the backup's rows back. Each table is emptied first unless `truncate: false` (then
      * rows are upserted by primary key). Runs as one transaction with deferred foreign keys when
-     * the driver can batch, so parents and children land together.
+     * the driver can batch, so parents and children land together. A row whose parent is gone is
+     * left out and named in `withoutParent`.
      */
     restore(
         env: Env,
