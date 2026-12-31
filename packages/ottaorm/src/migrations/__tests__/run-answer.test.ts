@@ -3,7 +3,7 @@
 import { index, integer, sqliteTable, text } from 'drizzle-orm/sqlite-core';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { autoInit, type AutoInitConfig } from '../auto-init';
+import { autoInit, planInit, type AutoInitConfig } from '../auto-init';
 
 function database(...setup: string[]) {
     const db = new DatabaseSync(':memory:');
@@ -40,12 +40,44 @@ describe('a column the code no longer has', () => {
         }
     });
 
-    it('is said to stop new rows when it must have a value', async () => {
+    it('makes the run unsuccessful when it must have a value, because the table refuses new rows', async () => {
         const run = database('CREATE TABLE notes (id TEXT PRIMARY KEY, name TEXT, extra TEXT NOT NULL)');
-        const { success, details } = await run({ schema: { notes } });
-        expect(success).toBe(true);
+        const { success, message, details } = await run({ schema: { notes } });
+        expect(success).toBe(false);
+        expect(message).toBe(
+            'No changes made. New rows are refused, because these old columns must have a value: notes.extra. Kept columns the code no longer has: notes.extra',
+        );
+        expect(details.columnsRefusing).toEqual(['notes.extra']);
+        // No step failed: what an app does after its tables still goes ahead
+        expect(details.failures).toEqual([]);
         expect(details.errors).toEqual([expect.stringMatching(/the table refuses new rows, because extra must/)]);
         expect((await init()({ schema: { notes } })).details.errors[0]).not.toMatch(/refuses/);
+    });
+
+    it('is no failure when it must have a value and has a default', async () => {
+        const run = database("CREATE TABLE notes (id TEXT PRIMARY KEY, name TEXT, extra TEXT NOT NULL DEFAULT '')");
+        const { success, details } = await run({ schema: { notes } });
+        expect(success).toBe(true);
+        expect(details.columnsRefusing).toEqual([]);
+    });
+
+    it('is no failure when SQLite fills it in itself: the only key, an integer', async () => {
+        const tags = sqliteTable('tags', { name: text('name') });
+        const run = database('CREATE TABLE tags (id integer PRIMARY KEY NOT NULL, name TEXT)');
+        const { success, details } = await run({ schema: { tags } });
+        expect(success).toBe(true);
+        expect(details).toMatchObject({ columnsKept: ['tags.id'], columnsRefusing: [] });
+    });
+
+    it('is in the plan as one that stops new rows', async () => {
+        const db = new DatabaseSync(':memory:');
+        db.exec('CREATE TABLE notes (id TEXT PRIMARY KEY, name TEXT, extra TEXT NOT NULL, old TEXT)');
+        const driver = {
+            executeRaw: async (sql: string, params: string[] = []) => ({ results: db.prepare(sql).all(...params) }),
+        } as never;
+        const plan = await planInit({ driver, schema: { notes } });
+        expect(plan.leftoverColumns).toEqual([{ table: 'notes', columns: ['extra', 'old'] }]);
+        expect(plan.refusingColumns).toEqual([{ table: 'notes', columns: ['extra'] }]);
     });
 
     it('does not hide a step that failed in the same run', async () => {

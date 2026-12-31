@@ -440,7 +440,8 @@ async function handleInit(context: BootstrapContext): Promise<Response> {
 
         return bootstrapSuccess({
             // The wizard stops when this is false, so it is false only for a step that failed. A column that
-            // could not be added is in `message` and `autoInit.columnsBlocked`: the wizard shows it and may go on.
+            // could not be added (`autoInit.columnsBlocked`), or an old one that stops new rows (`columnsRefusing`),
+            // is in `message` too: the wizard shows it and may go on.
             success: initResult.details.failures.length === 0,
             message: initResult.message,
             autoInit: initResult.details,

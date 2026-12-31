@@ -30,6 +30,7 @@ const preview = (
         blockedColumns: [],
         blockedIndexes: [],
         leftoverColumns: [],
+        refusingColumns: [],
         rebuildTables: [],
         problems: [],
         ...plan,

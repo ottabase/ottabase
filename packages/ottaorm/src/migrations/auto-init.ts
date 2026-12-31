@@ -85,7 +85,8 @@ export interface AutoInitConfig {
  * - Adding columns to existing tables
  * - Running custom migrations
  *
- * `success` is true when the database has everything the code needs. A column the code no longer has is only named.
+ * `success` is true when the code can use the database. A column the code no longer has is only named, unless it must have
+ * a value: the table refuses new rows then, and `success` is false.
  *
  * @example
  * // In your /api/ottaorm/init route:
@@ -148,6 +149,7 @@ export async function autoInit(config: AutoInitConfig): Promise<{
                 columnsDropped: [],
                 columnsBlocked: [],
                 columnsKept: [],
+                columnsRefusing: [],
                 customMigrationsRun: [],
                 customMigrationsSkipped: [],
                 tablesDetected: [],
@@ -191,12 +193,13 @@ export async function autoInit(config: AutoInitConfig): Promise<{
         console.log(`  Custom migrations run: ${result.details.customMigrationsRun.length}`);
         console.log(`  Custom migrations skipped: ${result.details.customMigrationsSkipped.length}`);
 
-        const { failures, columnsBlocked, columnsKept } = result.details;
+        const { failures, columnsBlocked, columnsKept, columnsRefusing } = result.details;
         if (failures.length > 0) {
             console.log(`  Errors: ${failures.length}`);
             failures.forEach((failure) => console.error(`    ❌ ${failure}`));
         }
         if (columnsBlocked.length > 0) console.log(`  Columns missing: ${columnsBlocked.join(', ')}`);
+        if (columnsRefusing.length > 0) console.log(`  Columns that stop new rows: ${columnsRefusing.join(', ')}`);
         if (columnsKept.length > 0) console.log(`  Columns kept: ${columnsKept.join(', ')}`);
     }
 

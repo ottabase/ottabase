@@ -110,6 +110,8 @@ export function planTitle(preview: MigrationPreview): string {
     if (wrong > 0) return `${someStart(wrong, 'rename')} ${wrong === 1 ? 'needs' : 'need'} a look`;
     const blocked = preview.plan.blockedColumns.length;
     if (blocked > 0) return `${someStart(blocked, 'column')} cannot be added`;
+    const refusing = preview.plan.refusingColumns.length;
+    if (refusing > 0) return `${someStart(refusing, 'table')} ${refusing === 1 ? 'refuses' : 'refuse'} new rows`;
     if (preview.plan.leftoverColumns.length > 0) return 'Nothing is missing';
     return 'The database matches the code';
 }
