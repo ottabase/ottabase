@@ -1,3 +1,4 @@
+import { parse as parseJsonc } from 'jsonc-parser';
 import fs from 'fs-extra';
 import os from 'node:os';
 import path from 'node:path';
@@ -214,6 +215,32 @@ describe('deployApp', () => {
         );
         const setup = calls.map((call) => call.join(' ')).find((call) => call.includes('cf:setup'));
         expect(setup).toMatch(/ --env=production --given=D1_DATABASE_ID"?$/);
+    });
+
+    it('hands cf:setup the ids of the values bag that the block names, and no login or other secret', async () => {
+        const root = fixture();
+        const file = path.join(root, 'apps/shop/wrangler.jsonc');
+        const config = parseJsonc(fs.readFileSync(file, 'utf8'), [], { allowTrailingComma: true });
+        config.env.production.d1_databases.push({ binding: 'DB_TWO', database_name: 'two', database_id: 'TWO_ID' });
+        config.env.production.vars = { ...config.env.production.vars, ACCOUNT: 'CLOUDFLARE_ACCOUNT_ID' };
+        fs.writeFileSync(file, JSON.stringify(config));
+        let given: NodeJS.ProcessEnv | undefined;
+        const run = fakeExec([]);
+        const values = { TWO_ID: 'its-own', CLOUDFLARE_ACCOUNT_ID: 'another', SOME_SECRET: 'x' };
+        const result = await deployApp(
+            root,
+            'shop',
+            { values, skipPackages: true, skipBuild: true },
+            (command, args, options) => {
+                if (args.join(' ').includes('cf:setup')) given = options.env;
+                return run(command, args, options);
+            },
+            fakeFetch([]),
+        );
+        expect(given?.TWO_ID).toBe('its-own');
+        expect(given?.CLOUDFLARE_ACCOUNT_ID).toBe(process.env.CLOUDFLARE_ACCOUNT_ID);
+        expect(given?.SOME_SECRET).toBeUndefined();
+        expect(fs.readFileSync(result.configFile, 'utf8')).toContain('its-own');
     });
 
     it('keeps the secrets that exist, skips the bootstrap it cannot do, and honours --url', async () => {

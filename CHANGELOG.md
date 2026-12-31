@@ -1660,7 +1660,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the setup wizard say so too.
 - **`otta deploy` and `cf:setup` create only what `wrangler.jsonc` declares.** They made a database, a KV namespace, a
   bucket and a queue with a preview copy of each, whatever the app used. `cf:validate` checks the same list. A binding
-  without a name gets one that says its env, so a preview or staging never gets production's (#288).
+  without a name gets one that says its env, so a preview or staging never gets production's. `cf:setup` no longer says
+  "Setup Complete!" after a failure: it names what is missing (#288).
 - **`otta strip` takes a script with what it runs.** The web template's `gen:screenshots` script runs
   `scripts/gen-screenshots.mjs`, which needs `@ottabase/screenshot`. Stripping `demo` (every preset does) deleted the
   file and kept the script; stripping `screenshot` kept both, with the package gone. A footprint can now list the

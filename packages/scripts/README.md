@@ -40,7 +40,8 @@ pnpm cf:validate    # check that everything in wrangler.jsonc exists
 
 `cf:setup` creates the D1 databases, KV namespaces, R2 buckets and queues that the app's `wrangler.jsonc` declares and
 your account does not have yet, and prints the ids. What the file does not declare is not created. It does not change
-the file. `pnpm otta deploy` runs it for you and fills them in; see
+the file. If one cannot be created it makes the rest, names what is missing and ends with an error. `pnpm otta deploy`
+runs it for you and fills them in; see
 [deploying straight to Cloudflare](../cli/README.md#deploying-straight-to-cloudflare).
 
 | Option         | Does                                                          |
