@@ -248,6 +248,43 @@ describe('cf:setup --force', () => {
     });
 });
 
+describe('cf:setup when Cloudflare refuses one', () => {
+    it.each([
+        ['by hand, ends with an error', [], 1],
+        ['for otta deploy, still gives the ids', ['--json'], undefined],
+    ])('%s, makes the rest and names what is missing', async (_what, flags, code) => {
+        const production = {
+            r2_buckets: [{ binding: 'FILES', bucket_name: 'files' }],
+            queues: { producers: [{ binding: 'Q', queue: 'jobs' }] },
+        };
+        vi.spyOn(process, 'cwd').mockReturnValue(appRoot({ name: 'shop', env: { production } }));
+        execSync.mockImplementation((line: string) => {
+            if (line.includes('r2 bucket create')) throw new Error('R2 is not enabled');
+            return wrangler(line);
+        });
+        const lines: string[] = [];
+        const keep = (line: unknown) => void lines.push(String(line));
+        vi.spyOn(console, 'log').mockImplementation(keep);
+        vi.spyOn(console, 'error').mockImplementation(keep);
+        const { argv, exitCode } = process;
+        process.argv = ['node', 'cloudflare-setup', '--force', '--app=shop', ...flags];
+        created = [];
+        try {
+            vi.resetModules();
+            await import('../cli/cloudflare-setup');
+            await vi.waitFor(() => expect(lines.join('\n')).toContain('cloudflare-env.d.ts updated'));
+            expect(process.exitCode).toBe(code);
+        } finally {
+            process.argv = argv;
+            process.exitCode = exitCode;
+            vi.restoreAllMocks();
+        }
+        expect(created).toEqual(['queues create jobs']);
+        expect(lines.join('\n')).toContain("NOT complete. These could not be set up: R2 Bucket 'files'");
+        expect(lines.join('\n')).not.toContain('Setup Complete!');
+    });
+});
+
 describe('cf:validate', () => {
     /** Runs it to its end, and gives the exit code and what it printed. */
     async function validate(root: string): Promise<{ code: unknown; text: string }> {

@@ -460,7 +460,6 @@ export async function deployApp(
     if (!fs.existsSync(wranglerBin)) throw new Error(`wrangler is not installed in apps/${appName}: run pnpm install.`);
     const wrangler = (args: string[], silent = false) =>
         exec(process.execPath, [wranglerBin, ...args], { cwd: appDir, silent });
-    const pnpm = (args: string[], silent = false) => runPnpm(exec, root, args, silent);
     const configName = `wrangler.${env}.jsonc`;
     const configFile = path.join(appDir, configName);
     const result: DeployResult = {
@@ -516,8 +515,15 @@ export async function deployApp(
         const setupArgs = ['cf:setup', '--', '--force', '--json', `--app=${appName}`, `--env=${env}`];
         const given = Object.keys(setValues).filter((name) => setValues[name]);
         if (given.length) setupArgs.push(`--given=${given.join(',')}`);
+        // A second database whose id is in the values bag exists too. cf:setup looks for those in its environment, so
+        // it gets the ones this block names. Never CLOUDFLARE_...: Wrangler would take them for its own login.
+        const known = substitutePlaceholders(source, env, {}).placeholders.flatMap((name): [string, string][] => {
+            const value = options.values?.[name];
+            return value && !name.startsWith('CLOUDFLARE_') ? [[name, value]] : [];
+        });
+        const setupEnv = known.length ? { ...process.env, ...Object.fromEntries(known) } : undefined;
         if (!options.dryRun) {
-            const answer = last(pnpm(setupArgs, true));
+            const answer = last(runPnpm(exec, root, setupArgs, true, setupEnv));
             try {
                 ids = JSON.parse(answer) as Record<string, string>;
             } catch {

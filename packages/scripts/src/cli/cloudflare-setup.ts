@@ -206,6 +206,7 @@ async function main() {
 
     /** The ids by the names wrangler.jsonc has for them, those of production and those of the preview copies. */
     const ids: Record<'production' | 'preview', Record<string, string>> = { production: {}, preview: {} };
+    const failed: string[] = [];
     for (const resource of resources) {
         const label = `${KIND_LABELS[resource.kind]}${resource.preview ? ' (preview copy)' : ''} '${resource.name}'`;
         log(`Setting up ${label}${resource.binding ? ` for ${resource.binding}` : ''}...`, YELLOW);
@@ -214,6 +215,7 @@ async function main() {
             log(`${existed ? 'Already exists.' : 'Created.'}${id ? ` ID: ${id}` : ''}`, GREEN);
             if (id && resource.idName) ids[resource.preview ? 'preview' : 'production'][resource.idName] = id;
         } catch (e) {
+            failed.push(label);
             log(`Error setting up ${label}: ${e instanceof Error ? e.message : String(e)}`, RED);
         }
     }
@@ -228,7 +230,13 @@ async function main() {
     // Output the resource IDs CI needs (the names are wrangler.jsonc's env.* placeholders): Workers Builds
     // build variables for the production deploy, GitHub secrets for deploy.yml and the PR previews.
     log('', NC);
-    log('Setup Complete!', GREEN);
+    if (failed.length === 0) log('Setup Complete!', GREEN);
+    else {
+        log(`Setup is NOT complete. These could not be set up: ${failed.join(', ')}`, RED);
+        // Not for `otta deploy` (--json): a login that may not list buckets fails here with all of them in place. It
+        // stops by itself for an id that is missing, and Wrangler checks the rest.
+        if (!jsonMode) process.exitCode = 1;
+    }
     log('', NC);
     const print = (title: string, values: Record<string, string>) => {
         if (Object.keys(values).length === 0) return;
