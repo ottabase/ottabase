@@ -1536,6 +1536,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   error, because a title of one or two letters is too short to save. It is now refused when the journal is saved (#277).
 - **`otta strip` leaves the text of copied templates alone.** It read `.ottabase-templates.json` as source code, so a
   marker inside a template stopped it or broke the file (#278).
+- **A Vault backup holds what it says, and a restore gives it back.**
+    - The list gives the newest finished backups, so health no longer says "no backup yet" while there is one (#281).
+    - A prune during a backup leaves that backup's files alone. A backup that stopped half way is cleaned up after a day
+      (#282).
+    - A backup holds the parent of every row added while it ran. A parent deleted meanwhile can still be missing: with a
+      foreign key, the restore leaves the row out, or empties its link under `ON DELETE SET NULL`, and names it. Without
+      one, nothing can tell (#283).
+    - Two files with the same bytes each come back with their own content type, cache settings and metadata, from
+      backups made from now on (#284).
+    - A restore no longer deletes rows it has just put back, in a database with `ON DELETE CASCADE` keys.
+    - `_objects`, the folder of the stored files, is refused as a backup id. Deleting it used to delete every stored
+      file.
 - **A quarantined file stays quarantined when a restore finishes in the middle.** Both used to succeed and leave a file
   marked ready whose public copies were gone (#279).
 - **A restore that fails leaves nothing public.** When restoring a quarantined file stopped halfway, some of its copies
