@@ -278,6 +278,43 @@ describe('restore', () => {
     });
 });
 
+describe('restore, where deleting a parent deletes its children', () => {
+    // The name matters: `members` is restored before `organizations`, as `user_roles` is before `users`
+    function withMembers() {
+        const built = build();
+        built.env.db.exec(`
+            CREATE TABLE members (
+                id TEXT PRIMARY KEY,
+                organization_id TEXT NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+                role TEXT
+            );
+            INSERT INTO members VALUES ('m1', 'org-a', 'owner'), ('m2', 'org-b', 'owner');
+        `);
+        return built;
+    }
+
+    it('brings the children back too', async () => {
+        const { vault, env } = withMembers();
+        const manifest = await vault.backup(env);
+        const result = await vault.restore(env, manifest.id);
+        expect(result.tables.find((table) => table.name === 'members')?.rows).toBe(2);
+        expect(rows(env.db, 'SELECT id FROM members ORDER BY id').map((row) => row.id)).toEqual(['m1', 'm2']);
+    });
+
+    it('with truncate off, deletes nothing: a row that exists is changed in place', async () => {
+        const { vault, env } = withMembers();
+        const manifest = await vault.backup(env);
+        env.db.exec("INSERT INTO members VALUES ('m3', 'org-a', 'member'); UPDATE organizations SET name = 'Other'");
+        await vault.restore(env, manifest.id, { truncate: false });
+        expect(rows(env.db, 'SELECT id FROM members ORDER BY id').map((row) => row.id)).toEqual(['m1', 'm2', 'm3']);
+        expect(rows(env.db, 'SELECT name FROM organizations ORDER BY id').map((row) => row.name)).toEqual([
+            'Acme',
+            'Bolt',
+        ]);
+        expect(rows(env.db, 'SELECT * FROM settings')).toEqual([{ key: 'theme', value: 'dark' }]);
+    });
+});
+
 describe('export and prune', () => {
     it('streams one tenant as {table,row} lines from every table that has the column', async () => {
         const { vault, env } = build();
