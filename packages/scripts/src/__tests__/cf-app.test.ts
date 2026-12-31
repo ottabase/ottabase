@@ -52,7 +52,7 @@ describe('resolveCfApp', () => {
         ]);
         expect(named(true)).toEqual([
             ['OBCF_D1', 'ottabase-db-preview', 'D1_PREVIEW_DATABASE_ID'],
-            ['OBCF_KV', 'otta-web-kv_preview', 'KV_PREVIEW_NAMESPACE_ID'],
+            ['OBCF_KV', 'otta-web-kv-preview', 'KV_PREVIEW_NAMESPACE_ID'],
             ['OBCF_R2', 'ottabase-bucket-preview'],
             ['OBCF_R2_PRIVATE', 'ottabase-files-private-preview'],
             ['OBCF_R2_VAULT', 'ottabase-vault-preview'],

@@ -33,9 +33,8 @@ function wrangler(line: string): string {
         return `"database_id": "${account.d1.get(name)}"`;
     }
     if (args.startsWith('kv namespace create ')) {
-        const title = args.endsWith(' --preview') ? `${name}_preview` : name;
-        account.kv.set(title, hex(32));
-        return `"id": "${account.kv.get(title)}"`;
+        account.kv.set(name, hex(32));
+        return `"id": "${account.kv.get(name)}"`;
     }
     if (args.startsWith('r2 bucket create ')) account.r2.add(name);
     if (args.startsWith('queues create ')) account.queues.add(name);
@@ -137,7 +136,7 @@ describe('cf:setup --force', () => {
         expect([...created].sort()).toEqual([
             'd1 create shop-db',
             'kv namespace create shop-kv',
-            'kv namespace create shop-kv --preview',
+            'kv namespace create shop-kv-preview',
             'queues create jobs',
             'queues create jobs-pr',
             'r2 bucket create backups',
@@ -194,6 +193,40 @@ describe('cf:setup --force', () => {
             'r2 bucket create files-preview',
         ]);
         expect(ids.DB_PREVIEW_ID).not.toBe(ids.DB_ID);
+    });
+
+    it('finds with --env=preview the copies that the setup of production made', async () => {
+        const root = appRoot({
+            name: 'shop',
+            env: {
+                production: {
+                    d1_databases: [{ binding: 'DB', database_id: 'DB_ID' }],
+                    kv_namespaces: [
+                        { binding: 'KV', id: 'KV_ID' },
+                        { binding: 'CACHE', id: 'CACHE_ID' },
+                    ],
+                },
+                preview: {
+                    d1_databases: [{ binding: 'DB', database_id: 'DB_PREVIEW_ID' }],
+                    // In another order: a name goes by the binding, not by its place
+                    kv_namespaces: [
+                        { binding: 'CACHE', id: 'CACHE_PREVIEW_ID' },
+                        { binding: 'KV', id: 'KV_PREVIEW_ID' },
+                    ],
+                },
+            },
+        });
+        const made = await setUp(root, 'shop', '--env=production');
+        expect([...account.kv.keys()].sort()).toEqual([
+            'shop-kv',
+            'shop-kv-cache',
+            'shop-kv-cache-preview',
+            'shop-kv-preview',
+        ]);
+        const found = await setUp(root, 'shop', '--env=preview');
+        expect(created).toEqual([]);
+        expect(made).toMatchObject(found);
+        expect(Object.keys(found).sort()).toEqual(['CACHE_PREVIEW_ID', 'DB_PREVIEW_ID', 'KV_PREVIEW_ID']);
     });
 
     it('never gives an env without names the names of production', async () => {
