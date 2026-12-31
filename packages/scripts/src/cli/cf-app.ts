@@ -150,8 +150,9 @@ export function declaredResources(cfg: any, envName?: string): CfResource[] {
     const isProduction = !envName || envName === 'production';
     const found: CfResource[] = [];
     const add = (resource: CfResource) => {
+        // One placeholder gets one id, so it is one resource. Production's comes first: a preview never takes its place
         const same = ({ kind, name, idName }: CfResource) =>
-            kind === resource.kind && name === resource.name && idName === resource.idName;
+            kind === resource.kind && idName === resource.idName && (Boolean(idName) || name === resource.name);
         if (!found.some(same)) found.push(resource);
     };
 
