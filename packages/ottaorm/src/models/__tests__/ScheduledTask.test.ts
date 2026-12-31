@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createScheduler, type TaskRepository } from '@ottabase/cron';
+import { createScheduler, createTaskRepository, type CronJobPayload, type TaskRepository } from '@ottabase/cron';
 import { ValidationError } from '../../validation';
 import { ScheduledTask } from '../ScheduledTask';
 
@@ -295,5 +295,257 @@ describe('ScheduledTask write invariants', () => {
         expect(handler).toHaveBeenCalledOnce();
         expect(repository.markCompleted).toHaveBeenCalledWith('task-1', expect.any(Date), expect.any(Date));
         expect(result).toEqual({ executed: 1, failed: 0, skipped: 0, queued: 0 });
+    });
+});
+
+/**
+ * A run the platform stopped neither returns nor throws, so its row keeps saying `running`. The
+ * scheduler and the model's own statements on a real SQLite table, with the clock moved by hand.
+ */
+describe('a run that never reported back', () => {
+    const at = (iso: string) => Date.parse(iso);
+    const MINUTE = 60_000;
+    const quiet = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+    let db: DatabaseSync;
+
+    const seed = (values: Record<string, string | number | null>) => {
+        const row = { id: 't', app_id: 'app', name: 'nightly', task_type: 'handler', task: 'job', ...values };
+        const columns = Object.keys(row);
+        db.prepare(
+            `INSERT INTO scheduled_tasks (${columns.join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`,
+        ).run(...Object.values(row));
+    };
+    const read = () => db.prepare("SELECT * FROM scheduled_tasks WHERE id = 't'").get() as Record<string, unknown>;
+
+    /** The app's composition: `ScheduledTask` scoped to one app, its reads answered from the table. */
+    const repository = () => {
+        const load = (sql: string, ...params: Array<string | number>) =>
+            (db.prepare(sql).all(...params) as Record<string, unknown>[]).map(
+                (row) =>
+                    new ScheduledTask({
+                        entity: 'scheduled_tasks',
+                        data: {
+                            id: row.id,
+                            name: row.name,
+                            schedule: row.schedule,
+                            taskType: row.task_type,
+                            task: row.task,
+                            payload: row.payload,
+                            isActive: Boolean(row.is_active),
+                            lastRunAt: row.last_run_at,
+                            nextRunAt: row.next_run_at,
+                            lastStatus: row.last_status,
+                            lastError: row.last_error,
+                            runCount: row.run_count,
+                            failCount: row.fail_count,
+                        },
+                    }),
+            );
+        const driver = {
+            executeRaw: async (sql: string, params: unknown[] = []) => ({
+                meta: { changes: Number(db.prepare(sql).run(...(params as Array<string | number | null>)).changes) },
+            }),
+        };
+        return createTaskRepository(
+            {
+                due: async () =>
+                    load('SELECT * FROM scheduled_tasks WHERE is_active = 1 AND next_run_at <= ?', Date.now()),
+                find: async (id) => load('SELECT * FROM scheduled_tasks WHERE id = ?', id)[0] ?? null,
+                acquireExecutionLock: (id, startedAt, staleBefore, requestedAt, d) =>
+                    ScheduledTask.acquireExecutionLock(id, 'app', startedAt, staleBefore, requestedAt, d),
+                completeExecution: (id, startedAt, next, d) =>
+                    ScheduledTask.completeExecution(id, 'app', startedAt, next, d),
+                failExecution: (id, startedAt, error, next, d) =>
+                    ScheduledTask.failExecution(id, 'app', startedAt, error, next, d),
+            },
+            driver,
+        );
+    };
+
+    /** Lets what can finish finish: a killed handler's tick never settles, so it is not awaited. */
+    const settle = () => new Promise((resolve) => setImmediate(resolve));
+    const killed = () => new Promise<void>(() => {});
+
+    beforeEach(() => {
+        vi.useFakeTimers({ toFake: ['Date'] });
+        db = new DatabaseSync(':memory:');
+        db.exec(`CREATE TABLE scheduled_tasks (id TEXT PRIMARY KEY, app_id TEXT, name TEXT, schedule TEXT,
+            task_type TEXT, task TEXT, payload TEXT, is_active INTEGER DEFAULT 1, last_run_at INTEGER,
+            next_run_at INTEGER, last_status TEXT, last_error TEXT, run_count INTEGER DEFAULT 0,
+            fail_count INTEGER DEFAULT 0, updated_at INTEGER)`);
+    });
+    afterEach(() => {
+        vi.useRealTimers();
+        db.close();
+    });
+
+    it('is recorded as failed once, reported once, and waits for its next regular time', async () => {
+        seed({ schedule: '0 3 * * *', next_run_at: at('2026-08-27T03:00:00Z') });
+        const handler = vi.fn(killed);
+        const onError = vi.fn();
+        const scheduler = createScheduler({ onError, logger: quiet }).handler('job', handler);
+
+        // The issue's report: a tick a minute for an hour.
+        for (let minute = 0; minute < 60; minute++) {
+            vi.setSystemTime(at('2026-08-27T03:00:10Z') + minute * MINUTE);
+            void scheduler.tick({}, repository());
+            await settle();
+        }
+
+        expect(handler).toHaveBeenCalledTimes(1);
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(onError.mock.calls[0][0].message).toContain('"nightly" never reported back');
+        expect(onError.mock.calls[0][1]).toMatchObject({ taskId: 't', taskName: 'nightly' });
+        expect(read()).toMatchObject({
+            last_status: 'failed',
+            last_error: expect.stringContaining('never reported back'),
+            run_count: 1,
+            fail_count: 1,
+            is_active: 1,
+            next_run_at: at('2026-08-28T03:00:00Z'),
+        });
+
+        // The next night it runs again.
+        vi.setSystemTime(at('2026-08-28T03:00:10Z'));
+        void scheduler.tick({}, repository());
+        await settle();
+        expect(handler).toHaveBeenCalledTimes(2);
+    });
+
+    it('is recorded by one of two ticks at the same moment', async () => {
+        seed({
+            schedule: '0 3 * * *',
+            next_run_at: at('2026-08-27T03:00:00Z'),
+            last_status: 'running',
+            last_run_at: at('2026-08-27T03:00:10Z'),
+        });
+        vi.setSystemTime(at('2026-08-27T03:06:00Z'));
+        const handler = vi.fn();
+        const onError = vi.fn();
+        const scheduler = createScheduler({ onError, logger: quiet }).handler('job', handler);
+
+        const run: CronJobPayload = { taskId: 't' };
+        const results = await Promise.all([
+            scheduler.runQueued(run, {}, repository()),
+            scheduler.runQueued(run, {}, repository()),
+        ]);
+
+        expect(results.map((result) => result.status).sort()).toEqual(['failed', 'locked']);
+        expect(handler).not.toHaveBeenCalled();
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(read()).toMatchObject({ run_count: 1, fail_count: 1 });
+    });
+
+    it('that finishes late after all leaves the row of a newer run alone', async () => {
+        seed({ schedule: '*/10 * * * *', next_run_at: at('2026-08-27T03:00:00Z') });
+        const finish: Array<() => void> = [];
+        const handler = vi.fn(() => new Promise<void>((resolve) => finish.push(resolve)));
+        const scheduler = createScheduler({ logger: quiet }).handler('job', handler);
+        const run = () => scheduler.runQueued({ taskId: 't' }, {}, repository());
+
+        vi.setSystemTime(at('2026-08-27T03:00:10Z'));
+        const slow = run();
+        await settle();
+        vi.setSystemTime(at('2026-08-27T03:06:10Z'));
+        expect((await run()).status).toBe('failed');
+        vi.setSystemTime(at('2026-08-27T03:10:10Z'));
+        const newer = run();
+        await settle();
+        expect(handler).toHaveBeenCalledTimes(2);
+
+        const held = read();
+        finish[0]();
+        expect((await slow).status).toBe('superseded');
+        expect(read()).toEqual(held);
+
+        finish[1]();
+        expect((await newer).status).toBe('completed');
+        expect(read()).toMatchObject({ last_status: 'success', run_count: 2, fail_count: 1 });
+    });
+
+    it('leaves a run alone that is still inside the lock timeout', async () => {
+        seed({
+            schedule: '0 3 * * *',
+            next_run_at: at('2026-08-27T03:00:00Z'),
+            last_status: 'running',
+            last_run_at: at('2026-08-27T03:00:10Z'),
+        });
+        vi.setSystemTime(at('2026-08-27T03:05:00Z'));
+        const before = read();
+        const scheduler = createScheduler({ logger: quiet }).handler('job', vi.fn());
+
+        expect((await scheduler.runQueued({ taskId: 't' }, {}, repository())).status).toBe('locked');
+        expect(read()).toEqual(before);
+    });
+
+    it('does not cost a job its regular run when it was a manual one', async () => {
+        // Started by hand at noon and stopped; the nightly run at 03:00 is still owed.
+        seed({
+            schedule: '0 3 * * *',
+            next_run_at: at('2026-08-28T03:00:00Z'),
+            last_status: 'running',
+            last_run_at: at('2026-08-27T12:00:00Z'),
+        });
+        vi.setSystemTime(at('2026-08-28T03:00:10Z'));
+        const handler = vi.fn();
+        const onError = vi.fn();
+        const scheduler = createScheduler({ onError, logger: quiet }).handler('job', handler);
+
+        expect((await scheduler.runQueued({ taskId: 't' }, {}, repository())).status).toBe('completed');
+        expect(handler).toHaveBeenCalledTimes(1);
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(read()).toMatchObject({
+            last_status: 'success',
+            run_count: 2,
+            fail_count: 1,
+            next_run_at: at('2026-08-29T03:00:00Z'),
+        });
+    });
+
+    it('on a paused job is recorded by the next manual run, which then runs', async () => {
+        seed({
+            schedule: '0 3 * * *',
+            is_active: 0,
+            next_run_at: null,
+            last_status: 'running',
+            last_run_at: at('2026-08-27T12:00:00Z'),
+        });
+        const handler = vi.fn();
+        const onError = vi.fn();
+        const scheduler = createScheduler({ onError, logger: quiet }).handler('job', handler);
+        vi.setSystemTime(at('2026-08-27T13:00:00Z'));
+
+        // A tick has no business with a paused job.
+        await scheduler.tick({}, repository());
+        expect(read()).toMatchObject({ last_status: 'running', fail_count: 0 });
+
+        const requestedAt = Date.now();
+        const results = await Promise.all([
+            scheduler.runQueued({ taskId: 't', requestedAt }, {}, repository()),
+            scheduler.runQueued({ taskId: 't', requestedAt }, {}, repository()),
+        ]);
+        expect(results.map((result) => result.status).sort()).toEqual(['completed', 'locked']);
+        expect(handler).toHaveBeenCalledTimes(1);
+        expect(onError).toHaveBeenCalledTimes(1);
+        expect(read()).toMatchObject({ last_status: 'success', is_active: 0, run_count: 2, fail_count: 1 });
+    });
+
+    it('is not started again by its own manual request, delivered a second time', async () => {
+        const requestedAt = at('2026-08-27T12:00:00Z');
+        seed({
+            schedule: '0 3 * * *',
+            next_run_at: at('2026-08-28T03:00:00Z'),
+            last_status: 'running',
+            last_run_at: requestedAt + 500,
+        });
+        const handler = vi.fn();
+        const scheduler = createScheduler({ logger: quiet }).handler('job', handler);
+        vi.setSystemTime(at('2026-08-27T12:10:00Z'));
+
+        const result = await scheduler.runQueued({ taskId: 't', requestedAt }, {}, repository());
+
+        expect(result.status).toBe('failed');
+        expect(handler).not.toHaveBeenCalled();
+        expect(read()).toMatchObject({ fail_count: 1, next_run_at: at('2026-08-28T03:00:00Z') });
     });
 });

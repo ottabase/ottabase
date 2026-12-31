@@ -64,8 +64,11 @@ export const sendReports: TaskHandler<CloudflareEnv, { team?: string }> = async 
 - **Failing.** Throw. The error is saved on the task, the admin sees it, [an alert](../alerts/README.md) goes out if
   that package is installed, and the task runs again at its next time. It is not retried sooner. For retries, dispatch a
   queue job as above.
-- **Running twice.** Two Workers never start the same run. A run that takes more than five minutes counts as lost and
-  may start again, so write handlers that can repeat without harm.
+- **Being stopped.** A run that goes over a CPU, memory or time limit cannot say so. One that has not reported back
+  after five minutes counts as lost: the next tick saves it as failed, `onError` and the alert go out once, and the task
+  waits for its next time. A longer job needs a higher `lockTimeoutMs`, or it is called failed while it still works.
+- **Running twice.** Two Workers never start the same run. A lost run may still be going when the next one starts, so
+  write handlers that can repeat without harm. When it finishes late, the task keeps what was saved since.
 
 ## Create a task from code
 
@@ -165,10 +168,11 @@ When both day fields are set, either one is enough, as in standard cron.
 | `runQueued(run, env, repository)`   | The same, for one queue message                                                    |
 
 A `status` is `completed`, `failed`, `queued`, `not_found`, `locked` (not due any more, or running elsewhere) or
-`superseded` (a newer run took over).
+`superseded` (it finished after it had been called lost).
 
 Options of `createScheduler`: `enqueue`, `onBeforeTask`, `onAfterTask`, `onError` and `logger`. `createTaskRepository`
-takes `{ lockTimeoutMs }` as its third argument, five minutes unless you say otherwise.
+takes `{ lockTimeoutMs }` as its third argument: how old a run must be to count as lost, five minutes unless you say
+otherwise.
 
 ### Tables
 
@@ -180,4 +184,5 @@ takes `{ lockTimeoutMs }` as its third argument, five minutes unless you say oth
 - The smallest step is one minute.
 - One tick takes at most 100 tasks. The others wait for the next minute.
 - Names of days and months (`MON`, `JAN`), `7` for Sunday, and `@daily` are not understood.
+- A lost run of a paused task, or one started by hand, is noticed at the task's next time or its next manual run.
 - A task that is turned off while it is due does not run. A task whose schedule can no longer be read is turned off.
