@@ -21,6 +21,8 @@ import {
     DEFAULT_PRUNE_SCHEDULE,
     DEFAULT_RETENTION_DAYS,
     DEFAULT_SWEEP_SCHEDULE,
+    REPORTER_FAILURES,
+    REPORTER_WAIT_MS,
 } from './constants';
 import { AlertChannel } from './ottaorm-models/AlertChannel';
 import { AlertDelivery } from './ottaorm-models/AlertDelivery';
@@ -116,6 +118,8 @@ export function createAlertsPackage<Env = unknown>(options: AlertsPackageOptions
     // but only after a D1 upsert each; this isolate remembers what it raised lately and skips those
     // before touching D1. ponytail: per isolate, so the "held" count on the next alert misses the
     // repeats skipped here; a shared counter (KV, a Durable Object) if that count ever matters.
+    // Marked before the raise, so repeats that arrive meanwhile are skipped too; a raise that could not
+    // be written gives its mark back.
     const now = alerts.options.now ?? Date.now;
     const recent = new Map<string, number>();
     const firstLately = (key: string, at: number): boolean => {
@@ -127,6 +131,11 @@ export function createAlertsPackage<Env = unknown>(options: AlertsPackageOptions
         if (recent.size > 500) recent.delete(recent.keys().next().value!);
         return true;
     };
+
+    // With the database down every raise fails and every mark comes back, so an error storm would knock
+    // on it once per error. After a few failures in a row this isolate waits before the next try.
+    let failuresInARow = 0;
+    let quietUntil = 0;
 
     return definePackage<Env>({
         key: ALERTS_PACKAGE_KEY,
@@ -180,8 +189,15 @@ export function createAlertsPackage<Env = unknown>(options: AlertsPackageOptions
             report: async (incident) => {
                 if (!(await reporting(incident.env))) return;
                 const alert = alertFromIncident(incident);
-                if (!firstLately(alert.key!, now())) return;
-                await alerts.raise(incident.env, alert, { waitUntil: incident.waitUntil });
+                const at = now();
+                if (at < quietUntil || !firstLately(alert.key!, at)) return;
+                const { id, suppressed } = await alerts.raise(incident.env, alert, { waitUntil: incident.waitUntil });
+                if (id !== null || suppressed) {
+                    failuresInARow = 0;
+                    return;
+                }
+                recent.delete(alert.key!);
+                if (++failuresInARow >= REPORTER_FAILURES) quietUntil = now() + REPORTER_WAIT_MS;
             },
         },
 

@@ -7,6 +7,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DAY_MS, HOUR_MS, MAX_ATTEMPTS } from '../constants';
 import { channelTakes, digestDue, normalizeAlert } from '../engine';
 import { AlertDelivery } from '../ottaorm-models/AlertDelivery';
+import { AlertEvent } from '../ottaorm-models/AlertEvent';
 import type { ChannelView } from '../types';
 import {
     DISCORD_URL,
@@ -172,6 +173,62 @@ describe('raise', () => {
         expect(error.mock.calls.flat().join(' ')).toContain('alert_raise_failed');
         touch.mockRestore();
         error.mockRestore();
+    });
+
+    it.each([
+        ['the alert', () => vi.spyOn(AlertEvent, 'insert')],
+        ['its deliveries', () => vi.spyOn(AlertDelivery, 'insertMany')],
+    ])('leaves the next raise free when %s could not be written', async (_what, spy) => {
+        const { alerts, clock, net } = makeEngine();
+        await alerts.createChannel(ENV, { name: 'Ops', type: 'slack', url: SLACK_URL });
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const input = { source: 'app', kind: 'import.failed', title: 'Import failed', key: 'import' };
+        await alerts.raise(ENV, input);
+        clock.now += 60_000;
+        await alerts.raise(ENV, input); // held
+        clock.now += HOUR_MS;
+
+        const write = spy().mockRejectedValueOnce(new Error('D1_ERROR: overloaded'));
+        expect(await alerts.raise(ENV, input)).toEqual({ id: null, suppressed: false, routed: 0 });
+        expect(net.sent).toHaveLength(1);
+
+        clock.now += 1000;
+        const retried = await alerts.raise(ENV, input);
+        expect(retried).toMatchObject({ suppressed: false, routed: 1 });
+        expect(net.sent).toHaveLength(2);
+        // The one held before the failed write is still counted.
+        expect((await alerts.feed(ENV, { limit: 1 }))[0]!.heldBefore).toBe(1);
+        // The cooldown is back in force.
+        expect((await alerts.raise(ENV, input)).suppressed).toBe(true);
+        write.mockRestore();
+        error.mockRestore();
+    });
+
+    it('lets a failed write undo its own mark only, never a newer alert of the same key', async () => {
+        const { alerts, clock, net } = makeEngine();
+        await alerts.createChannel(ENV, { name: 'Ops', type: 'slack', url: SLACK_URL });
+        const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const input = { source: 'tower', kind: 'app', title: 'App', key: 'tower:a' };
+        // While the first write hangs, the state changes and that alert goes out.
+        const write = vi.spyOn(AlertEvent, 'insert').mockImplementationOnce(async () => {
+            clock.now += 1000;
+            expect((await alerts.raise(ENV, { ...input, status: 'resolved' })).suppressed).toBe(false);
+            throw new Error('D1_ERROR: overloaded');
+        });
+        expect((await alerts.raise(ENV, input)).id).toBeNull();
+        expect((await alerts.raise(ENV, { ...input, status: 'resolved' })).suppressed).toBe(true);
+        expect(net.sent).toHaveLength(1);
+        write.mockRestore();
+        error.mockRestore();
+    });
+
+    it('sends one of two raises at the same moment', async () => {
+        const { alerts, net } = makeEngine();
+        await alerts.createChannel(ENV, { name: 'Ops', type: 'slack', url: SLACK_URL });
+        const input = { source: 'app', kind: 'k', title: 't', key: 'same' };
+        const results = await Promise.all([alerts.raise(ENV, input), alerts.raise(ENV, input)]);
+        expect(results.map((result) => result.suppressed).sort()).toEqual([false, true]);
+        expect(net.sent).toHaveLength(1);
     });
 
     it('sends under waitUntil when the caller has one', async () => {

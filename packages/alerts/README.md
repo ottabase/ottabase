@@ -49,7 +49,8 @@ await alerts.raise(
 - `url` may be a path in your app.
 - Leave the last argument out in a scheduled task or a queue job. The call then waits until the alert is sent.
 
-`raise` does not throw. It returns `{ id, suppressed, routed }`.
+`raise` does not throw. It returns `{ id, suppressed, routed }`. An `id` of `null` that was not suppressed means the
+alert could not be stored; the same alert goes out the next time you raise it.
 
 ## Say that it is over
 
@@ -136,6 +137,9 @@ if (!(await verifySignatureHeader(secret, body, signature))) return new Response
 
 One bug raises one alert an hour, however often it strikes. Numbers and ids in the message are ignored when the package
 compares them, and private data is removed before anything is stored.
+
+An alert that could not be stored does not use up its hour: the next time the error strikes it is tried again. After
+three failures in a row, each Worker instance waits a minute before it tries another.
 
 The alert names the route, not the address: every part of the path that is not a plain word of the route (an id, a file
 name, a secret in a webhook's address) reads `*`, as in `POST /api/email/hooks/ses/*`. Of the error it carries the first
