@@ -126,10 +126,8 @@ function ensureResource(wranglerCmd: string, { kind, name }: CfResource): { id?:
         };
         const existing = find();
         if (existing) return { id: existing.id, existed: true };
-        // With --preview Wrangler puts `_preview` behind the title itself
-        const title = name.replace(/_preview$/, '');
         try {
-            const output = wrangler(`kv namespace create ${title}${title === name ? '' : ' --preview'}`);
+            const output = wrangler(`kv namespace create ${name}`);
             return { id: parseKvCreateOutput(output), existed: false };
         } catch (error) {
             // Create failed (e.g. already exists) - re-fetch list

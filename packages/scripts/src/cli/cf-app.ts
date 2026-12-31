@@ -163,8 +163,11 @@ export function declaredResources(cfg: any, envName?: string): CfResource[] {
 
         // The first binding of a kind has the plain name, and each other one says which it is
         const first = (own[0] ?? previews[0])?.binding;
+        // What a preview is a copy of. Its names go by that, so `--env=preview` finds what production's setup made
+        const copied = isProduction ? own : production.length > 0 ? production : topLevel;
+        const plain = envName === 'preview' ? (copied[0]?.binding ?? first) : first;
         const suffix = ({ binding }: Binding) =>
-            binding === first
+            binding === plain
                 ? ''
                 : `-${String(binding)
                       .toLowerCase()
@@ -179,17 +182,12 @@ export function declaredResources(cfg: any, envName?: string): CfResource[] {
          * The name of a copy in `env.preview`. One that gives no name gets that of the binding it copies with
          * `-preview`, never the same name: previews would then write to production's data.
          */
-        const previewNameOf = (entry: Binding): string => {
-            if (kind === 'kv') return `${worker}-kv${suffix(entry)}_preview`;
-            const copied = isProduction ? own : production.length > 0 ? production : topLevel;
-            return givenName(entry) || `${nameIn(worker, sameBinding(copied, entry.binding) ?? entry)}-preview`;
-        };
+        const previewNameOf = (entry: Binding): string =>
+            givenName(entry) || `${nameIn(worker, sameBinding(copied, entry.binding) ?? entry)}-preview`;
         /** A made-up name says which env it is for: without that, `--env=staging` would find production's data. */
         const nameOf = (entry: Binding): string => {
             if (isProduction) return nameIn(worker, entry);
-            return envName === 'preview' && kind !== 'kv'
-                ? previewNameOf(entry)
-                : nameIn(`${worker}-${envName}`, entry);
+            return envName === 'preview' ? previewNameOf(entry) : nameIn(`${worker}-${envName}`, entry);
         };
 
         if (kind === 'r2' || kind === 'queue') {
@@ -246,11 +244,10 @@ export function declaredResources(cfg: any, envName?: string): CfResource[] {
             const id = from?.[keys.previewId];
             // The same id twice is one database for both, on purpose
             if (!id || isRealId(id) || id === from?.[keys.id]) continue;
-            const name = `${nameOf(entry)}${kind === 'kv' ? '_preview' : '-preview'}`;
             add({
                 kind,
                 binding: entry.binding,
-                name,
+                name: `${nameOf(entry)}-preview`,
                 preview: true,
                 idName: inBlock || fillName(entry, 1),
                 ...extra(entry),
