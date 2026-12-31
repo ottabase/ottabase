@@ -7,6 +7,7 @@ import { createPackageRegistry, runHealth } from '@ottabase/kernel';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ALERTS_PRUNE_HANDLER, ALERTS_SWEEP_HANDLER } from '../constants';
 import { alertFromIncident, createAlertsPackage, errorShape, routeShape } from '../manifest';
+import { AlertKey } from '../ottaorm-models/AlertKey';
 import { ENV, SLACK_URL, closeDatabase, makeEngine, openDatabase, type TestEnv } from './harness';
 
 beforeEach(openDatabase);
@@ -147,5 +148,49 @@ describe('unhandled errors', () => {
         });
         await off.report({ error: new Error('another'), env: ENV, source: 'other' });
         expect(engine.net.sent).toHaveLength(2);
+    });
+
+    describe('when the database refuses the write', () => {
+        const setup = async () => {
+            const engine = makeEngine();
+            await engine.alerts.createChannel(ENV, { name: 'Ops', type: 'slack', url: SLACK_URL });
+            const registry = createPackageRegistry({
+                packages: [createAlertsPackage<TestEnv>({ alerts: engine.alerts, resolveCaller })],
+            });
+            const report = (message = 'boom') =>
+                registry.report({ error: new Error(message), env: ENV, source: 'other' });
+            const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            return { engine, report, quiet };
+        };
+
+        it('raises the same error the next time it happens', async () => {
+            const { engine, report, quiet } = await setup();
+            const touch = vi.spyOn(AlertKey, 'touch').mockRejectedValueOnce(new Error('D1_ERROR: overloaded'));
+            await report();
+            expect(engine.net.sent).toHaveLength(0);
+            await report();
+            expect(engine.net.sent).toHaveLength(1);
+            // Stored now, so the hour applies again.
+            await report();
+            expect(touch).toHaveBeenCalledTimes(2);
+            touch.mockRestore();
+            quiet.mockRestore();
+        });
+
+        it('stops asking a database that is down, and tries again a minute later', async () => {
+            const { engine, report, quiet } = await setup();
+            const touch = vi.spyOn(AlertKey, 'touch').mockRejectedValue(new Error('D1_ERROR: down'));
+            for (let i = 0; i < 50; i++) await report(i % 2 ? 'one thing' : 'another thing');
+            expect(touch).toHaveBeenCalledTimes(3);
+            engine.clock.now += 61_000;
+            for (let i = 0; i < 50; i++) await report();
+            expect(touch).toHaveBeenCalledTimes(4);
+
+            touch.mockRestore();
+            engine.clock.now += 61_000;
+            await report();
+            expect(engine.net.sent).toHaveLength(1);
+            quiet.mockRestore();
+        });
     });
 });

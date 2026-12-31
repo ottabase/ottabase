@@ -33,6 +33,9 @@ export const SEVERITIES = ['info', 'warning', 'critical'] as const;
 export const DEFAULT_COOLDOWN_MS = 30 * 60_000;
 /** Unhandled errors repeat by the thousand: one alert per error shape per hour. */
 export const DEFAULT_ERROR_COOLDOWN_MS = 60 * 60_000;
+/** After this many error alerts in a row that could not be stored, the reporter waits this long. */
+export const REPORTER_FAILURES = 3;
+export const REPORTER_WAIT_MS = 60_000;
 
 /** Non-critical messages a channel sends per rolling hour; the rest are held for one summary. */
 export const DEFAULT_MAX_PER_HOUR = 30;

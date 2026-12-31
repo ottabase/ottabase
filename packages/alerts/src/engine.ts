@@ -11,6 +11,8 @@
 //      daily digest (`critical` and PagerDuty are never held or batched),
 //   5. sends what is due now, under `waitUntil` when the caller has one.
 //
+// When step 3 or 4 cannot be stored, the key's cooldown is taken back: the next raise goes out.
+//
 // A send that fails is retried by the sweep (every five minutes) after 1, 5, 15 and 60
 // minutes, then given up; a 404 or a revoked token is given up at once. The sweep also
 // sends each channel's held-back alerts as one summary once its cap allows, and each digest
@@ -569,6 +571,8 @@ export function createAlerts<Env>(options: AlertsOptions<Env>): Alerts<Env> {
         options,
 
         async raise(env: Env, input: AlertInput, raiseOptions: RaiseOptions = {}): Promise<RaiseResult> {
+            // Set while the key says "sent" and the alert is not stored yet: how to take that back.
+            let release: (() => Promise<void>) | null = null;
             try {
                 const appId = appIdOf(env);
                 const at = typeof input.at === 'number' && Number.isFinite(input.at) ? input.at : now();
@@ -576,6 +580,7 @@ export function createAlerts<Env>(options: AlertsOptions<Env>): Alerts<Env> {
                 const cooldown = Math.max(0, input.cooldownMs ?? options.cooldownMs ?? DEFAULT_COOLDOWN_MS);
                 const { send: goes, carried } = await AlertKey.touch(appId, alert.key, alert.status, at, cooldown);
                 if (!goes) return { id: null, suppressed: true, routed: 0 };
+                release = () => AlertKey.release(appId, alert.key, alert.status, at);
 
                 const event = await AlertEvent.insert({
                     appId,
@@ -632,6 +637,7 @@ export function createAlerts<Env>(options: AlertsOptions<Env>): Alerts<Env> {
                     });
                 }
                 const deliveries = await AlertDelivery.insertMany(rows);
+                release = null;
                 const due = deliveries.filter((row) => row.status === 'pending').map((row) => row.id);
                 if (due.length) {
                     const work = Promise.all(due.map((id) => deliver(env, id))).catch((error) =>
@@ -649,6 +655,9 @@ export function createAlerts<Env>(options: AlertsOptions<Env>): Alerts<Env> {
                         kind: input?.kind ?? null,
                         error: redactErrorForLog(error),
                     }),
+                );
+                await release?.().catch((failed) =>
+                    console.error(JSON.stringify({ event: 'alert_release_failed', error: redactErrorForLog(failed) })),
                 );
                 return { id: null, suppressed: false, routed: 0 };
             }

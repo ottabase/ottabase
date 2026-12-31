@@ -61,6 +61,19 @@ export class AlertKey extends BaseModel {
         return { send, carried: send ? Number(row?.carried ?? 0) : 0 };
     }
 
+    /**
+     * Takes back a send that `touch` let out at `at` but that could not be stored, so the next raise
+     * of the key goes out. Only while the row still carries that send: a newer one keeps its
+     * cooldown. The repeats it was to report (`carried`) count again.
+     */
+    static async release(appId: string, key: string, status: AlertStatus, at: number): Promise<void> {
+        const t = alertKeysTable;
+        await this.db()
+            .update(t)
+            .set({ lastSentAt: 0, held: sql`${t.held} + ${t.carried}`, carried: 0 })
+            .where(and(eq(t.appId, appId), eq(t.key, key), eq(t.status, status), eq(t.lastSentAt, at)));
+    }
+
     /** Keys unseen since `before` go; a key raised again simply starts over. */
     static async pruneBefore(appId: string, before: number): Promise<number> {
         const t = alertKeysTable;
