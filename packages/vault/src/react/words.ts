@@ -51,6 +51,13 @@ export function backupVerdict(newest: string | undefined, now = Date.now()): { t
     return { title: `Last backed up ${relativeTime(new Date(at))}`, tone: now - at > STALE_MS ? 'bad' : 'plain' };
 }
 
+/** "what they belong to in posts is gone: c1, c2", with the first few rows by their primary key. */
+function goneFrom(parent: string, rows: Array<Record<string, unknown>>): string {
+    const names = rows.slice(0, 5).map((row) => Object.values(row).join(' / '));
+    const who = rows.length === 1 ? 'it belongs' : 'they belong';
+    return `what ${who} to in ${parent} is gone: ${names.join(', ')}${rows.length > 5 ? ' and more' : ''}`;
+}
+
 /** What a restore did, and what it left alone: a table that is gone or a file that is lost must not pass in silence. */
 export function restoreReport(result: RestoreResult | undefined): { done: string; left: string[] } {
     if (!result?.tables) return { done: 'Restored.', left: [] };
@@ -69,10 +76,11 @@ export function restoreReport(result: RestoreResult | undefined): { done: string
                 .map((table) => `Columns of ${table.name} that no longer exist: ${table.skippedColumns.join(', ')}.`),
             ...(result.withoutParent ?? []).map(
                 ({ table, parent, rows }) =>
-                    `${plural(rows.length, 'row')} of ${table} left out, because what they belong to in ${parent} is gone: ${rows
-                        .slice(0, 5)
-                        .map((row) => Object.values(row).join(' / '))
-                        .join(', ')}${rows.length > 5 ? ' and more' : ''}.`,
+                    `${plural(rows.length, 'row')} of ${table} left out, because ${goneFrom(parent, rows)}.`,
+            ),
+            ...(result.keptWithoutParent ?? []).map(
+                ({ table, parent, columns, rows }) =>
+                    `${plural(rows.length, 'row')} of ${table} kept with an empty ${columns.join(', ')}, because ${goneFrom(parent, rows)}.`,
             ),
             ...(missing.length > 0
                 ? [

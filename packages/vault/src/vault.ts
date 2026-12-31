@@ -89,7 +89,7 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
             .filter((table) => !skip(table.name));
     }
 
-    /** A table's columns, and those of its primary key in key order. */
+    /** A table's columns, those of its primary key in key order, and those that may not be empty. */
     async function shape(driver: RawDriver, table: string): Promise<TableShape> {
         const rows = (await driver.executeRaw(`PRAGMA table_info(${quoteIdent(table)})`)).results ?? [];
         return {
@@ -98,6 +98,7 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
                 .filter((row) => Number(row.pk) > 0)
                 .sort((a, b) => Number(a.pk) - Number(b.pk))
                 .map((row) => String(row.name)),
+            required: rows.filter((row) => Number(row.notnull) || Number(row.pk)).map((row) => String(row.name)),
         };
     }
 
@@ -313,7 +314,13 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
             const manifest = await readManifest(bucket, backupDir(env, id));
             if (!manifest) throw new VaultError('NOT_FOUND', `Backup ${id} not found`);
             const live = new Set((await tables(env)).map((table) => table.name));
-            const result: RestoreResult = { id, tables: [], skippedTables: [], withoutParent: [] };
+            const result: RestoreResult = {
+                id,
+                tables: [],
+                skippedTables: [],
+                withoutParent: [],
+                keptWithoutParent: [],
+            };
             const loaded = new Map<string, LoadedTable>();
             for (const table of manifest.tables) {
                 if (only && !only.includes(table.name)) continue;
@@ -326,14 +333,14 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
                     result.skippedTables.push(table.name);
                     continue;
                 }
-                const { columns: names, key } = await shape(driver, table.name);
+                const { columns: names, key, required } = await shape(driver, table.name);
                 const columns = table.columns.filter((column) => names.includes(column));
                 const skippedColumns = table.columns.filter((column) => !names.includes(column));
                 const rows = columns.length > 0 ? [...ndjsonLines(await object.text())].map(decodeRow) : [];
-                loaded.set(table.name, { name: table.name, columns, key, rows });
+                loaded.set(table.name, { name: table.name, columns, key, required, rows });
                 result.tables.push({ name: table.name, rows: rows.length, skippedColumns });
             }
-            result.withoutParent = await takeOrphans(driver, loaded, (table) => shape(driver, table), truncate);
+            Object.assign(result, await takeOrphans(driver, loaded, (table) => shape(driver, table), truncate));
             for (const table of result.tables) table.rows = loaded.get(table.name)!.rows.length;
 
             // Every table is emptied before any row goes in. Deleting a parent deletes its children where the

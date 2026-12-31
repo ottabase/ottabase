@@ -644,6 +644,46 @@ describe('a backup taken while the app writes', () => {
         expect(ids('books')).toEqual(['b1']);
     });
 
+    it('keeps a row with an empty link where the key says ON DELETE SET NULL and the column may be empty', async () => {
+        const { vault, env, db, after } = library('');
+        db.exec(`
+            CREATE TABLE people (id TEXT PRIMARY KEY);
+            CREATE TABLE teams (id TEXT PRIMARY KEY);
+            CREATE TABLE log (
+                id TEXT PRIMARY KEY,
+                person_id TEXT REFERENCES people(id) ON DELETE SET NULL,
+                team_id TEXT REFERENCES teams(id)
+            );
+            CREATE TABLE badges (id TEXT PRIMARY KEY, person_id TEXT NOT NULL REFERENCES people(id) ON DELETE SET NULL);
+            INSERT INTO people VALUES ('p1'), ('p2');
+            INSERT INTO teams VALUES ('t1'), ('t2');
+            INSERT INTO log VALUES ('l1', 'p1', 't1'), ('l2', 'p2', 't1'), ('l3', 'p2', 't2');
+            INSERT INTO badges VALUES ('b1', 'p1'), ('b2', 'p2');
+        `);
+        // `badges` and `log` are read before `people` and `teams`
+        after(
+            'log',
+            "DELETE FROM badges WHERE id = 'b2'; DELETE FROM log WHERE id = 'l3'; DELETE FROM people WHERE id = 'p2'; DELETE FROM teams WHERE id = 't2'",
+        );
+        const manifest = await vault.backup(env);
+        const result = await vault.restore(env, manifest.id);
+
+        expect(result.keptWithoutParent).toEqual([
+            { table: 'log', parent: 'people', columns: ['person_id'], rows: [{ id: 'l2' }] },
+        ]);
+        // `l3` has lost its team as well, and nothing says it may stay without one
+        expect(result.withoutParent).toEqual([
+            { table: 'badges', parent: 'people', rows: [{ id: 'b2' }] },
+            { table: 'log', parent: 'teams', rows: [{ id: 'l3' }] },
+        ]);
+        expect(result.tables.find((table) => table.name === 'log')?.rows).toBe(2);
+        expect(rows(db, 'SELECT * FROM log ORDER BY id')).toEqual([
+            { id: 'l1', person_id: 'p1', team_id: 't1' },
+            { id: 'l2', person_id: null, team_id: 't1' },
+        ]);
+        expect(rows(db, 'SELECT id FROM badges')).toEqual([{ id: 'b1' }]);
+    });
+
     it('looks for the parent in the database when the backup does not bring it', async () => {
         const { vault, env, db, ids } = library(WITH_KEY);
         db.exec("INSERT INTO books VALUES ('b2', 'a1', 'Two')");
