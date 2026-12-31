@@ -17,19 +17,24 @@ import { parse, printParseErrorCode, type ParseError } from 'jsonc-parser';
 const APPS_DIR = 'apps';
 const WRANGLER_FILE = 'wrangler.jsonc';
 
-export interface CfResourceNames {
-    d1: { name: string; previewName: string };
+export type CfResourceKind = 'd1' | 'kv' | 'r2' | 'queue';
+
+/** One thing in the Cloudflare account that the app's wrangler.jsonc declares. */
+export interface CfResource {
+    kind: CfResourceKind;
+    /** The binding the Worker's code uses. Empty for a queue the Worker only consumes. */
+    binding: string;
     /**
-     * The KV namespace TITLE (the Cloudflare-side name, which must be unique per account) is
-     * intentionally distinct from the wrangler BINDING the worker code uses (e.g. OBCF_KV). Only
-     * the title is passed to `wrangler kv namespace create`; the binding stays fixed in wrangler.jsonc.
+     * Its name in the account. A KV namespace has none in wrangler.jsonc, so it is made from the Worker's name, which
+     * is unique in the account as well.
      */
-    kv: { binding: string; title: string; previewTitle: string };
-    /** Every R2 bucket the target binds (files, private files, backups...), in wrangler.jsonc order. */
-    r2: Array<{ binding: string; name: string; previewName: string }>;
-    queue: { name: string; previewName: string };
-    /** The placeholder names `otta deploy` fills at deploy time (read from env.production / env.preview): CI's value names. */
-    secrets: { d1Id: string; kvId: string; d1PreviewId: string; kvPreviewId: string };
+    name: string;
+    /** A copy for `wrangler dev --remote` and the PR previews. */
+    preview: boolean;
+    /** For d1 and kv: the placeholder that stands for its id, which is also the name CI gives the value. */
+    idName?: string;
+    /** For d1 and kv: not the first binding of its kind. */
+    extra?: boolean;
 }
 
 export interface CfAppContext {
@@ -39,7 +44,8 @@ export interface CfAppContext {
     wranglerCmd: string; // `pnpm --filter <packageName> exec wrangler`
     wranglerPath: string; // absolute path to wrangler.jsonc
     workerName: string; // wrangler.jsonc "name"
-    resources: CfResourceNames;
+    /** What the target declares, the preview copies after the rest. */
+    resources: CfResource[];
 }
 
 /** Escape a string for safe literal use inside a RegExp. */
@@ -107,63 +113,133 @@ function readDefaultApp(root: string): string | undefined {
     }
 }
 
+type Binding = Record<string, any>;
+
+/** The bindings of one kind in a block of wrangler.jsonc: the top level, or an `env.<name>`. */
+const BINDINGS: Record<CfResourceKind, (block: any) => Binding[]> = {
+    d1: (block) => block?.d1_databases ?? [],
+    kv: (block) => block?.kv_namespaces ?? [],
+    r2: (block) => block?.r2_buckets ?? [],
+    // A Worker can also consume a queue it never writes to, and that has to exist too
+    queue: (block) => [...(block?.queues?.producers ?? []), ...(block?.queues?.consumers ?? [])],
+};
+
+/** The kinds bound by id: the key of the id, and what the placeholders are called when the file does not say. */
+const ID_KEYS = {
+    d1: { id: 'database_id', previewId: 'preview_database_id', fill: ['D1_DATABASE_ID', 'D1_PREVIEW_DATABASE_ID'] },
+    kv: { id: 'id', previewId: 'preview_id', fill: ['KV_NAMESPACE_ID', 'KV_PREVIEW_NAMESPACE_ID'] },
+} as const;
+
+/** An id Cloudflare gave (32 hex digits, or a uuid), not a placeholder: what it stands for exists already. */
+const isRealId = (id: unknown) => /^[0-9a-f]{32}$/i.test(String(id ?? '').replace(/-/g, ''));
+
+const sameBinding = (list: Binding[], binding: string | undefined) =>
+    binding ? list.find((entry) => entry.binding === binding) : undefined;
+
 /**
- * Resource names for one deployment target. Without `envName` the names are the top-level ones
- * (what `env.production` reuses); with it they come from that `env.<name>` block first, so
- * `otta deploy --env demo` creates `ottabase-db-demo`, not `ottabase-db`. The KV title carries the
- * env name for every env but production, because titles are unique per account.
+ * What one deployment target needs in the account: what wrangler.jsonc declares for it, and nothing else.
+ *
+ * - With `envName` that is the `env.<name>` block alone, because an env inherits no binding from the top level.
+ *   Without it, the top level, or `env.production` for a kind the top level does not have.
+ * - Preview copies come with production only. There is one for each binding of `env.preview`, and for a binding that
+ *   has a `preview_database_id`, `preview_id` or `preview_bucket_name`, in its own block or at the top level.
+ * - What has a real id is left out: it exists, and there is no placeholder to fill.
  */
-function extractResourceNames(cfg: any, envName?: string): CfResourceNames {
-    const workerName: string = (cfg && cfg.name) || 'app';
-    const preview = (cfg && cfg.env && cfg.env.preview) || {};
-    const production = (cfg && cfg.env && cfg.env.production) || {};
-    const target = (envName && cfg && cfg.env && cfg.env[envName]) || {};
-    const pick = (section: any, key: string) => (section && section[key] && section[key][0]) || null;
-
-    const d1 = pick(target, 'd1_databases') || pick(cfg, 'd1_databases') || {};
-    const d1Preview = pick(preview, 'd1_databases') || {};
-    const kv = pick(target, 'kv_namespaces') || pick(cfg, 'kv_namespaces') || {};
-    const r2List: any[] = (target.r2_buckets || (cfg && cfg.r2_buckets) || []) as any[];
-    const r2Preview: any[] = (preview.r2_buckets || []) as any[];
-    const queue =
-        (target.queues && target.queues.producers && target.queues.producers[0]) ||
-        (cfg && cfg.queues && cfg.queues.producers && cfg.queues.producers[0]) ||
-        {};
-    const queuePreview = (preview.queues && preview.queues.producers && preview.queues.producers[0]) || {};
-
-    const d1Name = d1.database_name || `${workerName}-db`;
-    const queueName = queue.queue || `${workerName}-queue`;
-    const kvTitle = envName && envName !== 'production' ? `${workerName}-${envName}-kv` : `${workerName}-kv`;
-
-    return {
-        d1: { name: d1Name, previewName: d1Preview.database_name || `${d1Name}-preview` },
-        kv: {
-            binding: kv.binding || 'OBCF_KV',
-            // Title derived from the (unique-per-account) worker name; wrangler suffixes a
-            // `--preview` namespace's title with `_preview`.
-            title: kvTitle,
-            previewTitle: `${kvTitle}_preview`,
-        },
-        r2: (r2List.length ? r2List : [{ binding: 'OBCF_R2' }]).map((bucket, i) => {
-            const name = bucket.bucket_name || `${workerName}-bucket${i ? `-${i}` : ''}`;
-            const previewBlock = r2Preview.find((p) => p.binding === bucket.binding) || {};
-            return {
-                binding: bucket.binding || 'OBCF_R2',
-                name,
-                previewName: bucket.preview_bucket_name || previewBlock.bucket_name || `${name}-preview`,
-            };
-        }),
-        queue: { name: queueName, previewName: queuePreview.queue || `${queueName}-preview` },
-        secrets: {
-            d1Id:
-                d1.database_id && envName
-                    ? d1.database_id
-                    : production?.d1_databases?.[0]?.database_id || 'D1_DATABASE_ID',
-            kvId: kv.id && envName ? kv.id : production?.kv_namespaces?.[0]?.id || 'KV_NAMESPACE_ID',
-            d1PreviewId: preview?.d1_databases?.[0]?.database_id || 'D1_PREVIEW_DATABASE_ID',
-            kvPreviewId: preview?.kv_namespaces?.[0]?.id || 'KV_PREVIEW_NAMESPACE_ID',
-        },
+export function declaredResources(cfg: any, envName?: string): CfResource[] {
+    const worker: string = cfg?.name || 'app';
+    const isProduction = !envName || envName === 'production';
+    const found: CfResource[] = [];
+    const add = (resource: CfResource) => {
+        const same = ({ kind, name, idName }: CfResource) =>
+            kind === resource.kind && name === resource.name && idName === resource.idName;
+        if (!found.some(same)) found.push(resource);
     };
+
+    for (const kind of ['d1', 'kv', 'r2', 'queue'] as const) {
+        const topLevel = BINDINGS[kind](cfg);
+        const production = BINDINGS[kind](cfg?.env?.production);
+        const own = envName ? BINDINGS[kind](cfg?.env?.[envName]) : topLevel.length > 0 ? topLevel : production;
+        const previews = isProduction ? BINDINGS[kind](cfg?.env?.preview) : [];
+
+        // The first binding of a kind has the plain name, and each other one says which it is
+        const first = (own[0] ?? previews[0])?.binding;
+        const suffix = ({ binding }: Binding) =>
+            binding === first
+                ? ''
+                : `-${String(binding)
+                      .toLowerCase()
+                      .replace(/[^a-z0-9]+/g, '-')}`;
+        const nameOf = (entry: Binding): string => {
+            if (kind === 'd1') return entry.database_name || `${worker}-db${suffix(entry)}`;
+            if (kind === 'kv') return `${worker}${isProduction ? '' : `-${envName}`}-kv${suffix(entry)}`;
+            if (kind === 'r2') return entry.bucket_name || `${worker}-bucket${suffix(entry)}`;
+            return entry.queue || `${worker}-queue${suffix(entry)}`;
+        };
+
+        if (kind === 'r2' || kind === 'queue') {
+            for (const entry of own) add({ kind, binding: entry.binding ?? '', name: nameOf(entry), preview: false });
+            if (!isProduction) continue;
+            for (const entry of own) {
+                for (const name of [entry, sameBinding(topLevel, entry.binding)].map((e) => e?.preview_bucket_name)) {
+                    if (name) add({ kind, binding: entry.binding, name, preview: true });
+                }
+            }
+            for (const entry of previews)
+                add({ kind, binding: entry.binding ?? '', name: nameOf(entry), preview: true });
+            continue;
+        }
+
+        const keys = ID_KEYS[kind];
+        const extra = ({ binding }: Binding) => (binding === first ? {} : { extra: true });
+        const fillName = (entry: Binding, preview: 0 | 1) =>
+            entry.binding === first ? keys.fill[preview] : `${entry.binding}_${keys.fill[preview]}`;
+
+        for (const entry of own) {
+            // The ids at the top level are local stand-ins (YOUR_...): the placeholder to fill is production's
+            const id = (envName ? entry : sameBinding(production, entry.binding))?.[keys.id];
+            if (isRealId(id) || isRealId(entry[keys.id])) continue;
+            add({
+                kind,
+                binding: entry.binding,
+                name: nameOf(entry),
+                preview: false,
+                idName: id || fillName(entry, 0),
+                ...extra(entry),
+            });
+        }
+
+        if (!isProduction) continue;
+        for (const entry of previews) {
+            if (isRealId(entry[keys.id])) continue;
+            const name = kind === 'kv' ? `${nameOf(entry)}_preview` : nameOf(entry);
+            add({
+                kind,
+                binding: entry.binding,
+                name,
+                preview: true,
+                idName: entry[keys.id] || fillName(entry, 1),
+                ...extra(entry),
+            });
+        }
+        for (const entry of own) {
+            if (sameBinding(previews, entry.binding)) continue;
+            const inBlock = envName ? entry[keys.previewId] : undefined;
+            const from = inBlock ? entry : sameBinding(topLevel, entry.binding);
+            const id = from?.[keys.previewId];
+            // The same id twice is one database for both, on purpose
+            if (!id || isRealId(id) || id === from?.[keys.id]) continue;
+            const name = `${nameOf(entry)}${kind === 'kv' ? '_preview' : '-preview'}`;
+            add({
+                kind,
+                binding: entry.binding,
+                name,
+                preview: true,
+                idName: inBlock || fillName(entry, 1),
+                ...extra(entry),
+            });
+        }
+    }
+    return found.sort((a, b) => Number(a.preview) - Number(b.preview));
 }
 
 /**
@@ -220,6 +296,6 @@ export function resolveCfApp(opts: { app?: string; env?: string } = {}): CfAppCo
         wranglerCmd: `pnpm --filter ${packageName} exec wrangler`,
         wranglerPath,
         workerName: (cfg && cfg.name) || appName,
-        resources: extractResourceNames(cfg, envName),
+        resources: declaredResources(cfg, envName),
     };
 }

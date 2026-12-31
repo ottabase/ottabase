@@ -1,7 +1,7 @@
 import { execSync } from 'child_process';
 import fs from 'fs';
 import readline from 'readline';
-import { resolveCfApp } from './cf-app';
+import { escapeRegExp, resolveCfApp, type CfResourceKind } from './cf-app';
 
 const GREEN = '\x1b[32m';
 const YELLOW = '\x1b[33m';
@@ -40,13 +40,12 @@ async function main() {
 
     // Resolve the app + its resource names from wrangler.jsonc (single source of truth).
     const { appName, packageName, wranglerCmd, wranglerPath, resources } = resolveCfApp();
-    const { d1, kv, r2, queue } = resources;
 
     log(`App: ${appName} (${packageName})`, NC);
     log('This will verify:', YELLOW);
     log('  • Cloudflare authentication');
     log('  • wrangler.jsonc (no placeholders)');
-    log('  • D1, KV, R2, Queue resources exist');
+    log('  • The D1, KV, R2 and Queue resources it declares exist');
     log('', NC);
 
     if (!force) {
@@ -104,49 +103,31 @@ async function main() {
     // Verify resources (names come from wrangler.jsonc)
     log('', NC);
     log('Checking Cloudflare resources...', YELLOW);
-    const d1List = runCommand(`${wranglerCmd} d1 list --json`);
-    if (d1List.includes(d1.name)) {
-        log(`✓ D1 Database: ${d1.name}`, GREEN);
-    } else {
-        log(`✗ D1 Database: ${d1.name} not found`, RED);
-        hasErrors = true;
+    const kinds: Record<CfResourceKind, { label: string; list: string }> = {
+        d1: { label: 'D1 Database', list: 'd1 list --json' },
+        kv: { label: 'KV namespace', list: 'kv namespace list' },
+        r2: { label: 'R2 Bucket', list: 'r2 bucket list' },
+        queue: { label: 'Queue', list: 'queues list' },
+    };
+    const lists = new Map<CfResourceKind, string>();
+    if (resources.length === 0) {
+        log('✓ Nothing to look for: wrangler.jsonc declares no D1, KV, R2 or Queue, or has their ids', GREEN);
     }
-
-    // KV namespace title in Cloudflare; the worker binding in the app stays ${kv.binding}.
-    const kvList = runCommand(`${wranglerCmd} kv namespace list`);
-    if (kvList.includes(kv.title)) {
-        log(`✓ KV namespace: ${kv.title} (→ ${kv.binding} binding)`, GREEN);
-    } else {
-        log(`✗ KV namespace: ${kv.title} not found`, RED);
-        hasErrors = true;
-    }
-
-    // Verify every R2 bucket the app binds (public files, private files, backups)
-    const r2List = runCommand(`${wranglerCmd} r2 bucket list --json`);
-    for (const bucket of r2) {
-        if (r2List.includes(bucket.name)) {
-            log(`✓ R2 Bucket: ${bucket.name} (${bucket.binding})`, GREEN);
+    for (const { kind, name, binding, preview } of resources) {
+        const { label, list } = kinds[kind];
+        const found = lists.get(kind) ?? runCommand(`${wranglerCmd} ${list}`);
+        lists.set(kind, found);
+        const what = `${label}${preview ? ' (preview copy)' : ''}: ${name}${binding ? ` (${binding})` : ''}`;
+        // The whole name, so that "files" is not found in "files-preview"
+        if (new RegExp(`(?<![\\w-])${escapeRegExp(name)}(?![\\w-])`).test(found)) {
+            log(`✓ ${what}`, GREEN);
+        } else if (preview) {
+            log(`⚠ ${what} not found (for PR previews and wrangler dev --remote)`, YELLOW);
+            hasWarnings = true;
         } else {
-            log(`✗ R2 Bucket: ${bucket.name} (${bucket.binding}) not found`, RED);
+            log(`✗ ${what} not found`, RED);
             hasErrors = true;
         }
-
-        // Preview bucket (optional; for `wrangler dev --remote`)
-        if (r2List.includes(bucket.previewName)) {
-            log(`✓ R2 preview bucket: ${bucket.previewName}`, GREEN);
-        } else {
-            log(`⚠ R2 preview bucket: ${bucket.previewName} not found (optional)`, YELLOW);
-            hasWarnings = true;
-        }
-    }
-
-    // Verify Queue
-    const queueList = runCommand(`${wranglerCmd} queues list --json`);
-    if (queueList.includes(queue.name)) {
-        log(`✓ Queue: ${queue.name}`, GREEN);
-    } else {
-        log(`✗ Queue: ${queue.name} not found`, RED);
-        hasErrors = true;
     }
 
     // Summary

@@ -28,7 +28,7 @@ import {
  * GitHub Actions and Workers Builds all run this, and differ only in where values come from.
  *
  * From a terminal it is the whole first deploy: the Cloudflare resources the app's `wrangler.jsonc`
- * names are created when missing (`pnpm cf:setup`), the placeholders of the env block are filled with
+ * declares, and no others, are created when missing (`pnpm cf:setup`), the placeholders of the env block are filled with
  * their ids into `wrangler.<env>.jsonc` (gitignored), the app's workspace packages and the app are
  * built, the Worker is deployed, the secrets the app cannot run without are generated and set where
  * they are not set yet, and the fresh database is bootstrapped when an owner is given.
@@ -507,12 +507,15 @@ export async function deployApp(
         log.dim(`  account ${accountId}`);
     }
 
-    // 2. The resources the env block names, created when missing; their ids keyed by placeholder name.
+    // 2. The resources the env block declares, created when missing (for production with the preview copies the
+    //    config declares); their ids keyed by placeholder name. One whose id is in --set is not created.
     //    CI creates nothing: the ids are values it is given.
     let ids: Record<string, string> = {};
     if (!options.ci) {
         log.step(`Cloudflare resources for env.${env}`);
         const setupArgs = ['cf:setup', '--', '--force', '--json', `--app=${appName}`, `--env=${env}`];
+        const given = Object.keys(setValues).filter((name) => setValues[name]);
+        if (given.length) setupArgs.push(`--given=${given.join(',')}`);
         if (!options.dryRun) {
             const answer = last(pnpm(setupArgs, true));
             try {

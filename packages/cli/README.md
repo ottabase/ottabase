@@ -143,7 +143,9 @@ pnpm otta deploy my-app --owner-email you@example.com --owner-password '…'
 
 [Deploy to Workers](../../docs/CLOUDFLARE_DEPLOY.md) is the walk through. These are the steps:
 
-1. **Resources.** Finds or creates the database, KV, buckets and queues in the app's `wrangler.jsonc`.
+1. **Resources.** Finds or creates the databases, KV namespaces, buckets and queues that the `env` block in the app's
+   `wrangler.jsonc` declares, and nothing else. Production also gets the preview copies the file declares. A database or
+   namespace whose id you give with `--set` is not created.
 2. **Settings.** Fills the placeholders, such as `D1_DATABASE_ID`, into `wrangler.<env>.jsonc`, which Git ignores. A
    value it does not know comes from `--set NAME=value` or the environment. One without a value stops the deploy.
 3. **Build.** Builds the packages the app uses, then the app, checks the result, and deploys it tagged with the commit.

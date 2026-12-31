@@ -36,30 +36,28 @@ describe('resolveCfApp', () => {
         expect(ctx.wranglerCmd).toBe('pnpm --filter @ottabase/otta-web exec wrangler');
         expect(ctx.workerName).toBe('otta-web');
 
-        // KV title is derived from the worker name and is distinct from the binding.
-        expect(ctx.resources.kv.binding).toBe('OBCF_KV');
-        expect(ctx.resources.kv.title).toBe(`${ctx.workerName}-kv`);
-        expect(ctx.resources.kv.previewTitle).toBe(`${ctx.workerName}-kv_preview`);
-
-        // D1 / R2 / Queue names come straight from wrangler.jsonc.
-        expect(ctx.resources.d1.name).toBe('ottabase-db');
-        expect(ctx.resources.d1.previewName).toBe('ottabase-db-preview');
-        // Every bucket the app binds: public files, private files, backups.
-        expect(ctx.resources.r2).toEqual([
-            { binding: 'OBCF_R2', name: 'ottabase-bucket', previewName: 'ottabase-bucket-preview' },
-            {
-                binding: 'OBCF_R2_PRIVATE',
-                name: 'ottabase-files-private',
-                previewName: 'ottabase-files-private-preview',
-            },
-            { binding: 'OBCF_R2_VAULT', name: 'ottabase-vault', previewName: 'ottabase-vault-preview' },
+        const named = (preview: boolean) =>
+            ctx.resources
+                .filter((resource) => resource.preview === preview)
+                .map(({ binding, name, idName }) => [binding, name, ...(idName ? [idName] : [])]);
+        // The KV title is made from the worker name, and the ids go by the placeholders of env.production and
+        // env.preview. The rest is in wrangler.jsonc as it is, with every bucket: public, private, backups.
+        expect(named(false)).toEqual([
+            ['OBCF_D1', 'ottabase-db', 'D1_DATABASE_ID'],
+            ['OBCF_KV', 'otta-web-kv', 'KV_NAMESPACE_ID'],
+            ['OBCF_R2', 'ottabase-bucket'],
+            ['OBCF_R2_PRIVATE', 'ottabase-files-private'],
+            ['OBCF_R2_VAULT', 'ottabase-vault'],
+            ['OBCF_QUEUE', 'ottabase-queue'],
         ]);
-        expect(ctx.resources.queue.name).toBe('ottabase-queue');
-        expect(ctx.resources.queue.previewName).toBe('ottabase-queue-preview');
-
-        // The CI value names come from the env.production / env.preview placeholders.
-        expect(ctx.resources.secrets.d1Id).toBe('D1_DATABASE_ID');
-        expect(ctx.resources.secrets.kvPreviewId).toBe('KV_PREVIEW_NAMESPACE_ID');
+        expect(named(true)).toEqual([
+            ['OBCF_D1', 'ottabase-db-preview', 'D1_PREVIEW_DATABASE_ID'],
+            ['OBCF_KV', 'otta-web-kv_preview', 'KV_PREVIEW_NAMESPACE_ID'],
+            ['OBCF_R2', 'ottabase-bucket-preview'],
+            ['OBCF_R2_PRIVATE', 'ottabase-files-private-preview'],
+            ['OBCF_R2_VAULT', 'ottabase-vault-preview'],
+            ['OBCF_QUEUE', 'ottabase-queue-preview'],
+        ]);
     });
 
     it('falls back to the root package.json ottabase.defaultApp default when not told which app', () => {
@@ -107,21 +105,18 @@ describe('resolveCfApp', () => {
 
     it('names the resources of a named env from its own block, and its KV title after the env', () => {
         const demo = resolveCfApp({ app: 'otta-web', env: 'demo' });
-        expect(demo.resources.d1.name).toBe('ottabase-db-demo');
-        expect(demo.resources.r2.map((bucket) => bucket.name)).toEqual([
-            'ottabase-bucket-demo',
-            'ottabase-files-private-demo',
-            'ottabase-vault-demo',
+        expect(demo.resources.map(({ name, idName }) => [name, ...(idName ? [idName] : [])])).toEqual([
+            ['ottabase-db-demo', 'DEMO_D1_DATABASE_ID'],
+            ['otta-web-demo-kv', 'DEMO_KV_NAMESPACE_ID'],
+            ['ottabase-bucket-demo'],
+            ['ottabase-files-private-demo'],
+            ['ottabase-vault-demo'],
+            ['ottabase-queue-demo'],
         ]);
-        expect(demo.resources.queue.name).toBe('ottabase-queue-demo');
-        expect(demo.resources.kv.title).toBe('otta-web-demo-kv');
-        expect(demo.resources.secrets.d1Id).toBe('DEMO_D1_DATABASE_ID');
-        expect(demo.resources.secrets.kvId).toBe('DEMO_KV_NAMESPACE_ID');
 
+        // Production is the same from its block as from the top level
         const production = resolveCfApp({ app: 'otta-web', env: 'production' });
-        expect(production.resources.d1.name).toBe('ottabase-db');
-        expect(production.resources.kv.title).toBe('otta-web-kv');
-        expect(production.resources.secrets.d1Id).toBe('D1_DATABASE_ID');
+        expect(production.resources).toEqual(resolveCfApp({ app: 'otta-web' }).resources);
 
         expect(() => resolveCfApp({ app: 'otta-web', env: 'nope' })).toThrow(/no env\.nope block/);
     });
