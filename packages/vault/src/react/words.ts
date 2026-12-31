@@ -67,6 +67,13 @@ export function restoreReport(result: RestoreResult | undefined): { done: string
             ...result.tables
                 .filter((table) => table.skippedColumns?.length)
                 .map((table) => `Columns of ${table.name} that no longer exist: ${table.skippedColumns.join(', ')}.`),
+            ...(result.withoutParent ?? []).map(
+                ({ table, parent, rows }) =>
+                    `${plural(rows.length, 'row')} of ${table} left out, because what they belong to in ${parent} is gone: ${rows
+                        .slice(0, 5)
+                        .map((row) => Object.values(row).join(' / '))
+                        .join(', ')}${rows.length > 5 ? ' and more' : ''}.`,
+            ),
             ...(missing.length > 0
                 ? [
                       `${plural(missing.length, 'file')} not found in the backup: ${missing.slice(0, 5).join(', ')}${
