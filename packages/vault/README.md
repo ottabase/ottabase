@@ -179,7 +179,8 @@ vault/<appId>/_objects/<etag>              the contents of the files
 
 The manifest is written last. A backup that stopped half way has none, and does not appear in the list. The first
 nightly run that is a day or more later deletes what it left. While a backup is being written, no stored file is
-deleted.
+deleted. Only one that starts in the very moment the files are being deleted can still lose an old file it needs, so do
+not start one while a prune runs.
 
 ## Limits
 
