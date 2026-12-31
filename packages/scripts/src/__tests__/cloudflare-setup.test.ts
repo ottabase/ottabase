@@ -195,6 +195,22 @@ describe('cf:setup --force', () => {
         expect(ids.DB_PREVIEW_ID).not.toBe(ids.DB_ID);
     });
 
+    it("takes one placeholder in production and preview for one resource, which is production's", async () => {
+        const root = appRoot({
+            name: 'shop',
+            env: {
+                production: { d1_databases: [d1('shop-db', 'DB_ID')], kv_namespaces: [{ binding: 'KV', id: 'KV_ID' }] },
+                preview: {
+                    d1_databases: [d1('shop-db-try', 'DB_ID')],
+                    kv_namespaces: [{ binding: 'KV', id: 'KV_ID' }],
+                },
+            },
+        });
+        const ids = await setUp(root, 'shop', '--env=production');
+        expect(created).toEqual(['d1 create shop-db', 'kv namespace create shop-kv']);
+        expect(ids).toEqual({ DB_ID: account.d1.get('shop-db'), KV_ID: account.kv.get('shop-kv') });
+    });
+
     it('finds with --env=preview the copies that the setup of production made', async () => {
         const root = appRoot({
             name: 'shop',
