@@ -1672,6 +1672,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   from the plan's text, and `otta presets check` then looked for imports of that name. The strip plan now returns
   `dependenciesDropped` and `scriptsDropped` as lists, and `otta new` reads the first. The CLI README says that
   `otta add` brings back a footprint's paths, not its other dependencies or scripts.
+- **The answer of init says whether the code can use the database.** It said "up to date" after it had skipped a
+  `NOT NULL` column without a default: `success` is now `false` and `message` names the column (#290). A column the code
+  no longer has is only named, so `/api/admin/init` of the Worker template no longer answers 500 for it (#291). When
+  such a column must have a value, the table refuses new rows, and then `success` is `false`. The Migrations page and
+  the setup wizard say so too.
+- **`otta deploy` and `cf:setup` create only what `wrangler.jsonc` declares.** They made a database, a KV namespace, a
+  bucket and a queue with a preview copy of each, whatever the app used. `cf:validate` checks the same list. A binding
+  without a name gets one that says its env, so a preview or staging never gets production's (#288).
 - **`otta strip` takes a script with what it runs.** The web template's `gen:screenshots` script runs
   `scripts/gen-screenshots.mjs`, which needs `@ottabase/screenshot`. Stripping `demo` (every preset does) deleted the
   file and kept the script; stripping `screenshot` kept both, with the package gone. A footprint can now list the
