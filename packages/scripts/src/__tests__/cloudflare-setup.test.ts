@@ -147,6 +147,31 @@ describe('cf:setup --force', () => {
         expect(Object.keys(ids).sort()).toEqual(['SHOP_DB_ID', 'SHOP_KV_ID', 'SHOP_KV_PREVIEW_ID']);
     });
 
+    it('finds a preview copy that only env.production names, with and without --env', async () => {
+        const root = appRoot({
+            name: 'shop',
+            d1_databases: [d1('shop-db', 'YOUR_ID')],
+            r2_buckets: [{ binding: 'FILES', bucket_name: 'files' }],
+            env: {
+                production: {
+                    d1_databases: [d1('shop-db', 'SHOP_ID', { preview_database_id: 'SHOP_PREVIEW_ID' })],
+                    r2_buckets: [{ binding: 'FILES', bucket_name: 'files', preview_bucket_name: 'files-try' }],
+                },
+            },
+        });
+        for (const flags of [[], ['--env=production']]) {
+            account = { d1: new Map(), kv: new Map(), r2: new Set(), queues: new Set() };
+            const ids = await setUp(root, 'shop', ...flags);
+            expect(created.sort()).toEqual([
+                'd1 create shop-db',
+                'd1 create shop-db-preview',
+                'r2 bucket create files',
+                'r2 bucket create files-try',
+            ]);
+            expect(Object.keys(ids)).toEqual(['SHOP_ID', 'SHOP_PREVIEW_ID']);
+        }
+    });
+
     it('never gives a preview copy without a name the name of what it copies', async () => {
         const root = appRoot({
             name: 'shop',
