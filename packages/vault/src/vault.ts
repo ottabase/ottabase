@@ -1,4 +1,13 @@
-import { byteLength, decodeRow, encodeRow, isInternalTable, isValidBackupId, ndjsonLines, quoteIdent } from './codec';
+import {
+    FILE_STORE,
+    byteLength,
+    decodeRow,
+    encodeRow,
+    isInternalTable,
+    isValidBackupId,
+    ndjsonLines,
+    quoteIdent,
+} from './codec';
 import { contentKey, parseEntries, restoreObjects, snapshotObjects } from './objects';
 import { takeOrphans, type LoadedTable, type TableShape } from './orphans';
 import {
@@ -66,7 +75,7 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
         return `${appDir(env)}${id}/`;
     };
     /** The content store: one object per etag, shared by every snapshot of the app. */
-    const objectStore = (env: Env) => `${appDir(env)}_objects/`;
+    const objectStore = (env: Env) => `${appDir(env)}${FILE_STORE}/`;
     /** The bound source buckets, by name. */
     const objectSources = (env: Env): Array<[string, BucketLike]> => {
         if (!options.objects) return [];

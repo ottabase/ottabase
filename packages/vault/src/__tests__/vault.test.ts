@@ -940,6 +940,38 @@ describe('routes and package', () => {
         expect((await call('/backups', {}, { bucket: null }))?.status).toBe(503);
     });
 
+    it('refuses the name of the file store as a backup id, and deletes nothing', async () => {
+        const { call, env } = mount();
+        const bucket = env.bucket as MemoryBucket;
+        const files = () => [...bucket.objects.keys()].filter((key) => key.startsWith('vault/app/_objects/'));
+        await bucket.put('vault/app/_objects/abc', 'a file');
+        await bucket.put('vault/app/_objects/def', 'another');
+
+        for (const id of ['_objects', '%5Fobjects']) {
+            expect((await call(`/backups/${id}`, { method: 'DELETE' }))?.status).toBe(400);
+            expect(files()).toHaveLength(2);
+            expect((await call(`/backups/${id}`))?.status).toBe(400);
+            expect((await call(`/backups/${id}/restore`, post({ confirm: '_objects' })))?.status).toBe(400);
+        }
+
+        const named = (id: string) =>
+            createVault<Env>({
+                driver: (e) => sqliteDriver(e.db),
+                bucket: () => bucket,
+                appId: () => 'app',
+                id: () => id,
+            });
+        const keys = bucket.objects.size;
+        await expect(named('_objects').backup(env)).rejects.toMatchObject({ code: 'VALIDATION' });
+        expect(bucket.objects.size).toBe(keys);
+        // Only that name: an id that looks like it may be in use
+        for (const id of ['_objects2', 'objects', '_nightly.1']) {
+            expect((await named(id).backup(env)).id).toBe(id);
+            expect(await named(id).remove(env, id)).toBe(true);
+        }
+        expect(files()).toHaveLength(2);
+    });
+
     it('caps manual backups and spaces them out, leaving scheduled ones uncounted', async () => {
         const { call } = mount({ maxManualBackups: 2 });
         expect((await call('/backups', post({})))?.status).toBe(201);

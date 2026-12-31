@@ -206,7 +206,7 @@ export interface VaultOptions<Env> {
     /** Rows read per query. Default 1000. */
     pageSize?: number;
     now?: () => Date;
-    /** Backup id for a timestamp. Must sort chronologically. */
+    /** Backup id for a timestamp. Must sort chronologically. `_objects` is refused: the stored files are there. */
     id?: (at: Date) => string;
     /**
      * Snapshot buckets' objects (uploads, media) with every backup: their listing beside the

@@ -12,8 +12,12 @@ export function quoteIdent(name: string): string {
     return `"${name}"`;
 }
 
+/** The folder of the stored files, beside those of the backups. */
+export const FILE_STORE = '_objects';
+
+/** The file store's name is not an id: deleting a "backup" of that name would delete the files of them all. */
 export function isValidBackupId(id: string): boolean {
-    return /^[A-Za-z0-9._-]{1,128}$/.test(id);
+    return /^[A-Za-z0-9._-]{1,128}$/.test(id) && id !== FILE_STORE;
 }
 
 function toBase64(bytes: Uint8Array): string {
