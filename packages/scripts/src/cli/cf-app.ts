@@ -196,7 +196,8 @@ export function declaredResources(cfg: any, envName?: string): CfResource[] {
             for (const entry of own) add({ kind, binding: entry.binding ?? '', name: nameOf(entry), preview: false });
             if (!isProduction) continue;
             for (const entry of own) {
-                for (const name of [entry, sameBinding(topLevel, entry.binding)].map((e) => e?.preview_bucket_name)) {
+                const blocks = [entry, sameBinding(production, entry.binding), sameBinding(topLevel, entry.binding)];
+                for (const name of blocks.map((block) => block?.preview_bucket_name)) {
                     if (name) add({ kind, binding: entry.binding, name, preview: true });
                 }
             }
@@ -238,8 +239,10 @@ export function declaredResources(cfg: any, envName?: string): CfResource[] {
         }
         for (const entry of own) {
             if (sameBinding(previews, entry.binding)) continue;
-            const inBlock = envName ? entry[keys.previewId] : undefined;
-            const from = inBlock ? entry : sameBinding(topLevel, entry.binding);
+            // Without `--env` it is production's too: `own` may be the top level then
+            const deployed = envName ? entry : sameBinding(production, entry.binding);
+            const inBlock = deployed?.[keys.previewId];
+            const from = inBlock ? deployed : sameBinding(topLevel, entry.binding);
             const id = from?.[keys.previewId];
             // The same id twice is one database for both, on purpose
             if (!id || isRealId(id) || id === from?.[keys.id]) continue;
