@@ -165,11 +165,13 @@ describe('withMigrationLease', () => {
         expect(up).toHaveBeenCalledTimes(1);
         const added = [one, two].map((result) => (result.ran ? result.value.details.columnsAdded.length : -1));
         expect(added.sort()).toEqual([0, 2]);
-        // `mood` is left over, which is said and is no failure of the run
+        // `slug` cannot be added and `mood` is left over, which is said and is no failure of a step
         for (const result of [one, two]) {
-            expect(result.ran && result.value.details.errors.filter((error) => !/removed columns/.test(error))).toEqual(
-                [],
-            );
+            expect(result.ran && result.value.details).toMatchObject({
+                failures: [],
+                columnsBlocked: ['posts.slug'],
+                columnsKept: ['posts.mood'],
+            });
         }
     });
 

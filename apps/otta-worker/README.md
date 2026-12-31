@@ -53,7 +53,8 @@ The home page shows each premium package's state next to its key.
 
 `@ottabase/fleet` makes this Worker watchable: with `wrangler secret put FLEET_TOKEN`, a cockpit reads
 `GET /api/fleet/report` (packages, health, tasks, newest backup, license states) and can run `POST /api/fleet/init`,
-which does what `/api/admin/init` does. The cockpit that watches all your apps is a paid add-on outside this repo.
+which does what `/api/admin/init` does and gives the same result, but answers 200 when a column is missing: read
+`success`. The cockpit that watches all your apps is a paid add-on outside this repo.
 
 ## First run
 
@@ -63,10 +64,12 @@ curl -X POST http://127.0.0.1:3005/api/admin/init    # creates every table, seed
 open http://127.0.0.1:3005/                           # what is installed, where it listens
 ```
 
-`POST /api/admin/init` is idempotent: run it after every deploy that added a package. The scheduler also seeds missing
-schedules on its first tick, so a deploy with the cron trigger needs no click for housekeeping to start. Bind
-`OBCF_QUEUE` (with a consumer at `max_batch_size: 1`) and each due task becomes one `cron:run` job that runs in its own
-invocation; without a queue the tick runs them inline.
+`POST /api/admin/init` is idempotent: run it after every deploy that added a package. It answers 200 when the database
+has everything the code needs, and 500 when a step failed or a column is missing; `message` says which. A column the
+code no longer has is kept and named, and the answer is still 200. The scheduler also seeds missing schedules on its
+first tick, so a deploy with the cron trigger needs no click for housekeeping to start. Bind `OBCF_QUEUE` (with a
+consumer at `max_batch_size: 1`) and each due task becomes one `cron:run` job that runs in its own invocation; without a
+queue the tick runs them inline.
 
 ## Adding a package
 

@@ -17,17 +17,10 @@ export const fleetPackage = createFleetPackage<CloudflareEnv>({
     version: (env) => readDeploymentVersion(env.OBCF_VERSION),
     token: (env) => env.FLEET_TOKEN,
     sources: { backup: async (env) => (await vault.list(env, 1))[0] ?? null },
-    // Dynamic imports: the premium registry and db-utils import the package list, which imports this file.
+    // Dynamic imports: the premium registry and init import the package list, which imports this file.
     licenses: async (env) => (await import('../premium')).premium.statuses(env),
     init: async (env) => {
         if (!env.OBCF_D1) throw new Error('OBCF_D1 is not bound');
-        const [{ initDatabase }, { ensurePackageSchedules }, { packages }] = await Promise.all([
-            import('../../worker/lib/db-utils'),
-            import('../../worker/lib/package-schedules'),
-            import('../packages'),
-        ]);
-        const result = await initDatabase(env);
-        const seededSchedules = await ensurePackageSchedules(packages, getOttabaseConfig(env).appId);
-        return { ...result, seededSchedules };
+        return (await import('../../worker/lib/init')).runInit(env);
     },
 });

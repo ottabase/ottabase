@@ -276,7 +276,9 @@ special SQL.
 
 ### Q: How do I add a new column?
 
-**A:** Just add it to your Model and run `/api/ottaorm/init`. It will be automatically added to existing tables.
+**A:** Just add it to your Model and run `/api/ottaorm/init`. It will be automatically added to existing tables. A
+`NOT NULL` column needs a `.default()` for that. Without one the answer has `success: false`, and `message` names the
+column.
 
 ### Q: How do I rename a column?
 

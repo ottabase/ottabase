@@ -281,6 +281,16 @@ async function getTableColumns(driver: DbDriver, tableName: string): Promise<Col
     return new Map(rows.map(({ name, dflt_value }) => [name, dflt_value ?? null]));
 }
 
+/** Those of these columns that have to be filled in, so the database refuses every new row from code without them. */
+async function mustBeFilled(driver: DbDriver, tableName: string, columns: string[]): Promise<string[]> {
+    const rows = rowsOf<{ name: string; notnull?: number; dflt_value?: string | null }>(
+        await driver.executeRaw(`PRAGMA table_info(${quoteIdentifier(tableName)})`),
+    );
+    return rows.flatMap(({ name, notnull, dflt_value }) =>
+        notnull && dflt_value == null && columns.includes(name) ? [name] : [],
+    );
+}
+
 async function ensureMigrationTable(driver: DbDriver): Promise<void> {
     await driver.executeRaw(`
         CREATE TABLE IF NOT EXISTS ${quoteIdentifier(MIGRATION_TABLE_NAME)} (
@@ -761,14 +771,16 @@ export interface MigrationOutcome {
     tablesRebuilt: string[];
     /** `table.column`: dropped, with everything that was in them. */
     columnsDropped: string[];
-    /** `table.column`: wanted by the code and not addable, NOT NULL without a DEFAULT. */
+    /** `table.column`: the code needs it and the database still lacks it, because it is NOT NULL without a DEFAULT. */
     columnsBlocked: string[];
+    /** `table.column`: the code no longer has it and this run did not drop it, on purpose. No failure. */
+    columnsKept: string[];
     customMigrationsRun: string[];
     customMigrationsSkipped: string[];
     tablesSkipped: string[];
-    /** What went wrong. */
+    /** The steps that went wrong. */
     failures: string[];
-    /** `failures`, and a line for each table with columns the code no longer has and this run did not drop. */
+    /** Everything worth a look: `failures`, and a line for each table in `columnsBlocked` and in `columnsKept`. */
     errors: string[];
 }
 
@@ -796,6 +808,7 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<Migra
         tablesRebuilt: [],
         columnsDropped: [],
         columnsBlocked: [],
+        columnsKept: [],
         customMigrationsRun: [],
         customMigrationsSkipped: [],
         tablesSkipped: [],
@@ -940,7 +953,8 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<Migra
             const table = models.get(tableName)!;
             // Read again: a migration may have dropped the old columns itself
             const now = await getTableColumns(driver, tableName);
-            const removed = leftoverIn(table, now).join(', ');
+            const leftover = leftoverIn(table, now);
+            const removed = leftover.join(', ');
             if (!removed) continue;
 
             const copied = plan.renameColumns.filter((step) => step.copy && step.table === tableName);
@@ -951,8 +965,14 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<Migra
                         : allowDestructive
                           ? `⚠️  Kept the removed columns on ${tableName}: ${removed}. Nothing is deleted while a step before it has failed`
                           : `⚠️  Detected removed columns on ${tableName}: ${removed} (skipped - destructive ops disabled). A destructive run deletes them with their data: if one was renamed and is not in renameMap yet, add it first`;
-                console.warn(message);
-                result.errors.push(message);
+                const required = await mustBeFilled(driver, tableName, leftover);
+                const refused =
+                    required.length > 0
+                        ? `. Until then the table refuses new rows, because ${required.join(', ')} must have a value and the code gives none`
+                        : '';
+                console.warn(message + refused);
+                result.errors.push(message + refused);
+                result.columnsKept.push(...leftover.map((column) => `${tableName}.${column}`));
                 continue;
             }
 
@@ -991,12 +1011,16 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<Migra
             }
         }
 
-        for (const { table, column } of blocked) {
+        for (const table of new Set(blocked.map((entry) => entry.table))) {
             if (rebuilt.has(table)) continue;
-            result.columnsBlocked.push(`${table}.${column}`);
-            console.warn(
-                `⚠️  Cannot add NOT NULL column '${column}' to existing table '${table}' without DEFAULT value\n   Add a DEFAULT value to the column definition or handle the migration manually`,
-            );
+            // Read again: a migration may have added the column itself
+            const now = await getTableColumns(driver, table);
+            const missing = blocked.filter((entry) => entry.table === table && !findColumn(now, entry.column));
+            if (missing.length === 0) continue;
+            const message = `⚠️  Missing columns on ${table}: ${missing.map(({ column }) => column).join(', ')}. The code needs them, and a run cannot add a NOT NULL column without a default. Give them a .default() or add them in a custom migration`;
+            console.warn(message);
+            result.errors.push(message);
+            result.columnsBlocked.push(...missing.map(({ column }) => `${table}.${column}`));
         }
     } catch (error) {
         fail(`Auto-migration failed: ${reason(error)}`);
@@ -1006,7 +1030,9 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<Migra
 }
 
 /**
- * Simplified auto-migrate that returns a summary
+ * `autoMigrate` with a verdict. `success` says that the database now has everything the code needs: no step failed and
+ * no column is missing. A column the code no longer has is kept on purpose, so it does not count, and the message names it.
+ * To decide whether work that only needs the tables may go on, ask `details.failures`: a missing column is not in it.
  */
 export async function runAutoMigrations(
     driver: DbDriver,
@@ -1034,7 +1060,7 @@ export async function runAutoMigrations(
         suppressIndexes: options?.suppressIndexes,
     });
 
-    const { columnsDropped, errors } = result;
+    const { columnsDropped, columnsBlocked, columnsKept, failures } = result;
     const totalChanges = [
         result.tablesCreated,
         result.columnsRenamed,
@@ -1043,16 +1069,21 @@ export async function runAutoMigrations(
         columnsDropped,
         result.customMigrationsRun,
     ].reduce((sum, names) => sum + names.length, 0);
-    const deleted = columnsDropped.length > 0 ? `. Deleted columns: ${columnsDropped.join(', ')}` : '';
+    const success = failures.length === 0 && columnsBlocked.length === 0;
+    let outcome = 'No changes detected - database is up to date';
+    if (failures.length > 0) outcome = `Migrations completed with ${failures.length} error(s)`;
+    else if (totalChanges > 0) outcome = `${success ? 'Successfully applied' : 'Applied'} ${totalChanges} change(s)`;
+    else if (!success) outcome = 'No changes made';
+    const named = (label: string, columns: string[]) => (columns.length > 0 ? [`${label}: ${columns.join(', ')}`] : []);
 
     return {
-        success: errors.length === 0,
-        message:
-            errors.length > 0
-                ? `Migrations completed with ${errors.length} error(s)${deleted}`
-                : totalChanges > 0
-                  ? `Successfully applied ${totalChanges} change(s)${deleted}`
-                  : 'No changes detected - database is up to date',
+        success,
+        message: [
+            outcome,
+            ...named('Deleted columns', columnsDropped),
+            ...named('Missing columns (NOT NULL without a default)', columnsBlocked),
+            ...named('Kept columns the code no longer has', columnsKept),
+        ].join('. '),
         details: result,
     };
 }
