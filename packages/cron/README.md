@@ -69,7 +69,8 @@ export const sendReports: TaskHandler<CloudflareEnv, { team?: string }> = async 
   waits for its next time. Cloudflare stops every run after 15 minutes, so a slow run that still works is never called
   lost.
 - **Running twice.** Two Workers never start the same run. A lost run may still be going when the next one starts, so
-  write handlers that can repeat without harm. When it finishes late, the task keeps what was saved since.
+  write handlers that can repeat without harm. When it finishes late, the task keeps what was saved since. If it fails
+  late, `onError` hears of that too, because only then is the real error known.
 
 ## Create a task from code
 
