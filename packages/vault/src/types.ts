@@ -128,6 +128,16 @@ export interface RestoreResult {
      * backup nor in the database. Each row is given by its primary key, or whole when its table has none.
      */
     withoutParent: Array<{ table: string; parent: string; rows: Array<Record<string, unknown>> }>;
+    /**
+     * Rows that are back without such a parent, with `columns` empty: their foreign key says ON DELETE SET NULL and the
+     * columns may be empty. The rows are given as above.
+     */
+    keptWithoutParent: Array<{
+        table: string;
+        parent: string;
+        columns: string[];
+        rows: Array<Record<string, unknown>>;
+    }>;
     /** Per source bucket, by name. */
     objects?: Record<string, RestoredObjects>;
 }
@@ -225,7 +235,8 @@ export interface Vault<Env> {
      * Put the backup's rows back. Each table is emptied first unless `truncate: false` (then
      * rows are upserted by primary key). Runs as one transaction with deferred foreign keys when
      * the driver can batch, so parents and children land together. A row whose parent is gone is
-     * left out and named in `withoutParent`.
+     * left out and named in `withoutParent`, or kept with an empty link where its key says
+     * ON DELETE SET NULL and named in `keptWithoutParent`.
      */
     restore(
         env: Env,

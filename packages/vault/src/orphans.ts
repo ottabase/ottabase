@@ -3,8 +3,9 @@
 // ============================================================
 // A backup reads one table after another, so it can hold a row whose parent was deleted before
 // the parent's table was read. Where the database has a foreign key, one such row makes the
-// whole restore fail. These rows are taken out before anything is written, and named in the
-// result. Only the database's own foreign keys are known here: without one nothing is checked.
+// whole restore fail. So before anything is written these rows are taken out, or kept with an
+// empty link where the key says ON DELETE SET NULL, as the database does when a parent goes.
+// The result names both. Only the database's own foreign keys are known here: without one nothing is checked.
 // ============================================================
 
 import { encodeRow, quoteIdent } from './codec';
@@ -19,12 +20,15 @@ export interface LoadedTable {
     columns: string[];
     /** The primary key of the table in the database. */
     key: string[];
+    /** Columns that may not be empty. */
+    required: string[];
     rows: Row[];
 }
 
 export interface TableShape {
     columns: string[];
     key: string[];
+    required: string[];
 }
 
 /**
@@ -44,6 +48,8 @@ interface Link {
     parent: string;
     from: string[];
     to: string[];
+    /** The row may stay without its parent: ON DELETE SET NULL, and every column of the key may be empty. */
+    mayStay: boolean;
     /** Parents in the database that the restore leaves there. */
     live: Set<string | null>;
 }
@@ -78,25 +84,29 @@ async function linksOf(
                 const sql = `SELECT DISTINCT ${to.map(quoteIdent).join(', ')} FROM ${quoteIdent(parent)}`;
                 for (const row of (await driver.executeRaw(sql)).results ?? []) live.add(valuesOf(row, to));
             }
-            links.push({ child, parent, from, to, live });
+            const mayStay =
+                String(lines[0].on_delete).toUpperCase() === 'SET NULL' &&
+                !from.some((name) => child.required.includes(name));
+            links.push({ child, parent, from, to, mayStay, live });
         }
     }
     return links;
 }
 
-/** Take the rows without a parent out of `loaded`, and return what was taken. */
+/** Take the rows without a parent out of `loaded`, or empty their link where they may stay, and name them all. */
 export async function takeOrphans(
     driver: RawDriver,
     loaded: Map<string, LoadedTable>,
     shape: (table: string) => Promise<TableShape>,
     truncate: boolean,
-): Promise<RestoreResult['withoutParent']> {
+): Promise<Pick<RestoreResult, 'withoutParent' | 'keptWithoutParent'>> {
     const links = await linksOf(driver, loaded, shape, truncate);
-    const taken: RestoreResult['withoutParent'] = [];
-    // A row taken out may be the parent of others, so look again until there are none
+    const found = new Map<Link, Row[]>();
+    // Without one row, or one value, others may lose their parent, so look again until nothing changes
     for (let again = true; again; ) {
         again = false;
-        for (const { child, parent, from, to, live } of links) {
+        for (const link of links) {
+            const { child, parent, from, to, mayStay, live } = link;
             const parents = new Set(loaded.get(parent)?.rows.map((row) => valuesOf(row, to)));
             const kept: Row[] = [];
             const orphans: Row[] = [];
@@ -106,13 +116,26 @@ export async function takeOrphans(
             }
             if (orphans.length === 0) continue;
             again = true;
-            child.rows = kept;
-            const names = child.key.length > 0 ? child.key : child.columns;
-            const rows = orphans.map((row) => encodeRow(Object.fromEntries(names.map((name) => [name, row[name]]))));
-            const entry = taken.find((one) => one.table === child.name && one.parent === parent);
-            if (entry) entry.rows.push(...rows);
-            else taken.push({ table: child.name, parent, rows });
+            found.set(link, [...(found.get(link) ?? []), ...orphans]);
+            if (mayStay) for (const row of orphans) for (const column of from) row[column] = null;
+            else child.rows = kept;
         }
     }
-    return taken;
+
+    const result: Pick<RestoreResult, 'withoutParent' | 'keptWithoutParent'> = {
+        withoutParent: [],
+        keptWithoutParent: [],
+    };
+    for (const [{ child, parent, from, mayStay }, orphans] of found) {
+        // One that lost its link and was then left out for another parent is not kept
+        const left = new Set(child.rows);
+        const names = child.key.length > 0 ? child.key : child.columns;
+        const rows = orphans
+            .filter((row) => !mayStay || left.has(row))
+            .map((row) => encodeRow(Object.fromEntries(names.map((name) => [name, row[name]]))));
+        if (rows.length === 0) continue;
+        if (mayStay) result.keptWithoutParent.push({ table: child.name, parent, columns: from, rows });
+        else result.withoutParent.push({ table: child.name, parent, rows });
+    }
+    return result;
 }

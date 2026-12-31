@@ -56,8 +56,10 @@ await vault.restore(env, id, { tables: ['posts'], truncate: false });
   unique value (a slug, say) which the backup has under another id.
 - Emptying a table can empty others: where a foreign key says `ON DELETE CASCADE`, the database deletes the children
   with their parent. If you bring back only some tables, name the children too, or pass `truncate: false`.
-- A row that belongs to one which is in neither the backup nor the database is left out, if the database has a foreign
-  key for it. The result names these rows in `withoutParent`, and the admin shows them. The backup still has them.
+- A row can belong to one that is in neither the backup nor the database. If the database has a foreign key for it, the
+  row is left out and named in the result, in `withoutParent`. The backup still has it. With `ON DELETE SET NULL`, and a
+  column that may be empty, the row comes back with that column empty and is named in `keptWithoutParent`. The admin
+  shows both.
 - A column that the table no longer has is left out and reported. So is a table that is gone.
 - Files go back under their old names, each with its own content type, cache settings and custom metadata. A file that
   has not changed is skipped.

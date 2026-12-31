@@ -47,17 +47,27 @@ describe('what the vault panel says', () => {
 
     it('reports what a restore could not put back', () => {
         const table = { name: 'posts', rows: 4, skippedColumns: [] as string[] };
-        const clean: RestoreResult = { id: 'x', tables: [table], skippedTables: [], withoutParent: [] };
+        const clean: RestoreResult = {
+            id: 'x',
+            tables: [table],
+            skippedTables: [],
+            withoutParent: [],
+            keptWithoutParent: [],
+        };
         expect(restoreReport(clean)).toEqual({ done: '4 rows back in 1 table.', left: [] });
         const { done, left } = restoreReport({
             ...clean,
             tables: [{ ...table, skippedColumns: ['mood'] }],
             skippedTables: ['old_notes'],
             withoutParent: [{ table: 'comments', parent: 'posts', rows: [{ id: 'c1' }, { id: 'c2' }] }],
+            keptWithoutParent: [{ table: 'audit_logs', parent: 'users', columns: ['user_id'], rows: [{ id: 'l1' }] }],
             objects: { files: { restored: 2, skipped: 1, missing: ['a.png'] } },
         });
         expect(done).toBe('4 rows back in 1 table, and 2 files replaced.');
-        expect(left).toHaveLength(4);
+        expect(left).toHaveLength(5);
+        expect(left).toContain(
+            '1 row of audit_logs kept with an empty user_id, because what it belongs to in users is gone: l1.',
+        );
         expect(left.join(' ')).toMatch(/old_notes.*mood.*a\.png/);
         expect(left).toContain('2 rows of comments left out, because what they belong to in posts is gone: c1, c2.');
     });
