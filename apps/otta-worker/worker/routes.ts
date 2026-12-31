@@ -96,7 +96,8 @@ router.post('/api/admin/init', async (c) => {
     if (denied) return denied;
     if (!c.env.OBCF_D1) return errorResponse('OBCF_D1 is not bound', 503, { code: 'NOT_CONFIGURED' });
     const result = await runInit(c.env);
-    // 500 when a step failed or a column the code needs is missing. A column the code no longer has is only named.
+    // 500 when a step failed or a column the code needs is missing. A column the code no longer has is only named,
+    // unless it must have a value: the table refuses new rows then, and that is a 500 too.
     return jsonResponse({ data: result }, result.success ? 200 : 500);
 });
 

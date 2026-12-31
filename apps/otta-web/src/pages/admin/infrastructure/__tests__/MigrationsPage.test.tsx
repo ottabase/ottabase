@@ -25,6 +25,7 @@ const plan = (over: Partial<MigrationPreview['plan']> = {}, destructive = false)
         blockedColumns: [],
         blockedIndexes: [],
         leftoverColumns: [],
+        refusingColumns: [],
         rebuildTables: [],
         problems: [],
         ...over,
@@ -78,6 +79,15 @@ describe('MigrationStatusPage', () => {
         await screen.findByText('The database caught up');
         expect(screen.getByText('posts.subtitle')).toBeTruthy();
         expect(sent).toEqual([{ dryRun: true }, {}, { dryRun: true }]);
+    });
+
+    it('does not call a database settled while a leftover column makes a table refuse new rows', async () => {
+        const columns = [{ table: 'todos', columns: ['mood'] }];
+        server({ body: plan({ leftoverColumns: columns, refusingColumns: columns }) });
+        render(<MigrationStatusPage />);
+        await screen.findByText('One table refuses new rows');
+        expect(screen.getByText(/because these must have a value: todos\.mood/)).toBeTruthy();
+        expect(screen.queryByText(/It does no harm/)).toBeNull();
     });
 
     it('deletes only after the switch, a new look at the plan, and a promise that there is a backup', async () => {

@@ -283,11 +283,14 @@ async function getTableColumns(driver: DbDriver, tableName: string): Promise<Col
 
 /** Those of these columns that have to be filled in, so the database refuses every new row from code without them. */
 async function mustBeFilled(driver: DbDriver, tableName: string, columns: string[]): Promise<string[]> {
-    const rows = rowsOf<{ name: string; notnull?: number; dflt_value?: string | null }>(
+    const rows = rowsOf<{ name: string; type?: string; notnull?: number; dflt_value?: string | null; pk?: number }>(
         await driver.executeRaw(`PRAGMA table_info(${quoteIdentifier(tableName)})`),
     );
+    // SQLite numbers the rows itself in a lone INTEGER PRIMARY KEY
+    const keys = rows.filter(({ pk }) => pk);
+    const numbered = keys.length === 1 && /^integer$/i.test(keys[0].type ?? '') ? keys[0].name : undefined;
     return rows.flatMap(({ name, notnull, dflt_value }) =>
-        notnull && dflt_value == null && columns.includes(name) ? [name] : [],
+        notnull && dflt_value == null && name !== numbered && columns.includes(name) ? [name] : [],
     );
 }
 
@@ -598,6 +601,8 @@ export interface MigrationPlan {
     blockedIndexes: { table: string; index: string; missing: string[] }[];
     /** Columns the database has and the code does not. They stay unless destructive changes are allowed. */
     leftoverColumns: { table: string; columns: string[] }[];
+    /** Those of `leftoverColumns` that must have a value: the table refuses new rows until they are gone. */
+    refusingColumns: { table: string; columns: string[] }[];
     /**
      * With destructive changes allowed: the tables rebuilt without their leftover columns, after everything else. `lost`
      * are the indexes and triggers of a migration that name such a column, and go with it.
@@ -652,6 +657,7 @@ async function lookAhead(config: RuntimeMigrationConfig): Promise<Outlook> {
         blockedColumns: [],
         blockedIndexes: [],
         leftoverColumns: [],
+        refusingColumns: [],
         rebuildTables: [],
         problems: Object.keys(renameMap)
             .filter((name) => !models.has(name))
@@ -710,7 +716,10 @@ async function lookAhead(config: RuntimeMigrationConfig): Promise<Outlook> {
         }
 
         const leftover = leftoverIn(table, after);
-        if (leftover.length > 0) plan.leftoverColumns.push({ table: tableName, columns: leftover });
+        if (leftover.length === 0) continue;
+        plan.leftoverColumns.push({ table: tableName, columns: leftover });
+        const refusing = await mustBeFilled(driver, tableName, leftover);
+        if (refusing.length > 0) plan.refusingColumns.push({ table: tableName, columns: refusing });
     }
 
     if (allowDestructive && plan.problems.length === 0) {
@@ -775,6 +784,8 @@ export interface MigrationOutcome {
     columnsBlocked: string[];
     /** `table.column`: the code no longer has it and this run did not drop it, on purpose. No failure. */
     columnsKept: string[];
+    /** `table.column`: those of `columnsKept` that must have a value, so the table refuses every new row. */
+    columnsRefusing: string[];
     customMigrationsRun: string[];
     customMigrationsSkipped: string[];
     tablesSkipped: string[];
@@ -809,6 +820,7 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<Migra
         columnsDropped: [],
         columnsBlocked: [],
         columnsKept: [],
+        columnsRefusing: [],
         customMigrationsRun: [],
         customMigrationsSkipped: [],
         tablesSkipped: [],
@@ -973,6 +985,7 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<Migra
                 console.warn(message + refused);
                 result.errors.push(message + refused);
                 result.columnsKept.push(...leftover.map((column) => `${tableName}.${column}`));
+                result.columnsRefusing.push(...required.map((column) => `${tableName}.${column}`));
                 continue;
             }
 
@@ -1030,9 +1043,10 @@ export async function autoMigrate(config: RuntimeMigrationConfig): Promise<Migra
 }
 
 /**
- * `autoMigrate` with a verdict. `success` says that the database now has everything the code needs: no step failed and
- * no column is missing. A column the code no longer has is kept on purpose, so it does not count, and the message names it.
- * To decide whether work that only needs the tables may go on, ask `details.failures`: a missing column is not in it.
+ * `autoMigrate` with a verdict. `success` says that the code can use the database now: no step failed, no column is
+ * missing, and no kept column makes a table refuse new rows. Any other column the code no longer has is kept on purpose,
+ * so it does not count, and the message names it. To decide whether work that only needs the tables may go on, ask
+ * `details.failures`: neither kind of column is in it.
  */
 export async function runAutoMigrations(
     driver: DbDriver,
@@ -1060,7 +1074,7 @@ export async function runAutoMigrations(
         suppressIndexes: options?.suppressIndexes,
     });
 
-    const { columnsDropped, columnsBlocked, columnsKept, failures } = result;
+    const { columnsDropped, columnsBlocked, columnsKept, columnsRefusing, failures } = result;
     const totalChanges = [
         result.tablesCreated,
         result.columnsRenamed,
@@ -1069,7 +1083,7 @@ export async function runAutoMigrations(
         columnsDropped,
         result.customMigrationsRun,
     ].reduce((sum, names) => sum + names.length, 0);
-    const success = failures.length === 0 && columnsBlocked.length === 0;
+    const success = failures.length === 0 && columnsBlocked.length === 0 && columnsRefusing.length === 0;
     let outcome = 'No changes detected - database is up to date';
     if (failures.length > 0) outcome = `Migrations completed with ${failures.length} error(s)`;
     else if (totalChanges > 0) outcome = `${success ? 'Successfully applied' : 'Applied'} ${totalChanges} change(s)`;
@@ -1082,6 +1096,7 @@ export async function runAutoMigrations(
             outcome,
             ...named('Deleted columns', columnsDropped),
             ...named('Missing columns (NOT NULL without a default)', columnsBlocked),
+            ...named('New rows are refused, because these old columns must have a value', columnsRefusing),
             ...named('Kept columns the code no longer has', columnsKept),
         ].join('. '),
         details: result,

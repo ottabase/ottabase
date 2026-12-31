@@ -764,19 +764,19 @@ curl -X POST https://your-app.example.com/api/ottaorm/init \
 ```
 
 The answer names what changed under `changes`, by kind, and what did not work under `failures`. `success` is `true` when
-the database has everything the code needs, and `message` sums the run up in a line. One run goes at a time: it holds a
-lease in `_ottabase_migration_lease`, and a second request that arrives meanwhile waits for it, then finds nothing left
-to do. After ten seconds of waiting it gets a 409 with the code `MIGRATION_RUNNING`.
+the code can use the database, and `message` sums the run up in a line. One run goes at a time: it holds a lease in
+`_ottabase_migration_lease`, and a second request that arrives meanwhile waits for it, then finds nothing left to do.
+After ten seconds of waiting it gets a 409 with the code `MIGRATION_RUNNING`.
 
-| Change                                      | Handled by                                                       |
-| ------------------------------------------- | ---------------------------------------------------------------- |
-| New table, composite key, unique constraint | Automatic                                                        |
-| New column                                  | Automatic, if it is nullable or has a `.default()`               |
-| New index, also on an old table             | Automatic                                                        |
-| Renamed column                              | Automatic, once you [declare it](#rename-a-column)               |
-| Removed column                              | A destructive run. Until then it is kept, and that is no failure |
-| Changed type                                | A custom migration. A type change is not detected                |
-| New rows, corrected values                  | A custom migration                                               |
+| Change                                      | Handled by                                                                                   |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| New table, composite key, unique constraint | Automatic                                                                                    |
+| New column                                  | Automatic, if it is nullable or has a `.default()`                                           |
+| New index, also on an old table             | Automatic                                                                                    |
+| Renamed column                              | Automatic, once you [declare it](#rename-a-column)                                           |
+| Removed column                              | A destructive run. Until then it is kept, and that is no failure unless new rows are refused |
+| Changed type                                | A custom migration. A type change is not detected                                            |
+| New rows, corrected values                  | A custom migration                                                                           |
 
 A new `NOT NULL` column needs a database default. `$defaultFn` does not count, because it runs in your code. Without a
 default the column cannot be added, and the code cannot use the table. The run then does everything else, sets `success`
@@ -869,14 +869,15 @@ again after a destructive run has rebuilt one of them. The
 `planInit` takes the same object and returns a `MigrationPlan` without writing anything. If two processes could migrate
 at once, wrap the call: `withMigrationLease(driver, () => autoInit(config))`.
 
-| Part of the result       | What it holds                                                                          |
-| ------------------------ | -------------------------------------------------------------------------------------- |
-| `success`                | `true` when no step failed and no column is missing                                    |
-| `message`                | The run in one line. It names every deleted, missing and kept column                   |
-| `details.failures`       | The steps that went wrong. Go by this to decide whether the work after the tables runs |
-| `details.columnsBlocked` | Columns the code needs and the run could not add                                       |
-| `details.columnsKept`    | Columns the code no longer has, kept because the run may not delete them               |
-| `details.errors`         | A sentence for each failure, and for each table with missing or kept columns           |
+| Part of the result        | What it holds                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `success`                 | `true` when no step failed, no column is missing and no kept column stops new rows     |
+| `message`                 | The run in one line. It names every deleted, missing and kept column                   |
+| `details.failures`        | The steps that went wrong. Go by this to decide whether the work after the tables runs |
+| `details.columnsBlocked`  | Columns the code needs and the run could not add                                       |
+| `details.columnsKept`     | Columns the code no longer has, kept because the run may not delete them               |
+| `details.columnsRefusing` | Those of `columnsKept` that are `NOT NULL` without a default, so new rows are refused  |
+| `details.errors`          | A sentence for each failure, and for each table with missing or kept columns           |
 
 `schema` is an object of tables. `renameMap` is the one from [Rename a column](#rename-a-column): the route passes on
 what the packages declare, and your own call passes `packages.renameMap()`.

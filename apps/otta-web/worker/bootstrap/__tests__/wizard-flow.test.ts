@@ -160,6 +160,16 @@ describe('the line in the setup wizard', () => {
         expect(el('log-init').textContent).toContain('Kept columns the code no longer has: users.nickname');
     });
 
+    it('does not tick the step when a kept column makes a table refuse new rows', async () => {
+        const refusing = { columnsKept: ['users.nickname'], columnsRefusing: ['users.nickname'] };
+        await open({ init: { body: { success: true, autoInit: { ...created.autoInit, ...refusing } } } });
+        el('btn-init').click();
+        await settle();
+        expect(el('marker-0').textContent).not.toBe('✓');
+        expect(el('next-0').textContent).toBe('Continue anyway');
+        expect(el('log-init').textContent).toContain('New rows are refused');
+    });
+
     it('is whole, and the steps are sealed, once the platform is launched', async () => {
         const calls = await open(
             { finalize: { body: { success: true, summary: { tables: 25, users: 1, roles: 6 } } } },

@@ -27,7 +27,7 @@ deployments get the "setup token required" page instead of the wizard, and `/api
 `POST /api/init` clears the entire KV namespace and drops the platform back to `BOOTSTRAPPING`. On a platform that is
 already `READY` it refuses with `409 ALREADY_READY` unless called with `?confirm=reinit`; the wizard never sends that,
 so a re-init is deliberate and curl-only. Its `success` is `false` only when a step failed, which stops the wizard. A
-column that could not be added is named in `message`, and the wizard lets you go on.
+column that could not be added, or an old one that stops new rows, is named in `message`, and the wizard lets you go on.
 
 All API failures use the framework `errorResponse()` contract. Client errors may include `fieldErrors` or safe
 `metadata`; 5xx bodies remain opaque and carry only a stable code/request ID. Successful bootstrap responses and all

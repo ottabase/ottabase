@@ -98,6 +98,33 @@ const WITHOUT_SCHEDULE = {
     seededSchedules: [],
 };
 
+describe('a kept column that must have a value', () => {
+    it('makes POST /api/admin/init answer 500, because the table refuses new rows', async () => {
+        await init();
+        db.exec('ALTER TABLE scheduled_tasks RENAME TO old_tasks');
+        const { sql } = db.prepare("SELECT sql FROM sqlite_master WHERE name = 'old_tasks'").get() as any;
+        db.exec(`${sql.replace(/old_tasks/, 'scheduled_tasks').replace('(', '(mood TEXT NOT NULL, ')}`);
+        const columns = db
+            .prepare('PRAGMA table_info(old_tasks)')
+            .all()
+            .map((row: any) => `"${row.name}"`)
+            .join(', ');
+        // Every schedule is there already, so nothing after the tables fails
+        db.exec(
+            `INSERT INTO scheduled_tasks (mood, ${columns}) SELECT 'fine', ${columns} FROM old_tasks; DROP TABLE old_tasks`,
+        );
+        const { status, data } = await init();
+        expect(status).toBe(500);
+        expect(data).toMatchObject({
+            success: false,
+            details: { failures: [], columnsRefusing: ['scheduled_tasks.mood'] },
+        });
+        expect(data.message).toMatch(
+            /New rows are refused, because these old columns must have a value: scheduled_tasks\.mood/,
+        );
+    });
+});
+
 describe('POST /api/fleet/init', () => {
     it('gives the same result as the admin route, also when the schedules cannot be seeded', async () => {
         const first = await fleetInit();

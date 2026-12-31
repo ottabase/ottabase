@@ -162,7 +162,9 @@ export function MigrationStatusPage() {
     const changed = Object.entries(run?.changes ?? {});
     const problems = (plan?.problems ?? []).map(({ message }) => message);
     const blocked = (plan?.blockedColumns.length ?? 0) + (plan?.blockedIndexes.length ?? 0) > 0;
-    const settled = steps.length === 0 && !blocked && problems.length === 0;
+    /** `table.column`: left over, and in the way of every new row. */
+    const refusing = (plan?.refusingColumns ?? []).flatMap(({ table, columns }) => columns.map((c) => `${table}.${c}`));
+    const settled = steps.length === 0 && !blocked && refusing.length === 0 && problems.length === 0;
     // A run says the problems again, among what failed
     const complaints = [...new Set([...failures, ...problems])];
 
@@ -366,7 +368,11 @@ export function MigrationStatusPage() {
                 <PageSection
                     split
                     title="Left over"
-                    description="In the database and no longer in the code. It does no harm, and it stays until a run is told to delete it."
+                    description={`In the database and no longer in the code. ${
+                        refusing.length > 0
+                            ? `New rows are refused, because these must have a value: ${refusing.join(', ')}. That lasts`
+                            : 'It does no harm, and it stays'
+                    } until a run is told to delete it.`}
                 >
                     <div className="flex max-w-xl flex-col gap-5">
                         <ul className="flex flex-col gap-1.5 font-mono text-[0.8125rem]">
