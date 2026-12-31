@@ -3441,8 +3441,9 @@ pnpm cf:login
 pnpm cf:setup
 ```
 
-Choose what to create, or add `--force` for everything. Running it twice is safe: it finds what exists. It creates the
-production and preview resources of the default app and prints their ids. For another app, add `--app=my-app`.
+Choose what to create, or add `--force` for everything `wrangler.jsonc` declares. Running it twice is safe: it finds
+what exists. It goes by the default app, creates a preview copy only where the file declares one, and prints the ids.
+For another app, add `--app=my-app`.
 
 `pnpm cf:validate` checks that they exist.
 
@@ -6222,7 +6223,8 @@ await alerts.raise(
 - `url` may be a path in your app.
 - Leave the last argument out in a scheduled task or a queue job. The call then waits until the alert is sent.
 
-`raise` does not throw. It returns `{ id, suppressed, routed }`.
+`raise` does not throw. It returns `{ id, suppressed, routed }`. An `id` of `null` that was not suppressed means the
+alert could not be stored; the same alert goes out the next time you raise it.
 
 ## Say that it is over
 
@@ -6309,6 +6311,9 @@ if (!(await verifySignatureHeader(secret, body, signature))) return new Response
 
 One bug raises one alert an hour, however often it strikes. Numbers and ids in the message are ignored when the package
 compares them, and private data is removed before anything is stored.
+
+An alert that could not be stored does not use up its hour: the next time the error strikes it is tried again. After
+three failures in a row, each Worker instance waits a minute before it tries another.
 
 The alert names the route, not the address: every part of the path that is not a plain word of the route (an id, a file
 name, a secret in a webhook's address) reads `*`, as in `POST /api/email/hooks/ses/*`. Of the error it carries the first
@@ -9295,7 +9300,9 @@ pnpm otta deploy my-app --owner-email you@example.com --owner-password '…'
 
 [Deploy to Workers](../../docs/CLOUDFLARE_DEPLOY.md) is the walk through. These are the steps:
 
-1. **Resources.** Finds or creates the database, KV, buckets and queues in the app's `wrangler.jsonc`.
+1. **Resources.** Finds or creates the databases, KV namespaces, buckets and queues that the `env` block in the app's
+   `wrangler.jsonc` declares, and nothing else. Production also gets the preview copies the file declares. A database or
+   namespace whose id you give with `--set` is not created.
 2. **Settings.** Fills the placeholders, such as `D1_DATABASE_ID`, into `wrangler.<env>.jsonc`, which Git ignores. A
    value it does not know comes from `--set NAME=value` or the environment. One without a value stops the deploy.
 3. **Build.** Builds the packages the app uses, then the app, checks the result, and deploys it tagged with the commit.
@@ -10044,8 +10051,13 @@ export const sendReports: TaskHandler<CloudflareEnv, { team?: string }> = async 
 - **Failing.** Throw. The error is saved on the task, the admin sees it, [an alert](../alerts/README.md) goes out if
   that package is installed, and the task runs again at its next time. It is not retried sooner. For retries, dispatch a
   queue job as above.
-- **Running twice.** Two Workers never start the same run. A run that takes more than five minutes counts as lost and
-  may start again, so write handlers that can repeat without harm.
+- **Being stopped.** A run that goes over a CPU, memory or time limit cannot say so. One that has not reported back
+  after 16 minutes counts as lost: the next tick saves it as failed, `onError` and the alert go out once, and the task
+  waits for its next time. Cloudflare stops every run after 15 minutes, so a slow run that still works is never called
+  lost.
+- **Running twice.** Two Workers never start the same run. A lost run may still be going when the next one starts, so
+  write handlers that can repeat without harm. When it finishes late, the task keeps what was saved since. If it fails
+  late, `onError` hears of that too, because only then is the real error known.
 
 ## Create a task from code
 
@@ -10145,10 +10157,11 @@ When both day fields are set, either one is enough, as in standard cron.
 | `runQueued(run, env, repository)`   | The same, for one queue message                                                    |
 
 A `status` is `completed`, `failed`, `queued`, `not_found`, `locked` (not due any more, or running elsewhere) or
-`superseded` (a newer run took over).
+`superseded` (it finished after it had been called lost).
 
 Options of `createScheduler`: `enqueue`, `onBeforeTask`, `onAfterTask`, `onError` and `logger`. `createTaskRepository`
-takes `{ lockTimeoutMs }` as its third argument, five minutes unless you say otherwise.
+takes `{ lockTimeoutMs }` as its third argument: how old a run must be to count as lost, 16 minutes unless you say
+otherwise. Keep it above the longest a job of yours takes.
 
 ### Tables
 
@@ -10160,6 +10173,7 @@ takes `{ lockTimeoutMs }` as its third argument, five minutes unless you say oth
 - The smallest step is one minute.
 - One tick takes at most 100 tasks. The others wait for the next minute.
 - Names of days and months (`MON`, `JAN`), `7` for Sunday, and `@daily` are not understood.
+- A lost run of a paused task, or one started by hand, is noticed at the task's next time or its next manual run.
 - A task that is turned off while it is due does not run. A task whose schedule can no longer be read is turned off.
 
 
@@ -11205,7 +11219,19 @@ curl -H "Authorization: Bearer $FLEET_TOKEN" https://app.example.com/api/fleet/r
         "takenAt": 1792584000000,
         "packages": [{ "key": "vault", "name": "Vault", "version": "1.0.0" }],
         "health": { "ok": true, "checks": [{ "package": "core", "name": "env:OBCF_D1", "ok": true }] },
-        "tasks": [{ "name": "Nightly backup", "task": "vault:backup", "lastStatus": "success", "failCount": 0 }],
+        "tasks": [
+            {
+                "name": "Nightly backup",
+                "task": "vault:backup",
+                "isActive": true,
+                "schedule": "23 2 * * *",
+                "nextRunAt": 1792635780000,
+                "lastStatus": "success",
+                "lastRunAt": 1792549391000,
+                "lastError": null,
+                "failCount": 0
+            }
+        ],
         "backup": { "id": "20261016T022300Z-3f9a", "createdAt": "2026-10-16T02:23:00.000Z" },
         "users": { "total": 1280, "last24h": 12 },
         "icon": "https://cdn.example.com/brand/icon.png",
@@ -11215,8 +11241,9 @@ curl -H "Authorization: Bearer $FLEET_TOKEN" https://app.example.com/api/fleet/r
 }
 ```
 
-A task also has `isActive`, `lastRunAt` and `lastError`. A paid package also has `premium`, with the state of its
-license.
+An active task whose `nextRunAt` is well in the past is not being started any more. Times are in milliseconds, schedules
+in UTC. A report from an older app has no `schedule` and no `nextRunAt`. A paid package also has `premium`, with the
+state of its license.
 
 ## Judge a report
 
@@ -16012,22 +16039,24 @@ curl -X POST https://your-app.example.com/api/ottaorm/init \
   -H "Authorization: Bearer $MIGRATION_SECRET"
 ```
 
-The answer names what changed under `changes`, by kind, and what did not work under `failures`. One run goes at a time:
-it holds a lease in `_ottabase_migration_lease`, and a second request that arrives meanwhile waits for it, then finds
-nothing left to do. After ten seconds of waiting it gets a 409 with the code `MIGRATION_RUNNING`.
+The answer names what changed under `changes`, by kind, and what did not work under `failures`. `success` is `true` when
+the code can use the database, and `message` sums the run up in a line. One run goes at a time: it holds a lease in
+`_ottabase_migration_lease`, and a second request that arrives meanwhile waits for it, then finds nothing left to do.
+After ten seconds of waiting it gets a 409 with the code `MIGRATION_RUNNING`.
 
-| Change                                      | Handled by                                                       |
-| ------------------------------------------- | ---------------------------------------------------------------- |
-| New table, composite key, unique constraint | Automatic                                                        |
-| New column                                  | Automatic, if it is nullable or has a `.default()`               |
-| New index, also on an old table             | Automatic                                                        |
-| Renamed column                              | Automatic, once you [declare it](#rename-a-column)               |
-| Removed column                              | A destructive run. Until then the result lists it under `errors` |
-| Changed type                                | A custom migration. A type change is not detected                |
-| New rows, corrected values                  | A custom migration                                               |
+| Change                                      | Handled by                                                                                   |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| New table, composite key, unique constraint | Automatic                                                                                    |
+| New column                                  | Automatic, if it is nullable or has a `.default()`                                           |
+| New index, also on an old table             | Automatic                                                                                    |
+| Renamed column                              | Automatic, once you [declare it](#rename-a-column)                                           |
+| Removed column                              | A destructive run. Until then it is kept, and that is no failure unless new rows are refused |
+| Changed type                                | A custom migration. A type change is not detected                                            |
+| New rows, corrected values                  | A custom migration                                                                           |
 
 A new `NOT NULL` column needs a database default. `$defaultFn` does not count, because it runs in your code. Without a
-default the column is skipped with a warning in the log.
+default the column cannot be added, and the code cannot use the table. The run then does everything else, sets `success`
+to `false` and names the column in `message`. Give it a default, or add it in a custom migration.
 
 ### See it first
 
@@ -16115,6 +16144,16 @@ again after a destructive run has rebuilt one of them. The
 `autoInit({ driver, schema, customMigrations, allowDestructive, renameMap, suppressIndexes })` is what the route calls.
 `planInit` takes the same object and returns a `MigrationPlan` without writing anything. If two processes could migrate
 at once, wrap the call: `withMigrationLease(driver, () => autoInit(config))`.
+
+| Part of the result        | What it holds                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------------- |
+| `success`                 | `true` when no step failed, no column is missing and no kept column stops new rows     |
+| `message`                 | The run in one line. It names every deleted, missing and kept column                   |
+| `details.failures`        | The steps that went wrong. Go by this to decide whether the work after the tables runs |
+| `details.columnsBlocked`  | Columns the code needs and the run could not add                                       |
+| `details.columnsKept`     | Columns the code no longer has, kept because the run may not delete them               |
+| `details.columnsRefusing` | Those of `columnsKept` that are `NOT NULL` without a default, so new rows are refused  |
+| `details.errors`          | A sentence for each failure, and for each table with missing or kept columns           |
 
 `schema` is an object of tables. `renameMap` is the one from [Rename a column](#rename-a-column): the route passes on
 what the packages declare, and your own call passes `packages.renameMap()`.
@@ -18215,22 +18254,32 @@ If none of these is set and there is more than one app, the command stops and li
 
 ```bash
 pnpm cf:login       # sign in with Wrangler
-pnpm cf:setup       # choose what to create: D1, KV, R2 and the queue
+pnpm cf:setup       # choose what to create of what wrangler.jsonc declares
 pnpm cf:validate    # check that everything in wrangler.jsonc exists
 ```
 
-`cf:setup` takes the names from the app's `wrangler.jsonc`, creates what is missing, and prints the ids. It does not
-change the file. `pnpm otta deploy` runs it for you and fills them in; see
+`cf:setup` creates the D1 databases, KV namespaces, R2 buckets and queues that the app's `wrangler.jsonc` declares and
+your account does not have yet, and prints the ids. What the file does not declare is not created. It does not change
+the file. If one cannot be created it makes the rest, names what is missing and ends with an error. `pnpm otta deploy`
+runs it for you and fills them in; see
 [deploying straight to Cloudflare](../cli/README.md#deploying-straight-to-cloudflare).
 
-| Option         | Does                                                   |
-| -------------- | ------------------------------------------------------ |
-| `--force`      | Creates all of them without asking                     |
-| `--env=<name>` | Uses the names in that `env` block of `wrangler.jsonc` |
-| `--json`       | Asks nothing, and prints the ids as JSON at the end    |
+| Option         | Does                                                          |
+| -------------- | ------------------------------------------------------------- |
+| `--force`      | Creates everything the file declares, without asking          |
+| `--env=<name>` | Goes by that `env` block of `wrangler.jsonc` alone            |
+| `--json`       | Asks nothing, and prints the ids as JSON at the end           |
+| `--given=A,B`  | Skips the databases and namespaces whose ids have these names |
 
-The ids go by the names `D1_DATABASE_ID`, `D1_PREVIEW_DATABASE_ID`, `KV_NAMESPACE_ID` and `KV_PREVIEW_NAMESPACE_ID`,
-which is what CI expects.
+A preview copy is created only where the file declares one: a binding in `env.preview`, or a `preview_database_id`,
+`preview_id` or `preview_bucket_name` on a binding. Only production has them, so `--env=staging` creates none. A copy in
+`env.preview` without a name gets the name of the binding it copies, with `-preview`: a KV namespace, which never has a
+name in the file, is `<worker>-kv-preview`. In any other env, what has no name gets one with the env in it
+(`<worker>-staging-db`), so it is never production's.
+
+The ids go by the placeholders in `wrangler.jsonc`, such as `D1_DATABASE_ID` and `KV_PREVIEW_NAMESPACE_ID`, which is
+what CI expects. A binding whose id is already in the file is left alone. A second database or namespace is left alone
+too when a variable with the name of its placeholder is set.
 
 ## Fill in local secrets
 
@@ -18285,7 +18334,7 @@ Put it in `scripts` in the root `package.json`, and a line about it in `COMMAND_
 
 ## Limits
 
-- `cf:validate` looks whether things exist, not whether they are set up well.
+- `cf:validate` looks whether the declared things exist, not whether they are set up well.
 
 
 ---
@@ -20307,9 +20356,17 @@ await vault.restore(env, id, { tables: ['posts'], truncate: false });
 ```
 
 - The first line empties each table and puts the backup's rows in, all in one transaction.
-- With `truncate: false`, rows are added, or replaced where the id exists, and nothing is deleted.
+- With `truncate: false`, rows are added, or changed where the id exists. Nothing is deleted, except a row that holds a
+  unique value (a slug, say) which the backup has under another id.
+- Emptying a table can empty others: where a foreign key says `ON DELETE CASCADE`, the database deletes the children
+  with their parent. If you bring back only some tables, name the children too, or pass `truncate: false`.
+- A row can belong to one that is in neither the backup nor the database. If the database has a foreign key for it, the
+  row is left out and named in the result, in `withoutParent`. The backup still has it. With `ON DELETE SET NULL`, and a
+  column that may be empty, the row comes back with that column empty and is named in `keptWithoutParent`. The admin
+  shows both.
 - A column that the table no longer has is left out and reported. So is a table that is gone.
-- Files go back under their old names. A file that has not changed is skipped.
+- Files go back under their old names, each with its own content type, cache settings and custom metadata. A file that
+  has not changed is skipped.
 
 In the admin you type the backup's id to confirm.
 
@@ -20417,16 +20474,28 @@ Under `/api/vault`. All are for platform administrators, except `/export/me`.
 ### In the bucket
 
 ```text
+vault/<appId>/<id>/started.json            when it began
 vault/<appId>/<id>/manifest.json           what is in it, and the CREATE statements
 vault/<appId>/<id>/<table>.ndjson          one row on each line
-vault/<appId>/<id>/objects.<name>.ndjson   the files of one bucket
+vault/<appId>/<id>/objects.<name>.ndjson   the files of one bucket, each with its metadata
 vault/<appId>/_objects/<etag>              the contents of the files
 ```
 
-The manifest is written last. A backup that stopped half way has none, and does not appear in the list.
+The manifest is written last. A backup that stopped half way has none, and does not appear in the list. The first
+nightly run that is a day or more later deletes what it left. While a backup is being written, no stored file is
+deleted. Only one that starts in the very moment the files are being deleted can still lose an old file it needs, so do
+not start one while a prune runs.
 
 ## Limits
 
+- A backup is not a picture of one moment. It reads the tables one after another while your app goes on writing.
+    - Rows added meanwhile are in it, with what they belong to. A new row can be missed only if it does not go to the
+      end of its table: its number is lower than the last one's, or it takes the place of a last row that was just
+      deleted.
+    - A row changed or deleted meanwhile may be in it as it was before, and so without its parent if that was deleted
+      too. Tables that `autoInit` makes have no foreign keys, so a restore into them cannot see such a row and puts it
+      back.
+    - For one exact moment use Cloudflare's Time Travel, or back up while nobody writes.
 - A backup reads the whole database. That counts towards your D1 rows.
 - One table is held in memory while it is written, and the first copy of a large bucket may not fit in one run.
 - It keeps the rows, not the schema. To restore into an empty database, run the migrations first.
