@@ -242,6 +242,37 @@ describe('a scheduled run of landing:notify-leads, through the Worker', () => {
         expect(puts()).toEqual([]);
         fault.scheduledTaskUpdates = false;
     });
+
+    it('records a run the platform stopped as failed, raises an alert, and runs again at its next time', async () => {
+        const before = Number((await landingTask()).get('failCount'));
+        // What a killed run leaves behind: `running`, and a due time that has passed.
+        const started = now - 6 * 60_000;
+        await env.OBCF_D1.prepare(
+            "UPDATE scheduled_tasks SET last_status = 'running', last_run_at = ?, next_run_at = ? WHERE name = ?",
+        )
+            .bind(started, started - 30_000, LEAD_NOTIFY_HANDLER)
+            .run();
+
+        await tick();
+        const [message] = await drain();
+
+        expect(message!.ack).toHaveBeenCalled();
+        const lost = await landingTask();
+        expect(lost.get('lastStatus')).toBe('failed');
+        expect(lost.get('lastError')).toContain('never reported back');
+        expect(Number(lost.get('failCount'))).toBe(before + 1);
+        expect(new Date(lost.get('nextRunAt') as Date).getTime()).toBeGreaterThan(now);
+        // otta:begin alerts
+        const alerts = await env.OBCF_D1.prepare(
+            "SELECT title FROM alert_events WHERE source = 'errors' AND kind = 'cron' AND title LIKE '%never reported back%'",
+        ).all();
+        expect(alerts.results).toHaveLength(1);
+        // otta:end alerts
+
+        await tick();
+        await drain();
+        expect((await landingTask()).get('lastStatus')).toBe('success');
+    });
 });
 
 describe('a job the app dispatches itself', () => {

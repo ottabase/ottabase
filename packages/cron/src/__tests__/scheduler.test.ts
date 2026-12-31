@@ -398,7 +398,7 @@ describe('Scheduler', () => {
         expect(result.status).toBe('failed');
     });
 
-    it('uses an atomic, reclaimable database lock for concurrent workers', async () => {
+    it('claims through the model lock, and never takes over a running row there', async () => {
         const executeRaw = vi.fn().mockResolvedValue({ meta: { changes: 1 } });
         const model = {
             due: vi.fn().mockResolvedValue([]),
@@ -412,13 +412,58 @@ describe('Scheduler', () => {
 
         await expect(repository.acquireLock('task-1', startedAt, null)).resolves.toBe(true);
 
-        expect(model.acquireExecutionLock).toHaveBeenCalledWith(
-            'task-1',
-            startedAt,
-            new Date(startedAt.getTime() - 60_000),
+        expect(model.acquireExecutionLock).toHaveBeenCalledWith('task-1', startedAt, new Date(0), null, { executeRaw });
+    });
+
+    it('calls a run lost once it is older than the lock timeout', async () => {
+        const row = createMockTask({ lastStatus: 'running', lastRunAt: new Date('2026-08-27T10:00:00Z') });
+        const model = {
+            due: vi.fn().mockResolvedValue([]),
+            find: vi.fn(async () => ({ get: (key: string) => row[key as keyof ScheduledTaskRecord] })),
+            acquireExecutionLock: vi.fn(),
+            completeExecution: vi.fn(),
+            failExecution: vi.fn(),
+        };
+        const repository = createTaskRepository(model, { executeRaw: vi.fn() }, { lockTimeoutMs: 60_000 });
+
+        await expect(repository.getLostTask!('task-1', new Date('2026-08-27T10:01:00Z'))).resolves.toBeNull();
+        await expect(repository.getLostTask!('task-1', new Date('2026-08-27T10:01:01Z'))).resolves.toMatchObject({
+            id: 'task-1',
+        });
+        row.lastStatus = 'success';
+        await expect(repository.getLostTask!('task-1', new Date('2026-08-27T11:00:00Z'))).resolves.toBeNull();
+    });
+
+    it('records a lost run and tells onError, even with a schedule and a payload it cannot read', async () => {
+        const lost = createMockTask({
+            lastStatus: 'running',
+            lastRunAt: new Date(Date.now() - 3_600_000),
+            nextRunAt: new Date(Date.now() - 3_700_000),
+            schedule: 'nonsense',
+            payload: '{broken',
+        });
+        const repository: TaskRepository = {
+            ...createMockRepository([lost]),
+            acquireLock: vi.fn().mockResolvedValue(false),
+            getLostTask: vi.fn().mockResolvedValue(lost),
+        };
+        const onError = vi.fn().mockRejectedValue(new Error('hook down'));
+        const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+        const handlerFn = vi.fn();
+        const scheduler = createScheduler<TestEnv>({ onError, logger }).handler('test:handler', handlerFn);
+
+        const result = await scheduler.tick(mockEnv, repository);
+
+        expect(result).toEqual({ executed: 0, failed: 1, skipped: 0, queued: 0 });
+        expect(repository.markFailed).toHaveBeenCalledWith(
+            lost.id,
+            lost.lastRunAt,
+            expect.stringContaining('never reported back'),
             null,
-            { executeRaw },
         );
+        expect(onError).toHaveBeenCalledOnce();
+        expect(onError.mock.calls[0][1]).toMatchObject({ env: mockEnv, taskName: lost.name, payload: null });
+        expect(handlerFn).not.toHaveBeenCalled();
     });
 
     it('does not let a reclaimed execution publish a stale completion', async () => {

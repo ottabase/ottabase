@@ -121,9 +121,15 @@ export interface TaskRepository {
     /**
      * Atomically acquire lock on a task. A scheduled run (`requestedAt` null) needs the task active
      * and due; a manual run needs no run to have started since `requestedAt`, so a redelivered
-     * request is a no-op. Returns false when the task is not eligible or another worker holds it.
+     * request is a no-op. Returns false when the task is not eligible or another run holds it.
      */
     acquireLock(id: string, startedAt: Date, requestedAt: Date | null): Promise<boolean>;
+    /**
+     * The task, when its row still says `running` for a run that started longer ago than the lock
+     * timeout: that run was stopped and never reported back. Null otherwise. Optional: without it
+     * the scheduler records no lost runs, and `acquireLock` has to free their rows itself.
+     */
+    getLostTask?(id: string, now: Date): Promise<ScheduledTaskRecord | null>;
     /** Complete only the execution that owns the exact `startedAt` fence. */
     markCompleted(id: string, startedAt: Date, nextRunAt: Date): Promise<boolean>;
     /** Fail only the execution that owns the exact `startedAt` fence. */
@@ -241,9 +247,18 @@ export class Scheduler<E = unknown> {
         repository: TaskRepository,
         requestedAt: Date | null,
     ): Promise<TaskExecutionResult> {
-        const startedAt = new Date();
+        let startedAt = new Date();
         // Try to acquire lock atomically
-        const acquired = await repository.acquireLock(candidate.id, startedAt, requestedAt);
+        let acquired = await repository.acquireLock(candidate.id, startedAt, requestedAt);
+        if (!acquired) {
+            // Refused: perhaps by a run that was stopped long ago and left the row `running`.
+            const lost = await this.recordLostRun(candidate.id, startedAt, requestedAt, env, repository);
+            if (lost && !lost.mayRun) return { taskId: candidate.id, status: 'failed', error: lost.error };
+            if (lost) {
+                startedAt = new Date();
+                acquired = await repository.acquireLock(candidate.id, startedAt, lost.requestedAt);
+            }
+        }
         if (!acquired) {
             this.logger.info(`Task "${candidate.name}" is no longer eligible or is already running, skipping`);
             return { taskId: candidate.id, status: 'locked' };
@@ -292,7 +307,7 @@ export class Scheduler<E = unknown> {
             const nextRunAt = getNextRun(task.schedule);
             const completed = await repository.markCompleted(task.id, startedAt, nextRunAt);
             if (!completed) {
-                this.logger.warn(`Task "${task.name}" completion was superseded by a newer execution`);
+                this.logger.warn(`Task "${task.name}" finished after its run had been given up as lost`);
                 return { taskId: task.id, status: 'superseded' };
             }
 
@@ -304,30 +319,94 @@ export class Scheduler<E = unknown> {
             const redacted = redactErrorForLog(normalizedError, 500);
             this.logger.error(`Task "${task.name}" failed: ${redacted.message}`);
 
-            let nextRunAt: Date | null = null;
-            try {
-                nextRunAt = getNextRun(task.schedule);
-            } catch {
-                // A corrupt schedule cannot be safely retried. The model deactivates rows
-                // whose failed execution has no calculable next run.
-            }
+            const nextRunAt = this.nextRunAfterFailure(task.schedule);
             const failed = await repository.markFailed(task.id, startedAt, redacted.message, nextRunAt);
 
-            if (this.options.onError) {
-                try {
-                    await this.options.onError(normalizedError, context);
-                } catch (hookError) {
-                    const hookLog = redactErrorForLog(hookError, 500);
-                    this.logger.error(`Scheduler onError hook failed: ${hookLog.message}`);
-                }
-            }
+            await this.reportError(normalizedError, context);
 
             if (!failed) {
-                this.logger.warn(`Task "${task.name}" failure was superseded by a newer execution`);
+                this.logger.warn(`Task "${task.name}" failed after its run had been given up as lost`);
                 return { taskId: task.id, status: 'superseded' };
             }
 
             return { taskId: task.id, status: 'failed', error: redacted.message };
+        }
+    }
+
+    /**
+     * Records a run that was stopped before it could report back (a CPU limit neither returns nor
+     * throws) as failed, and tells `onError`. `markFailed` matches that run's own start, so of two
+     * ticks only one records it. Null when there is no lost run, or another worker recorded it.
+     *
+     * `mayRun` says whether the caller still has a run to do. Not when the lost run was the very
+     * one it came for: that waits for the next regular time.
+     */
+    private async recordLostRun(
+        taskId: string,
+        now: Date,
+        requestedAt: Date | null,
+        env: E,
+        repository: TaskRepository,
+    ): Promise<{ error: string; mayRun: boolean; requestedAt: Date | null } | null> {
+        const task = await repository.getLostTask?.(taskId, now);
+        if (!task?.lastRunAt) return null;
+
+        const lostStart = task.lastRunAt;
+        // A run started by hand before the scheduled time does not use that time up.
+        const stillOwed = task.nextRunAt && task.nextRunAt > lostStart ? task.nextRunAt : null;
+        // The name comes first: @ottabase/alerts tells errors apart by the start of the message.
+        const error = new Error(
+            `Task "${task.name}" never reported back after it started at ${lostStart.toISOString()}. ` +
+                'It was probably stopped by a CPU, memory or time limit.',
+        );
+        const recorded = await repository.markFailed(
+            task.id,
+            lostStart,
+            error.message,
+            stillOwed ?? this.nextRunAfterFailure(task.schedule),
+        );
+        if (!recorded) return null;
+        // Recording moved `lastRunAt` to now, so a manual run needs a fence just after that.
+        const fence = new Date(Date.now() + 1);
+
+        this.logger.error(error.message);
+        let payload: unknown = null;
+        try {
+            payload = task.payload?.trim() ? JSON.parse(task.payload) : null;
+        } catch {
+            // The report matters more than a payload that cannot be read.
+        }
+        await this.reportError(error, {
+            env,
+            taskId: task.id,
+            taskName: task.name,
+            schedule: task.schedule,
+            payload,
+        });
+
+        return {
+            error: error.message,
+            mayRun: requestedAt ? requestedAt > lostStart : stillOwed !== null,
+            requestedAt: requestedAt && fence,
+        };
+    }
+
+    /** Null when the schedule cannot be read: the model turns such a task off instead of retrying it. */
+    private nextRunAfterFailure(schedule: string): Date | null {
+        try {
+            return getNextRun(schedule);
+        } catch {
+            return null;
+        }
+    }
+
+    private async reportError(error: Error, context: SchedulerContext<E>): Promise<void> {
+        if (!this.options.onError) return;
+        try {
+            await this.options.onError(error, context);
+        } catch (hookError) {
+            const hookLog = redactErrorForLog(hookError, 500);
+            this.logger.error(`Scheduler onError hook failed: ${hookLog.message}`);
         }
     }
 
@@ -385,12 +464,6 @@ export interface DbDriver {
     }>;
 }
 
-/**
- * Create a task repository with atomic locking
- *
- * @param Model - OttaORM ScheduledTask model class
- * @param driver - Database driver for atomic SQL operations
- */
 interface ScheduledTaskModelInstance {
     get(key: string): unknown;
 }
@@ -415,6 +488,14 @@ interface ScheduledTaskModelClass {
     ): Promise<boolean>;
 }
 
+/**
+ * Create a task repository with atomic locking
+ *
+ * @param Model - OttaORM ScheduledTask model class
+ * @param driver - Database driver for atomic SQL operations
+ * @param options.lockTimeoutMs - A run older than this counts as lost. Five minutes by default;
+ *   set it above the longest a job of yours takes.
+ */
 export function createTaskRepository(
     Model: ScheduledTaskModelClass,
     driver: DbDriver,
@@ -451,13 +532,19 @@ export function createTaskRepository(
         },
 
         async acquireLock(id: string, startedAt: Date, requestedAt: Date | null): Promise<boolean> {
-            return Model.acquireExecutionLock(
-                id,
-                startedAt,
-                new Date(startedAt.getTime() - lockTimeoutMs),
-                requestedAt,
-                driver,
-            );
+            // No running row is old enough to be taken over here: a lost run is recorded as failed
+            // first (`getLostTask`), or its job would be started again and nobody told.
+            return Model.acquireExecutionLock(id, startedAt, new Date(0), requestedAt, driver);
+        },
+
+        async getLostTask(id: string, now: Date): Promise<ScheduledTaskRecord | null> {
+            const task = await Model.find(id);
+            if (!task) return null;
+            const record = toRecord(task);
+            const startedBefore = now.getTime() - lockTimeoutMs;
+            return record.lastStatus === 'running' && record.lastRunAt && record.lastRunAt.getTime() < startedBefore
+                ? record
+                : null;
         },
 
         async markCompleted(id: string, startedAt: Date, nextRunAt: Date): Promise<boolean> {
