@@ -73,9 +73,16 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
             .filter((table) => !skip(table.name));
     }
 
-    async function columns(driver: RawDriver, table: string): Promise<string[]> {
+    /** A table's columns, and those of its primary key in key order. */
+    async function shape(driver: RawDriver, table: string): Promise<{ columns: string[]; key: string[] }> {
         const rows = (await driver.executeRaw(`PRAGMA table_info(${quoteIdent(table)})`)).results ?? [];
-        return rows.map((row) => String(row.name));
+        return {
+            columns: rows.map((row) => String(row.name)),
+            key: rows
+                .filter((row) => Number(row.pk) > 0)
+                .sort((a, b) => Number(a.pk) - Number(b.pk))
+                .map((row) => String(row.name)),
+        };
     }
 
     /** Rows in rowid order, a page at a time, so a large table never comes back in one result. */
@@ -172,7 +179,7 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
                 httpMetadata: { contentType: 'application/json' },
             });
             for (const table of chosen) {
-                const cols = await columns(driver, table.name);
+                const { columns: cols } = await shape(driver, table.name);
                 // ponytail: a table's NDJSON is assembled in memory; move to an R2 multipart upload
                 // per page when one table outgrows the Worker's heap.
                 const lines: string[] = [];
@@ -238,7 +245,10 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
             if (!manifest) throw new VaultError('NOT_FOUND', `Backup ${id} not found`);
             const live = new Set((await tables(env)).map((table) => table.name));
             const result: RestoreResult = { id, tables: [], skippedTables: [] };
-            const statements: RawStatement[] = [{ sql: 'PRAGMA defer_foreign_keys = true' }];
+            // Every table is emptied before any row goes in. Deleting a parent deletes its children where the
+            // foreign key says so, also when keys are checked late, and would take rows that are already back.
+            const empties: RawStatement[] = [];
+            const inserts: RawStatement[] = [];
 
             for (const table of manifest.tables) {
                 if (only && !only.includes(table.name)) continue;
@@ -251,21 +261,32 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
                     result.skippedTables.push(table.name);
                     continue;
                 }
-                const current = new Set(await columns(driver, table.name));
+                const { columns: names, key } = await shape(driver, table.name);
+                const current = new Set(names);
                 const cols = table.columns.filter((column) => current.has(column));
                 const skippedColumns = table.columns.filter((column) => !current.has(column));
                 const target = quoteIdent(table.name);
-                if (truncate) statements.push({ sql: `DELETE FROM ${target}` });
+                if (truncate) empties.push({ sql: `DELETE FROM ${target}` });
                 let inserted = 0;
                 if (cols.length > 0) {
                     const columnList = cols.map(quoteIdent).join(', ');
+                    // A row that exists is changed in place: a REPLACE deletes it first, and its children with it
+                    const others = cols.filter((column) => !key.includes(column)).map(quoteIdent);
+                    const onConflict =
+                        key.length > 0 && key.every((column) => cols.includes(column))
+                            ? ` ON CONFLICT (${key.map(quoteIdent).join(', ')}) DO ${
+                                  others.length > 0
+                                      ? `UPDATE SET ${others.map((name) => `${name} = excluded.${name}`).join(', ')}`
+                                      : 'NOTHING'
+                              }`
+                            : '';
                     const perStatement = Math.max(1, Math.floor(MAX_PARAMS / cols.length));
                     let batch: unknown[][] = [];
                     const flush = () => {
                         if (batch.length === 0) return;
                         const values = batch.map(() => `(${cols.map(() => '?').join(', ')})`).join(', ');
-                        statements.push({
-                            sql: `INSERT OR REPLACE INTO ${target} (${columnList}) VALUES ${values}`,
+                        inserts.push({
+                            sql: `INSERT OR REPLACE INTO ${target} (${columnList}) VALUES ${values}${onConflict}`,
                             params: batch.flat(),
                         });
                         inserted += batch.length;
@@ -281,6 +302,7 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
                 result.tables.push({ name: table.name, rows: inserted, skippedColumns });
             }
 
+            const statements = [{ sql: 'PRAGMA defer_foreign_keys = true' }, ...empties, ...inserts];
             if (driver.batch) {
                 await driver.batch(statements);
             } else {
@@ -374,7 +396,7 @@ export function createVault<Env = unknown>(options: VaultOptions<Env>): Vault<En
                     const pick =
                         only && Object.prototype.hasOwnProperty.call(only, table.name) ? only[table.name] : null;
                     if (only && !pick) continue;
-                    const has = await columns(driver, table.name);
+                    const { columns: has } = await shape(driver, table.name);
                     const match = pick?.column ?? scope.column;
                     if (!has.includes(match)) continue;
                     const where = { sql: `${quoteIdent(match)} = ?`, params: [scope.value] as unknown[] };

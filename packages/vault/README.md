@@ -52,7 +52,10 @@ await vault.restore(env, id, { tables: ['posts'], truncate: false });
 ```
 
 - The first line empties each table and puts the backup's rows in, all in one transaction.
-- With `truncate: false`, rows are added, or replaced where the id exists, and nothing is deleted.
+- With `truncate: false`, rows are added, or changed where the id exists. Nothing is deleted, except a row that holds a
+  unique value (a slug, say) which the backup has under another id.
+- Emptying a table can empty others: where a foreign key says `ON DELETE CASCADE`, the database deletes the children
+  with their parent. If you bring back only some tables, name the children too, or pass `truncate: false`.
 - A column that the table no longer has is left out and reported. So is a table that is gone.
 - Files go back under their old names, each with its own content type, cache settings and custom metadata. A file that
   has not changed is skipped.
