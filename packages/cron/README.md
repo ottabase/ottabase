@@ -65,8 +65,9 @@ export const sendReports: TaskHandler<CloudflareEnv, { team?: string }> = async 
   that package is installed, and the task runs again at its next time. It is not retried sooner. For retries, dispatch a
   queue job as above.
 - **Being stopped.** A run that goes over a CPU, memory or time limit cannot say so. One that has not reported back
-  after five minutes counts as lost: the next tick saves it as failed, `onError` and the alert go out once, and the task
-  waits for its next time. A longer job needs a higher `lockTimeoutMs`, or it is called failed while it still works.
+  after 16 minutes counts as lost: the next tick saves it as failed, `onError` and the alert go out once, and the task
+  waits for its next time. Cloudflare stops every run after 15 minutes, so a slow run that still works is never called
+  lost.
 - **Running twice.** Two Workers never start the same run. A lost run may still be going when the next one starts, so
   write handlers that can repeat without harm. When it finishes late, the task keeps what was saved since.
 
@@ -171,8 +172,8 @@ A `status` is `completed`, `failed`, `queued`, `not_found`, `locked` (not due an
 `superseded` (it finished after it had been called lost).
 
 Options of `createScheduler`: `enqueue`, `onBeforeTask`, `onAfterTask`, `onError` and `logger`. `createTaskRepository`
-takes `{ lockTimeoutMs }` as its third argument: how old a run must be to count as lost, five minutes unless you say
-otherwise.
+takes `{ lockTimeoutMs }` as its third argument: how old a run must be to count as lost, 16 minutes unless you say
+otherwise. Keep it above the longest a job of yours takes.
 
 ### Tables
 

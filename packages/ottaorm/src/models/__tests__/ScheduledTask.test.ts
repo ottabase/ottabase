@@ -419,7 +419,7 @@ describe('a run that never reported back', () => {
             last_status: 'running',
             last_run_at: at('2026-08-27T03:00:10Z'),
         });
-        vi.setSystemTime(at('2026-08-27T03:06:00Z'));
+        vi.setSystemTime(at('2026-08-27T03:20:00Z'));
         const handler = vi.fn();
         const onError = vi.fn();
         const scheduler = createScheduler({ onError, logger: quiet }).handler('job', handler);
@@ -446,9 +446,9 @@ describe('a run that never reported back', () => {
         vi.setSystemTime(at('2026-08-27T03:00:10Z'));
         const slow = run();
         await settle();
-        vi.setSystemTime(at('2026-08-27T03:06:10Z'));
+        vi.setSystemTime(at('2026-08-27T03:20:10Z'));
         expect((await run()).status).toBe('failed');
-        vi.setSystemTime(at('2026-08-27T03:10:10Z'));
+        vi.setSystemTime(at('2026-08-27T03:30:10Z'));
         const newer = run();
         await settle();
         expect(handler).toHaveBeenCalledTimes(2);
@@ -463,19 +463,34 @@ describe('a run that never reported back', () => {
         expect(read()).toMatchObject({ last_status: 'success', run_count: 2, fail_count: 1 });
     });
 
-    it('leaves a run alone that is still inside the lock timeout', async () => {
-        seed({
-            schedule: '0 3 * * *',
-            next_run_at: at('2026-08-27T03:00:00Z'),
-            last_status: 'running',
-            last_run_at: at('2026-08-27T03:00:10Z'),
-        });
-        vi.setSystemTime(at('2026-08-27T03:05:00Z'));
-        const before = read();
-        const scheduler = createScheduler({ logger: quiet }).handler('job', vi.fn());
+    it.each([10, 15])('is not one that still works after %i minutes: its success is kept', async (minutes) => {
+        // As long as Cloudflare lets a run go on, it is slow and not lost.
+        seed({ schedule: '0 3 * * *', next_run_at: at('2026-08-27T03:00:00Z') });
+        let finish = () => {};
+        const handler = vi.fn(() => new Promise<void>((resolve) => (finish = resolve)));
+        const onError = vi.fn();
+        const scheduler = createScheduler({ onError, logger: quiet }).handler('job', handler);
+        const run = () => scheduler.runQueued({ taskId: 't' }, {}, repository());
 
-        expect((await scheduler.runQueued({ taskId: 't' }, {}, repository())).status).toBe('locked');
-        expect(read()).toEqual(before);
+        vi.setSystemTime(at('2026-08-27T03:00:10Z'));
+        const slow = run();
+        await settle();
+        for (let minute = 1; minute <= minutes; minute++) {
+            vi.setSystemTime(at('2026-08-27T03:00:10Z') + minute * MINUTE);
+            expect((await run()).status).toBe('locked');
+        }
+
+        finish();
+        expect((await slow).status).toBe('completed');
+        expect(handler).toHaveBeenCalledTimes(1);
+        expect(onError).not.toHaveBeenCalled();
+        expect(read()).toMatchObject({
+            last_status: 'success',
+            last_error: null,
+            run_count: 1,
+            fail_count: 0,
+            next_run_at: at('2026-08-28T03:00:00Z'),
+        });
     });
 
     it('does not cost a job its regular run when it was a manual one', async () => {
@@ -540,7 +555,7 @@ describe('a run that never reported back', () => {
         });
         const handler = vi.fn();
         const scheduler = createScheduler({ logger: quiet }).handler('job', handler);
-        vi.setSystemTime(at('2026-08-27T12:10:00Z'));
+        vi.setSystemTime(at('2026-08-27T12:20:00Z'));
 
         const result = await scheduler.runQueued({ taskId: 't', requestedAt }, {}, repository());
 

@@ -489,19 +489,25 @@ interface ScheduledTaskModelClass {
 }
 
 /**
+ * When a run counts as lost. Cloudflare stops a cron or queue run after 15 minutes, so one that is
+ * older than this is not working any more, however slow its job.
+ */
+const DEFAULT_LOCK_TIMEOUT_MS = 16 * 60 * 1000;
+
+/**
  * Create a task repository with atomic locking
  *
  * @param Model - OttaORM ScheduledTask model class
  * @param driver - Database driver for atomic SQL operations
- * @param options.lockTimeoutMs - A run older than this counts as lost. Five minutes by default;
- *   set it above the longest a job of yours takes.
+ * @param options.lockTimeoutMs - A run older than this counts as lost. 16 minutes by default; a
+ *   lower value must stay above the longest a job of yours takes.
  */
 export function createTaskRepository(
     Model: ScheduledTaskModelClass,
     driver: DbDriver,
     options: { lockTimeoutMs?: number } = {},
 ): TaskRepository {
-    const lockTimeoutMs = options.lockTimeoutMs ?? 5 * 60 * 1000;
+    const lockTimeoutMs = options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS;
 
     const toRecord = (task: ScheduledTaskModelInstance): ScheduledTaskRecord => ({
         id: task.get('id') as string,
