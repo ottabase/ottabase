@@ -43,6 +43,12 @@ function valuesOf(row: Row, columns: string[]): string | null {
     );
 }
 
+/** `name` as `names` spells it. Capitals do not count in SQLite, and a foreign key may be written with others. */
+function spelledIn(names: string[], name: string): string | undefined {
+    if (names.includes(name)) return name;
+    return names.find((other) => other.toLowerCase() === name.toLowerCase());
+}
+
 interface Link {
     child: LoadedTable;
     parent: string;
@@ -68,16 +74,15 @@ async function linksOf(
         for (const line of found) keys.set(line.id, [...(keys.get(line.id) ?? []), line]);
         for (const lines of keys.values()) {
             lines.sort((a, b) => Number(a.seq) - Number(b.seq));
-            const parent = String(lines[0].table);
+            const named = String(lines[0].table);
+            const parent = spelledIn([...loaded.keys()], named) ?? named;
             const own = await shape(parent);
-            const from = lines.map((line) => String(line.from));
-            // A key that names no column means the parent's primary key
-            const to = lines.map((line, i) => String(line.to ?? own.key[i]));
             const known = loaded.get(parent)?.columns ?? own.columns;
+            const from = lines.flatMap((line) => spelledIn(child.columns, String(line.from)) ?? []);
+            // A key that names no column means the parent's primary key
+            const to = lines.flatMap((line, i) => spelledIn(known, String(line.to ?? own.key[i])) ?? []);
             // A column or a table that is not there: nothing to compare, the database decides
-            if (!from.every((name) => child.columns.includes(name)) || !to.every((name) => known.includes(name))) {
-                continue;
-            }
+            if (from.length < lines.length || to.length < lines.length) continue;
             const live = new Set<string | null>();
             if (!truncate || !loaded.has(parent)) {
                 // ponytail: every parent key at once; page it when a parent table outgrows the Worker's heap.

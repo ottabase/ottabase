@@ -684,6 +684,43 @@ describe('a backup taken while the app writes', () => {
         expect(rows(db, 'SELECT id FROM badges')).toEqual([{ id: 'b1' }]);
     });
 
+    it.each([true, false])(
+        'knows a parent that the key spells with other capitals (truncate: %s)',
+        async (truncate) => {
+            const make = () => {
+                const db = new DatabaseSync(':memory:');
+                db.exec(`
+                PRAGMA foreign_keys = ON;
+                CREATE TABLE Writers (Id TEXT PRIMARY KEY);
+                CREATE TABLE poems (id TEXT PRIMARY KEY, writer TEXT NOT NULL REFERENCES writers(ID));
+            `);
+                return db;
+            };
+            const { vault, env, bucket } = build(make());
+            env.db.exec("INSERT INTO Writers VALUES ('w1'); INSERT INTO poems VALUES ('p1', 'w1')");
+            const { id } = await vault.backup(env);
+            // Into an empty database: the parent is in the backup, so the row belongs there
+            const empty = make();
+            expect((await vault.restore({ bucket, db: empty }, id, { truncate })).withoutParent).toEqual([]);
+            expect(rows(empty, 'SELECT * FROM poems')).toEqual([{ id: 'p1', writer: 'w1' }]);
+
+            // A parent that only the emptied table had is still noticed
+            env.db.exec("INSERT INTO Writers VALUES ('w2'); INSERT INTO poems VALUES ('p2', 'w2')");
+            const later = await vault.backup(env);
+            const key = `vault/app/${later.id}/Writers.ndjson`;
+            bucket!.objects.set(
+                key,
+                bucket!.objects
+                    .get(key)!
+                    .split('\n')
+                    .filter((line) => !line.includes('w2'))
+                    .join('\n'),
+            );
+            const result = await vault.restore(env, later.id, { truncate: true });
+            expect(result.withoutParent).toEqual([{ table: 'poems', parent: 'Writers', rows: [{ id: 'p2' }] }]);
+        },
+    );
+
     it('looks for the parent in the database when the backup does not bring it', async () => {
         const { vault, env, db, ids } = library(WITH_KEY);
         db.exec("INSERT INTO books VALUES ('b2', 'a1', 'Two')");
