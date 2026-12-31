@@ -18,11 +18,15 @@ export interface FleetReportPackage {
     premium?: { state: string; plan: string | null; expiresAt: number | null };
 }
 
-/** One scheduled task as Fleet reports it: only what a board needs to say "cron is failing". */
+/** One scheduled task as Fleet reports it: only what a board needs to say "cron is failing" or "cron is late". */
 export interface FleetReportTask {
     name: string;
     task: string;
     isActive: boolean;
+    /** Cron expression, in UTC. Missing in the report of an app from before this field. */
+    schedule?: string;
+    /** When it is due next, in epoch ms, or null. Only an active task runs then. Missing as `schedule` is. */
+    nextRunAt?: number | null;
     lastStatus: string | null;
     lastRunAt: number | null;
     lastError: string | null;

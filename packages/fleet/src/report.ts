@@ -37,6 +37,8 @@ async function defaultTasks(appId: string): Promise<FleetReportTask[]> {
         name: String(row.get('name')),
         task: String(row.get('task')),
         isActive: Boolean(row.get('isActive')),
+        schedule: String(row.get('schedule')),
+        nextRunAt: ms(row.get('nextRunAt')),
         lastStatus: (row.get('lastStatus') as string | null) ?? null,
         lastRunAt: ms(row.get('lastRunAt')),
         lastError: (row.get('lastError') as string | null) ?? null,
